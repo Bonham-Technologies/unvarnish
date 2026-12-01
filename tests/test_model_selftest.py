@@ -460,3 +460,31 @@ def test_command_json_on_an_error_is_still_json(tmp_path, fake_llm):
     assert r.exit_code == 2
     data = json.loads(r.stdout)
     assert data["verdict"] == "error" and "unknown backend 'nope'" in data["reason"]
+
+
+def test_findings_note_leaves_backend_error_text_out_of_the_document():
+    # The schema dimension's detail carries the server's own error text (redacted, but it
+    # can still name internal hosts). The client-facing note names the failed case only;
+    # the text stays in model-selftest.json and on the console.
+    from datetime import UTC, datetime
+
+    from unvarnish.render.findings import selftest_note_for
+    from unvarnish.schemas.analysis import ExtractState
+    from unvarnish.schemas.selftest import SelftestCase, SelftestDimension
+
+    err = "502 from http://llm-gw.corp.internal:8000/v1: upstream timed out"
+    rec = ModelSelftest(
+        backend="stub", model="m", verdict="weak", calls=3, fixture_version="t",
+        tested_at=datetime(2026, 12, 1, tzinfo=UTC),
+        cases=[SelftestCase(name="extract", valid=False, error=err),
+               SelftestCase(name="capability", valid=True),
+               SelftestCase(name="verify", valid=True)],
+        dimensions=[SelftestDimension(name="schema", status="weak",
+                                      detail=f"the extract reply did not validate: {err}"),
+                    SelftestDimension(name="capability", status="pass", detail="ok")])
+    state = ExtractState.model_construct(backend="stub", model="m")
+    note = selftest_note_for(rec, state)
+    assert note is not None
+    text = " ".join(note["failed"])
+    assert "llm-gw.corp.internal" not in text and "upstream" not in text
+    assert "schema: the extract reply did not validate" in text

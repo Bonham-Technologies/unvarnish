@@ -1974,3 +1974,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   uses no model, so nothing unfit can analyse code, and a script gating `run` on the
   self-test should not fail a scanners-only engagement. *Cost if wrong:* a script that reads
   only the exit code takes "no model" for a pass; the JSON verdict says `skipped`.
+- **The findings document names a failed schema case, never the server's error text.** The
+  text is redacted for secrets but can still name an internal model host or quote the
+  server; it stays in `model-selftest.json` and on the console, where the consultant reads
+  it. *Cost if wrong:* a reader of the document must open the JSON to see why a reply failed.

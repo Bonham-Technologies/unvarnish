@@ -21,7 +21,7 @@ from unvarnish.schemas.analysis import ExtractState
 from unvarnish.schemas.delta import Delta, DeltaEntry, DeltaStatus
 from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, Severity, Source, Verification
 from unvarnish.schemas.git import GitStats
-from unvarnish.schemas.selftest import ModelSelftest
+from unvarnish.schemas.selftest import ModelSelftest, SelftestDimension
 from unvarnish.util.plural import plural
 
 EXAMPLES_PER_REASON = 5
@@ -163,7 +163,21 @@ def selftest_note_for(rec: ModelSelftest | None, state: ExtractState | None) -> 
         return None
     return {"backend": rec.backend, "model": rec.model, "verdict": rec.verdict,
             "date": rec.tested_at.date().isoformat(),
-            "failed": [f"{d.name}: {d.detail}" for d in rec.failed()]}
+            "failed": [f"{d.name}: {_document_detail(rec, d)}" for d in rec.failed()]}
+
+
+def _document_detail(rec: ModelSelftest, d: SelftestDimension) -> str:
+    """A failed dimension as the client-facing document says it. The schema dimension's
+    detail quotes the server's own error text, which can name internal hosts: the document
+    names the failed cases only, and the text stays in model-selftest.json and on the
+    console."""
+    if d.name != "schema":
+        return d.detail
+    bad = [c.name for c in rec.cases if not c.valid]
+    if not bad:
+        return d.detail
+    replies = "reply" if len(bad) == 1 else "replies"
+    return f"the {' and '.join(bad)} {replies} did not validate (see model-selftest.json)"
 
 
 def remediation_outlook(findings: list[Finding], days: EffortDays | None) -> dict:
