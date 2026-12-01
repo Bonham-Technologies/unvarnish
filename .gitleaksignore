@@ -1,0 +1,4 @@
+# gitleaks findings confirmed as deliberate test fixtures, not credentials.
+# UNVAR-105: the AI-usage scanner's tests feed it a fake `curl -u admin:<password>` line that
+# it must detect; the value is a well-known placeholder, never a real secret.
+afe8f37a6c57d59a1e1f1da8891d3f472aed386d:tests/test_scanner_ai_usage.py:curl-auth-user:407

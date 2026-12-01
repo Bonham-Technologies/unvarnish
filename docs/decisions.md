@@ -2027,6 +2027,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   inputs hash, so upgrading reruns `compare` once to add verdicts to an existing comparison;
   its model calls come from the cache unless the cache was cleared. *Cost if wrong:* an
   engagement without a cache repeats two or three model calls once after upgrading.
+- **`.gitleaksignore` holds only fingerprints confirmed as test fixtures** (UNVAR-105). The
+  first is the AI-usage scanner's fake `curl -u` credential in its tests; a hygiene test pins
+  the file to the confirmed set and to paths under `tests/`, so adding an entry needs a test
+  change in review. Unvarnish's own gitleaks scanner never reads the caller's ignore file
+  (it runs from an empty directory), so this changes the repo's sweep, not client reports.
+  *Cost if wrong:* if a later edit put a real secret on that same file and line in that same
+  commit it would be hidden, which cannot happen to an existing commit; new commits get new
+  fingerprints and are reported.
+
 
 ## Exact versions from lockfiles (UNVAR-104)
 

@@ -1,0 +1,1 @@
+- `.gitleaksignore` allowlists the one gitleaks finding in this history that is a deliberate test fixture (the AI-usage scanner's fake `curl -u` credential), so a secrets scan of the repo reports nothing to re-judge. (UNVAR-105)
