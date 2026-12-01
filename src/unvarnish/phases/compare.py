@@ -27,7 +27,7 @@ from unvarnish.model.prompts.compare import (
     build_normalise_request,
 )
 from unvarnish.model.registry import NoModelConfigured, resolve_backend, resolve_model_ref
-from unvarnish.phases.base import PhaseResult, PhaseRunner, PhaseStatus
+from unvarnish.phases.base import PhaseResult, PhaseRunner, PhaseStatus, is_fresh
 from unvarnish.phases.modelrun import call_structured
 from unvarnish.phases.render import override_dirs
 from unvarnish.render.brief import build_brief_context
@@ -433,6 +433,28 @@ class RenderBriefPhase(RenderComparisonPhase):
 
 def comparison_phases(backend: Backend | None = None) -> list:
     return [ComparePhase(backend), RenderComparisonPhase(backend), RenderBriefPhase(backend)]
+
+
+def stale_comparison_docs(eng: Engagement) -> list[str]:
+    """The engagement documents (`comparison`, `brief`) that no longer match the tools'
+    artifacts: the compare phase or the document's own render phase is not fresh. Empty when
+    no comparison has been made yet. Uses the same freshness check as `status` (UNVAR-111)."""
+    if not eng.comparison_file.exists():
+        return []
+    ectx = EngagementContext(engagement=eng, budget=BudgetTracker(None))
+    compare, render_comparison, render_brief = comparison_phases()
+    compare_fresh = is_fresh(compare, ectx)  # type: ignore[arg-type]
+    return [doc for doc, phase in (("comparison", render_comparison), ("brief", render_brief))
+            if not compare_fresh or not is_fresh(phase, ectx)]  # type: ignore[arg-type]
+
+
+def stale_comparison_warning(docs: list[str]) -> str:
+    names = " and ".join(docs)
+    # "Last finished": a budget stop or a failed proposal leaves compare stale with no tool
+    # changed, and a settings change (tone, template) stales the render phases alone.
+    return (f"the {names} {'is' if len(docs) == 1 else 'are'} out of date: a tool's results "
+            "or the report settings changed since `compare` last finished; run "
+            f"`unvarnish compare` to refresh {'it' if len(docs) == 1 else 'them'}.")
 
 
 def run_comparison(eng: Engagement, *, force: bool = False, backend: Backend | None = None,
