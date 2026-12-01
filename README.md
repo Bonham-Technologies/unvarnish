@@ -130,6 +130,7 @@ Keys come from the named environment variable (or `api_key_keychain: <service>` 
 `keyring` package). They are never written into the engagement.
 
     unvarnish config check          # validates config and probes each backend
+    unvarnish model selftest        # scores the model on a bundled fixture: pass, weak or unfit
     unvarnish run --dry-run         # shows what would run and a token estimate per model phase
     unvarnish run                   # resumes where it stopped; exit code 3 on budget cap
     unvarnish cost                  # tokens spent, upper-bound cost when prices are set

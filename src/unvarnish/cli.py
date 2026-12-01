@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -50,12 +51,18 @@ from unvarnish.model.base import (
     Message,
 )
 from unvarnish.model.batch import RETENTION_NOTICE, batch_configured
-from unvarnish.model.budget import BudgetTracker, load_ledger, record_cost
+from unvarnish.model.budget import BudgetExceeded, BudgetTracker, load_ledger, record_cost
 from unvarnish.model.cache import CachingBackend, clear_cache
 from unvarnish.model.estimate import estimate_plan
 from unvarnish.model.limit import allow_new_calls, stop_new_calls
 from unvarnish.model.probe import PROBE_CAP_TOKENS, probe_context
-from unvarnish.model.registry import NoModelConfigured, resolve_backend, resolve_model_ref
+from unvarnish.model.registry import (
+    NoModelConfigured,
+    build_backend,
+    resolve_backend,
+    resolve_model_ref,
+)
+from unvarnish.model.selftest import run_selftest, selftest_target
 from unvarnish.model.structured import complete_structured
 from unvarnish.phases import default_phases
 from unvarnish.phases.base import (
@@ -1179,10 +1186,11 @@ cache_app = typer.Typer(help="Model response cache.", no_args_is_help=True)
 app.add_typer(cache_app, name="cache")
 
 
-def _record_probe(eng: Engagement, backend: Backend, usage: Usage) -> None:
+def _record_probe(eng: Engagement, backend: Backend, usage: Usage, *,
+                  phase: str = "config-check") -> None:
     """Probes spend real tokens: they belong in the ledger like every other call."""
     if usage.total():
-        record_cost(eng, CostEntry(tool=ENGAGEMENT_TOOL, phase="config-check",
+        record_cost(eng, CostEntry(tool=ENGAGEMENT_TOOL, phase=phase,
                                    backend=backend.name, model=backend.model, usage=usage,
                                    at=datetime.now(UTC)))
 
@@ -1298,3 +1306,74 @@ def cache_clear(
         raise typer.Exit(code=1)
     n = clear_cache(eng.cache_dir / "responses")
     console.print(f"Removed {plural(n, 'cached response')}.")
+
+
+model_app = typer.Typer(help="Model checks.", no_args_is_help=True)
+app.add_typer(model_app, name="model")
+SELFTEST_EXIT = {"pass": 0, "weak": 1, "unfit": 2}
+SELFTEST_NO_MODEL = ("No model configured: nothing to test. Set models.default in "
+                     "engagement.yaml, then run `unvarnish model selftest` again.")
+
+
+@model_app.command("selftest")
+def model_selftest(
+    engagement: Path | None = EngagementOption,
+    backend_name: str | None = typer.Option(
+        None, "--backend",
+        help="Backend to test (default: the one the extract phase uses)."),
+    model_name: str | None = typer.Option(
+        None, "--model", help="Model to test on that backend (default: the one the engagement "
+                              "uses with it)."),
+    as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
+) -> None:
+    """Score the model on a small bundled fixture: pass, weak or unfit (exit 0, 1 or 2).
+
+    Three requests at most four calls, recorded in the cost ledger and in
+    model-selftest.json; nothing is downloaded."""
+    eng = _load_engagement(engagement)
+    try:
+        ref = selftest_target(eng.config, backend_name, model_name)
+        if ref is None:
+            if as_json:
+                typer.echo(json.dumps({"verdict": "skipped", "reason": SELFTEST_NO_MODEL}))
+            else:
+                console.print(SELFTEST_NO_MODEL, highlight=False, soft_wrap=True)
+            return
+        cfg = eng.config.backends.get(ref.backend)
+        if cfg is None:
+            known = ", ".join(eng.config.backends) or "none"
+            raise BackendConfigError(f"the model names backend {ref.backend!r}; known: {known}")
+        backend = build_backend(ref.backend, cfg, ref.model,
+                                rate_limit_retries=eng.config.pipeline.rate_limit_retries)
+        result = run_selftest(backend, effort=ref.effort,
+                              on_usage=partial(_record_probe, eng, backend,
+                                               phase="model-selftest"),
+                              budget=BudgetTracker(eng.config.budget.max_tokens))
+    except (BackendConfigError, BackendUnavailable) as exc:
+        if as_json:  # exit 2 is also unfit: a script tells them apart by the verdict
+            typer.echo(json.dumps({"verdict": "error", "reason": redact_secrets(str(exc))}))
+        _print_errors([str(exc)])
+        raise typer.Exit(code=2) from exc
+    except BudgetExceeded as exc:  # what was spent is in the ledger; no verdict is kept
+        if as_json:
+            typer.echo(json.dumps({"verdict": "stopped", "reason": str(exc)}))
+        err_console.print(f"Budget cap reached: {escape(str(exc))}; the self-test is "
+                          "incomplete. Raise budget.max_tokens to run it.", soft_wrap=True,
+                          highlight=False)
+        raise typer.Exit(code=3) from exc
+    write_artifact(eng.model_selftest_file, result, produced_by="model-selftest",
+                   inputs_hash="")
+    if as_json:
+        typer.echo(result.model_dump_json(indent=2))
+    else:
+        console.print(f"Model self-test of {escape(result.backend)}/{escape(result.model)}: "
+                      f"[bold]{result.verdict}[/bold]", highlight=False, soft_wrap=True)
+        for d in result.dimensions:
+            console.print(f"  {d.status:<6} {d.name:<13} {escape(redact_secrets(d.detail))}",
+                          highlight=False, soft_wrap=True)
+        console.print(f"{plural(result.calls, 'call')}, {result.usage.total():,} tokens. "
+                      f"Recorded in {eng.model_selftest_file.name}.", highlight=False)
+        if result.verdict != "pass":
+            console.print('What to do about it: "Model self-test" in docs/operations.md.',
+                          highlight=False)
+    raise typer.Exit(code=SELFTEST_EXIT[result.verdict])
