@@ -1,1 +1,1 @@
-- Dependency constraints that carry a URL now have its user and password masked (`https://***@host/...`) in `dependencies.json`, the CycloneDX SBOM and `ask`; an inventory written before this reruns once. (UNVAR-108)
+- Dependency constraints that carry a URL now have its user and password masked (`https://***@host/...`) in `dependencies.json` and the CycloneDX SBOM; an inventory written before this reruns once. A password with a raw `@` is now masked whole there and in hardcoded-infrastructure notes, which rescan once. (UNVAR-108)

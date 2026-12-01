@@ -1838,9 +1838,18 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   template.
 - **Credentials in a dependency's URL are masked where the dependency record is built**, in
   `parse_manifests` for every manifest type, with the same `mask_userinfo` the findings
-  document uses (`https://***@host/...`). One place covers `dependencies.json`, the SBOM and
-  `ask`, which read that artifact. Pinned detection reads the masked text, and the mask
-  touches only the userinfo, so no pinned or unpinned verdict changes. A constant mixed into
-  the inventory's inputs hash makes an older inventory, which holds the secret, rerun once.
+  document uses (`https://***@host/...`). One place covers `dependencies.json` and the SBOM,
+  and every scanner and document that reads that artifact; `ask` indexes no dependency
+  record, and no consumer needs the raw URL (osv-scanner reads the manifests themselves).
+  Pinned detection reads the masked text, and the mask keeps the scheme and everything after
+  the userinfo, so no pinned or unpinned verdict changes. A constant mixed into the
+  inventory's inputs hash makes an older inventory, which holds the secret, rerun once.
   *Cost if wrong:* a user:password form the pattern misses stays in the artifacts; the manifest
   itself still holds it, and the secrets scanner reports it there.
+- **The userinfo mask reads the authority first, then falls back to the last "@" (UNVAR-108).**
+  The old pattern stopped at a password's first raw "@" and left the rest of it in the text.
+  It now takes the last "@" before the path, as a URL parser does, so a VCS `@<rev>` keeps its
+  host; with no "@" before the path it is greedy to the last "@" as before, so a raw "/" in a
+  password still goes whole. `SCANNER_TEXT_VERSION` is bumped because hardcoded-infrastructure
+  notes use the same mask. *Cost if wrong:* a password with both a raw "@" and a raw "/" (not
+  a URL any client accepts) keeps its part after the "@".
