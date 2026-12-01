@@ -1924,6 +1924,81 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   its model calls come from the cache unless the cache was cleared. *Cost if wrong:* an
   engagement without a cache repeats two or three model calls once after upgrading.
 
+## Exact versions from lockfiles (UNVAR-104)
+
+- **Lockfiles are parsed by Unvarnish itself, offline, with no new runtime dependency.**
+  TOML formats use `tomllib`, JSON `json`, and the YAML ones (pnpm, yarn berry) PyYAML, which
+  was already a runtime dependency, with its base loader so every scalar stays a string (the
+  safe loader reads the version `5.10` as the float 5.1). osv-scanner already reads lockfiles,
+  but only to look up advisories, and its package list is kept only online (UNVAR-93); a parse
+  of our own gives the offline SBOM its versions without a network or a scanner binary. The
+  parse follows osv-scanner's extractors for what a package and its version are. *Cost if
+  wrong:* a format variant the parsers do not know is a "not analysed" note and its folder
+  falls back to the manifest, as before this change. A YAML lockfile with an alias is not
+  analysed: an alias lets a few hundred bytes stand for billions of values, and neither pnpm
+  nor yarn writes one, so the node graph is checked before anything is built from it.
+- **A lockfile resolves the manifests in its own folder and the workspace members it names,
+  and the manifest record keeps its constraint.** A declared dependency the lockfile resolves
+  gains `version` and `lockfile`; every other package the lockfile lists becomes a record with
+  `direct: false`, its lockfile as `manifest`, and no constraint. Which entry resolves a
+  declaration comes from what the lockfile records about each workspace folder (package-lock
+  v2/v3 `packages[""]` and workspace folders, pnpm importers, yarn berry workspaces, uv's
+  editable or virtual projects), else from the name (package-lock v1, yarn classic,
+  poetry.lock, composer.lock, go.sum). A member folder resolves only from what the lockfile
+  says that folder declares, so a folder the lockfile does not name (an example project, say)
+  keeps its constraint; a member with its own lockfile is resolved by that one, read first.
+- **A lockfile is additive: the direct records are the manifests' own.** Beside a manifest
+  Unvarnish reads, a package the lockfile marks direct but no manifest record matches (a peer
+  or optional dependency, a uv `[dependency-groups]` entry, a Cargo workspace member's
+  dependency) is listed as transitive, never as a new direct record, so the declared count,
+  the SBOM's `dependsOn`, framework and AI-provider detection and the unpinned finding are
+  exactly what the manifests alone give. Only a lockfile no manifest covers (Gemfile.lock,
+  since the Gemfile is not read) says which packages are direct. *Cost if wrong:* a direct
+  dependency only the lockfile records is labelled transitive in the SBOM; known-issues says
+  which.
+- **A manifest's exact pin wins over a lockfile that disagrees.** A declaration pinned to one
+  version (`flask==2.0.0`, a bare Poetry, npm or Composer version, Cargo `=1.2.3`, every
+  go.mod requirement) takes the lockfile's version only when it is that version; otherwise it
+  keeps the pin, without `lockfile`, so the SBOM's version source says "manifest". The other
+  version the lockfile lists is a transitive record (for Go it is dropped, below). *Cost if
+  wrong:* a stale lockfile's version is shown as transitive beside the declared pin rather
+  than hidden.
+- **go.sum follows go.mod.** For go.sum, direct means required in go.mod, `// indirect`
+  lines included: go.mod declares them, and they were declared records before this change, so
+  the declared count, the SBOM's `dependsOn` and framework and AI-provider detection for a Go
+  tool stay what they were. Only modules whose code go.sum hashes are listed (a `/go.mod`-only
+  line is the module graph, not the build), and a version other than the one go.mod selects is
+  dropped, even when go.sum holds no line for the selected one. osv-scanner lists both; ours
+  keeps what is built. *Cost if wrong:* a Cargo workspace member, or a yarn classic one,
+  keeps its constraint without a version, since those lockfiles do not say which folder
+  declares what, and a Go module only another module needs is called direct; known-issues
+  says so.
+- **Consumers count direct records only.** Every record from before this change is direct,
+  so each consumer sees what it saw before, and the transitive records a lockfile adds are new
+  to the SBOM and the counts alone. The findings and architecture documents' "Dependencies
+  declared", the unpinned-dependency finding, the licence note on unresolved declarations, the
+  AI-provider rows and the detected frameworks all read direct records; the findings row adds
+  how many packages the lockfiles resolved, as counts, never one row per package. The SBOM lists
+  every record, with `unvarnish:dependency` direct or transitive, `unvarnish:lockfile`, and
+  `unvarnish:version_source` (lockfile, manifest, osv-scanner, or "constraint only"); the tool
+  `dependsOn` its direct dependencies only, and the metadata counts components, direct and
+  transitive. An advisory joins the component at its version first, so an advisory on a nested
+  `lodash 3.10.1` affects that component, not the declared `lodash 4.17.21`. *Cost if wrong:* a
+  scanner that should see transitive packages misses them; advisories are unaffected, since
+  osv-scanner reads the lockfiles itself and never consumes these records.
+- **A resolved URL is never stored.** Lockfiles carry `resolved`, `source`, `dist` and `remote`
+  URLs, which can hold a registry token; the parsers never read those fields, and a version
+  that is itself a URL (a package-lock v1 git dependency) is kept only as a masked constraint
+  (`mask_userinfo`, UNVAR-108). A parse error is reported by its kind and line, never its
+  message, which can quote the file. *Cost if wrong:* none known; a token outside a URL's
+  userinfo in a version string would be kept, which no lockfile format writes.
+- **Lockfiles over 25 MB are noted, not parsed.** A large monorepo's npm lockfile runs to tens
+  of megabytes; the cap bounds the inventory's time and memory, and the note says its folder
+  falls back to the manifest. `DEPENDENCY_RECORDS` (renamed from `DEPENDENCY_MASKING`) joins the
+  inventory's inputs hash, so an inventory written before lockfiles were read reruns once; a
+  lockfile added later changes the source tree's hash, which reruns it once more. *Cost if
+  wrong:* a tool whose only lockfile is over the cap gets constraint-only records, as before.
+
 ## URL credentials in model text (UNVAR-127)
 
 - **`redact_text` masks the userinfo of every scheme URL, with the one shared mask.** A model

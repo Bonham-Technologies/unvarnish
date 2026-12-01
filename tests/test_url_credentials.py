@@ -118,7 +118,7 @@ def test_versions_bump_so_stored_text_is_redacted_again(ingested, monkeypatch):
     ctx = build_context(eng, tool)
     before = (extract.ExtractPhase().inputs_hash(ctx), inventory.InventoryPhase().inputs_hash(ctx))
     monkeypatch.setattr(extract, "MODEL_TEXT_REDACTION", "older")
-    monkeypatch.setattr(inventory, "DEPENDENCY_MASKING", "older")
+    monkeypatch.setattr(inventory, "DEPENDENCY_RECORDS", "older")
     after = (extract.ExtractPhase().inputs_hash(ctx), inventory.InventoryPhase().inputs_hash(ctx))
     assert before[0] != after[0] and before[1] != after[1]
     assert scan.SCANNER_TEXT_VERSION == "2026-12-01.2"

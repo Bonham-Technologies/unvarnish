@@ -1123,6 +1123,7 @@ class AIUsageScanner:
             provider = PACKAGES.get(dep.name.lower().replace("_", "-"))
             rec = manifests.get(dep.manifest)
             if (provider is None or provider in seen or PROVIDERS[provider].framework
+                    or not dep.direct  # one a library brings in is not the tool's choice
                     or (dep.dev and not include_tests) or rec is None
                     or rec.classification in (Classification.test, Classification.vendored)):
                 continue

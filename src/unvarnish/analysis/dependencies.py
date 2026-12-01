@@ -124,6 +124,20 @@ def _parse_go_mod(text: str, manifest: str) -> list[DependencyRecord]:
     return out
 
 
+def _parse_composer_json(text: str, manifest: str) -> list[DependencyRecord]:
+    """`require` and `require-dev`; a name without a vendor ("php", "ext-json") is the
+    platform, not a package."""
+    data = json.loads(text)
+    out = []
+    for key, dev in (("require", False), ("require-dev", True)):
+        for name, constraint in (data.get(key) or {}).items():
+            if "/" in name:
+                out.append(DependencyRecord(ecosystem="packagist", name=name.lower(),
+                                            constraint=str(constraint), manifest=manifest,
+                                            dev=dev))
+    return out
+
+
 def _parse_cargo(text: str, manifest: str) -> list[DependencyRecord]:
     data = tomllib.loads(text)
     out = []
@@ -185,10 +199,17 @@ def parse_manifests(
                 deps += _parse_cargo(text, rec.path)
             elif name == "pom.xml":
                 deps += _parse_pom(text, rec.path)
+            elif name == "composer.json":
+                deps += _parse_composer_json(text, rec.path)
         except Exception as exc:  # one bad manifest never kills a run
             failures.append(f"{rec.path}: could not parse manifest ({exc!r})")
     for d in deps:  # one place for every parser: a URL's user:password never leaves here
         if d.constraint:
             d.constraint = mask_userinfo(d.constraint)
-    frameworks = sorted({fw for d in deps if (fw := _framework_for(d.name))})
-    return deps, frameworks, failures
+    return deps, frameworks_of(deps), failures
+
+
+def frameworks_of(deps: list[DependencyRecord]) -> list[str]:
+    """The frameworks the tool's direct dependencies name; one a library pulls in
+    transitively is not the tool's framework."""
+    return sorted({fw for d in deps if d.direct and (fw := _framework_for(d.name))})
