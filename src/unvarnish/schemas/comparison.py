@@ -133,7 +133,7 @@ class ToolVerdict(BaseModel):
     """A rule-based candidate verdict for one tool (UNVAR-102), never written by a model."""
 
     tool: str
-    verdict: Verdict | None = None  # None: not enough evidence (no model analysis)
+    verdict: Verdict | None = None  # None: not enough evidence (no complete model analysis)
     rule: int  # the rule that matched, numbered as in docs/operations.md
     why: str
     facts: list[str] = Field(default_factory=list)

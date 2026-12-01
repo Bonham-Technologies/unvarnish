@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 # Joins compare's inputs hash: a change to the rules reruns compare (its model calls come
 # from the cache) so every comparison carries verdicts from the current rules.
-VERDICT_RULES_VERSION = "2026-12-01.1"
+VERDICT_RULES_VERSION = "2026-12-01.2"
 LARGE_BANDS = (Effort.L, Effort.XL)  # the brief's "large" bands (UNVAR-99)
 
 WHY = {
@@ -33,8 +33,8 @@ WHY = {
        "critical or high findings, then more capabilities, then listed first): merge there.",
     3: "A critical finding needs a large (L or XL) fix, so price a rebuild against the repair.",
     4: "It has critical or high findings to fix before it can be relied on.",
-    5: "Without a model analysis its code findings and capabilities are unknown, and the "
-       "scanners found nothing critical or high.",
+    5: "Without a complete model analysis its code findings are unknown, and the scanners "
+       "found nothing critical or high.",
     6: "No critical or high findings; nothing in the rules argues against keeping it.",
 }
 VERDICTS = {1: "retire", 2: "merge", 3: "replace", 4: "fix", 5: None, 6: "keep"}
@@ -43,7 +43,8 @@ VERDICTS = {1: "retire", 2: "merge", 3: "replace", 4: "fix", 5: None, 6: "keep"}
 @dataclass(frozen=True)
 class VerdictInputs:
     tool: str
-    model_analysed: bool
+    model_analysed: bool       # the tool model exists (rollup_tool ran)
+    model_findings: bool       # verify wrote the model findings
     by_severity: Mapping[str, int]
     critical_large: int        # critical findings sized L or XL
     kev: int | None            # known-exploited advisories; None when not checked
@@ -66,7 +67,8 @@ def verdict_inputs(i: ToolInputs, risk: RiskRow) -> VerdictInputs:
                                i.model_findings.findings if i.model_findings else [])
     eol, kev = exposure_checks(i.scan, i.deps)
     return VerdictInputs(
-        tool=i.tool, model_analysed=risk.model_analysed, by_severity=risk.findings_by_severity,
+        tool=i.tool, model_analysed=risk.model_analysed,
+        model_findings=i.model_findings is not None, by_severity=risk.findings_by_severity,
         critical_large=sum(1 for f in findings
                            if f.severity == Severity.critical and f.effort in LARGE_BANDS),
         kev=kev, eol_past=eol["past"] if eol else None, bus_factor=risk.bus_factor)
@@ -100,25 +102,30 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
     for i in inputs:
         keep, retire = _named(i.tool, c.must_keep), _named(i.tool, c.retire)
         mine = caps.get(i.tool, set())
-        partner, shared = None, 0
+        # Merge partners: tools ahead of it sharing more than half its capabilities. The partner
+        # shares the most rows, then ranks best (rank ends in engagement order, so no ties).
+        # With none, the facts name the closest tool (most rows, ties to the earlier tool).
+        partner = closest = None
+        overlap: dict[str, int] = {}
         if normalised and mine:
-            for other in inputs:
-                if other.tool == i.tool or _named(other.tool, c.retire):
-                    continue
-                n = len(mine & caps.get(other.tool, set()))
-                if n > shared:  # strictly more: ties go to the earlier tool
-                    partner, shared = other.tool, n
-        merge = (partner is not None and 2 * shared > len(mine)
-                 and rank(partner) < rank(i.tool))
+            overlap = {o.tool: len(mine & caps.get(o.tool, set())) for o in inputs
+                       if o.tool != i.tool and not _named(o.tool, c.retire)}
+            ahead = [(-n, rank(t), t) for t, n in overlap.items()
+                     if 2 * n > len(mine) and rank(t) < rank(i.tool)]
+            if ahead:
+                partner = min(ahead)[2]
+            elif any(overlap.values()):
+                closest = max(overlap, key=lambda t: (overlap[t], -order[t]))
+        complete = i.model_analysed and i.model_findings
         if retire and not keep:
             rule = 1
-        elif merge and not keep:
+        elif partner and not keep:
             rule = 2
         elif i.critical_large and not keep:
             rule = 3
         elif _severe(i):
             rule = 4
-        elif not i.model_analysed:
+        elif not complete:
             rule = 5
         else:
             rule = 6
@@ -136,6 +143,8 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
                else "no critical or high findings")
         if i.critical_large:
             sev += f" ({i.critical_large} critical sized L or XL)"
+        if i.model_analysed and not i.model_findings:
+            sev = f"model findings missing (`verify` did not finish), scanners only: {sev}"
         facts.append(sev)
         facts.append(f"known-exploited advisories: {_checked(i.kev)}, "
                      f"past end-of-life runtimes: {_checked(i.eol_past)}")
@@ -145,8 +154,8 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
             facts.append("capabilities not compared across tools")
         elif not normalised:
             facts.append("capabilities not grouped across tools")
-        elif partner:
-            facts.append(f"{shared} of {len(mine)} capabilities also in `{partner}`")
+        elif near := partner or closest:
+            facts.append(f"{overlap[near]} of {len(mine)} capabilities also in `{near}`")
         else:
             facts.append(f"no capability shared with another tool ({len(mine)} in all)")
         facts.append("bus factor unknown" if i.bus_factor is None

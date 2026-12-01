@@ -7,17 +7,18 @@ import pytest
 from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_render_documents import _phases
 from unvarnish.analysis.verdict import VerdictInputs, tool_verdicts
-from unvarnish.artifacts import read_artifact
+from unvarnish.artifacts import read_artifact, write_artifact
 from unvarnish.config import ConsolidationConstraints, EngagementConfig
 from unvarnish.model.budget import BudgetTracker
 from unvarnish.phases.base import PhaseRunner, PhaseStatus, build_context
 from unvarnish.phases.compare import run_comparison
 from unvarnish.schemas.comparison import Comparison, MatrixCell, MatrixRow
+from unvarnish.schemas.scan import ScannerFindings
 
 
-def _inp(tool: str, *, critical=0, high=0, critical_large=0, model=True, kev=0, eol=0,
-         bus=2) -> VerdictInputs:
-    return VerdictInputs(tool=tool, model_analysed=model,
+def _inp(tool: str, *, critical=0, high=0, critical_large=0, model=True, findings=True, kev=0,
+         eol=0, bus=2) -> VerdictInputs:
+    return VerdictInputs(tool=tool, model_analysed=model, model_findings=findings,
                          by_severity={"critical": critical, "high": high},
                          critical_large=critical_large, kev=kev, eol_past=eol, bus_factor=bus)
 
@@ -127,6 +128,25 @@ def test_merge_tie_on_shared_count_picks_the_earlier_partner():
     assert _one(vs, "c").merge_into == "a"
 
 
+def test_merge_partner_is_the_one_that_ranks_ahead_not_the_first_of_a_tie():
+    """c shares two of its three capabilities with a and with b. a is listed first but ranks
+    behind c (more critical and high findings), so c merges into b, which ranks ahead."""
+    m = _matrix(("a", "b", "c"), ("a", "c"), ("b", "c"))
+    vs = tool_verdicts([_inp("a", high=5), _inp("b"), _inp("c", high=1)], m, None,
+                       normalised=True)
+    c = _one(vs, "c")
+    assert (c.verdict, c.rule, c.merge_into) == ("merge", 2, "b")
+    assert "2 of 3 capabilities also in `b`" in c.facts
+    assert _one(vs, "b").verdict == "keep"
+
+
+def test_merge_partner_with_more_shared_rows_wins_among_those_ahead():
+    """Both b and d rank ahead of c with a majority; d shares more rows, so c merges into d."""
+    m = _matrix(("b", "c", "d"), ("c", "d"), ("b", "c", "d"), ("c",))
+    vs = tool_verdicts([_inp("b"), _inp("c", high=1), _inp("d")], m, None, normalised=True)
+    assert _one(vs, "c").merge_into == "d"
+
+
 def test_merge_never_into_a_retired_tool():
     vs = tool_verdicts([_inp("a", high=2), _inp("b")], SHARED,
                        ConsolidationConstraints(retire=["b"]), normalised=True)
@@ -153,6 +173,20 @@ def test_scanner_only_tool_with_a_high_finding_is_fix_and_says_what_is_unknown()
     assert ("known-exploited advisories: not checked, past end-of-life runtimes: not checked"
             in v.facts)
     assert "bus factor unknown" in v.facts
+
+
+def test_model_analysis_without_its_findings_is_not_enough_evidence():
+    """A tool model exists but `verify` never wrote the model findings: its code findings are
+    unknown, so it is not a keep; scanner findings can still make it a fix."""
+    v = _one(tool_verdicts([_inp("a", findings=False), _inp("b")], [], None, normalised=True),
+             "a")
+    assert (v.verdict, v.rule) == (None, 5)
+    note = "model findings missing (`verify` did not finish), scanners only"
+    assert any(f.startswith(note) for f in v.facts), v.facts
+    fix = _one(tool_verdicts([_inp("a", findings=False, high=1)], [], None, normalised=True),
+               "a")
+    assert (fix.verdict, fix.rule) == ("fix", 4)
+    assert f"{note}: 0 critical, 1 high findings" in fix.facts
 
 
 def test_facts_state_severity_exposure_and_bus_factor():
@@ -196,14 +230,43 @@ def test_compare_writes_verdicts_to_json_document_and_brief(engagement, syntheti
     assert f"- `alpha`: **{cmp.verdicts[0].verdict}**" in brief
 
 
+def _scanners_clean(engagement, tool: str) -> None:
+    """Drop the scanners' critical and high findings, so only the model could argue for fix."""
+    p = engagement.tool_paths(tool).scanner_findings
+    art = read_artifact(p, ScannerFindings)
+    art.data.findings = [f for f in art.data.findings
+                         if f.severity.value not in ("critical", "high")]
+    write_artifact(p, art.data, produced_by=art.meta.produced_by,
+                   inputs_hash=art.meta.inputs_hash)
+
+
 def test_verdicts_render_without_a_model(engagement, synthetic_repo):
     _two_tools(engagement, synthetic_repo, _compare_stub(), model_for=())
+    _scanners_clean(engagement, "alpha")
     results = run_comparison(engagement)  # no backend, none configured
     assert all(r.status == PhaseStatus.ok for r in results)
     cmp = read_artifact(engagement.comparison_file, Comparison).data
     assert len(cmp.verdicts) == 2
+    assert (_one(cmp.verdicts, "alpha").verdict, _one(cmp.verdicts, "alpha").rule) == (None, 5)
     doc = engagement.comparison_doc.read_text(encoding="utf-8")
     assert "### Candidate verdict per tool" in doc
+    assert "| `alpha` | **not enough evidence** (rule 5)" in doc
+    brief = engagement.brief_doc.read_text(encoding="utf-8")
+    assert "- `alpha`: **not enough evidence**." in brief
+
+
+def test_a_tool_model_without_model_findings_is_not_enough_evidence(engagement, synthetic_repo):
+    """`verify` failed or stopped: the tool model exists but its findings do not, so the
+    scanners alone cannot make it a keep, and the facts say what is missing."""
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub)
+    _scanners_clean(engagement, "beta")
+    engagement.tool_paths("beta").model_findings.unlink()
+    run_comparison(engagement, backend=stub)
+    beta = _one(read_artifact(engagement.comparison_file, Comparison).data.verdicts, "beta")
+    assert (beta.verdict, beta.rule) == (None, 5), beta
+    assert any(f.startswith("model findings missing (`verify` did not finish)")
+               for f in beta.facts), beta.facts
 
 
 def test_a_constraint_change_reruns_compare_not_extract(engagement, synthetic_repo):

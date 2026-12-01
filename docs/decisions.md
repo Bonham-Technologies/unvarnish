@@ -1868,7 +1868,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Merge needs more than half of a tool's capabilities in one other tool that ranks ahead
   of it** (fewer critical and high findings, then more capabilities, then listed first in
   `engagement.yaml`). A majority is the only threshold that needs no tuning; exactly half is
-  not a merge. Only the weaker of two overlapping tools merges, and never into a tool named in
+  not a merge. Only tools that rank ahead and hold a majority are candidates; of those the
+  partner shares the most rows, a tie going to the better-ranked one. Choosing by shared rows
+  first and checking rank after missed a valid merge when the most-shared tool ranked behind.
+  Only the weaker of two overlapping tools merges, and never into a tool named in
   `retire`. *Cost if wrong:* at equal health the tool listed second merges into the first;
   the ranking is in the why line, so the consultant can swap them.
 - **Replace means a critical finding with effort L or XL**, the brief's large bands
@@ -1884,10 +1887,13 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   so they are not counted twice. *Cost if wrong:* a single-author tool with clean code reads
   "fix" (its fix is a second maintainer); the bus factor fact says why.
 - **"Not enough evidence" is a missing verdict (`null`), not a sixth word**, and only when a
-  tool without a model analysis has nothing critical or high: the scanners alone can show a
-  tool needs fixing but not that it is fit to keep. *Cost if wrong:* a scanner-only tool with
-  one high finding reads "fix" though its code was never read; its facts say "no model
-  analysis".
+  tool without a complete model analysis has nothing critical or high: the scanners alone can
+  show a tool needs fixing but not that it is fit to keep. A model analysis is complete only
+  when the model findings exist too: they are written later, by `verify`, so a tool whose
+  `verify` failed or stopped on the budget has a tool model but no model findings, and would
+  otherwise read "keep" on the scanners alone. *Cost if wrong:* a scanner-only tool with one
+  high finding reads "fix" though its code was never read; its facts say "no model analysis"
+  or "model findings missing".
 - **Verdicts live in comparison.json, and the brief reads them from there**, the brief's one
   input that is not a tool's own artifact (the overlap needs the capability matrix). The
   brief's inputs hash now includes comparison.json. `VERDICT_RULES_VERSION` joins compare's

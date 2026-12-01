@@ -514,7 +514,7 @@ rules run in order and the first that matches wins:
 | 2 | More than half of its capabilities share a matrix row with one other tool, and that tool ranks ahead of it | merge (into that tool) |
 | 3 | At least one critical finding has effort L or XL | replace |
 | 4 | At least one critical or high finding | fix |
-| 5 | No model analysis (scanner findings only) | none: "not enough evidence" |
+| 5 | No complete model analysis: no tool model, or no model findings because `verify` did not finish (scanner findings only) | none: "not enough evidence" |
 | 6 | Otherwise | keep |
 
 - **Names.** A tool is named in a constraint when an entry equals its name, ignoring case and
@@ -522,13 +522,13 @@ rules run in order and the first that matches wins:
   only ever fix, keep or "not enough evidence", and its why line says so (the brief shows only
   that line); named in both lists, `must_keep` wins and the why line and facts say the
   constraints conflict.
-- **Merge.** Its partner is the tool it shares the most matrix rows with (a tie goes to the
-  tool listed first in `engagement.yaml`), never a tool named in `consolidation.retire`. It
-  needs more than half: exactly half is not a merge. "Ranks ahead" means fewer critical and
-  high findings, then more capabilities, then listed first, so of two overlapping tools only
-  the weaker one merges and the other goes on down the rules. Merge needs the capability
-  matrix, so it never fires without a model, for a tool without a model analysis, or when
-  capability grouping failed.
+- **Merge.** "Ranks ahead" means fewer critical and high findings, then more capabilities,
+  then listed first in `engagement.yaml`. Only tools that rank ahead of it and share more than
+  half of its capabilities are candidates (exactly half is not a merge), never a tool named in
+  `consolidation.retire`; its partner is the candidate it shares the most matrix rows with, a
+  tie going to the better-ranked one. So of two overlapping tools only the weaker one merges
+  and the other goes on down the rules. Merge needs the capability matrix, so it never fires
+  without a model, for a tool without a tool model, or when capability grouping failed.
 - **Effort.** L and XL are the brief's large bands. A critical finding with no band is not
   evidence of a large job, so it is fix, not replace. Engineer-days (`report.effort_days`) do
   not change a verdict.
@@ -537,9 +537,15 @@ rules run in order and the first that matches wins:
   so they reach rule 4 through the severity count; the facts list them, or "not checked".
 - **Bus factor** is a fact, not a rule: the bus-factor scanner already reports single-author
   concentration as a high finding and a low bus factor as a medium one.
+- **Model evidence.** A tool counts as model-analysed only when both its tool model and its
+  model findings exist. With a tool model but no model findings (`verify` failed or stopped
+  on the budget), its critical and high counts are the scanners' alone, so it is fix when
+  those find something and "not enough evidence" otherwise, never keep; its severity fact
+  starts "model findings missing (`verify` did not finish), scanners only".
 - **Facts.** The constraint the tool is named in (first, when it is named), critical and high
   counts (and how many critical findings are L or XL), known-exploited advisories and past
-  end-of-life runtimes, capability overlap with the closest tool, and the bus factor.
+  end-of-life runtimes, capability overlap with the merge partner (or, with none, the tool it
+  shares the most rows with, a tie going to the tool listed first), and the bus factor.
 
 To change a verdict, change its inputs: the constraints in `engagement.yaml`, a finding's
 severity or band, or (for a "not enough evidence" tool) run the model phases. A constraint
