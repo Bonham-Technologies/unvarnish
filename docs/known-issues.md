@@ -16,6 +16,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `http://localhost:3000;a@b.com` loses its host. Excerpts clipped to a length are masked on
   a window 512 characters past the cut, so a URL whose user and password run longer than
   that can still leave a fragment.
+- [UNVAR-103] `unvarnish model selftest` scores one small Python file, so a model that
+  passes can still do badly on another language or a large codebase, and a verifier that
+  rejects every claim passes the verification dimension. A weak or unfit result is noted in
+  each matching tool's findings document only; the architecture and requirements documents
+  and the leadership brief do not mention it. Only the latest result is kept: testing a
+  second model replaces the first one's record, and its note disappears from the documents
+  on their next render.
 - [UNVAR-91] The `ai_usage` checks follow data within one file, by assignment: request input
   passed through a function parameter, or a prompt built in one file and sent from another,
   is missed (a FastAPI or Gradio handler's parameters are not request input to it). A value

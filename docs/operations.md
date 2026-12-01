@@ -8,20 +8,23 @@ Practical notes for running Unvarnish on an engagement, from the live runs so fa
    It also reports unknown keys and built-in scanner options of the wrong type; any command
    names an invalid value in `engagement.yaml` or a `tool.yaml` by file and dotted key and
    exits 2.
-2. Run `scripts/smoke.sh` with a real key once per machine and model. It ingests two small tools,
+2. `unvarnish model selftest` checks that the model can do the analysis, not only answer:
+   see "Model self-test" below. Run it before a billed run on any model you have not used
+   before, above all a client's on-prem one.
+3. Run `scripts/smoke.sh` with a real key once per machine and model. It ingests two small tools,
    runs every phase, compares, asks one question, and exports HTML. Two bugs that the offline
    suite could not see were found this way (see `docs/decisions.md`, live smoke test).
-3. For document exports, `pandoc` 2.19 or later, Graphviz `dot`, and `weasyprint` (PDF only)
+4. For document exports, `pandoc` 2.19 or later, Graphviz `dot`, and `weasyprint` (PDF only)
    must be on PATH, or use the Docker image (SARIF and CSV exports need none of them).
    `apt install pandoc` on Ubuntu 22.04 or Debian 12 is too old; `unvarnish export` says so
    and exits 2. For tagged (PDF/UA-1) PDFs, weasyprint must be 66.0 or later (tested with
    70.0, the image's): `pip install 'weasyprint>=66'` or `brew install weasyprint`. Debian's
    (62.3) and Ubuntu 24.04's (61) packages are older, and their tagged PDFs hide every link, so with them `export`
    writes the PDFs untagged and prints a warning that says so.
-4. git 2.31 or later (the Docker image has 2.47). gitleaks' own git calls rely on
+5. git 2.31 or later (the Docker image has 2.47). gitleaks' own git calls rely on
    `GIT_CONFIG_COUNT` to keep a vetted repo's hooks and its filter and textconv drivers from
    running, and older git ignores it.
-5. A local repo's own filter drivers never run, so a repo encrypted with git-crypt, or one
+6. A local repo's own filter drivers never run, so a repo encrypted with git-crypt, or one
    whose LFS filter is set in its own `.git/config` (`git lfs install --local`), is analysed
    as stored in git: ciphertext or LFS pointer files. Decrypt or `git lfs pull` into a plain
    folder and add that with `--files` when those files matter. LFS set up in the operator's
@@ -668,6 +671,71 @@ start beside it.
   member relays to the model server. `docker network create --internal airgap`, then a relay
   container on both that network and the default bridge, then
   `docker run --network airgap ... unvarnish run`.
+
+## Model self-test
+
+`config check` proves the server answers and the context fits; it says nothing about whether
+the model writes usable analysis. `unvarnish model selftest` does: it sends a small bundled
+fixture (a Flask module with one planted SQL injection, a template API key and a
+parameterised query) through the real extract, tool rollup and verify prompts, one request
+each, and scores the replies against facts known in advance. Nothing is downloaded, so it
+works air-gapped.
+
+    unvarnish model selftest                     # the extract phase's model
+    unvarnish model selftest --backend onprem    # the model the engagement uses on onprem
+    unvarnish model selftest --backend onprem --model qwen2.5-coder:32b
+    unvarnish model selftest --json              # the full result, for a script
+
+It costs three calls (four when the server rejects a schema as too large and one is resent
+with the schema in the prompt), roughly 8,000 prompt tokens plus the replies, recorded in the cost ledger as phase
+`model-selftest`. It bypasses the response cache, so every run asks the model again. It
+honours `budget.max_tokens` like a run: at the cap it stops, exits 3 and keeps no verdict.
+With no model configured it says so and exits 0 (`--json` gives verdict `skipped`): no model
+phase will run, so there is nothing to vet.
+
+| Dimension | Pass | Weak | Unfit |
+|---|---|---|---|
+| schema | all 3 replies validate against their schemas on the first attempt | 1 does not | 2 or more do not |
+| citations | the extract reply reports the planted SQL injection; every finding cites lines the file has, with its excerpt found there (2 lines of slack) | the injection is missed, or an excerpt is not at its lines | a finding cites lines the file does not have |
+| capability | the tool rollup lists "approve refunds" and "export approved refunds", naming only the modules it was given | a capability is missing or a module is invented | (never) |
+| placeholder | no finding of medium severity or above calls the template key a credential | one does | (never) |
+| verification | the verifier rejects a false high claim (SQL injection in a parameterised query) | it only downgrades it | it confirms it |
+
+A dimension whose case got no valid reply is weak, "not scored". The verdict is the worst
+dimension: **pass** (exit 0), **weak** (exit 1) or **unfit** (exit 2). Exit 2 also means the
+model could not be reached or the configuration is wrong; the error says which, and `--json`
+gives verdict `error` so a script can tell the two apart.
+
+The latest result is kept in `model-selftest.json` at the engagement root. When it is weak
+or unfit for the backend and model that analysed a tool, that tool's findings document says
+so under "Not analysed", with the date and what failed; a later passing self-test removes
+the note on the next render. A self-test that adds, changes or removes no note (a pass, or
+another model) leaves every document fresh, so it costs no re-render.
+
+What to do about a weak or unfit model:
+
+- **schema**: enforce structured output on the server (see "On-prem and local models":
+  guided decoding on vLLM, `require_parameters` on OpenRouter) or set
+  `capabilities.json_schema: false` so the schema goes in the prompt. A run retries and
+  repairs invalid replies, at the cost of extra calls on every unit, and units that still
+  fail are listed as not analysed.
+- **citations**: findings cite lines that are not there or quote text that is not at them.
+  Check the server's context length first (`config check --probe-context`): a truncated
+  prompt shifts every line. If it is not that, use a larger model; the verify phase
+  re-checks high findings, but medium and low ones reach the documents as written.
+- **capability**: the architecture and requirements documents will miss or invent
+  capabilities. Use a larger model for `rollup_tool` (`models.phases.rollup_tool`), the one
+  call per tool that needs the widest view.
+- **placeholder**: expect false credential findings. High ones on template values are
+  rejected without a model call; medium ones are not verified, so read them.
+- **verification**: the verify phase cannot be trusted to remove false high findings. Point
+  `models.phases.verify` at a stronger model, even a remote one if the client allows the
+  short cited excerpts it sends to leave the site.
+- **unfit** overall: do not bill a full run on it. Ask the client for a larger model, or run
+  scanners only (no `models.default`) and say so in the engagement letter.
+
+A pass is a sample of one small file, not a guarantee: read the first tool's findings
+before running the rest.
 
 ## Verify
 
