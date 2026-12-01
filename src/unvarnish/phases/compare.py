@@ -15,6 +15,7 @@ from unvarnish.analysis.comparison import (
     tool_summary,
 )
 from unvarnish.analysis.effort import effort_days_part
+from unvarnish.analysis.verdict import VERDICT_RULES_VERSION, tool_verdicts, verdict_inputs
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.config import EngagementConfig
 from unvarnish.engagement import Engagement
@@ -157,7 +158,7 @@ class ComparePhase:
         return hash_inputs([hash_files(self._inputs(eng)), ",".join(eng.tool_names()),
                             model_part, COMPARE_PROMPT_VERSION,
                             eng.config.consolidation.model_dump_json(),
-                            *effort_days_part(eng.config)])
+                            *effort_days_part(eng.config), VERDICT_RULES_VERSION])
 
     def outputs(self, ectx: EngagementContext) -> list[Path]:
         return [ectx.engagement.comparison_file]
@@ -250,12 +251,16 @@ class ComparePhase:
                     if r.recommended_tool not in models:
                         r.recommended_tool = f"{r.recommended_tool} (not a reviewed tool)"
 
+        verdicts = tool_verdicts(
+            [verdict_inputs(i, r) for i, r in zip(inputs, risk, strict=True)], matrix,
+            eng.config.consolidation, normalised=norm is not None)
         cmp = Comparison(
             tools=[i.tool for i in inputs], tools_with_model=list(models), tools_not_run=not_run,
             summaries=summaries,
             capability_matrix=matrix, unmapped_capabilities=unmapped,
             dropped_references=dropped, integration_map=integration, risk_table=risk,
-            consolidation=consolidation, skipped_reason="; ".join(skipped) or None,
+            consolidation=consolidation, verdicts=verdicts,
+            skipped_reason="; ".join(skipped) or None,
             constraints=(None if eng.config.consolidation.is_empty()
                          else eng.config.consolidation),
             normalised=norm is not None,
@@ -378,7 +383,7 @@ class RenderBriefPhase(RenderComparisonPhase):
             p = eng.tool_paths(tool)
             out += [p.census, p.metrics, p.git, p.dependencies, p.scanner_findings,
                     p.model_findings, p.delta]
-        return out
+        return [*out, eng.comparison_file]  # the candidate verdicts (UNVAR-102)
 
     def inputs_hash(self, ectx: EngagementContext) -> str:
         eng = ectx.engagement

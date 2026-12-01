@@ -1836,3 +1836,54 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   severity counts only for all tools together, so the existing severity-count check holds
   against the totals. *Cost if wrong:* none for cached text; the brief's own hash covers the
   template.
+
+## Candidate verdict per tool (UNVAR-102)
+
+- **Fixed ordered rules, first match wins, and no model (owner's choice, option A).** A
+  consultant has to defend a "retire" in the room, so every verdict traces to one numbered
+  rule and three to five stated facts; the same inputs always give the same verdict. No model
+  sentence was added: the why line is the rule's own text, and the verdicts are kept out of
+  the prose facts so model text cannot restate or contradict them. *Cost if wrong:* the rules
+  miss context a reader would weigh (a tool's business value), which is why each verdict is
+  labelled a starting point.
+- **Order: retire, merge, replace, fix, not enough evidence, keep.** Constraints are the
+  consultant's own input, so they come first; merging a duplicate beats repairing or
+  rebuilding it; a rebuild question beats a plain fix. *Cost if wrong:* a tool that is both a
+  duplicate and badly broken reads "merge" rather than "replace"; the facts show both.
+- **`must_keep` skips the retire, merge and replace rules, and wins over `retire`.** Keeping a
+  tool the client wanted gone is reversible; retiring one they said must survive is not. A
+  tool in both lists says so in its first fact. *Cost if wrong:* a conflicting config reads as
+  keep or fix until the consultant resolves it.
+- **A constraint names a tool by exact name, ignoring case and edge punctuation.** The lists
+  also hold systems ("SAP integration"), and fuzzy matching would retire the wrong thing.
+  *Cost if wrong:* `retire: [Alpha tool]` does not match a tool called `alpha`; the facts
+  show no constraint, so the miss is visible.
+- **Merge needs more than half of a tool's capabilities in one other tool that ranks ahead
+  of it** (fewer critical and high findings, then more capabilities, then listed first in
+  `engagement.yaml`). A majority is the only threshold that needs no tuning; exactly half is
+  not a merge. Only the weaker of two overlapping tools merges, and never into a tool named in
+  `retire`. *Cost if wrong:* at equal health the tool listed second merges into the first;
+  the ranking is in the why line, so the consultant can swap them.
+- **Replace means a critical finding with effort L or XL**, the brief's large bands
+  (UNVAR-99), not a new threshold. A critical problem that takes a week or more to fix is the
+  point at which a rebuild is worth pricing. A critical with no band is fix, as the brief
+  treats an unknown effort as no evidence of a large job. Engineer-days are not used: they are
+  optional and only scale the bands. *Cost if wrong:* one large critical marks a large tool
+  "replace" when the rest of it is sound; the facts give the count.
+- **Fix means any critical or high finding**, the severities the brief's "fix now" and "fix
+  before scaling" buckets start from. Known-exploited advisories (raised to critical,
+  UNVAR-90) and runtimes past end of life (high) arrive through the severity counts, and bus
+  factor through the bus-factor scanner's own high or medium finding; they are listed as facts
+  so they are not counted twice. *Cost if wrong:* a single-author tool with clean code reads
+  "fix" (its fix is a second maintainer); the bus factor fact says why.
+- **"Not enough evidence" is a missing verdict (`null`), not a sixth word**, and only when a
+  tool without a model analysis has nothing critical or high: the scanners alone can show a
+  tool needs fixing but not that it is fit to keep. *Cost if wrong:* a scanner-only tool with
+  one high finding reads "fix" though its code was never read; its facts say "no model
+  analysis".
+- **Verdicts live in comparison.json, and the brief reads them from there**, the brief's one
+  input that is not a tool's own artifact (the overlap needs the capability matrix). The
+  brief's inputs hash now includes comparison.json. `VERDICT_RULES_VERSION` joins compare's
+  inputs hash, so upgrading reruns `compare` once to add verdicts to an existing comparison;
+  its model calls come from the cache unless the cache was cleared. *Cost if wrong:* an
+  engagement without a cache repeats two or three model calls once after upgrading.

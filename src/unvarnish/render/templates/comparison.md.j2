@@ -77,6 +77,20 @@ No capability matrix{% if cmp.skipped_reason %} ({{ cmp.skipped_reason }}){% end
 > This proposal is a starting point for the consultant's architecture work, generated from the
 > matrix, the integration map, and the tool models. It is not a design.
 
+### Candidate verdict per tool
+
+{% if cmp.verdicts %}
+The consultant's starting point, not a decision: each verdict comes from fixed rules over the numbers above and the consultant constraints, first match wins, and no model writes or changes it. The rules are in the operations guide under "Candidate verdicts".
+
+| Tool | Candidate verdict | Why | Facts |
+|---|---|---|---|
+{% for v in cmp.verdicts %}
+| `{{ v.tool }}` | **{{ v.verdict or "not enough evidence" }}**{% if v.merge_into %} into `{{ v.merge_into }}`{% endif %} (rule {{ v.rule }}) | {{ v.why | cell }} | {{ v.facts | join("; ") | cell }} |
+{% endfor %}
+{% else %}
+No candidate verdicts in this comparison; run `unvarnish compare` again to add them.
+{% endif %}
+
 {% if cmp.consolidation %}
 {% prose "consolidation_proposal" %}{{ "" }}
 

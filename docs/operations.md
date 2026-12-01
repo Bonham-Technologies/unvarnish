@@ -473,7 +473,8 @@ document for leadership that can be handed over without the engineering sections
 - the ten most severe findings across all tools, with tool and location, in a fixed order:
   severity, then known exploited and EPSS, scanner findings before model findings, then
   the tools' order in `engagement.yaml`, path, line and title;
-- an action plan in three buckets.
+- an action plan in three buckets;
+- the candidate verdict per tool, read from `comparison.json` (see "Candidate verdicts").
 
 Every number is counted from each tool's own artifacts (`census.json`,
 `scanner-findings.json`, `findings.json`, `dependencies.json`, `delta.json`) with the same
@@ -497,6 +498,52 @@ The action-plan buckets are decided by each finding's severity and effort band a
 To change a finding's bucket, change its band (`scanners.<name>.effort` for a scanner rule,
 see above) or its severity; the brief has no settings of its own. Template overrides work as
 for the other documents (`brief.md.j2`).
+
+## Candidate verdicts
+
+`unvarnish compare` gives each tool a candidate verdict (keep, fix, replace, retire or
+merge) with a one-line why and the facts behind it, in `comparison.json` (`verdicts`),
+under "Candidate verdict per tool" in section 5 of `comparison.md`, and as one line per tool in
+`brief.md`. It is the consultant's starting point, like the consolidation proposal. No model
+call is made and no model output changes it, so it renders with no model configured. The
+rules run in order and the first that matches wins:
+
+| Rule | When | Verdict |
+|---|---|---|
+| 1 | The tool is named in `consolidation.retire` | retire |
+| 2 | More than half of its capabilities share a matrix row with one other tool, and that tool ranks ahead of it | merge (into that tool) |
+| 3 | At least one critical finding has effort L or XL | replace |
+| 4 | At least one critical or high finding | fix |
+| 5 | No model analysis (scanner findings only) | none: "not enough evidence" |
+| 6 | Otherwise | keep |
+
+- **Names.** A tool is named in a constraint when an entry equals its name, ignoring case and
+  punctuation at either end. `must_keep: [alpha]` skips rules 1 to 3 for `alpha`, so it is
+  only ever fix, keep or "not enough evidence"; named in both lists, `must_keep` wins and the
+  facts say the constraints conflict.
+- **Merge.** Its partner is the tool it shares the most matrix rows with (a tie goes to the
+  tool listed first in `engagement.yaml`), never a tool named in `consolidation.retire`. It
+  needs more than half: exactly half is not a merge. "Ranks ahead" means fewer critical and
+  high findings, then more capabilities, then listed first, so of two overlapping tools only
+  the weaker one merges and the other goes on down the rules. Merge needs the capability
+  matrix, so it never fires without a model, for a tool without a model analysis, or when
+  capability grouping failed.
+- **Effort.** L and XL are the brief's large bands. A critical finding with no band is not
+  evidence of a large job, so it is fix, not replace. Engineer-days (`report.effort_days`) do
+  not change a verdict.
+- **Known-exploited advisories and end-of-life runtimes** are already critical and high
+  findings (a KEV-listed advisory is raised to critical; a runtime past end of life is high),
+  so they reach rule 4 through the severity count; the facts list them, or "not checked".
+- **Bus factor** is a fact, not a rule: the bus-factor scanner already reports single-author
+  concentration as a high finding and a low bus factor as a medium one.
+- **Facts.** The constraint the tool is named in (first, when it is named), critical and high
+  counts (and how many critical findings are L or XL), known-exploited advisories and past
+  end-of-life runtimes, capability overlap with the closest tool, and the bus factor.
+
+To change a verdict, change its inputs: the constraints in `engagement.yaml`, a finding's
+severity or band, or (for a "not enough evidence" tool) run the model phases. A constraint
+change reruns `compare` and the two documents, not the per-tool phases; the consolidation
+model call is repeated because the constraints are in its prompt.
 
 ## Follow-up reviews (re-audit delta)
 
