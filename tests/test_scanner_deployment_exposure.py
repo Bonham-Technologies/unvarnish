@@ -1093,7 +1093,8 @@ def test_a_token_in_the_url_user_part_is_masked(tmp_path: Path):
         f"ADD https://{u}:@host.test/x.tgz /opt/\n")})
     (add,) = findings
     assert len(add.evidence) == 2
-    assert all("://…[redacted]@" in e.excerpt for e in add.evidence)
+    # The shared URL mask (UNVAR-127) now hides the whole user part before this scanner sees it.
+    assert all("://***@" in e.excerpt for e in add.evidence)
     blob = _blob(findings, notes)
     assert t not in blob and u not in blob and "x-oauth-basic" not in blob
 
