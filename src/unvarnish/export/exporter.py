@@ -23,6 +23,7 @@ from unvarnish.export.tools import (
     installed_weasyprint_version,
     untagged_pdf_reason,
 )
+from unvarnish.phases.compare import stale_comparison_docs, stale_comparison_warning
 from unvarnish.render.diagram import Diagram
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.inventory import Dependencies
@@ -185,6 +186,11 @@ def export_engagement(eng: Engagement, *, formats: Sequence[str], docs: Sequence
     tools = list(tools or eng.tool_names())
     stamp = timestamp or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     eng.exports_dir.mkdir(parents=True, exist_ok=True)
+    if formats:  # a stale brief or comparison still exports, with a warning (UNVAR-111)
+        asked = [d for d in ENGAGEMENT_DOCS if d in docs]
+        for doc in (d for d in stale_comparison_docs(eng) if d in asked):
+            if (eng.comparison_doc if doc == "comparison" else eng.brief_doc).exists():
+                report.warnings.append(stale_comparison_warning([doc]))
     for doc, tool, md, diagrams_path in _sources(eng, docs, tools):
         for fmt in formats:
             item = ExportItem(doc=doc, tool=tool, fmt=fmt, status="skipped")
