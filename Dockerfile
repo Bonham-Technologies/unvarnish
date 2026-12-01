@@ -5,7 +5,7 @@
 # Scanners: gitleaks (secrets) and osv-scanner (dependency advisories).
 FROM zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f AS gitleaks
 FROM ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde AS osv-scanner
-FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 FROM python:3.13-slim-trixie@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 
@@ -68,6 +68,18 @@ RUN case "$EOL_DATA" in \
         fetch) unvarnish eol refresh --dir "$UNVARNISH_EOL_DIR" ;; \
         skip) mkdir -p "$UNVARNISH_EOL_DIR" ;; \
         *) echo "error: EOL_DATA must be fetch or skip, not '$EOL_DATA'" >&2; exit 1 ;; \
+    esac && chmod -R a+rX "$UNVARNISH_EOL_DIR"
+
+# Exploit data for dependency advisories (CISA KEV and EPSS): the bundle `unvarnish vulndata
+# refresh` writes, beside the end-of-life bundle, where a run looks when UNVARNISH_VULNDATA_DIR
+# is unset, so one mount over /opt/eol refreshes both (UNVAR-101). EXPLOIT_DATA=fetch, the
+# default, fails the build when either feed cannot be downloaded (refresh writes nothing then);
+# EXPLOIT_DATA=skip builds without it, and runs report exploit data as "not checked".
+ARG EXPLOIT_DATA=fetch
+RUN case "$EXPLOIT_DATA" in \
+        fetch) unvarnish vulndata refresh --dir "$UNVARNISH_EOL_DIR" ;; \
+        skip) mkdir -p "$UNVARNISH_EOL_DIR" ;; \
+        *) echo "error: EXPLOIT_DATA must be fetch or skip, not '$EXPLOIT_DATA'" >&2; exit 1 ;; \
     esac && chmod -R a+rX "$UNVARNISH_EOL_DIR"
 
 # No volume declaration: it would silently hide a missing -v; the CLI warns instead.

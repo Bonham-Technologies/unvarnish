@@ -13,7 +13,7 @@ from unvarnish.ask.index import AskIndex
 from unvarnish.engagement import Engagement
 from unvarnish.phases.base import source_missing_reason
 from unvarnish.phases.ingest import load_tool_meta, resolve_source_root
-from unvarnish.scanners.secrets import redact_text
+from unvarnish.scanners.secrets import clip_masked, redact_text
 from unvarnish.schemas.analysis import UnitResult
 from unvarnish.schemas.finding import SEVERITY_ORDER, Category, Finding, Severity, Verification
 from unvarnish.schemas.inventory import Census
@@ -96,7 +96,8 @@ def _pattern_expansion(pattern: str) -> int:
 
 def _clip(v: Any) -> Any:
     if isinstance(v, str):
-        return redact_text(v if len(v) <= MAX_TEXT_CHARS else v[:MAX_TEXT_CHARS] + "…")
+        return redact_text(v if len(v) <= MAX_TEXT_CHARS
+                           else clip_masked(v, MAX_TEXT_CHARS) + "…")
     if isinstance(v, list):
         return [_clip(x) for x in v]
     if isinstance(v, dict):
@@ -255,7 +256,7 @@ class AskTools:
                         truncated = True
                         break
                     matches.append({"path": rec.path, "line": n,
-                                    "text": redact_text(line.strip()[:MAX_LINE_CHARS])})
+                                    "text": redact_text(clip_masked(line.strip(), MAX_LINE_CHARS))})
             if truncated:
                 break
         result = {"matches": matches, "searched_files": searched, "truncated": truncated}

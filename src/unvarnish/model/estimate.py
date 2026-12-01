@@ -140,7 +140,7 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
     is new or changed and costs a model call."""
     from unvarnish.model.registry import resolve_model_ref
     from unvarnish.phases.base import _recorded_hash
-    from unvarnish.phases.extract import unit_inputs_hash, unit_notes
+    from unvarnish.phases.extract import has_url_credentials, unit_inputs_hash, unit_notes
     from unvarnish.scanners.ai_usage import ai_hints
     from unvarnish.scanners.client_exposure import route_hints
 
@@ -156,6 +156,7 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
             source = (ctx.source_root / path).read_bytes()
         except OSError:
             continue
+        credentials = has_url_credentials(source)
         for uid in ids:
             art = ctx.paths.unit_dir / f"{uid}.json"
             if not art.exists() or uid not in by_id:
@@ -165,7 +166,8 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
                 continue
             unit = by_id[uid]
             h = unit_inputs_hash(unit, source[unit.byte_start:unit.byte_end], ref.backend,
-                                 ref.model, ref.effort, unit_notes(unit, hints, ai))
+                                 ref.model, ref.effort, unit_notes(unit, hints, ai),
+                                 url_credentials=credentials)
             if _recorded_hash(art) == h:
                 done.add(uid)
     return done

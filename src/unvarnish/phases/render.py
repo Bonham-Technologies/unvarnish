@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -17,8 +18,8 @@ from unvarnish.model.registry import NoModelConfigured, resolve_backend, resolve
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.phases.modelrun import batch_first_calls, merge_failures
 from unvarnish.render.architecture import build_architecture_context
-from unvarnish.render.findings import build_findings_context
-from unvarnish.render.inputs import RenderInputs, load_render_inputs
+from unvarnish.render.findings import build_findings_context, selftest_note_for
+from unvarnish.render.inputs import RenderInputs, _optional, load_render_inputs
 from unvarnish.render.markdown import (
     make_env,
     prose_block_names,
@@ -27,11 +28,12 @@ from unvarnish.render.markdown import (
 )
 from unvarnish.render.prose import PROSE_PROMPT_VERSION, first_prose_requests, generate_prose
 from unvarnish.render.requirements import build_requirements_context
-from unvarnish.schemas.analysis import FailureRecord
+from unvarnish.schemas.analysis import ExtractState, FailureRecord
 from unvarnish.schemas.cost import CostEntry, Usage
 from unvarnish.schemas.delta import DELTA_SCHEMA_VERSION, BaselineSnapshot, Delta
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.render import RenderState
+from unvarnish.schemas.selftest import ModelSelftest
 from unvarnish.schemas.sensitive_data import SensitiveData
 
 log = logging.getLogger("unvarnish.render")
@@ -104,12 +106,18 @@ class RenderPhase:
         baseline_part = ([hash_files([ctx.paths.baseline]), ",".join(sorted(b.accepted)),
                           str(b.line_drift), str(DELTA_SCHEMA_VERSION), MATCH_VERSION]
                          if ctx.paths.baseline.exists() else [])
+        # Likewise the model self-test note (UNVAR-103): only when this tool's findings
+        # document gets one, so a passing or unrelated self-test re-renders nothing.
+        note = selftest_note_for(
+            _optional(ctx.engagement.model_selftest_file, ModelSelftest),
+            _optional(ctx.paths.extract_state, ExtractState))
+        selftest_part = [json.dumps(note, sort_keys=True)] if note else []
         return hash_inputs([
             hash_files(self._inputs(ctx)),
             *(template_source_hash(env, t) for t, _, _, _ in DOCUMENTS),
             ctx.config.client or "", ctx.config.consultant or "", ctx.config.report.tone,
             ctx.config.report.detail_from,  # the findings template compacts below it (UNVAR-51)
-            PROSE_PROMPT_VERSION, model_part, *baseline_part,
+            PROSE_PROMPT_VERSION, model_part, *baseline_part, *selftest_part,
             *effort_days_part(ctx.config),
         ])
 

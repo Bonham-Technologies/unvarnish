@@ -72,3 +72,11 @@ def test_shell_completion_offers_valid_values():
 def test_add_help_says_link_goes_with_repo_or_files():
     # UNVAR-86: `add z --link PATH` was the natural first guess.
     assert "use with --repo or --files" in _help("add")
+
+
+def test_model_selftest_help_names_the_verdicts_and_options():
+    # UNVAR-103
+    assert "selftest" in _help("model")
+    text = _help("model", "selftest")
+    for word in ("--backend", "--model", "--json", "pass, weak or unfit", "exit 0, 1 or 2"):
+        assert word in text, word

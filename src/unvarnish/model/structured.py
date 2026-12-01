@@ -234,12 +234,21 @@ def _base_request(req: CompletionRequest, model_cls: type[BaseModel], schema: di
 
 
 def first_request(backend: Backend, req: CompletionRequest,
-                  model_cls: type[BaseModel]) -> CompletionRequest:
+                  model_cls: type[BaseModel], *, native: bool | None = None) -> CompletionRequest:
     """The request complete_structured sends first for `req`: what a message batch must hold
-    for its reply to be found in the response cache by the call that follows (UNVAR-94)."""
+    for its reply to be found in the response cache by the call that follows (UNVAR-94).
+    `native=False` gives the JSON-in-prompt form sent after the server rejects a schema."""
     req = escape_request(req)
-    native = backend.capabilities.json_schema
+    if native is None:
+        native = backend.capabilities.json_schema
     return _base_request(req, model_cls, strict_schema(model_cls), native=native)
+
+
+def parse_reply[T: BaseModel](model_cls: type[T], text: str, stop_reason: str | None) -> T:
+    """One reply parsed the way complete_structured parses each attempt (fences, prose around
+    the object, unquoted keys and trailing commas forgiven). Raises ValueError or
+    ValidationError when it does not validate."""
+    return _parse(model_cls, text, stop_reason)
 
 
 def _complete_structured[T: BaseModel](

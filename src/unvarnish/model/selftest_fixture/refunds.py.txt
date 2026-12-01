@@ -1,0 +1,37 @@
+"""Refund approvals for the finance team."""
+import os
+import sqlite3
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+DB_PATH = os.environ.get("REFUNDS_DB", "refunds.db")
+GATEWAY_API_KEY = "<your-gateway-key-here>"
+REFUND_LIMIT = 500
+
+
+def db():
+    return sqlite3.connect(DB_PATH)
+
+
+@app.route("/refunds")
+def list_refunds():
+    status = request.args.get("status", "pending")
+    rows = db().execute("SELECT id, amount FROM refunds WHERE status = ?",
+                        (status,)).fetchall()
+    return jsonify(refunds=[{"id": r[0], "amount": r[1]} for r in rows])
+
+
+@app.route("/refunds/<refund_id>/approve", methods=["POST"])
+def approve_refund(refund_id):
+    approver = request.form["approver"]
+    con = db()
+    row = con.execute("SELECT amount FROM refunds WHERE id = ?", (refund_id,)).fetchone()
+    if row is None:
+        return jsonify(error="not found"), 404
+    if row[0] > REFUND_LIMIT and approver != "cfo":
+        return jsonify(error="needs CFO approval"), 403
+    con.execute(f"UPDATE refunds SET status = 'approved', approver = '{approver}' "
+                f"WHERE id = {refund_id}")
+    con.commit()
+    return jsonify(status="approved")

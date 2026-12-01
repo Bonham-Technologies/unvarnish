@@ -132,6 +132,11 @@ class Engagement:
         return self.root / "cost.json"
 
     @property
+    def model_selftest_file(self) -> Path:
+        """The latest `unvarnish model selftest` result (UNVAR-103)."""
+        return self.root / "model-selftest.json"
+
+    @property
     def lock_file(self) -> Path:
         """Held by run, compare and ask; see unvarnish.lock."""
         return self.root / ".unvarnish" / "run.lock"
