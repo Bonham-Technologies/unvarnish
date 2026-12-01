@@ -307,6 +307,14 @@ The tool-level rollup failed, so no architecture or requirements document was pr
 {{ model_gaps.rejected | plural("model finding") }} {{ "was" if model_gaps.rejected == 1 else "were" }} rejected on verification and {{ "is" if model_gaps.rejected == 1 else "are" }} excluded above; {{ "it remains" if model_gaps.rejected == 1 else "they remain" }} in `analysis/findings.json` for inspection.
 
 {% endif %}
+{% if model_selftest %}
+Model self-test: `unvarnish model selftest` rated `{{ model_selftest.backend }}/{{ model_selftest.model }}` **{{ model_selftest.verdict }}** on {{ model_selftest.date }}. That model analysed this tool, so its findings and descriptions may be incomplete or wrong; weigh them with the scanner findings. What it saw:
+
+{% for line in model_selftest.failed %}
+- {{ line | one_line }}
+{% endfor %}
+
+{% endif %}
 {% if not git.available %}
 Git history was not analysed: {{ git.reason }}.
 {% endif %}

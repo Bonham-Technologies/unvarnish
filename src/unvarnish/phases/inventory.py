@@ -39,9 +39,10 @@ from unvarnish.util.plural import plural
 
 # Mixed into the inputs hash: an inventory written before dependency URLs were masked holds
 # their credentials (UNVAR-108), and one written before lockfiles were read has no exact
-# versions (UNVAR-104), so each reruns once. Bump it when what the inventory reads from
-# manifests or lockfiles changes. A lockfile added or edited later changes the tree's hash.
-DEPENDENCY_RECORDS = "url-userinfo-masked;lockfile-versions"
+# versions (UNVAR-104), so each reruns once. A password with a raw "#" was cut before it was
+# masked (UNVAR-127). Bump it when what the inventory reads from manifests or lockfiles, or
+# how it masks them, changes. A lockfile added or edited later changes the tree's hash.
+DEPENDENCY_RECORDS = "url-userinfo-masked.2;lockfile-versions"
 SAMPLE_BYTES = 8192
 METRICS_CLASSES = {Classification.source, Classification.test}
 
