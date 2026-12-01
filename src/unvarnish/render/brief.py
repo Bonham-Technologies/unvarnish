@@ -7,6 +7,7 @@ show. The only model call is the optional prose block."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -19,16 +20,19 @@ from unvarnish.analysis.effort import (
     effort_text,
     fmt_days,
 )
+from unvarnish.analysis.verdict import exposure_checks
+from unvarnish.artifacts import read_artifact
 from unvarnish.config import EffortDays
 from unvarnish.engagement import Engagement
 from unvarnish.render.comparison import tool_trends
 from unvarnish.render.findings import exploit_rank, generated_at, merged_findings
-from unvarnish.scanners.end_of_life import eol_counts
+from unvarnish.schemas.comparison import Comparison, ToolVerdict
 from unvarnish.schemas.finding import SEVERITY_ORDER, Effort, Finding, Severity, Source
 
 if TYPE_CHECKING:
     from unvarnish.phases.compare import ToolInputs
 
+log = logging.getLogger("unvarnish.compare")
 TOP_FINDINGS = 10
 SEVERITIES = [s.value for s in Severity]
 
@@ -100,10 +104,7 @@ def _tool_row(i: ToolInputs, days: EffortDays | None) -> tuple[dict, list[Findin
                     model_analysed=i.model_findings is not None)
     by_sev = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITIES}
     effort = effort_counts(findings)
-    eol = (eol_counts(i.scan.findings)
-           if "end_of_life" in i.scan.scanners_run and i.deps.eol_data_date else None)
-    kev = (sum(1 for a in i.deps.advisories if a.get("kev"))
-           if i.deps.exploit_data_date and i.deps.advisories_checked else None)
+    eol, kev = exposure_checks(i.scan, i.deps)
     buckets = {b.key: 0 for b in ACTION_BUCKETS}
     bucket_effort: dict[str, list[Finding]] = {b.key: [] for b in ACTION_BUCKETS}
     for f in findings:
@@ -127,6 +128,18 @@ def _location(f: Finding) -> str | None:
     if ev.path in (".", ""):
         return None  # a finding about the whole tool, such as its authorship
     return f"{ev.path}:{ev.line_start}" if ev.line_start else ev.path
+
+
+def comparison_verdicts(eng: Engagement) -> list[ToolVerdict]:
+    """The candidate verdicts from comparison.json (UNVAR-102), the brief's one input that is
+    not a tool's own artifact; none when compare has not written them."""
+    if not eng.comparison_file.exists():
+        return []
+    try:
+        return read_artifact(eng.comparison_file, Comparison).data.verdicts
+    except Exception as exc:  # an unreadable comparison costs the section, not the brief
+        log.warning("ignoring unreadable %s: %r", eng.comparison_file.name, exc)
+        return []
 
 
 def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list[str]) -> dict:
@@ -199,4 +212,5 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
         "scanner_only": scanner_only, "severities": SEVERITIES, "totals": totals,
         "rows": rows, "trends": bool(trends), "top": top, "plan": plan,
         "days": days is not None, "prose_facts": prose_facts,
+        "verdicts": [v for v in comparison_verdicts(eng) if v.tool in tools],
     }

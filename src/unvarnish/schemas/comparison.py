@@ -126,6 +126,20 @@ class Consolidation(BaseModel):
     constraint_conflicts: list[str] = Field(default_factory=list)
 
 
+Verdict = Literal["keep", "fix", "replace", "retire", "merge"]
+
+
+class ToolVerdict(BaseModel):
+    """A rule-based candidate verdict for one tool (UNVAR-102), never written by a model."""
+
+    tool: str
+    verdict: Verdict | None = None  # None: not enough evidence (no complete model analysis)
+    rule: int  # the rule that matched, numbered as in docs/operations.md
+    why: str
+    facts: list[str] = Field(default_factory=list)
+    merge_into: str | None = None
+
+
 class ToolSummary(BaseModel):
     tool: str
     purpose: str | None
@@ -148,6 +162,8 @@ class Comparison(BaseModel):
     integration_map: list[IntegrationRow] = Field(default_factory=list)
     risk_table: list[RiskRow] = Field(default_factory=list)
     consolidation: Consolidation | None = None
+    # Empty in a comparison written before the verdicts existed (UNVAR-102).
+    verdicts: list[ToolVerdict] = Field(default_factory=list)
     constraints: ConsolidationConstraints | None = None
     normalised: bool = True  # False when capability matching did not run or failed
     skipped_reason: str | None = None
