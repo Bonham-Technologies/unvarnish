@@ -34,7 +34,7 @@ def test_ci_image_and_metadata_agree_on_python_313():
 def test_tree_sitter_excludes_the_026_0_release_that_segfaults():
     # 0.26.0 segfaults freeing large parse trees; 0.26.1 passes the suite (docs/decisions.md).
     deps = tomllib.loads(_read("pyproject.toml"))["project"]["dependencies"]
-    assert "tree-sitter>=0.23,!=0.26.0,<0.27" in deps
+    assert "tree-sitter>=0.23,!=0.26.0,<0.28" in deps
     assert re.search(r'name = "tree-sitter"\nversion = "(?!0\.26\.0")', _read("uv.lock"))
 
 
