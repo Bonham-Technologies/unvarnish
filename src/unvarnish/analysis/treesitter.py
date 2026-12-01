@@ -135,14 +135,41 @@ def _note_unavailable(language: str, exc: Exception) -> None:
                 "without functions or structural units; %s.", language, reason, FETCH_HINT)
 
 
-@cache
+_parsers: dict[tuple[int, str], Any | None] = {}
+_parsers_lock = threading.Lock()
+
+
 def get_parser(language: str) -> Any | None:
     """A parser for `language`, or None when it has no grammar or the grammar can't be loaded.
 
+    Each thread gets its own parser and reuses it: tools run in parallel threads, and a
+    tree-sitter parser can't serve two at once (0.27 raises "the parser is already in use").
     A grammar not yet in the pack's cache is downloaded here; when that fails (no network, a
     GitHub outage) the failure is logged once and recorded for the census note (UNVAR-45)."""
+    key = (threading.get_ident(), language)
+    with _parsers_lock:
+        if key in _parsers:
+            return _parsers[key]
+    parser = _load_parser(language)
+    with _parsers_lock:
+        return _parsers.setdefault(key, parser)
+
+
+def _clear_parsers() -> None:
+    with _parsers_lock:
+        _parsers.clear()
+
+
+get_parser.cache_clear = _clear_parsers  # type: ignore[attr-defined]
+
+
+def _load_parser(language: str) -> Any | None:
     name = pack_name(language)
     if language in NO_GRAMMAR or name not in grammar_languages():
+        return None
+    # Failed once in this process: no other thread downloads it again, so every tool in a
+    # parallel run measures the language the same way its census note says (UNVAR-45).
+    if grammar_unavailable(language) is not None:
         return None
     try:
         import tree_sitter_language_pack as pack
