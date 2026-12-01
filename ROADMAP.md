@@ -5,33 +5,46 @@ hand from our tracker each week; dates are not promises.
 
 ## Now
 
-- unvarnish.com moves onto the shared Bonham Technologies design system.
-- The public sample report on unvarnish.com is re-recorded from the current release, so
-  it shows tagged PDFs, plural wording and the accessibility fixes below.
+- unvarnish.tech moves onto the shared Bonham Technologies design system, and the site
+  names unvarnish.tech as its canonical address everywhere (links, previews, sitemap).
+- The leadership brief never carries a table a model wrote into its summary.
+- Candidate verdicts never propose merging into a tool whose analysis is incomplete, and
+  say when a merge candidate is missing.
+- Dependency inventory fixes: packages whose names start with "http" (httpx, httplib2)
+  are no longer dropped, and pinned requirements with an environment marker or `--hash`
+  keep their version in the SBOM.
 
 ## Next
 
-- Fewer false positives from the hardcoded-infrastructure scanner: attribute access such
-  as `if config.internal:` is no longer read as a hostname.
-- A clear architecture section when a tool has no module map, instead of an empty diagram.
-- `status` says when a run stopped because the model server was unreachable, not because
-  of the budget, and the error names the server.
-- Evidence rows are unique per line, so the 25-row cap shows more real locations.
-- `config check` explains scanners-only runs instead of printing an empty table.
-- Plural wording in every phase summary and status line.
-- A working install line in the README for the public repository.
-- CI builds the Docker image on every change that affects it.
-- Smaller polish: no placeholder dashes in document headers, a clearer `add --link`
-  hint, and more tests around the engagement lock.
+- CWE identifiers on findings, carried into the documents, CSV and SARIF.
+- Sturdier documents: file names with a backtick or pipe stay in their table cells, the
+  brief's tables get row headers for screen readers, and the low-findings note points to
+  the right file.
+- Hidden-text detection also checks file names for bidirectional overrides and tag
+  characters.
 
 ## Recently shipped
 
-- Tagged PDF exports that keep links clickable; the image ships weasyprint 70.
-- HTML and PDF exports carry the consultant as author.
-- One error line per configuration problem instead of a traceback.
-- Re-audits match grouped scanner findings across reviews.
-- gitleaks runs in an empty folder, so a stray ignore file can't hide findings.
-- Plural words in command-line and error messages.
-- The Anthropic backend drops an unsupported temperature instead of crashing.
-- `add --files` and `add --link` say clearly when a path does not exist.
-- unvarnish.com rebuilt, and the docs brought up to date for the public repository.
+- Version 0.1.1, with a release workflow that publishes SHA256SUMS, build attestations
+  and an SBOM.
+- `unvarnish doctor`: before an air-gapped trip, see which offline data is present, how
+  old it is, and what the report won't be able to check. The image and site kit now carry
+  the exploit data.
+- Deployment exposure: each tool's Compose, Dockerfile, Kubernetes and Terraform files are
+  read for how it would really be reachable once deployed.
+- A sensitive-data section in each requirements document: the personal or regulated data
+  a tool's field names suggest it holds, and where that data leaves the tool.
+- A rule-based verdict for each tool in the comparison (keep, fix, replace, retire or
+  merge), with the facts that drove it.
+- `unvarnish model selftest`: find out in minutes whether an on-prem model is good enough
+  for the analysis, before a billed run.
+- Exact resolved versions in the SBOM and dependency inventory, read offline from
+  lockfiles.
+- Credentials in URLs are masked in dependency files, the SBOM, model text and excerpts.
+- `export` warns when the comparison or leadership brief is older than the per-tool
+  results; a damaged exploit-data file costs a note, not the run.
+- A two-page leadership brief across every tool: the portfolio, its top risks and a
+  three-bucket action plan.
+- Optional Opengrep scanning with your own rules, offline; a record of where each tool
+  calls AI services, with four OWASP LLM checks; hidden-text detection for invisible
+  Unicode and bidirectional controls.

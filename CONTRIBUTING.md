@@ -27,8 +27,11 @@ uv run pytest -q
 
 - Keep PRs focused; follow the existing code style.
 - Add or update tests for behaviour changes; every fix starts with a failing test.
-- Record decisions in `docs/decisions.md`, accepted gaps in `docs/known-issues.md`, and
-  user-visible changes in `CHANGELOG.md`.
+- Record decisions in `docs/decisions.md` and accepted gaps in `docs/known-issues.md`.
+  Describe a user-visible change in one line in a new file, `changelog.d/<KEY>.md`, named
+  after its ticket key (or `changelog.d/<your-branch>.md` without one); the release folds
+  these fragments into `CHANGELOG.md`, so don't edit `CHANGELOG.md` itself. Separate
+  files keep parallel pull requests from conflicting.
 - Conventional-commit style titles (`feat:`, `fix:`, `chore:`) are appreciated.
 - `main` is protected: open a pull request, wait for the `ci-status` check to
   pass, and squash-merge.

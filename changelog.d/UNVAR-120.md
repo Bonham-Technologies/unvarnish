@@ -1,0 +1,1 @@
+- CONTRIBUTING.md and CLAUDE.md now describe the `changelog.d/<KEY>.md` fragment rule, and CLAUDE.md points to the README scanner table instead of an outdated list; a test keeps every built-in scanner in that table (UNVAR-120)

@@ -13,9 +13,9 @@ language. Design spec: `docs/superpowers/specs/2026-10-15-unvarnish-design.md`.
 Architecture: an engagement folder holds the tools and every artifact. A phase pipeline runs
 per tool (`inventory`, `git`, `scan`, `split`, `extract`, `rollup_modules`, `rollup_tool`,
 `verify`, `render`), each phase writing a JSON artifact with an inputs hash so reruns skip
-fresh work and resume after a stop. Deterministic scanners (secrets, gitleaks, osv-scanner
-advisories, hardcoded infrastructure, hygiene, oversized files, bus factor, bulk commits) run
-first; model phases extract each code unit with structured output, roll units up to files and
+fresh work and resume after a stop. Deterministic scanners run first (the full list, with
+their options, is the README's Scanners table; `unvarnish scanners list` prints the effective
+values); model phases extract each code unit with structured output, roll units up to files and
 the tool, and verify high findings against the cited lines. Engagement phases (`compare`,
 `render_comparison`, `render_brief`) build the cross-tool comparison and the leadership
 brief. `ask` answers questions over the analysis with cited sources; `export` converts
@@ -62,8 +62,10 @@ scripts/site-kit.sh                       # build the air-gapped site kit into d
   pull request; `ci-status` must pass; squash-merge only.
 - Commit messages: conventional prefixes (`feat:`, `fix:`, `docs:`, `chore:`), a body that
   says why.
-- Each change updates the record: `CHANGELOG.md`, `docs/decisions.md` (rulings with their
-  cost if wrong), `docs/known-issues.md`, `docs/operations.md`.
+- Each change updates the record: one line in `changelog.d/<KEY>.md` (its ticket key; the
+  release folds the fragments into `CHANGELOG.md`, so never edit `CHANGELOG.md` directly),
+  `docs/decisions.md` (rulings with their cost if wrong), `docs/known-issues.md`,
+  `docs/operations.md`.
 - Never write API keys to disk, logs, artifacts, or output; they come from environment
   variables or the keychain.
 
