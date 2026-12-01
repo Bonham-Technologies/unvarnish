@@ -14,6 +14,34 @@ along the way are in [docs/decisions.md](docs/decisions.md); accepted minor gaps
 
 - `unvarnish compare` writes `comparison/brief.md`, a leadership brief across every tool (portfolio totals, one line per tool, the ten most severe findings, an action plan in three buckets from severity and effort band), exported with `export --doc brief`. (UNVAR-99)
 
+### A rule-based verdict per tool
+
+- `unvarnish compare` gives each tool a rule-based candidate verdict (keep, fix, replace, retire or merge) with the facts behind it and a one-line why, in `comparison.json`, `comparison.md` and the leadership brief; `consolidation.retire` and `must_keep` constraints apply, and no model call is made. (UNVAR-102)
+
+### Export warns about a stale brief or comparison
+
+- `export` of the brief or the comparison now warns, naming the document, when `compare` or its render phase is stale and says to run `unvarnish compare`; the export still succeeds, and `run` says the comparison and brief are out of date after a tool changes. (UNVAR-111)
+
+### Evidence notes stay on one line
+
+- A model-written evidence note in `findings.md` and in the CSV "Further evidence" lines now stays on one line, so a multi-line excerpt cannot plant headings, tables or lists in a document. (UNVAR-107)
+
+### Credentials in dependency URLs are masked
+
+- Dependency constraints that carry a URL now have its user and password masked (`https://***@host/...`) in `dependencies.json` and the CycloneDX SBOM; an inventory written before this reruns once. A password with a raw `@` is now masked whole there and in hardcoded-infrastructure notes, which rescan once. (UNVAR-108)
+
+### A damaged exploit-data bundle is a note, not a crash
+
+- A damaged exploit-data bundle (a valid gzip header over a corrupted body) no longer stops `run` with a traceback; it costs one "exploit data bundle unreadable" note like any other unreadable bundle. (UNVAR-113)
+
+### Releases ship with checksums, an SBOM and provenance
+
+- Tagged releases now publish the wheel and sdist with the repository SBOM, `SHA256SUMS` and a build provenance attestation for each file, from a tag that names the package version on a main commit whose CI passed; the notes are the version's changelog section. (UNVAR-124)
+
+### Dependency updates
+
+- Tools that run in parallel no longer share one tree-sitter parser, which tree-sitter 0.27 refuses ("the parser is already in use"); dependencies move to tree-sitter 0.27, tree-sitter-language-pack 1.28, anthropic 2.14, openai 3.60, typer 0.29.3, pyyaml 6.0.4 and regex 2026.11.25. (Dependabot #63)
+
 ### Batch mode for verify and prose
 
 - `backends.<name>.batch: true` (Anthropic only, off by default) sends the verify phase and
