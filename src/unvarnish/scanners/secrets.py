@@ -174,16 +174,20 @@ RULES: list[SecretRule] = [
 
 # Credentials before the host: everything between "://" and the last "@" before the path,
 # as a URL parser reads the authority, so a password with a raw "@" goes whole and a VCS
-# "@<rev>" in the path stays (UNVAR-108). A raw "?" or "#" before that "@" is read as part of
-# the password, not as a query or fragment (UNVAR-127). Failing that, a "user:password@"
-# is greedy to the last "@" within 256 characters (a bound that keeps a long line linear), so
-# a password with a raw "/" goes whole too, unless the ":" is a port before a path
-# (`http://localhost:5173/@vite/client`). Only a scheme URL ("://")
-# matches: an e-mail address, `git@host:org/repo` or a decorator never does. A user name
-# without a password ("token@host") is removed too.
+# "@<rev>" in the path stays (UNVAR-108). Once a "user:" or a "user@" has started the
+# authority, a raw "?" or "#" before that last "@" is read as part of the password, not as a
+# query or fragment (UNVAR-127); before either, it ends the host as usual, so
+# `https://host?email=a@b.com` keeps its host. Failing that, a "user:password@" is greedy to
+# the last "@" within 256 characters (a bound that keeps a long line linear), so a password
+# with a raw "/" goes whole too, unless the ":" is a port (`http://localhost:5173/@vite/client`)
+# or inside an IPv6 host. Only a scheme URL ("://") matches: an e-mail address,
+# `git@host:org/repo` or a decorator never does. A user name without a password
+# ("token@host") is removed too.
+_NOT_PORT = r"(?!\d{1,5}(?:/|$))"  # a port before a path, or alone
 USERINFO_RE = re.compile(
-    r"(?<=://)(?:[^\s/'\"`<>]+@"
-    r"|[^\s/@:'\"`<>]+:(?!\d{1,5}(?:[/?#]|$))[^\s'\"`<>]{0,256}@)")
+    r"(?<=://)(?:[^\s/?#:@\['\"`<>]*(?:@|:" + _NOT_PORT + r")[^\s/'\"`<>]*@"
+    r"|[^\s/?#'\"`<>]+@"
+    r"|[^\s/?#@:\['\"`<>]*:" + _NOT_PORT + r"[^\s'\"`<>]{0,256}@)")
 
 
 # Joins the extract phase's inputs hash, and a unit's when its file holds URL credentials:

@@ -1935,14 +1935,19 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `ssh://git@host/...` user is masked, as a dependency URL's is. *Cost if wrong:* a
   credential URL written without a scheme, or with whitespace or a quote in the password,
   passes through; the secrets scanner still reports the source line.
-- **A raw "?" or "#" before the last "@" ahead of the path is part of the password**, not
-  a query or fragment, and a requirements line is masked before its comment is cut. A port
-  before a path (`http://localhost:5173/@vite/client`) is no longer read as a password, as
-  UNVAR-108's greedy fallback read it. *Cost if wrong:* `https://host?email=a@b.com` (a query with no path)
-  reads `https://***@b.com`, hiding the host; a password that is one to five digits followed
-  by a raw "/" (`user:1234/x@host`) is not masked, nor is one with a raw "/" longer than 256
-  characters (the bound that keeps the fallback linear on a long line, which matters now that
-  extract checks whole files).
+- **Once a "user:" or "user@" starts the authority, a raw "?" or "#" before the last "@"
+  ahead of the path is part of the password**, not a query or fragment, and a requirements
+  line is masked before its comment is cut. Before either, "?" and "#" end the host as a URL
+  parser reads them, so `https://host?email=a@b.com` and a URL inside a query keep their
+  host. A port before a path (`http://localhost:5173/@vite/client`) or an IPv6 host is no
+  longer read as a password, as UNVAR-108's greedy fallback read it. *Cost if wrong:* `https://u:p@host?email=a@b.com`
+  and `http://host:8080?next=a@b.com` (an "@" in a query with no path, after a password or
+  a port) read `https://***@b.com`, hiding the host: they cannot be told from a password
+  that holds "@" and "?", so they are masked; a user name with a raw "?" or "#" and no
+  password, or a password that is one to five digits followed by a raw "/"
+  (`user:1234/x@host`), is not masked, nor is one with a raw "/" longer than 256
+  characters (the bound that keeps the fallback linear on a long line, which matters now
+  that extract checks whole files).
 - **Stored model text is redacted again once, through the existing hashes.**
   `MODEL_TEXT_REDACTION` joins the extract phase's inputs hash, and a unit's only when its
   file holds such a URL, so only those units are asked again (from the model cache when it

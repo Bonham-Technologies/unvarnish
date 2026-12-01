@@ -83,10 +83,30 @@ def test_a_requirement_password_with_a_hash_is_masked_whole(tmp_path: Path):
     "Profile at https://mastodon.social/@someone or http://host:8080/users/@me.",
     "Pinned to git+https://github.com/org/repo.git@v1.2.3 in the manifest.",
     "mailto:ops@example.com and https://@host/x are left alone.",
+    # an "@" in a query or fragment, with no user or password before it, is not userinfo
+    "Sign-up links such as https://forms.example?email=a@b.com keep their host.",
+    "See https://docs.example#user@host for the syntax.",
+    "IPv6 loopback http://[::1]:8080/@vite/client too.",
 ])
 def test_text_without_url_userinfo_is_untouched(text):
     assert redact_text(text) == text
     assert mask_userinfo(text) == text
+
+
+@pytest.mark.parametrize(("text", "masked"), [
+    # a password with a raw "@" and then a query-like "#a=1": still masked whole
+    ("https://u:p@ss#a=1@internal.example/x", "https://***@internal.example/x"),
+    ("https://u:p?a=b&c@internal.example/x", "https://***@internal.example/x"),
+    # a password of digits then a raw "#" or "?" is not a port
+    ("https://u:1234#x@internal.example/x", "https://***@internal.example/x"),
+    ("https://u:1234?x@internal.example/x", "https://***@internal.example/x"),
+    # a URL in a query: only its own userinfo is masked, the outer host stays
+    ("https://example.com?redirect=https://u:p@evil.example/x",
+     "https://example.com?redirect=https://***@evil.example/x"),
+])
+def test_a_query_or_fragment_never_hides_a_password_or_the_host(text, masked):
+    assert mask_userinfo(text) == masked
+    assert redact_text(text) == masked
 
 
 def test_a_scheme_url_with_only_a_user_is_masked():
@@ -132,3 +152,19 @@ def test_verify_reads_a_masked_url_as_a_redaction():
     assert excerpt == f'MIRROR = "{MASKED}"'
     assert is_verbatim(excerpt, source)
     assert _cited_values(excerpt) is None
+
+
+@pytest.mark.parametrize("line", [
+    "://a:" * 40_000 + "@",
+    "a://" * 50_000 + "@",
+    ("x://a:" + "b" * 250) * 780 + "@",
+    "://" + "a?" * 100_000 + "@",
+])
+def test_masking_a_long_adversarial_line_is_linear(line):
+    """extract checks whole files for credential URLs, so the mask must stay linear."""
+    import time
+
+    start = time.perf_counter()
+    mask_userinfo(line)
+    redact_text(line)
+    assert time.perf_counter() - start < 2.0

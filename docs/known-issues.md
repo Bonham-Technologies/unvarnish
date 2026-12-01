@@ -7,8 +7,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-127] Model text masks a URL's user and password only in a scheme URL (`://`) whose
   password has no whitespace or quote; a credential written another way, such as
   `user:password@host` with no scheme, passes through the redactor unless a secrets rule
-  knows its shape. The comparison's model text is not run through the redactor: it is
-  built from tool models that already are.
+  knows its shape. So does a user name with a raw "?" or "#" and no password, and a password
+  of one to five digits followed by a raw "/", which reads as a host and port. The
+  comparison's model text is not run through the redactor: it is built from tool models that
+  already are.
 - [UNVAR-91] The `ai_usage` checks follow data within one file, by assignment: request input
   passed through a function parameter, or a prompt built in one file and sent from another,
   is missed (a FastAPI or Gradio handler's parameters are not request input to it). A value
