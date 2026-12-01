@@ -34,6 +34,10 @@ along the way are in [docs/decisions.md](docs/decisions.md); accepted minor gaps
 
 - A damaged exploit-data bundle (a valid gzip header over a corrupted body) no longer stops `run` with a traceback; it costs one "exploit data bundle unreadable" note like any other unreadable bundle. (UNVAR-113)
 
+### Turning gitleaks off says the built-in secret rules still ran
+
+- With `UNVARNISH_DISABLE_GITLEAKS` set, the log now says "secrets: gitleaks disabled by UNVARNISH_DISABLE_GITLEAKS; built-in rules still ran" instead of a line that read as if the secrets scanner was off. (UNVAR-121)
+
 ### Releases ship with checksums, an SBOM and provenance
 
 - Tagged releases now publish the wheel and sdist with the repository SBOM, `SHA256SUMS` and a build provenance attestation for each file, from a tag that names the package version on a main commit whose CI passed; the notes are the version's changelog section. (UNVAR-124)
