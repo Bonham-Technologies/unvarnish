@@ -72,6 +72,8 @@ from unvarnish.phases.compare import (
     EngagementContext,
     comparison_phases,
     run_comparison,
+    stale_comparison_docs,
+    stale_comparison_warning,
 )
 from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta
 from unvarnish.scanners import load_scanners
@@ -540,6 +542,13 @@ def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase:
             table.add_row(name, r.phase, f"[{colour}]{r.status}[/{colour}]", detail)
     console.print(table)
     console.print(f"Log: {escape(str(log_path))}")
+    try:  # the comparison and brief lag a changed tool until `compare` reruns (UNVAR-111)
+        stale_docs = stale_comparison_docs(eng)
+    except Exception:  # noqa: BLE001 - a hint must never fail the run
+        stale_docs = []
+    if stale_docs:
+        note = escape(stale_comparison_warning(stale_docs))
+        err_console.print(f"[yellow]warning:[/yellow] {note}", soft_wrap=True)
     if any_stopped:
         err_console.print("Budget cap reached; rerun [cyan]unvarnish run[/cyan] to resume.")
         if missing:

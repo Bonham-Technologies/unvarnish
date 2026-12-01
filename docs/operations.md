@@ -485,6 +485,10 @@ is the usual "No model-written text for this section" sentence and the rest stil
 one-tool engagement gets a brief that says the comparison sections were skipped. A budget
 stop in `compare` does not stop the brief. Export it with `unvarnish export --doc brief`
 (`exports/brief-engagement-<timestamp>.docx`, `.html`, `.pdf`).
+When a tool changed since `compare` last ran (`status` shows `compare`, `render_comparison` or
+`render_brief` as stale), `run` ends with a warning that the comparison and brief are out of date,
+and `export --doc brief` or `--doc comparison` still succeeds (exit code 0) but warns, naming the
+document, that it is the old one. Run `unvarnish compare` and export again for current numbers.
 
 The action-plan buckets are decided by each finding's severity and effort band alone:
 
