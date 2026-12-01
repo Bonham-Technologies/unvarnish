@@ -1,0 +1,1 @@
+- Tools that run in parallel no longer share one tree-sitter parser, which tree-sitter 0.27 refuses ("the parser is already in use"); dependencies move to tree-sitter 0.27, tree-sitter-language-pack 1.28, anthropic 2.14, openai 3.60, typer 0.29.3, pyyaml 6.0.4 and regex 2026.11.25. (Dependabot #63)
