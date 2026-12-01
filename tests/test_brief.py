@@ -486,3 +486,28 @@ def test_run_without_a_comparison_says_nothing_about_it(tmp_path, synthetic_repo
     fake_llm.autofill = True
     out = runner.invoke(app, ["run", "-e", str(eng.root)])
     assert out.exit_code == 0 and "out of date" not in out.output
+
+
+def test_a_failing_staleness_check_never_fails_an_export(engagement, synthetic_repo,
+                                                          monkeypatch):
+    """UNVAR-111: the stale warning is a hint, so an export still succeeds when the check
+    itself fails, and an export of per-tool documents never runs the check."""
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub)
+    run_comparison(engagement, backend=stub)
+    monkeypatch.setattr(exporter_module, "run_pandoc", _fake_pandoc_ok)
+    monkeypatch.setattr(exporter_module.shutil, "which", lambda t: "/x")
+    calls = []
+
+    def broken(eng):
+        calls.append(eng)
+        raise ValueError("unreadable artifact")
+
+    monkeypatch.setattr(exporter_module, "stale_comparison_docs", broken)
+    report = export_engagement(engagement, formats=["html"], docs=["findings"],
+                               tools=["alpha"], template=None, render=_fake_render)
+    assert calls == [] and [i.status for i in report.items] == ["ok"]
+    report = export_engagement(engagement, formats=["html"], docs=["brief"], tools=None,
+                               template=None, render=_fake_render)
+    assert [(i.doc, i.status) for i in report.items] == [("brief", "ok")]
+    assert not any("out of date" in w for w in report.warnings)

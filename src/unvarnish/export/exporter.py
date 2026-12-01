@@ -186,11 +186,18 @@ def export_engagement(eng: Engagement, *, formats: Sequence[str], docs: Sequence
     tools = list(tools or eng.tool_names())
     stamp = timestamp or datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     eng.exports_dir.mkdir(parents=True, exist_ok=True)
-    if formats:  # a stale brief or comparison still exports, with a warning (UNVAR-111)
-        asked = [d for d in ENGAGEMENT_DOCS if d in docs]
-        for doc in (d for d in stale_comparison_docs(eng) if d in asked):
-            if (eng.comparison_doc if doc == "comparison" else eng.brief_doc).exists():
-                report.warnings.append(stale_comparison_warning([doc]))
+    # A stale brief or comparison still exports, with a warning (UNVAR-111). The check reads
+    # every tool's artifacts, so it runs only when one of them is asked for, and as a hint it
+    # never fails the export.
+    asked = [d for d in ENGAGEMENT_DOCS if d in docs] if formats else []
+    try:
+        stale = stale_comparison_docs(eng) if asked else []
+    except Exception as exc:  # noqa: BLE001 - a hint must never fail the export
+        log.debug("staleness check failed: %r", exc)
+        stale = []
+    for doc in (d for d in stale if d in asked):
+        if (eng.comparison_doc if doc == "comparison" else eng.brief_doc).exists():
+            report.warnings.append(stale_comparison_warning([doc]))
     for doc, tool, md, diagrams_path in _sources(eng, docs, tools):
         for fmt in formats:
             item = ExportItem(doc=doc, tool=tool, fmt=fmt, status="skipped")

@@ -450,9 +450,11 @@ def stale_comparison_docs(eng: Engagement) -> list[str]:
 
 def stale_comparison_warning(docs: list[str]) -> str:
     names = " and ".join(docs)
-    return (f"the {names} {'is' if len(docs) == 1 else 'are'} out of date: a tool changed "
-            "since `compare` last ran; run `unvarnish compare` to refresh "
-            f"{'it' if len(docs) == 1 else 'them'}.")
+    # "Last finished": a budget stop or a failed proposal leaves compare stale with no tool
+    # changed, and a settings change (tone, template) stales the render phases alone.
+    return (f"the {names} {'is' if len(docs) == 1 else 'are'} out of date: a tool's results "
+            "or the report settings changed since `compare` last finished; run "
+            f"`unvarnish compare` to refresh {'it' if len(docs) == 1 else 'them'}.")
 
 
 def run_comparison(eng: Engagement, *, force: bool = False, backend: Backend | None = None,
