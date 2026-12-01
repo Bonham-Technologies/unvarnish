@@ -53,7 +53,7 @@ WHOLE_FILES_MAX_LINES = 1500
 VerdictItem = tuple[str, Verdict | None, str | None]  # finding id, verdict, error
 # Bump when the phase's own judgement changes (evidence grounding, placeholder rejection), so a
 # verify artifact written by older code is not taken as fresh.
-VERIFY_LOGIC_VERSION = "2026-10-19.2"
+VERIFY_LOGIC_VERSION = "2026-12-01.1"
 TOOL_LEVEL_NOTE = ("tool-level finding: not independently verifiable from cited lines; "
                    "review manually")
 
@@ -213,10 +213,12 @@ def whole_file_evidence(source_root: Path, f: Finding) -> list[str] | None:
     return out or None
 
 
-# The extract phase stores excerpts redacted ("sk-p…[redacted 38 chars]"); a redaction marker
-# stands in for source text the way an elision does.
-REDACTION_RE = re.compile(r"\[redacted \d+ chars\]|\[(?:line|text) redacted\]")
-ELISION_RE = re.compile(r"…?\[redacted \d+ chars\]|\[(?:line|text) redacted\]|\.\.\.|…")
+# The extract phase stores excerpts redacted ("sk-p…[redacted 38 chars]", a URL's
+# "https://***@host"); a redaction marker stands in for source text the way an elision does.
+URL_MASK = r"(?<=://)\*\*\*(?=@)"  # mask_userinfo's (UNVAR-127)
+REDACTION_RE = re.compile(r"\[redacted \d+ chars\]|\[(?:line|text) redacted\]|" + URL_MASK)
+ELISION_RE = re.compile(r"…?\[redacted \d+ chars\]|\[(?:line|text) redacted\]|\.\.\.|…|"
+                        + URL_MASK)
 WHITESPACE_RE = re.compile(r"\s+")
 
 
