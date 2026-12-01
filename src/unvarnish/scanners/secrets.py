@@ -324,6 +324,16 @@ def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
     return out
 
 
+URL_CLIP_MARGIN = 512  # past the 256-character "/" fallback cap, so a cut URL is masked whole
+
+
+def clip_masked(text: str, limit: int) -> str:
+    """The first `limit` characters of `text`, with URL user and password masked first over a
+    window past the limit: masking after the cut would miss a URL whose "@host" fell beyond
+    it, and keep `https://user:pass` (UNVAR-127)."""
+    return mask_userinfo(text[:limit + URL_CLIP_MARGIN])[:limit]
+
+
 def redact_text(text: str) -> str:
     """Redact every secret the rules recognise anywhere in free text (model output, notes),
     and the user and password of every scheme URL (UNVAR-127)."""

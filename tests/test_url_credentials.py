@@ -168,3 +168,21 @@ def test_masking_a_long_adversarial_line_is_linear(line):
     mask_userinfo(line)
     redact_text(line)
     assert time.perf_counter() - start < 2.0
+
+
+@pytest.mark.parametrize("cut", [3, 10, 14, 20, 30])
+def test_a_url_cut_by_an_excerpt_limit_leaks_no_password_fragment(cut):
+    # QC on UNVAR-127: ai_usage and ask clipped text to a length and masked afterwards, so a
+    # credential URL straddling the cut lost its "@host" and kept "https://tok:p". Masking
+    # now happens on a window past the limit, before the cut.
+    from unvarnish.ask import tools as ask_tools
+    from unvarnish.scanners.secrets import clip_masked
+
+    def straddling(limit: int) -> str:
+        return "x" * (limit - cut) + " " + URL + " tail"
+
+    _no_password(clip_masked(straddling(100), 100))
+    _no_password(ai_usage.scrub(straddling(ai_usage.SCRUB_CHARS), "python"))
+    _no_password(ask_tools._clip(straddling(ask_tools.MAX_TEXT_CHARS)))
+    assert len(clip_masked(straddling(100), 100)) == 100
+    assert clip_masked("short " + URL, 100) == "short " + MASKED
