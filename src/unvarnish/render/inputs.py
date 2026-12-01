@@ -15,6 +15,7 @@ from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.rollup import ModulesIndex
 from unvarnish.schemas.scan import ScannerFindings
+from unvarnish.schemas.selftest import ModelSelftest
 from unvarnish.schemas.toolmodel import RequirementsInventory, ToolModel
 from unvarnish.schemas.verify import ModelFindings
 
@@ -37,6 +38,7 @@ class RenderInputs:
     failures: Failures | None = None
     ai_usage: AIUsage | None = None  # None when the ai_usage scanner did not run (UNVAR-91)
     delta: Delta | None = None  # set by the render phase when there is a baseline (UNVAR-40)
+    model_selftest: ModelSelftest | None = None  # the engagement's latest (UNVAR-103)
 
 
 def _optional[T: BaseModel](path: Path, cls: type[T]) -> T | None:
@@ -65,4 +67,5 @@ def load_render_inputs(ctx: ToolContext) -> RenderInputs:
         model_findings=_optional(p.model_findings, ModelFindings),
         failures=_optional(p.failures, Failures),
         ai_usage=_optional(p.ai_usage, AIUsage),
+        model_selftest=_optional(ctx.engagement.model_selftest_file, ModelSelftest),
     )

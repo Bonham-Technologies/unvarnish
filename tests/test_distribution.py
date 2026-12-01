@@ -76,6 +76,8 @@ def test_wheel_contains_export_assets(tmp_path: Path):
     assert any(n.endswith("export/assets/reference.docx") for n in names)
     assert any(n.endswith("render/templates/findings.md.j2") for n in names)
     assert any(n.endswith("model/prompts/extract_system.md") for n in names)
+    # The model selftest's fixture ships in the wheel: nothing is downloaded (UNVAR-103).
+    assert any(n.endswith("model/selftest_fixture/refunds.py.txt") for n in names)
 
 
 @pytest.mark.skipif(not (ROOT / "Dockerfile").exists(), reason="needs the repository checkout")
