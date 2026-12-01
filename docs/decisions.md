@@ -1843,6 +1843,12 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   severity counts only for all tools together, so the existing severity-count check holds
   against the totals. *Cost if wrong:* none for cached text; the brief's own hash covers the
   template.
+- **Evidence notes are flattened to one line, not escaped (UNVAR-107).** The note sits
+  mid-line after the path, so joining its lines is enough to stop any of it opening a block;
+  `inert_block` would leave blank lines and backslashes in a parenthesis. A note with no line
+  break is returned unchanged, so scanner notes render byte for byte as before. The change is
+  in `findings.md.j2`, so its hash re-renders stale documents with no prose or version bump.
+  *Cost if wrong:* a note that was meant to span lines reads as one run-on line.
 - **Credentials in a dependency's URL are masked where the dependency record is built**, in
   `parse_manifests` for every manifest type, with the same `mask_userinfo` the findings
   document uses (`https://***@host/...`). One place covers `dependencies.json` and the SBOM,
