@@ -36,7 +36,7 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from unvarnish.analysis.tokens import estimate_tokens
-from unvarnish.config import EngagementConfig, ModelRef
+from unvarnish.config import EngagementConfig, ModelRef, redact_secrets
 from unvarnish.model.base import (
     Backend,
     BackendConfigError,
@@ -44,6 +44,7 @@ from unvarnish.model.base import (
     BackendUnavailable,
     CompletionRequest,
 )
+from unvarnish.model.budget import BudgetTracker
 from unvarnish.model.prompts.extract import build_extract_request
 from unvarnish.model.prompts.rollup import ToolFacts, build_tool_rollup_request
 from unvarnish.model.prompts.verify import build_verify_request
@@ -211,11 +212,16 @@ def verify_request(effort: str | None) -> CompletionRequest:
 class _Caller:
     backend: Backend
     on_usage: Callable[[Usage], None] | None
+    budget: BudgetTracker | None = None
     calls: int = 0
 
     def _send(self, req: CompletionRequest):
+        if self.budget is not None:
+            self.budget.check()  # BudgetExceeded stops the self-test, as it stops a run
         self.calls += 1
         resp = self.backend.complete(req)
+        if self.budget is not None:
+            self.budget.add(resp.usage)
         if self.on_usage is not None:
             self.on_usage(resp.usage)
         return resp
@@ -238,7 +244,7 @@ class _Caller:
                 if native and is_schema_rejection(exc) and room:
                     native = False
                     continue
-                case.error = str(exc)[:300]
+                case.error = redact_secrets(str(exc))[:300]
                 return None, case
             break
         case.usage = resp.usage
@@ -248,7 +254,8 @@ class _Caller:
         try:
             parsed = parse_reply(cls, resp.text, resp.stop_reason)
         except (ValidationError, ValueError) as exc:
-            case.error = str(exc).splitlines()[0][:300] if str(exc) else repr(exc)
+            case.error = redact_secrets(str(exc).splitlines()[0] if str(exc)
+                                        else repr(exc))[:300]
             return None, case
         case.valid = True
         return parsed, case
@@ -364,11 +371,13 @@ def overall(dimensions: list[SelftestDimension]) -> SelftestStatus:
 
 def run_selftest(backend: Backend, *, effort: str | None = None,
                  on_usage: Callable[[Usage], None] | None = None,
+                 budget: BudgetTracker | None = None,
                  now: datetime | None = None) -> ModelSelftest:
     """Run the three cases on `backend` and score them. Raises BackendConfigError or
-    BackendUnavailable when the model cannot be reached at all; `on_usage` receives each
-    call's usage as it is spent, so the caller can record it in the ledger."""
-    caller = _Caller(backend, on_usage)
+    BackendUnavailable when the model cannot be reached at all, and BudgetExceeded when
+    `budget` is spent before a call; `on_usage` receives each call's usage as it is spent,
+    so the caller can record it in the ledger."""
+    caller = _Caller(backend, on_usage, budget)
     ex, c1 = caller.ask("extract", extract_request(effort), UnitExtraction, cases_after=2)
     tool, c2 = caller.ask("capability", capability_request(effort), ToolRollup, cases_after=1)
     verdict, c3 = caller.ask("verify", verify_request(effort), Verdict, cases_after=0)

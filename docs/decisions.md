@@ -1960,9 +1960,17 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   verifier's real job. *Cost if wrong:* a verifier that rejects everything passes this
   dimension; the citations dimension does not catch that either.
 - **The record is model-selftest.json at the engagement root, and only a matching model is
-  noted in a document.** The latest result is kept (each run replaces it) and is an input of
-  each tool's render phase only when the file exists, so engagements without one render as
-  before. A weak or unfit result is noted under "Not analysed" in the findings document of a
+  noted in a document.** The latest result is kept (each run replaces it). The note a tool's
+  findings document would get, not the file, is an input of that tool's render phase, so
+  engagements without a record, and a passing or unrelated self-test, re-render nothing (the
+  render phase writes prose with the model). A weak or unfit result is noted under "Not analysed" in the findings document of a
   tool whose extraction used the same backend and model. *Cost if wrong:* a tool analysed
   before the self-test was run on its model gets the note on its next render, which is
   correct about the model but not about when it was tested; the note gives the date.
+- **The self-test honours the budget cap, and "no model" exits 0.** It is a command that
+  spends tokens, so `budget.max_tokens` stops it before the next call once spent, with exit
+  3 as `run`, `compare` and `ask` use, and no verdict kept. With no model configured it
+  prints why and exits 0 (`--json`: verdict `skipped`), as `config check` does: a run then
+  uses no model, so nothing unfit can analyse code, and a script gating `run` on the
+  self-test should not fail a scanners-only engagement. *Cost if wrong:* a script that reads
+  only the exit code takes "no model" for a pass; the JSON verdict says `skipped`.

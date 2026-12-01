@@ -413,3 +413,50 @@ def test_command_missing_key_is_exit_2(tmp_path, fake_llm, monkeypatch):
     r = _invoke(eng)
     assert r.exit_code == 2 and "UNVARNISH_TEST_KEY" in r.output
     assert not eng.model_selftest_file.exists()
+
+
+# --- review fixes -----------------------------------------------------------------------------
+def test_command_honours_the_budget_cap(tmp_path, fake_llm):
+    # The cap applies to every command that spends tokens: the self-test stops at it, like a
+    # run, exits 3, keeps what it spent in the ledger and writes no verdict.
+    from unvarnish.config import EngagementConfig
+    from unvarnish.model.budget import load_ledger
+
+    eng = _engagement(tmp_path, fake_llm)
+    data = eng.config.model_dump()
+    data["budget"]["max_tokens"] = 50
+    eng.config = EngagementConfig.model_validate(data)
+    eng.save_config()
+    fake_llm.script(_extract(), _rollup(), _verdict())
+    r = _invoke(eng)
+    assert r.exit_code == 3, r.output
+    assert "Budget cap" in r.output
+    assert len(fake_llm.requests) == 1
+    assert len([e for e in load_ledger(eng).entries if e.phase == "model-selftest"]) == 1
+    assert not eng.model_selftest_file.exists()
+
+
+def test_run_selftest_stops_at_the_budget():
+    from unvarnish.model.budget import BudgetExceeded, BudgetTracker
+
+    stub = _stub()
+    with pytest.raises(BudgetExceeded):
+        run_selftest(stub, budget=BudgetTracker(100))
+    assert len(stub.requests) == 1
+    stub = _stub()
+    assert run_selftest(stub, budget=BudgetTracker(10_000)).verdict == "pass"
+
+
+def test_a_backend_error_quoting_a_key_is_redacted():
+    from tests.conftest import LEAKED_KEY
+
+    result = run_selftest(_stub(ToolRollup=BackendError(f"401 invalid key {LEAKED_KEY}")))
+    assert LEAKED_KEY not in result.model_dump_json()
+
+
+def test_command_json_on_an_error_is_still_json(tmp_path, fake_llm):
+    eng = _engagement(tmp_path, fake_llm)
+    r = _invoke(eng, "--json", "--backend", "nope")
+    assert r.exit_code == 2
+    data = json.loads(r.stdout)
+    assert data["verdict"] == "error" and "unknown backend 'nope'" in data["reason"]

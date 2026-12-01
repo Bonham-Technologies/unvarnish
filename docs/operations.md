@@ -688,8 +688,10 @@ works air-gapped.
 
 It costs three calls (four when the server rejects a schema as too large and one is resent
 with the schema in the prompt), roughly 8,000 prompt tokens plus the replies, recorded in the cost ledger as phase
-`model-selftest`. It bypasses the response cache, so every run asks the model again. With
-no model configured it says so and exits 0.
+`model-selftest`. It bypasses the response cache, so every run asks the model again. It
+honours `budget.max_tokens` like a run: at the cap it stops, exits 3 and keeps no verdict.
+With no model configured it says so and exits 0 (`--json` gives verdict `skipped`): no model
+phase will run, so there is nothing to vet.
 
 | Dimension | Pass | Weak | Unfit |
 |---|---|---|---|
@@ -701,12 +703,14 @@ no model configured it says so and exits 0.
 
 A dimension whose case got no valid reply is weak, "not scored". The verdict is the worst
 dimension: **pass** (exit 0), **weak** (exit 1) or **unfit** (exit 2). Exit 2 also means the
-model could not be reached or the configuration is wrong; the error says which.
+model could not be reached or the configuration is wrong; the error says which, and `--json`
+gives verdict `error` so a script can tell the two apart.
 
 The latest result is kept in `model-selftest.json` at the engagement root. When it is weak
 or unfit for the backend and model that analysed a tool, that tool's findings document says
 so under "Not analysed", with the date and what failed; a later passing self-test removes
-the note on the next render.
+the note on the next render. A self-test that adds, changes or removes no note (a pass, or
+another model) leaves every document fresh, so it costs no re-render.
 
 What to do about a weak or unfit model:
 

@@ -17,9 +17,11 @@ from unvarnish.render.inputs import RenderInputs
 from unvarnish.scanners.client_exposure import exposure_counts
 from unvarnish.scanners.dependencies import exploit_data_age_warning
 from unvarnish.scanners.end_of_life import data_age_warning, eol_counts
+from unvarnish.schemas.analysis import ExtractState
 from unvarnish.schemas.delta import Delta, DeltaEntry, DeltaStatus
 from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, Severity, Source, Verification
 from unvarnish.schemas.git import GitStats
+from unvarnish.schemas.selftest import ModelSelftest
 from unvarnish.util.plural import plural
 
 EXAMPLES_PER_REASON = 5
@@ -149,7 +151,12 @@ def model_gaps(inp: RenderInputs) -> dict:
 def selftest_note(inp: RenderInputs) -> dict | None:
     """The engagement's model self-test, when it rated the model that analysed this tool weak
     or unfit (UNVAR-103); None otherwise."""
-    rec, state = inp.model_selftest, inp.extract_state
+    return selftest_note_for(inp.model_selftest, inp.extract_state)
+
+
+def selftest_note_for(rec: ModelSelftest | None, state: ExtractState | None) -> dict | None:
+    """The note itself: the render phase hashes it, so a passing or unrelated self-test
+    changes no document and re-renders nothing."""
     if rec is None or state is None or rec.verdict == "pass":
         return None
     if (rec.backend, rec.model) != (state.backend, state.model):

@@ -280,7 +280,7 @@ def test_model_evidence_note_stays_on_one_line(ingested, tmp_path):
     assert len(re.findall(r"<h1[\s>]", out.read_text(encoding="utf-8"))) == 1
 
 
-def _selftest(model: str, verdict: str):
+def _selftest(model: str, verdict: str, day: int = 1):
     from datetime import UTC, datetime
 
     from unvarnish.schemas.selftest import ModelSelftest, SelftestDimension
@@ -288,7 +288,7 @@ def _selftest(model: str, verdict: str):
     status = "pass" if verdict == "pass" else verdict
     return ModelSelftest(
         backend="stub", model=model, verdict=verdict, calls=3, fixture_version="t",
-        tested_at=datetime(2026, 12, 1, tzinfo=UTC), cases=[],
+        tested_at=datetime(2026, 12, day, tzinfo=UTC), cases=[],
         dimensions=[SelftestDimension(name="schema", status="pass", detail="ok"),
                     SelftestDimension(name="capability", status=status,
                                       detail="no capability for 'export approved refunds'")])
@@ -304,16 +304,21 @@ def test_findings_not_analysed_notes_a_weak_model_selftest(ingested):
     assert "self-test" not in ctx.paths.findings_doc.read_text()
     render = RenderPhase(backend=stub)
 
-    def rerender(model: str, verdict: str) -> str:
-        write_artifact(eng.model_selftest_file, _selftest(model, verdict),
+    def rerender(model: str, verdict: str, *, stale: bool = True, day: int = 1) -> str:
+        write_artifact(eng.model_selftest_file, _selftest(model, verdict, day),
                        produced_by="model-selftest", inputs_hash="")
-        assert not is_fresh(render, ctx)  # the record is an input of the documents
+        # The note is an input of the documents; a record that changes no note is not.
+        assert is_fresh(render, ctx) is not stale
         assert render.run(ctx).status == PhaseStatus.ok
         return ctx.paths.findings_doc.read_text()
 
+    # A passing or unrelated self-test changes no document, so it re-renders nothing: render
+    # writes prose with the model, and the self-test must not cost a rerender of every tool.
+    assert "self-test" not in rerender("stub-model", "pass", stale=False)
+    assert "self-test" not in rerender("other-model", "unfit", stale=False)
     doc = rerender("stub-model", "weak")
     assert "`unvarnish model selftest` rated `stub/stub-model` **weak** on 2026-12-01" in doc
     assert "capability: no capability for 'export approved refunds'" in doc
     assert "Everything in the source tree was analysed" not in doc
     assert "self-test" not in rerender("other-model", "unfit")  # not the model used here
-    assert "self-test" not in rerender("stub-model", "pass")
+    assert "self-test" not in rerender("stub-model", "pass", stale=False, day=2)

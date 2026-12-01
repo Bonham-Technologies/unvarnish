@@ -51,7 +51,7 @@ from unvarnish.model.base import (
     Message,
 )
 from unvarnish.model.batch import RETENTION_NOTICE, batch_configured
-from unvarnish.model.budget import BudgetTracker, load_ledger, record_cost
+from unvarnish.model.budget import BudgetExceeded, BudgetTracker, load_ledger, record_cost
 from unvarnish.model.cache import CachingBackend, clear_cache
 from unvarnish.model.estimate import estimate_plan
 from unvarnish.model.limit import allow_new_calls, stop_new_calls
@@ -1266,10 +1266,20 @@ def model_selftest(
                                 rate_limit_retries=eng.config.pipeline.rate_limit_retries)
         result = run_selftest(backend, effort=ref.effort,
                               on_usage=partial(_record_probe, eng, backend,
-                                               phase="model-selftest"))
+                                               phase="model-selftest"),
+                              budget=BudgetTracker(eng.config.budget.max_tokens))
     except (BackendConfigError, BackendUnavailable) as exc:
+        if as_json:  # exit 2 is also unfit: a script tells them apart by the verdict
+            typer.echo(json.dumps({"verdict": "error", "reason": redact_secrets(str(exc))}))
         _print_errors([str(exc)])
         raise typer.Exit(code=2) from exc
+    except BudgetExceeded as exc:  # what was spent is in the ledger; no verdict is kept
+        if as_json:
+            typer.echo(json.dumps({"verdict": "stopped", "reason": str(exc)}))
+        err_console.print(f"Budget cap reached: {escape(str(exc))}; the self-test is "
+                          "incomplete. Raise budget.max_tokens to run it.", soft_wrap=True,
+                          highlight=False)
+        raise typer.Exit(code=3) from exc
     write_artifact(eng.model_selftest_file, result, produced_by="model-selftest",
                    inputs_hash="")
     if as_json:
