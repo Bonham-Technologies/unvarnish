@@ -17,6 +17,7 @@ from unvarnish.artifacts import read_artifact
 from unvarnish.engagement import ToolPaths
 from unvarnish.render.findings import merged_findings
 from unvarnish.render.inputs import _optional
+from unvarnish.render.markdown import one_line
 from unvarnish.scanners.secrets import redact_model_text
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity
 from unvarnish.schemas.scan import ScannerFindings
@@ -156,7 +157,7 @@ def _description(f: Finding) -> str:
         further = []
         for e in f.evidence[1:]:
             where = f"{e.path}:{_lines(e)}" if _lines(e) else e.path
-            further.append(f"- {where} ({e.note})" if e.note else f"- {where}")
+            further.append(f"- {where} ({one_line(e.note)})" if e.note else f"- {where}")
         parts.append("Further evidence:\n" + "\n".join(further))
     return "\n\n".join(p for p in parts if p)
 
