@@ -1,0 +1,1 @@
+- `unvarnish compare` gives each tool a rule-based candidate verdict (keep, fix, replace, retire or merge) with the facts behind it and a one-line why, in `comparison.json`, `comparison.md` and the leadership brief; `consolidation.retire` and `must_keep` constraints apply, and no model call is made. (UNVAR-102)

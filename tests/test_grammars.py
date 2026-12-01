@@ -81,6 +81,22 @@ def test_download_error_warns_once_and_is_recorded(no_download):
     assert treesitter.grammar_unavailable("go") is None  # never asked for
 
 
+def test_a_failed_grammar_is_not_downloaded_again_by_another_thread(no_download):
+    # Parsers are cached per thread, but a grammar that failed to load stays unavailable for
+    # the whole process: another tool's thread neither waits on the download again nor
+    # measures with a grammar the census already reports as missing (UNVAR-45).
+    import threading
+
+    calls, _ = no_download
+    assert treesitter.get_parser("python") is None
+    seen: list[object] = ["unset"]
+    worker = threading.Thread(target=lambda: seen.__setitem__(0, treesitter.get_parser("python")))
+    worker.start()
+    worker.join()
+    assert seen == [None]
+    assert calls == ["python"]
+
+
 def _pile(engagement: Engagement, tmp_path: Path) -> str:
     pile = tmp_path / "pile"
     pile.mkdir()
@@ -220,3 +236,19 @@ def test_cli_grammars_status(monkeypatch: pytest.MonkeyPatch):
     out = CliRunner().invoke(app, ["grammars", "status"])
     assert out.exit_code == 1
     assert "missing" in out.output and "go" in out.output
+
+
+def test_each_thread_gets_its_own_parser():
+    # A tree-sitter parser can't serve two threads at once: 0.27 raises "the parser is already
+    # in use", and tools run in parallel threads. One thread reuses its own parser.
+    import threading
+
+    treesitter.get_parser.cache_clear()
+    here = treesitter.get_parser("python")
+    assert here is not None and treesitter.get_parser("python") is here
+    seen: list[object] = []
+    worker = threading.Thread(target=lambda: seen.append(treesitter.get_parser("python")))
+    worker.start()
+    worker.join()
+    assert seen and seen[0] is not None and seen[0] is not here
+    treesitter.get_parser.cache_clear()

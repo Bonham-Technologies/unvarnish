@@ -36,6 +36,9 @@ from unvarnish.util.env import env_flag
 from unvarnish.util.gitcmd import GitError, git, is_git_repo
 from unvarnish.util.plural import plural
 
+# Mixed into the inputs hash: an inventory written before dependency URLs were masked holds
+# their credentials, so it reruns once (UNVAR-108). Bump it when the masking changes.
+DEPENDENCY_MASKING = "url-userinfo-masked"
 SAMPLE_BYTES = 8192
 METRICS_CLASSES = {Classification.source, Classification.test}
 
@@ -134,6 +137,7 @@ class InventoryPhase:
         # before them reruns once; offline adds nothing and its hash is what it was.
         if ctx.config.scanners.get("dependencies", {}).get("offline", True) is False:
             parts.append("licences")
+        parts.append(DEPENDENCY_MASKING)
         return hash_inputs(parts)
 
     def outputs(self, ctx: ToolContext) -> list[Path]:

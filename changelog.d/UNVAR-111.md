@@ -1,0 +1,1 @@
+- `export` of the brief or the comparison now warns, naming the document, when `compare` or its render phase is stale and says to run `unvarnish compare`; the export still succeeds, and `run` says the comparison and brief are out of date after a tool changes. (UNVAR-111)

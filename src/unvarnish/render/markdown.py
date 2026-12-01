@@ -82,6 +82,20 @@ def cell(v: object) -> str:
     return text.replace("|", "\\|")
 
 
+def one_line(v: object) -> str:
+    """Model text on one line (UNVAR-107): line breaks become single spaces, so no part of it
+    starts a line. Every terminator `str.splitlines` knows counts, a lone trailing one and the
+    Unicode line and paragraph separators included. Text without one comes back unchanged,
+    scanner notes included."""
+    if v is None:
+        return ""
+    text = str(v)
+    lines = text.splitlines()
+    if lines == [text] or not text:
+        return text
+    return " ".join(ln.strip() for ln in lines if ln.strip())
+
+
 # A line that would open a block: an ATX heading, a blockquote, a bullet, a fence, a table row,
 # a link reference or footnote definition. Ordered-list markers are handled apart (the
 # backslash goes before their "." or ")").
@@ -169,6 +183,7 @@ def make_env(override_dirs: Sequence[Path] = ()) -> Environment:
     env.filters["pct"] = pct
     env.filters["cell"] = cell
     env.filters["inert_block"] = inert_block
+    env.filters["one_line"] = one_line
     env.filters["first_sentence"] = first_sentence
     env.filters["cap"] = lambda seq, n=LIST_CAP: list(seq)[:n]
     env.globals["more"] = more

@@ -605,3 +605,57 @@ def test_declared_dependencies_no_resolved_package_covers_are_noted_online():
     assert found == []
     [note] = [n for n in notes if "licences" in n]
     assert "gplthing" in note and "1 declared dependency" in note
+
+
+# --- credentials in a dependency URL are masked at the source (UNVAR-108) ------------------------
+
+SECRET_REQ = ("my_pkg @ https://token:s3cretpass@internal.example/"
+              "my_pkg-1.0-py3-none-any.whl")
+
+
+def _inventory_with_url_credentials(ingested, monkeypatch):
+    eng, tool = ingested
+    ctx = build_context(eng, tool)
+    req = ctx.source_root / "requirements.txt"
+    req.write_text(req.read_text(encoding="utf-8") + "\n" + SECRET_REQ + "\n", encoding="utf-8")
+    monkeypatch.delenv("UNVARNISH_DISABLE_OSV", raising=False)
+    monkeypatch.setattr("unvarnish.phases.inventory.lookup_dependencies",
+                        lambda root, options: lookup_dependencies(
+                            root, options, which=_which, run=fake_run({"results": []})))
+    InventoryPhase().run(ctx)
+    return eng, tool, ctx
+
+
+def test_url_credentials_never_reach_dependencies_json_or_the_sbom(ingested, monkeypatch):
+    eng, tool, ctx = _inventory_with_url_credentials(ingested, monkeypatch)
+    raw = ctx.paths.dependencies.read_text(encoding="utf-8")
+    assert "s3cretpass" not in raw and "token:" not in raw
+    assert "https://***@internal.example/my_pkg-1.0-py3-none-any.whl" in raw
+    export_engagement(eng, formats=["cyclonedx"], docs=None, tools=[tool], template=None,
+                      timestamp=STAMP)
+    [path] = eng.exports_dir.glob("sbom-*.cdx.json")
+    sbom = path.read_text(encoding="utf-8")
+    assert "s3cretpass" not in sbom and "***@internal.example" in sbom
+
+
+def test_masking_a_url_constraint_leaves_pinned_detection_alone():
+    from unvarnish.scanners.dependencies import is_pinned
+    masked = DependencyRecord(ecosystem="pypi", name="my_pkg", manifest="requirements.txt",
+                              constraint="@ https://***@internal.example/my_pkg-1.0.whl")
+    raw = masked.model_copy(update={
+        "constraint": "@ https://token:s3cretpass@internal.example/my_pkg-1.0.whl"})
+    assert is_pinned(masked) == is_pinned(raw) is False
+    git = DependencyRecord(ecosystem="npm", name="x", manifest="package.json",
+                           constraint="git+https://***@host/x.git#" + "a" * 40)
+    git_raw = git.model_copy(update={
+        "constraint": "git+https://u:pw@host/x.git#" + "a" * 40})
+    assert is_pinned(git) == is_pinned(git_raw)
+
+
+def test_inventory_hash_changes_with_the_url_masking(ingested, monkeypatch):
+    """An inventory written before the masking holds the secret, so it must rerun once."""
+    eng, tool = ingested
+    ctx = build_context(eng, tool)
+    unmasked_hash = InventoryPhase().inputs_hash(ctx)
+    monkeypatch.setattr("unvarnish.phases.inventory.DEPENDENCY_MASKING", "", raising=False)
+    assert InventoryPhase().inputs_hash(ctx) != unmasked_hash

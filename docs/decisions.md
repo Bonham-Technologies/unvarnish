@@ -24,6 +24,13 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   locally on 2026-11-11, so the cap becomes an exclusion of 0.26.0 alone and the Dependabot
   ignore stays for it. *Cost if wrong:* a parse tree larger than any the suite builds still
   crashes 0.26.1 mid-scan; the fix is restoring `<0.26` and re-locking 0.25.2.
+  **Superseded 2026-12-01 (Dependabot #63): `>=0.23,!=0.26.0,<0.28`.** tree-sitter 0.27
+  refuses a parser that another thread is using ("the parser is already in use"), and
+  `get_parser` was one cached parser per language shared by the parallel tool threads, so
+  `split` failed on files parsed at the same moment. `get_parser` now keeps one parser per
+  thread and language; a grammar that failed to load stays unavailable for the process, so
+  no other thread downloads it again (UNVAR-45). *Cost if wrong:* one parser object per worker thread and language
+  (a few KB each); a caller that hands its parser to another thread would hit the same error.
 - **Run log file deferred to slice 2.** `failures.json` and `status` covered slice 1's reporting.
   *Resolved in slice 2* (`logs/run-<timestamp>.log`).
 
@@ -1836,3 +1843,83 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   severity counts only for all tools together, so the existing severity-count check holds
   against the totals. *Cost if wrong:* none for cached text; the brief's own hash covers the
   template.
+- **Evidence notes are flattened to one line, not escaped (UNVAR-107).** The note sits
+  mid-line after the path, so joining its lines is enough to stop any of it opening a block;
+  `inert_block` would leave blank lines and backslashes in a parenthesis. A note with no line
+  break is returned unchanged, so scanner notes render byte for byte as before. The change is
+  in `findings.md.j2`, so its hash re-renders stale documents with no prose or version bump.
+  *Cost if wrong:* a note that was meant to span lines reads as one run-on line.
+- **Credentials in a dependency's URL are masked where the dependency record is built**, in
+  `parse_manifests` for every manifest type, with the same `mask_userinfo` the findings
+  document uses (`https://***@host/...`). One place covers `dependencies.json` and the SBOM,
+  and every scanner and document that reads that artifact; `ask` indexes no dependency
+  record, and no consumer needs the raw URL (osv-scanner reads the manifests themselves).
+  Pinned detection reads the masked text, and the mask keeps the scheme and everything after
+  the userinfo, so no pinned or unpinned verdict changes. A constant mixed into the
+  inventory's inputs hash makes an older inventory, which holds the secret, rerun once.
+  *Cost if wrong:* a user:password form the pattern misses stays in the artifacts; the manifest
+  itself still holds it, and the secrets scanner reports it there.
+- **The userinfo mask reads the authority first, then falls back to the last "@" (UNVAR-108).**
+  The old pattern stopped at a password's first raw "@" and left the rest of it in the text.
+  It now takes the last "@" before the path, as a URL parser does, so a VCS `@<rev>` keeps its
+  host; with no "@" before the path it is greedy to the last "@" as before, so a raw "/" in a
+  password still goes whole. `SCANNER_TEXT_VERSION` is bumped because hardcoded-infrastructure
+  notes use the same mask. *Cost if wrong:* a password with both a raw "@" and a raw "/" (not
+  a URL any client accepts) keeps its part after the "@".
+
+## Candidate verdict per tool (UNVAR-102)
+
+- **Fixed ordered rules, first match wins, and no model (owner's choice, option A).** A
+  consultant has to defend a "retire" in the room, so every verdict traces to one numbered
+  rule and three to five stated facts; the same inputs always give the same verdict. No model
+  sentence was added: the why line is the rule's own text, and the verdicts are kept out of
+  the prose facts so model text cannot restate or contradict them. *Cost if wrong:* the rules
+  miss context a reader would weigh (a tool's business value), which is why each verdict is
+  labelled a starting point.
+- **Order: retire, merge, replace, fix, not enough evidence, keep.** Constraints are the
+  consultant's own input, so they come first; merging a duplicate beats repairing or
+  rebuilding it; a rebuild question beats a plain fix. *Cost if wrong:* a tool that is both a
+  duplicate and badly broken reads "merge" rather than "replace"; the facts show both.
+- **`must_keep` skips the retire, merge and replace rules, and wins over `retire`.** Keeping a
+  tool the client wanted gone is reversible; retiring one they said must survive is not. A
+  tool in both lists says so in its first fact. *Cost if wrong:* a conflicting config reads as
+  keep or fix until the consultant resolves it.
+- **A constraint names a tool by exact name, ignoring case and edge punctuation.** The lists
+  also hold systems ("SAP integration"), and fuzzy matching would retire the wrong thing.
+  *Cost if wrong:* `retire: [Alpha tool]` does not match a tool called `alpha`; the facts
+  show no constraint, so the miss is visible.
+- **Merge needs more than half of a tool's capabilities in one other tool that ranks ahead
+  of it** (fewer critical and high findings, then more capabilities, then listed first in
+  `engagement.yaml`). A majority is the only threshold that needs no tuning; exactly half is
+  not a merge. Only tools that rank ahead and hold a majority are candidates; of those the
+  partner shares the most rows, a tie going to the better-ranked one. Choosing by shared rows
+  first and checking rank after missed a valid merge when the most-shared tool ranked behind.
+  Only the weaker of two overlapping tools merges, and never into a tool named in
+  `retire`. *Cost if wrong:* at equal health the tool listed second merges into the first;
+  the ranking is in the why line, so the consultant can swap them.
+- **Replace means a critical finding with effort L or XL**, the brief's large bands
+  (UNVAR-99), not a new threshold. A critical problem that takes a week or more to fix is the
+  point at which a rebuild is worth pricing. A critical with no band is fix, as the brief
+  treats an unknown effort as no evidence of a large job. Engineer-days are not used: they are
+  optional and only scale the bands. *Cost if wrong:* one large critical marks a large tool
+  "replace" when the rest of it is sound; the facts give the count.
+- **Fix means any critical or high finding**, the severities the brief's "fix now" and "fix
+  before scaling" buckets start from. Known-exploited advisories (raised to critical,
+  UNVAR-90) and runtimes past end of life (high) arrive through the severity counts, and bus
+  factor through the bus-factor scanner's own high or medium finding; they are listed as facts
+  so they are not counted twice. *Cost if wrong:* a single-author tool with clean code reads
+  "fix" (its fix is a second maintainer); the bus factor fact says why.
+- **"Not enough evidence" is a missing verdict (`null`), not a sixth word**, and only when a
+  tool without a complete model analysis has nothing critical or high: the scanners alone can
+  show a tool needs fixing but not that it is fit to keep. A model analysis is complete only
+  when the model findings exist too: they are written later, by `verify`, so a tool whose
+  `verify` failed or stopped on the budget has a tool model but no model findings, and would
+  otherwise read "keep" on the scanners alone. *Cost if wrong:* a scanner-only tool with one
+  high finding reads "fix" though its code was never read; its facts say "no model analysis"
+  or "model findings missing".
+- **Verdicts live in comparison.json, and the brief reads them from there**, the brief's one
+  input that is not a tool's own artifact (the overlap needs the capability matrix). The
+  brief's inputs hash now includes comparison.json. `VERDICT_RULES_VERSION` joins compare's
+  inputs hash, so upgrading reruns `compare` once to add verdicts to an existing comparison;
+  its model calls come from the cache unless the cache was cleared. *Cost if wrong:* an
+  engagement without a cache repeats two or three model calls once after upgrading.
