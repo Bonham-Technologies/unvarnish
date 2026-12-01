@@ -302,16 +302,17 @@ configuration error.
   runs it in an empty temp folder of its own: a `.gitleaksignore` in the folder you start
   Unvarnish from has no effect (UNVAR-66).
   Look for the "Scanner suppression files in the source" finding and review its entries.
-- This repository has no `.gitleaksignore` (UNVAR-72): its public history starts at one
-  snapshot commit and holds no credential-shaped fixture whole. Check the repo with
+- This repository's `.gitleaksignore` lists one fingerprint (UNVAR-105): the AI-usage
+  scanner's fake `curl -u` credential in its tests, which the owner confirmed is a fixture. Check the repo with
   `gitleaks git . --redact` and `gitleaks dir . --redact`; both should say "no leaks found" (a
   shallow clone scans only what it has, so fetch full history first). Run `gitleaks dir` on a
   clean checkout: it ignores `.gitignore`, and after a test run the bytecode in `__pycache__`
   holds fixtures whole, because Python joins string fragments when it compiles them. A new
   finding means a new leak or a whole-token fixture: fragment the fixture as UNVAR-36 did. A
-  confirmed false positive or a revoked leak can still be listed in a new `.gitleaksignore` by
-  its fingerprint in this history; `tests/test_repo_hygiene.py` rejects only the old archive's
-  commits.
+  confirmed false positive or a revoked leak can be added to `.gitleaksignore` by its
+  fingerprint in this history, with a comment naming its ticket; `tests/test_repo_hygiene.py`
+  pins the file to the confirmed set, so the test changes with it, and rejects the old
+  archive's commits.
 
 ## SAST (Opengrep)
 

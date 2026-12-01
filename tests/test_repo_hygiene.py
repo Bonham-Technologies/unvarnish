@@ -284,8 +284,8 @@ def test_gitleaksignore_allowlists_only_confirmed_test_fixtures():
     # week unless it is allowlisted; nothing else may be, so a real leak is never hidden.
     path = ROOT / ".gitleaksignore"
     assert path.exists(), ".gitleaksignore is missing"
-    lines = path.read_text(encoding="utf-8").splitlines()
-    entries = {line.strip() for line in lines if line.strip() and not line.startswith("#")}
+    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+    entries = {line for line in lines if line and not line.startswith("#")}
     assert entries == CONFIRMED_FIXTURE_FINGERPRINTS
     assert all(e.split(":")[1].startswith("tests/") for e in entries)
     comments = [line for line in lines if line.startswith("#")]
