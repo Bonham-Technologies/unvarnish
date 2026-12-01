@@ -195,7 +195,7 @@ One row per finding. Impact, remediation, and excerpts for each are in
 
 **Evidence.**
 {% for e in f.evidence %}
-- `{{ e.path }}{% if e.line_start %}:{{ e.line_start }}{% if e.line_end and e.line_end != e.line_start %}-{{ e.line_end }}{% endif %}{% endif %}`{% if e.excerpt %} — {{ e.excerpt | code_span }}{% endif %}{% if e.note %} ({{ e.note }}){% endif %}{{ "" }}
+- `{{ e.path }}{% if e.line_start %}:{{ e.line_start }}{% if e.line_end and e.line_end != e.line_start %}-{{ e.line_end }}{% endif %}{% endif %}`{% if e.excerpt %} — {{ e.excerpt | code_span }}{% endif %}{% if e.note %} ({{ e.note | one_line }}){% endif %}{{ "" }}
 {% endfor %}
 {{ "" }}
 {% endfor %}
