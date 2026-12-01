@@ -1923,3 +1923,46 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   inputs hash, so upgrading reruns `compare` once to add verdicts to an existing comparison;
   its model calls come from the cache unless the cache was cleared. *Cost if wrong:* an
   engagement without a cache repeats two or three model calls once after upgrading.
+
+## Model self-test (UNVAR-103)
+
+- **One request per case, the real prompts and schemas, at most four calls.** `unvarnish
+  model selftest` sends the extract, tool rollup and verify requests a run sends, built by
+  the same functions, so it measures what a run depends on; a reply is parsed as a run's
+  first attempt is (fences and prose stripped, unquoted keys and trailing commas repaired)
+  but never retried or repaired by a second call, because a model that needs those pays for
+  them on every unit. The one extra call is a JSON-in-prompt resend when the server rejects
+  a schema as too large, as a run does, and only while the four-call limit leaves room for
+  the cases still to send. *Cost if wrong:* a model that a run would rescue with a retry is
+  rated weak on schema; the detail names the case, and the run still works.
+- **The model is called directly: no response cache, no refusal fallback.** A cached reply
+  says nothing about the model configured today, and a fallback would score another model.
+  The extract phase's model is tested unless `--backend` or `--model` names another.
+  *Cost if wrong:* a refusal of the fixture counts as an invalid reply, which a run with a
+  fallback configured would survive.
+- **Five dimensions, each pass, weak or unfit; the verdict is the worst.** Unfit is kept for
+  what makes a run's output untrustworthy: two or more replies that do not validate, a
+  finding citing lines the file does not have, a verifier that confirms a false high
+  finding. Everything else that fails is weak, as is a dimension left unscored because its
+  case had no valid reply. Thresholds are in `docs/operations.md`. *Cost if wrong:* one
+  small fixture is a sample of one; a model can pass it and still do badly on a large
+  codebase, which is why the result is a warning, not a gate.
+- **The placeholder is a template value, not `changeme`.** The verify phase already treats
+  `changeme`, `password` and the empty string as weak real credentials and rejects only
+  template values such as `<your-key>` without a model call; the fixture uses
+  `<your-gateway-key-here>` so the self-test agrees with the run. A credential claim at
+  medium or above on that line fails; a low note that the key belongs in the environment
+  does not. *Cost if wrong:* a model that reports placeholders at low severity is not
+  flagged, and those findings are not verified.
+- **The verify case is a false SQL injection claim, not a placeholder claim.** A run rejects
+  placeholder claims before the model sees them, so a placeholder there would measure
+  nothing a run uses; rejecting a confident claim against a parameterised query is the
+  verifier's real job. *Cost if wrong:* a verifier that rejects everything passes this
+  dimension; the citations dimension does not catch that either.
+- **The record is model-selftest.json at the engagement root, and only a matching model is
+  noted in a document.** The latest result is kept (each run replaces it) and is an input of
+  each tool's render phase only when the file exists, so engagements without one render as
+  before. A weak or unfit result is noted under "Not analysed" in the findings document of a
+  tool whose extraction used the same backend and model. *Cost if wrong:* a tool analysed
+  before the self-test was run on its model gets the note on its next render, which is
+  correct about the model but not about when it was tested; the note gives the date.

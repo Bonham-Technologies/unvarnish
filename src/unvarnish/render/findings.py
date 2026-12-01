@@ -146,6 +146,19 @@ def model_gaps(inp: RenderInputs) -> dict:
     }
 
 
+def selftest_note(inp: RenderInputs) -> dict | None:
+    """The engagement's model self-test, when it rated the model that analysed this tool weak
+    or unfit (UNVAR-103); None otherwise."""
+    rec, state = inp.model_selftest, inp.extract_state
+    if rec is None or state is None or rec.verdict == "pass":
+        return None
+    if (rec.backend, rec.model) != (state.backend, state.model):
+        return None
+    return {"backend": rec.backend, "model": rec.model, "verdict": rec.verdict,
+            "date": rec.tested_at.date().isoformat(),
+            "failed": [f"{d.name}: {d.detail}" for d in rec.failed()]}
+
+
 def remediation_outlook(findings: list[Finding], days: EffortDays | None) -> dict:
     """The "Remediation outlook" table: findings by effort band and severity, counted from the
     findings themselves; engineer-days only when `report.effort_days` is set (UNVAR-42)."""
@@ -255,7 +268,9 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     binaries = [f.path for f in live if f.classification == Classification.binary]
     skipped_at_ingest = list(ctx.meta.skipped_at_ingest)
     gaps = model_gaps(inp)
+    selftest = selftest_note(inp)
     everything_analysed = not (
+        selftest or
         not_analysed or skipped_at_ingest or binaries or census.failures or scan.skipped
         or not git.available or scan.notes or census.notes
         or gaps["windowed"]["count"] or gaps["failed_units_count"] or gaps["failed_modules"]
@@ -337,6 +352,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "skipped_at_ingest": skipped_at_ingest,
         "tracked_despite_gitignore": list(census.tracked_despite_gitignore),
         "model_gaps": gaps, "everything_analysed": everything_analysed,
+        "model_selftest": selftest,
         "prose_facts": prose_facts, "diagrams": {}, "delta": delta_context(inp.delta),
         "outlook": remediation_outlook(all_findings, ctx.config.report.effort_days),
     }

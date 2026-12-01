@@ -93,12 +93,15 @@ class RenderPhase:
         baseline_part = ([hash_files([ctx.paths.baseline]), ",".join(sorted(b.accepted)),
                           str(b.line_drift), str(DELTA_SCHEMA_VERSION), MATCH_VERSION]
                          if ctx.paths.baseline.exists() else [])
+        # Likewise the model self-test record (UNVAR-103): only when there is one.
+        selftest = ctx.engagement.model_selftest_file
+        selftest_part = [hash_files([selftest])] if selftest.exists() else []
         return hash_inputs([
             hash_files(self._inputs(ctx)),
             *(template_source_hash(env, t) for t, _, _, _ in DOCUMENTS),
             ctx.config.client or "", ctx.config.consultant or "", ctx.config.report.tone,
             ctx.config.report.detail_from,  # the findings template compacts below it (UNVAR-51)
-            PROSE_PROMPT_VERSION, model_part, *baseline_part,
+            PROSE_PROMPT_VERSION, model_part, *baseline_part, *selftest_part,
             *effort_days_part(ctx.config),
         ])
 
