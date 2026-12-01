@@ -196,11 +196,22 @@ configuration error.
 - The allowlist never reaches osv-scanner, and osv-scanner always gets Unvarnish's own empty
   `--config`, so an `osv-scanner.toml` in the vetted repository cannot override or ignore a
   package's licence, just as it cannot hide advisories.
+- The inventory reads exact versions offline from the lockfile beside each manifest
+  (UNVAR-104): package-lock.json (v1 to v3), yarn.lock (classic and berry), pnpm-lock.yaml,
+  poetry.lock, uv.lock, Cargo.lock, Gemfile.lock, composer.lock and go.sum. Each declared
+  dependency gains the version the lockfile resolved, and every other package it lists is
+  recorded as transitive; the findings document's "Dependencies declared" row adds how many
+  packages the lockfiles resolved. A lockfile that cannot be parsed, or one over 25 MB, is
+  listed under "Not analysed" and its folder's dependencies stay as the manifest declares them.
+  No resolved URL is stored. Adding or changing a lockfile reruns the inventory once.
 - `unvarnish export --format cyclonedx [tool...]` writes `exports/sbom-<tool>-<timestamp>.cdx.json`
-  (CycloneDX 1.6, JSON) from `inventory/dependencies.json`, with no osv-scanner call: declared
-  dependencies (package URL, exact version or the constraint as `unvarnish:constraint`, the
-  manifest as `unvarnish:manifest`, dev dependencies with scope `optional`), online also the
-  packages osv-scanner resolved, and each package an advisory names. Advisories are
+  (CycloneDX 1.6, JSON) from `inventory/dependencies.json`, with no osv-scanner call: every
+  dependency record (package URL; the exact version from a lockfile or a pinned manifest, else
+  the constraint as `unvarnish:constraint`; `unvarnish:version_source` saying which, or
+  "constraint only"; `unvarnish:manifest` and `unvarnish:lockfile`; `unvarnish:dependency`
+  direct or transitive; dev dependencies with scope `optional`), online also the packages
+  osv-scanner resolved, and each package an advisory names. The tool depends on its direct
+  dependencies, and the metadata counts components, direct and transitive dependencies. Advisories are
   `vulnerabilities` with their aliases as references, the severity Unvarnish rated, the KEV and
   EPSS data as properties, and `affects` pointing at the component. The metadata says whether
   licences and advisories were checked. A tool not yet inventoried is skipped. Rerun `export`

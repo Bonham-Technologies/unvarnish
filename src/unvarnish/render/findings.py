@@ -20,6 +20,7 @@ from unvarnish.scanners.end_of_life import data_age_warning, eol_counts
 from unvarnish.schemas.delta import Delta, DeltaEntry, DeltaStatus
 from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, Severity, Source, Verification
 from unvarnish.schemas.git import GitStats
+from unvarnish.schemas.inventory import Dependencies
 from unvarnish.util.plural import plural
 
 EXAMPLES_PER_REASON = 5
@@ -223,6 +224,16 @@ def delta_context(delta: Delta | None) -> dict | None:
     }
 
 
+def dependency_counts(deps: Dependencies) -> dict:
+    """The declared (direct) dependencies, and what the lockfiles resolved: counts only, so a
+    lockfile with thousands of packages is one row, not thousands (UNVAR-104)."""
+    resolved = [d for d in deps.dependencies if d.lockfile and d.version]
+    direct = sum(1 for d in resolved if d.direct)
+    return {"declared": sum(1 for d in deps.dependencies if d.direct),
+            "lockfiles": len(deps.lockfiles), "resolved": len(resolved),
+            "direct": direct, "transitive": len(resolved) - direct}
+
+
 def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     census, metrics, git, deps, scan = inp.census, inp.metrics, inp.git, inp.deps, inp.scan
     live = [f for f in census.files if not f.excluded]
@@ -291,6 +302,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "end_of_life": ({**eol_counts(scan.findings), "date": deps.eol_data_date,
                          "stale": data_age_warning(scan.notes)}
                         if "end_of_life" in scan.scanners_run else None),
+        "dependencies": dependency_counts(deps),
         "known_exploited": ({
             "count": sum(1 for a in deps.advisories if a.get("kev")),
             "advisories": len(deps.advisories), "date": deps.exploit_data_date,

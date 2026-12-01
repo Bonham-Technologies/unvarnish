@@ -115,10 +115,21 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   band; it is in `findings.json` and the documents.
 - [UNVAR-42] The executive summary prose does not mention the remediation outlook.
 
-- [UNVAR-93] An offline SBOM lists the declared dependencies and the packages advisories name,
-  not the full set a lockfile resolves: osv-scanner's package list is kept only online, with
-  the licences. A declared range shows as a constraint, without a version, unless online
-  resolution found exactly one version for it.
+- [UNVAR-93] An offline SBOM has exact versions and transitive packages only where a lockfile
+  Unvarnish reads sits beside the manifest (UNVAR-104). Without one (requirements.txt with
+  ranges, pom.xml, Pipfile.lock, pdm.lock, bun.lockb, a Gradle or NuGet lockfile) a declared
+  range shows as a constraint, without a version, unless online resolution found exactly one
+  version for it. Licences remain "not checked" offline.
+- [UNVAR-104] A lockfile resolves the manifests in its own folder only: an npm, pnpm or yarn
+  workspace's sub-package, or a Cargo workspace member in its own folder, keeps its declared
+  constraint without a version, though its packages are listed from the root lockfile.
+- [UNVAR-104] A declared package the lockfile resolves to more than one version, none of them
+  marked direct, keeps its constraint; both versions are listed as transitive.
+- [UNVAR-104] Transitive packages carry a dev flag only where the lockfile records one
+  (package-lock, pnpm v5 and v6, poetry.lock, composer.lock); elsewhere a dev-only transitive
+  package is listed as required.
+- [UNVAR-104] A truncated YAML or Gemfile.lock that still parses is read as far as it goes;
+  only a file that fails to parse, or an entry without a version, falls back with a note.
 - [UNVAR-93] Licence findings cover dev-only packages from a lockfile too, which are not
   distributed with the tool; the finding lists them by name for the consultant to judge.
 - [UNVAR-93] Licence identifiers match exactly (case aside): an allowlist with `GPL-3.0-only`

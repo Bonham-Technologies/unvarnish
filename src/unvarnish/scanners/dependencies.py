@@ -28,6 +28,8 @@ LOCKFILE_NAMES: dict[str, set[str]] = {
     "npm": {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb"},
     "cargo": {"Cargo.lock"},
     "go": {"go.sum"},
+    "rubygems": {"Gemfile.lock"},
+    "packagist": {"composer.lock"},
 }
 EXACT_VERSION = re.compile(r"^v?\d+(?:\.\d+)*(?:[-+][\w.]+)?$")
 LOCAL_PREFIXES = ("path:", "file:", "link:", "portal:", "workspace")
@@ -216,7 +218,7 @@ class DependenciesScanner:
         # A declared dependency osv-scanner resolved no version for (a range without a
         # lockfile, say) has no licence to check: say so, rather than let it pass silently.
         unresolved = list(dict.fromkeys(f"{r.name} ({r.manifest})" for r in deps.dependencies
-                                        if r.licences is None))
+                                        if r.licences is None and r.direct))
         if unresolved:
             n = len(unresolved)
             listed = ", ".join(unresolved[:MAX_UNPINNED])
@@ -297,8 +299,9 @@ class DependenciesScanner:
     def _unpinned(self, ctx: ScanContext) -> list[Finding]:
         names = {PurePosixPath(f.path).name for f in ctx.census.files}
         locked = {eco for eco, files in LOCKFILE_NAMES.items() if names & files}
+        # a transitive package is the lockfile's, never declared with a range (UNVAR-104)
         loose = [d for d in ctx.dependencies.dependencies
-                 if not d.dev and d.ecosystem not in locked and not is_pinned(d)]
+                 if d.direct and not d.dev and d.ecosystem not in locked and not is_pinned(d)]
         if not loose:
             return []
         by_manifest: dict[str, list[DependencyRecord]] = defaultdict(list)

@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis import eol, treesitter, vulndata
 from unvarnish.analysis.advisories import lookup_dependencies
-from unvarnish.analysis.dependencies import parse_manifests
+from unvarnish.analysis.dependencies import frameworks_of, parse_manifests
 from unvarnish.analysis.languages import (
     Classification,
     Excluder,
@@ -16,6 +16,7 @@ from unvarnish.analysis.languages import (
     is_binary,
 )
 from unvarnish.analysis.licences import attach_licences
+from unvarnish.analysis.lockfiles import apply_lockfiles
 from unvarnish.analysis.metrics import compute_metrics, count_lines_in_file
 from unvarnish.artifacts import (
     digest_file,
@@ -37,8 +38,10 @@ from unvarnish.util.gitcmd import GitError, git, is_git_repo
 from unvarnish.util.plural import plural
 
 # Mixed into the inputs hash: an inventory written before dependency URLs were masked holds
-# their credentials, so it reruns once (UNVAR-108). Bump it when the masking changes.
-DEPENDENCY_MASKING = "url-userinfo-masked"
+# their credentials (UNVAR-108), and one written before lockfiles were read has no exact
+# versions (UNVAR-104), so each reruns once. Bump it when what the inventory reads from
+# manifests or lockfiles changes. A lockfile added or edited later changes the tree's hash.
+DEPENDENCY_RECORDS = "url-userinfo-masked;lockfile-versions"
 SAMPLE_BYTES = 8192
 METRICS_CLASSES = {Classification.source, Classification.test}
 
@@ -137,7 +140,7 @@ class InventoryPhase:
         # before them reruns once; offline adds nothing and its hash is what it was.
         if ctx.config.scanners.get("dependencies", {}).get("offline", True) is False:
             parts.append("licences")
-        parts.append(DEPENDENCY_MASKING)
+        parts.append(DEPENDENCY_RECORDS)
         return hash_inputs(parts)
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
@@ -194,13 +197,14 @@ class InventoryPhase:
                 except Exception as exc:  # one bad file never kills a run
                     failures.append(f"{rec.path}: metrics failed: {exc!r}")
 
-        deps, frameworks, manifest_failures = parse_manifests(root, records)
+        deps, _, manifest_failures = parse_manifests(root, records)
         failures.extend(manifest_failures)
+        deps, lockfiles, lock_notes = apply_lockfiles(root, records, deps)
         gaps = sorted(g for g in measured if treesitter.grammar_unavailable(g))
         census = Census(tool=ctx.tool, files=records, totals=totals, languages=languages,
-                        frameworks=frameworks, failures=failures,
+                        frameworks=frameworks_of(deps), failures=failures,
                         tracked_despite_gitignore=tracked_ignored, grammars_unavailable=gaps,
-                        notes=[grammar_note(g, measured[g]) for g in gaps],
+                        notes=[grammar_note(g, measured[g]) for g in gaps] + lock_notes,
                         content_digest=digest.hexdigest())
         eol_date = eol.bundle_date()
         h = self._hash(ctx, gaps, eol_date, vulndata.bundle_date())
@@ -223,7 +227,7 @@ class InventoryPhase:
                                     exploit_data_note=exploit_note,
                                     licences_checked=packages is not None,
                                     licences_note=licences_note,
-                                    packages=packages or []),
+                                    packages=packages or [], lockfiles=lockfiles),
                        produced_by=self.name, inputs_hash=h)
         message = f"{plural(totals.files, 'file')}, {len(metrics)} measured"
         if gaps:
