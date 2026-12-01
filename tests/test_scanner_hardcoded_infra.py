@@ -50,6 +50,15 @@ def test_mask_userinfo():
     assert mask_userinfo("https://api.acme.com/x") == "https://api.acme.com/x"
 
 
+def test_mask_userinfo_removes_a_password_with_a_raw_at_or_slash_whole():
+    """UNVAR-108: a password with an unencoded "@" lost only its part before that "@"."""
+    assert mask_userinfo("https://tok:p@ss@host/x.whl") == "https://***@host/x.whl"
+    assert mask_userinfo("https://tok:pa/ss@host/x.whl") == "https://***@host/x.whl"
+    assert mask_userinfo("git+https://tok@host/r.git@v1") == "git+https://***@host/r.git@v1"
+    assert mask_userinfo("git+https://u:tok@host/r.git@v1") == "git+https://***@host/r.git@v1"
+    assert mask_userinfo("https://@host/x") == "https://@host/x"
+
+
 def _scan(engagement, synthetic_repo, files: dict[str, str]):
     from unvarnish.phases.ingest import ingest_tool
 

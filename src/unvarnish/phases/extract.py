@@ -24,7 +24,12 @@ from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.phases.modelrun import has_failures, merge_failures
 from unvarnish.scanners.ai_usage import ai_hints
 from unvarnish.scanners.client_exposure import route_hints
-from unvarnish.scanners.secrets import redact_model_text, redact_text
+from unvarnish.scanners.secrets import (
+    MODEL_TEXT_REDACTION,
+    mask_userinfo,
+    redact_model_text,
+    redact_text,
+)
 from unvarnish.schemas.analysis import (
     CandidateFinding,
     ExtractState,
@@ -63,15 +68,27 @@ def to_findings(
     return findings, dropped
 
 
+def has_url_credentials(source: bytes) -> bool:
+    """Whether a file holds a scheme URL with a user or password, which a model reading it
+    could repeat (UNVAR-127)."""
+    text = source.decode("utf-8", errors="replace")
+    return mask_userinfo(text) != text
+
+
 def unit_inputs_hash(unit: Unit, source: bytes, backend_name: str, model: str,
-                     effort: str | None, notes: list[str] | None = None) -> str:
+                     effort: str | None, notes: list[str] | None = None,
+                     url_credentials: bool = False) -> str:
     # Scanner notes join the hash only when present, so units without any keep their cache;
     # so does the escaping of hidden characters (UNVAR-92): only a unit that has some, and
-    # was extracted from the raw text before, is asked again.
+    # was extracted from the raw text before, is asked again. Likewise the model-text
+    # redaction: only a unit whose file holds URL credentials (`url_credentials`: in the unit,
+    # or in a neighbour whose purpose it was shown) is asked again and redacted with the
+    # current rules (UNVAR-127).
     escaped = has_hidden(source.decode("utf-8", errors="replace"), at_start=False)
     return hash_inputs([hashlib.sha256(source).hexdigest(), unit.id, backend_name, model,
                         PROMPT_VERSION, effort or "", *(["\n".join(notes)] if notes else []),
-                        *(["hidden-text-escaped"] if escaped else [])])
+                        *(["hidden-text-escaped"] if escaped else []),
+                        *([MODEL_TEXT_REDACTION] if url_credentials else [])])
 
 
 def unit_notes(unit: Unit, hints: dict[str, list[int]],
@@ -108,6 +125,7 @@ class ExtractPhase:
         hints = route_hints(ctx.paths.scanner_findings)
         ai = ai_hints(ctx.paths.ai_usage)
         return hash_inputs([hash_files([ctx.paths.units_index]), model_part, PROMPT_VERSION,
+                            MODEL_TEXT_REDACTION,
                             *([json.dumps(hints, sort_keys=True)] if hints else []),
                             *([json.dumps(ai, sort_keys=True)] if ai else [])])
 
@@ -147,11 +165,13 @@ class ExtractPhase:
             uid: str | None = None  # the unit in hand when an error escapes
             try:
                 source_bytes = (ctx.source_root / module_id).read_bytes()
+                credentials = has_url_credentials(source_bytes)
                 for uid in unit_ids:
                     unit = by_id[uid]
                     chunk = source_bytes[unit.byte_start:unit.byte_end]
                     notes = unit_notes(unit, hints, ai)
-                    h = unit_inputs_hash(unit, chunk, backend.name, backend.model, effort, notes)
+                    h = unit_inputs_hash(unit, chunk, backend.name, backend.model, effort, notes,
+                                         url_credentials=credentials)
                     out_path = ctx.paths.unit_dir / f"{uid}.json"
                     if out_path.exists():
                         try:

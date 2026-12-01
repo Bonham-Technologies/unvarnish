@@ -420,3 +420,94 @@ def test_every_table_in_the_brief_starts_after_a_blank_line(engagement, syntheti
     for i, line in enumerate(lines):
         if line.startswith("|") and i > 0 and not lines[i - 1].startswith("|"):
             assert lines[i - 1].strip() == "", f"table at line {i + 1} follows {lines[i - 1]!r}"
+
+
+# --- a stale comparison or brief is flagged, never blocking (UNVAR-111) ---------------------
+
+def _fresh_pair(tmp_path, synthetic_repo, fake_llm):
+    """Two tools from their own copy of the repo, run and compared."""
+    from tests.test_cli_compare import _engagement
+
+    repo = tmp_path / "src-copy"
+    shutil.copytree(synthetic_repo, repo)
+    eng = _engagement(tmp_path, repo, fake_llm)
+    fake_llm.autofill = True
+    assert runner.invoke(app, ["run", "-e", str(eng.root)]).exit_code == 0
+    assert runner.invoke(app, ["compare", "-e", str(eng.root)]).exit_code == 0
+    return eng, repo
+
+
+def _change_source(eng, repo):
+    for name in eng.tool_names():  # the tools are copies or links of `repo`; touch what they use
+        src = eng.tool_paths(name).root
+        for f in (repo / "app.py", *src.rglob("app.py")):
+            if f.is_file():
+                f.write_text(f.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("doc", ["brief", "comparison"])
+def test_export_warns_when_the_comparison_is_stale_and_not_when_fresh(
+        tmp_path, synthetic_repo, fake_llm, monkeypatch, doc):
+    monkeypatch.setattr(exporter_module, "run_pandoc", _fake_pandoc_ok)
+    monkeypatch.setattr(exporter_module.shutil, "which", lambda t: "/x")
+    monkeypatch.setattr(exporter_module, "render_with_dot", _fake_render)
+    eng, repo = _fresh_pair(tmp_path, synthetic_repo, fake_llm)
+    args = ["export", "--doc", doc, "--format", "html", "-e", str(eng.root)]
+    fresh = runner.invoke(app, args)
+    assert fresh.exit_code == 0, fresh.output
+    assert "out of date" not in fresh.output and "unvarnish compare" not in fresh.output
+    _change_source(eng, repo)
+    assert runner.invoke(app, ["run", "-e", str(eng.root)]).exit_code == 0
+    stale = runner.invoke(app, args)
+    assert stale.exit_code == 0 and "ok" in stale.output, stale.output
+    assert f"{doc} is out of date" in stale.output
+    assert "unvarnish compare" in stale.output
+    assert runner.invoke(app, ["compare", "-e", str(eng.root)]).exit_code == 0
+    again = runner.invoke(app, args)
+    assert again.exit_code == 0
+    assert "out of date" not in again.output and "unvarnish compare" not in again.output
+
+
+def test_run_says_the_comparison_and_brief_are_out_of_date(tmp_path, synthetic_repo, fake_llm):
+    eng, repo = _fresh_pair(tmp_path, synthetic_repo, fake_llm)
+    quiet = runner.invoke(app, ["run", "-e", str(eng.root)])
+    assert "out of date" not in quiet.output
+    _change_source(eng, repo)
+    out = runner.invoke(app, ["run", "-e", str(eng.root)])
+    assert out.exit_code == 0, out.output
+    assert "comparison and brief are out of date" in out.output.replace("\n", " ")
+    assert "unvarnish compare" in out.output
+
+
+def test_run_without_a_comparison_says_nothing_about_it(tmp_path, synthetic_repo, fake_llm):
+    from tests.test_cli_compare import _engagement
+
+    eng = _engagement(tmp_path, synthetic_repo, fake_llm)
+    fake_llm.autofill = True
+    out = runner.invoke(app, ["run", "-e", str(eng.root)])
+    assert out.exit_code == 0 and "out of date" not in out.output
+
+
+def test_a_failing_staleness_check_never_fails_an_export(engagement, synthetic_repo,
+                                                          monkeypatch):
+    """UNVAR-111: the stale warning is a hint, so an export still succeeds when the check
+    itself fails, and an export of per-tool documents never runs the check."""
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub)
+    run_comparison(engagement, backend=stub)
+    monkeypatch.setattr(exporter_module, "run_pandoc", _fake_pandoc_ok)
+    monkeypatch.setattr(exporter_module.shutil, "which", lambda t: "/x")
+    calls = []
+
+    def broken(eng):
+        calls.append(eng)
+        raise ValueError("unreadable artifact")
+
+    monkeypatch.setattr(exporter_module, "stale_comparison_docs", broken)
+    report = export_engagement(engagement, formats=["html"], docs=["findings"],
+                               tools=["alpha"], template=None, render=_fake_render)
+    assert calls == [] and [i.status for i in report.items] == ["ok"]
+    report = export_engagement(engagement, formats=["html"], docs=["brief"], tools=None,
+                               template=None, render=_fake_render)
+    assert [(i.doc, i.status) for i in report.items] == [("brief", "ok")]
+    assert not any("out of date" in w for w in report.warnings)

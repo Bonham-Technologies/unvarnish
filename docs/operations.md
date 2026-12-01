@@ -8,24 +8,53 @@ Practical notes for running Unvarnish on an engagement, from the live runs so fa
    It also reports unknown keys and built-in scanner options of the wrong type; any command
    names an invalid value in `engagement.yaml` or a `tool.yaml` by file and dotted key and
    exits 2.
-2. Run `scripts/smoke.sh` with a real key once per machine and model. It ingests two small tools,
+2. `unvarnish model selftest` checks that the model can do the analysis, not only answer:
+   see "Model self-test" below. Run it before a billed run on any model you have not used
+   before, above all a client's on-prem one.
+3. Run `scripts/smoke.sh` with a real key once per machine and model. It ingests two small tools,
    runs every phase, compares, asks one question, and exports HTML. Two bugs that the offline
    suite could not see were found this way (see `docs/decisions.md`, live smoke test).
-3. For document exports, `pandoc` 2.19 or later, Graphviz `dot`, and `weasyprint` (PDF only)
+4. For document exports, `pandoc` 2.19 or later, Graphviz `dot`, and `weasyprint` (PDF only)
    must be on PATH, or use the Docker image (SARIF and CSV exports need none of them).
    `apt install pandoc` on Ubuntu 22.04 or Debian 12 is too old; `unvarnish export` says so
    and exits 2. For tagged (PDF/UA-1) PDFs, weasyprint must be 66.0 or later (tested with
    70.0, the image's): `pip install 'weasyprint>=66'` or `brew install weasyprint`. Debian's
    (62.3) and Ubuntu 24.04's (61) packages are older, and their tagged PDFs hide every link, so with them `export`
    writes the PDFs untagged and prints a warning that says so.
-4. git 2.31 or later (the Docker image has 2.47). gitleaks' own git calls rely on
+5. git 2.31 or later (the Docker image has 2.47). gitleaks' own git calls rely on
    `GIT_CONFIG_COUNT` to keep a vetted repo's hooks and its filter and textconv drivers from
    running, and older git ignores it.
-5. A local repo's own filter drivers never run, so a repo encrypted with git-crypt, or one
+6. A local repo's own filter drivers never run, so a repo encrypted with git-crypt, or one
    whose LFS filter is set in its own `.git/config` (`git lfs install --local`), is analysed
    as stored in git: ciphertext or LFS pointer files. Decrypt or `git lfs pull` into a plain
    folder and add that with `--files` when those files matter. LFS set up in the operator's
    global config still works for clones and `--branch` checkouts.
+
+## Before you travel
+
+Run this on a connected machine before leaving for a site, ideally the day before, with the
+engagement folder you will take (or the image you will carry):
+
+1. `unvarnish doctor -e <engagement>` (in the image:
+   `docker run --rm --network none -v "$E:/engagement" unvarnish doctor`). It reads only local
+   files and `<tool> --version`, never the network, and prints one row each for the tree-sitter
+   grammars, the end-of-life bundle, the exploit data bundle, the offline OSV databases, pandoc,
+   Graphviz, weasyprint, git, gitleaks and osv-scanner: present, stale, partial, absent,
+   unreadable or too old, each data set's date and age against its `max_data_age_days`
+   (end-of-life 90 days; exploit data and OSV databases 30, from
+   `scanners.dependencies.max_data_age_days`), and the exact command that refreshes or
+   installs it. It exits 1 when anything the engagement needs is missing; stale data is shown
+   but does not fail it, since a run still uses it with a note. Outside an engagement it
+   checks against a new engagement's defaults (`unvarnish init`), so a laptop with no
+   weasyprint fails on PDF export even if you only want HTML. `--json` prints the same as JSON.
+2. Run every refresh command the table shows for an absent or stale row, then `doctor` again
+   until it says "Ready". For the image, rebuild the site kit (`scripts/site-kit.sh`, which runs
+   `doctor` in its image check) rather than patching data into it.
+3. If the site's model server is reachable from where you are now, `unvarnish doctor -e
+   <engagement> --probe-backend` sends one unauthenticated request to each backend the
+   engagement's models name (no key, no tokens: any HTTP answer, a 401 included, counts as
+   reachable; user info or a query in a `base_url` is dropped, never sent). `unvarnish config check` then tests the key and the model itself.
+4. Pack the kit, the engagement folder and this runbook (`docs/site-kit.md`).
 
 ## Keys
 
@@ -196,11 +225,28 @@ configuration error.
 - The allowlist never reaches osv-scanner, and osv-scanner always gets Unvarnish's own empty
   `--config`, so an `osv-scanner.toml` in the vetted repository cannot override or ignore a
   package's licence, just as it cannot hide advisories.
+- The inventory reads exact versions offline from the lockfile beside each manifest
+  (UNVAR-104): package-lock.json (v1 to v3), yarn.lock (classic and berry), pnpm-lock.yaml,
+  poetry.lock, uv.lock, Cargo.lock, Gemfile.lock, composer.lock and go.sum. Each declared
+  dependency gains the version the lockfile resolved, unless the manifest pins another
+  version exactly, and every other package it lists is recorded as transitive. A root
+  lockfile also resolves the workspace members it names (pnpm importers, yarn berry and uv
+  workspaces, package-lock workspace folders). The declared dependencies are always the
+  manifests' own, so a lockfile never changes the declared count, the frameworks or the
+  unpinned finding; the findings document's "Dependencies declared" row adds how many
+  packages the lockfiles resolved. `composer.json` is read as a manifest too: its `require`
+  and `require-dev` packages (platform requirements such as `php` and `ext-json` are not
+  packages). A lockfile that cannot be parsed, or one over 25 MB, is
+  listed under "Not analysed" and its folder's dependencies stay as the manifest declares them.
+  No resolved URL is stored. Adding or changing a lockfile reruns the inventory once.
 - `unvarnish export --format cyclonedx [tool...]` writes `exports/sbom-<tool>-<timestamp>.cdx.json`
-  (CycloneDX 1.6, JSON) from `inventory/dependencies.json`, with no osv-scanner call: declared
-  dependencies (package URL, exact version or the constraint as `unvarnish:constraint`, the
-  manifest as `unvarnish:manifest`, dev dependencies with scope `optional`), online also the
-  packages osv-scanner resolved, and each package an advisory names. Advisories are
+  (CycloneDX 1.6, JSON) from `inventory/dependencies.json`, with no osv-scanner call: every
+  dependency record (package URL; the exact version from a lockfile or a pinned manifest, else
+  the constraint as `unvarnish:constraint`; `unvarnish:version_source` saying which, or
+  "constraint only"; `unvarnish:manifest` and `unvarnish:lockfile`; `unvarnish:dependency`
+  direct or transitive; dev dependencies with scope `optional`), online also the packages
+  osv-scanner resolved, and each package an advisory names. The tool depends on its direct
+  dependencies, and the metadata counts components, direct and transitive dependencies. Advisories are
   `vulnerabilities` with their aliases as references, the severity Unvarnish rated, the KEV and
   EPSS data as properties, and `affects` pointing at the component. The metadata says whether
   licences and advisories were checked. A tool not yet inventoried is skipped. Rerun `export`
@@ -244,10 +290,15 @@ configuration error.
   the KEV catalog version, the EPSS model version and score date, `attribution` and `kev`, CVE
   to date added); each other line is `CVE-YYYY-NNNN,epss,percentile`. A run streams the
   scores and keeps only the CVEs its advisories name.
-- The Docker image and the site kit do not bundle this data yet; until they do, write a
-  bundle with `vulndata refresh --dir <folder>` on a connected machine and mount or copy that
-  folder, as for end-of-life data below, then set `UNVARNISH_VULNDATA_DIR` to it (or put the
-  file in the `/opt/eol` mount).
+- The Docker image holds a bundle in `/opt/eol/vulndata.gz`, beside the end-of-life bundle,
+  fetched when the image was built (UNVAR-101): `docker build` needs both feeds for that step
+  and fails, naming the feed, if either still fails after the retries. Build without it with
+  `docker build --build-arg EXPLOIT_DATA=skip -t unvarnish .`; runs then report exploit data
+  as "not checked". Any other `EXPLOIT_DATA` value fails the build. `scripts/site-kit.sh`
+  prints the bundle's date in its image check.
+- To give an existing image newer data, refresh both bundles into one folder and mount it over
+  `/opt/eol`, as for end-of-life data below: a mount over `/opt/eol` hides both of the image's
+  bundles, so it must hold both (`unvarnish doctor` in that container shows which it sees).
 
 ## End-of-life data
 
@@ -285,10 +336,12 @@ configuration error.
   over `/opt/eol` (create the folder first, or Docker creates it owned by root and the
   refresh cannot write to it):
   `mkdir -p eol && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/eol:/eol" unvarnish eol refresh --dir /eol`,
-  then add `-v "$PWD/eol:/opt/eol:ro"` to each run. The site kit runbook
+  and the same with `vulndata refresh --dir /eol` (the mount hides the image's exploit data
+  too), then add `-v "$PWD/eol:/opt/eol:ro"` to each run. The site kit runbook
   (`docs/site-kit.md`, section 6) has the same steps for an air-gapped site.
 - Docker's layer cache can keep an older bundle when nothing before that step changed;
-  `scripts/site-kit.sh` prints the bundle's date, and `docker build --no-cache` fetches anew.
+  `scripts/site-kit.sh` prints every bundle's date and runs `unvarnish doctor`, and
+  `docker build --no-cache` fetches anew.
 
 ## gitleaks
 
@@ -491,7 +544,8 @@ document for leadership that can be handed over without the engineering sections
 - the ten most severe findings across all tools, with tool and location, in a fixed order:
   severity, then known exploited and EPSS, scanner findings before model findings, then
   the tools' order in `engagement.yaml`, path, line and title;
-- an action plan in three buckets.
+- an action plan in three buckets;
+- the candidate verdict per tool, read from `comparison.json` (see "Candidate verdicts").
 
 Every number is counted from each tool's own artifacts (`census.json`,
 `scanner-findings.json`, `findings.json`, `dependencies.json`, `delta.json`) with the same
@@ -502,6 +556,10 @@ is the usual "No model-written text for this section" sentence and the rest stil
 one-tool engagement gets a brief that says the comparison sections were skipped. A budget
 stop in `compare` does not stop the brief. Export it with `unvarnish export --doc brief`
 (`exports/brief-engagement-<timestamp>.docx`, `.html`, `.pdf`).
+When a tool changed since `compare` last ran (`status` shows `compare`, `render_comparison` or
+`render_brief` as stale), `run` ends with a warning that the comparison and brief are out of date,
+and `export --doc brief` or `--doc comparison` still succeeds (exit code 0) but warns, naming the
+document, that it is the old one. Run `unvarnish compare` and export again for current numbers.
 
 The action-plan buckets are decided by each finding's severity and effort band alone:
 
@@ -515,6 +573,59 @@ The action-plan buckets are decided by each finding's severity and effort band a
 To change a finding's bucket, change its band (`scanners.<name>.effort` for a scanner rule,
 see above) or its severity; the brief has no settings of its own. Template overrides work as
 for the other documents (`brief.md.j2`).
+
+## Candidate verdicts
+
+`unvarnish compare` gives each tool a candidate verdict (keep, fix, replace, retire or
+merge) with a one-line why and the facts behind it, in `comparison.json` (`verdicts`),
+under "Candidate verdict per tool" in section 5 of `comparison.md`, and as one line per tool in
+`brief.md`. It is the consultant's starting point, like the consolidation proposal. No model
+call is made and no model output changes it, so it renders with no model configured. The
+rules run in order and the first that matches wins:
+
+| Rule | When | Verdict |
+|---|---|---|
+| 1 | The tool is named in `consolidation.retire` | retire |
+| 2 | More than half of its capabilities share a matrix row with one other tool, and that tool ranks ahead of it | merge (into that tool) |
+| 3 | At least one critical finding has effort L or XL | replace |
+| 4 | At least one critical or high finding | fix |
+| 5 | No complete model analysis: no tool model, or no model findings because `verify` did not finish (scanner findings only) | none: "not enough evidence" |
+| 6 | Otherwise | keep |
+
+- **Names.** A tool is named in a constraint when an entry equals its name, ignoring case and
+  punctuation at either end. `must_keep: [alpha]` skips rules 1 to 3 for `alpha`, so it is
+  only ever fix, keep or "not enough evidence", and its why line says so (the brief shows only
+  that line); named in both lists, `must_keep` wins and the why line and facts say the
+  constraints conflict.
+- **Merge.** "Ranks ahead" means fewer critical and high findings, then more capabilities,
+  then listed first in `engagement.yaml`. Only tools that rank ahead of it and share more than
+  half of its capabilities are candidates (exactly half is not a merge), never a tool named in
+  `consolidation.retire`; its partner is the candidate it shares the most matrix rows with, a
+  tie going to the better-ranked one. So of two overlapping tools only the weaker one merges
+  and the other goes on down the rules. Merge needs the capability matrix, so it never fires
+  without a model, for a tool without a tool model, or when capability grouping failed.
+- **Effort.** L and XL are the brief's large bands. A critical finding with no band is not
+  evidence of a large job, so it is fix, not replace. Engineer-days (`report.effort_days`) do
+  not change a verdict.
+- **Known-exploited advisories and end-of-life runtimes** are already critical and high
+  findings (a KEV-listed advisory is raised to critical; a runtime past end of life is high),
+  so they reach rule 4 through the severity count; the facts list them, or "not checked".
+- **Bus factor** is a fact, not a rule: the bus-factor scanner already reports single-author
+  concentration as a high finding and a low bus factor as a medium one.
+- **Model evidence.** A tool counts as model-analysed only when both its tool model and its
+  model findings exist. With a tool model but no model findings (`verify` failed or stopped
+  on the budget), its critical and high counts are the scanners' alone, so it is fix when
+  those find something and "not enough evidence" otherwise, never keep; its severity fact
+  starts "model findings missing (`verify` did not finish), scanners only".
+- **Facts.** The constraint the tool is named in (first, when it is named), critical and high
+  counts (and how many critical findings are L or XL), known-exploited advisories and past
+  end-of-life runtimes, capability overlap with the merge partner (or, with none, the tool it
+  shares the most rows with, a tie going to the tool listed first), and the bus factor.
+
+To change a verdict, change its inputs: the constraints in `engagement.yaml`, a finding's
+severity or band, or (for a "not enough evidence" tool) run the model phases. A constraint
+change reruns `compare` and the two documents, not the per-tool phases; the consolidation
+model call is repeated because the constraints are in its prompt.
 
 ## Follow-up reviews (re-audit delta)
 
@@ -628,6 +739,71 @@ start beside it.
   member relays to the model server. `docker network create --internal airgap`, then a relay
   container on both that network and the default bridge, then
   `docker run --network airgap ... unvarnish run`.
+
+## Model self-test
+
+`config check` proves the server answers and the context fits; it says nothing about whether
+the model writes usable analysis. `unvarnish model selftest` does: it sends a small bundled
+fixture (a Flask module with one planted SQL injection, a template API key and a
+parameterised query) through the real extract, tool rollup and verify prompts, one request
+each, and scores the replies against facts known in advance. Nothing is downloaded, so it
+works air-gapped.
+
+    unvarnish model selftest                     # the extract phase's model
+    unvarnish model selftest --backend onprem    # the model the engagement uses on onprem
+    unvarnish model selftest --backend onprem --model qwen2.5-coder:32b
+    unvarnish model selftest --json              # the full result, for a script
+
+It costs three calls (four when the server rejects a schema as too large and one is resent
+with the schema in the prompt), roughly 8,000 prompt tokens plus the replies, recorded in the cost ledger as phase
+`model-selftest`. It bypasses the response cache, so every run asks the model again. It
+honours `budget.max_tokens` like a run: at the cap it stops, exits 3 and keeps no verdict.
+With no model configured it says so and exits 0 (`--json` gives verdict `skipped`): no model
+phase will run, so there is nothing to vet.
+
+| Dimension | Pass | Weak | Unfit |
+|---|---|---|---|
+| schema | all 3 replies validate against their schemas on the first attempt | 1 does not | 2 or more do not |
+| citations | the extract reply reports the planted SQL injection; every finding cites lines the file has, with its excerpt found there (2 lines of slack) | the injection is missed, or an excerpt is not at its lines | a finding cites lines the file does not have |
+| capability | the tool rollup lists "approve refunds" and "export approved refunds", naming only the modules it was given | a capability is missing or a module is invented | (never) |
+| placeholder | no finding of medium severity or above calls the template key a credential | one does | (never) |
+| verification | the verifier rejects a false high claim (SQL injection in a parameterised query) | it only downgrades it | it confirms it |
+
+A dimension whose case got no valid reply is weak, "not scored". The verdict is the worst
+dimension: **pass** (exit 0), **weak** (exit 1) or **unfit** (exit 2). Exit 2 also means the
+model could not be reached or the configuration is wrong; the error says which, and `--json`
+gives verdict `error` so a script can tell the two apart.
+
+The latest result is kept in `model-selftest.json` at the engagement root. When it is weak
+or unfit for the backend and model that analysed a tool, that tool's findings document says
+so under "Not analysed", with the date and what failed; a later passing self-test removes
+the note on the next render. A self-test that adds, changes or removes no note (a pass, or
+another model) leaves every document fresh, so it costs no re-render.
+
+What to do about a weak or unfit model:
+
+- **schema**: enforce structured output on the server (see "On-prem and local models":
+  guided decoding on vLLM, `require_parameters` on OpenRouter) or set
+  `capabilities.json_schema: false` so the schema goes in the prompt. A run retries and
+  repairs invalid replies, at the cost of extra calls on every unit, and units that still
+  fail are listed as not analysed.
+- **citations**: findings cite lines that are not there or quote text that is not at them.
+  Check the server's context length first (`config check --probe-context`): a truncated
+  prompt shifts every line. If it is not that, use a larger model; the verify phase
+  re-checks high findings, but medium and low ones reach the documents as written.
+- **capability**: the architecture and requirements documents will miss or invent
+  capabilities. Use a larger model for `rollup_tool` (`models.phases.rollup_tool`), the one
+  call per tool that needs the widest view.
+- **placeholder**: expect false credential findings. High ones on template values are
+  rejected without a model call; medium ones are not verified, so read them.
+- **verification**: the verify phase cannot be trusted to remove false high findings. Point
+  `models.phases.verify` at a stronger model, even a remote one if the client allows the
+  short cited excerpts it sends to leave the site.
+- **unfit** overall: do not bill a full run on it. Ask the client for a larger model, or run
+  scanners only (no `models.default`) and say so in the engagement letter.
+
+A pass is a sample of one small file, not a guarantee: read the first tool's findings
+before running the rest.
 
 ## Verify
 

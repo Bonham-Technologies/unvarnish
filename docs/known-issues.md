@@ -22,6 +22,26 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   PyYAML parses about 0.5 MB a second, so a multi-megabyte manifest with `apiVersion` and
   `kind` costs seconds per file.
 
+
+- [UNVAR-127] Model text masks a URL's user and password only in a scheme URL (`://`) whose
+  password has no whitespace or quote; a credential written another way, such as
+  `user:password@host` with no scheme, passes through the redactor unless a secrets rule
+  knows its shape. So does a user name with a raw "?" or "#" and no password, and a password
+  of one to five digits followed by a raw "/", which reads as a host and port. The
+  comparison's model text is not run through the redactor: it is built from tool models that
+  already are. The mask also over-reaches on a few shapes that hold no password: an image
+  digest such as `docker://nginx:1.25@sha256:...` reads `docker://***@sha256:...`, a path
+  with a later "@" (`https://u:pa/ss@host/x@v1`) keeps only `***@v1`, and
+  `http://localhost:3000;a@b.com` loses its host. Excerpts clipped to a length are masked on
+  a window 512 characters past the cut, so a URL whose user and password run longer than
+  that can still leave a fragment.
+- [UNVAR-103] `unvarnish model selftest` scores one small Python file, so a model that
+  passes can still do badly on another language or a large codebase, and a verifier that
+  rejects every claim passes the verification dimension. A weak or unfit result is noted in
+  each matching tool's findings document only; the architecture and requirements documents
+  and the leadership brief do not mention it. Only the latest result is kept: testing a
+  second model replaces the first one's record, and its note disappears from the documents
+  on their next render.
 - [UNVAR-91] The `ai_usage` checks follow data within one file, by assignment: request input
   passed through a function parameter, or a prompt built in one file and sent from another,
   is missed (a FastAPI or Gradio handler's parameters are not request input to it). A value
@@ -104,10 +124,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   that names an `engine` (JRuby, TruffleRuby) is skipped, as `.ruby-version`'s `jruby-` is;
   `gems.rb`,
   `Pipfile.lock`, `.node-version` and Poetry's `[tool.poetry.group.*]` are not read.
-- [UNVAR-90] The Docker image and the site kit do not carry the exploit data bundle yet, so
-  their runs say "exploit data: not checked" unless a bundle written by `vulndata refresh` is
-  mounted (`docs/operations.md`, Exploit data). Bundling it is a separate change to the
-  Dockerfile and `scripts/site-kit.sh`.
+- [UNVAR-101] The image's exploit data bundle is as old as the image, like its end-of-life
+  bundle (UNVAR-44, below), and at the 30-day default limit it reads as old a month after the
+  build: `unvarnish doctor` shows its age, and the site kit is rebuilt before each engagement.
+  A mount over `/opt/eol` replaces both bundles at once, so a folder holding only a refreshed
+  `endoflife.json` leaves runs with no exploit data; `doctor` shows it absent.
+- [UNVAR-101] `unvarnish doctor` counts the offline OSV databases present when any ecosystem
+  has one; it does not check that the engagement's own ecosystems are among them (the run's
+  "<ecosystem> not checked" note does). It looks under `osv-scalibr/` and `osv-scanner/` in
+  the database folder; an osv-scanner release that moves its cache elsewhere shows as absent.
+  Without a `DATE` file (written only by the image build) a database's date is its file time.
+- [UNVAR-101] `doctor`'s "needed" follows the engagement's configuration, not its code: every
+  grammar is needed whatever languages the tools use, and pandoc, Graphviz and weasyprint are
+  needed because the default `export` writes DOCX, HTML and PDF.
 - [UNVAR-90] An advisory without a CVE alias (some GHSA-only or ecosystem advisories) cannot
   be matched to KEV or EPSS and shows "no EPSS score". As with end-of-life data, today's date
   is not in the scan's inputs hash, so a bundle that passes `max_data_age_days` between two
@@ -133,10 +162,29 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   band; it is in `findings.json` and the documents.
 - [UNVAR-42] The executive summary prose does not mention the remediation outlook.
 
-- [UNVAR-93] An offline SBOM lists the declared dependencies and the packages advisories name,
-  not the full set a lockfile resolves: osv-scanner's package list is kept only online, with
-  the licences. A declared range shows as a constraint, without a version, unless online
-  resolution found exactly one version for it.
+- [UNVAR-93] An offline SBOM has exact versions and transitive packages only where a lockfile
+  Unvarnish reads sits beside the manifest (UNVAR-104). Without one (requirements.txt with
+  ranges, pom.xml, Pipfile.lock, pdm.lock, bun.lockb, a Gradle or NuGet lockfile) a declared
+  range shows as a constraint, without a version, unless online resolution found exactly one
+  version for it. Licences remain "not checked" offline.
+- [UNVAR-104] A root lockfile resolves a workspace member only where it says which folder
+  declares what (package-lock v2/v3, pnpm, yarn berry, uv): a Cargo or yarn classic workspace
+  member keeps its declared constraint without a version, though its packages are listed from
+  the root lockfile as transitive.
+- [UNVAR-104] A direct dependency only the lockfile records, beside a manifest that does not
+  declare it, is listed as transitive, so the declared records stay the manifests' own: uv's
+  `[dependency-groups]`, package-lock and pnpm peer and optional dependencies, and a package
+  the manifest parser misses.
+- [UNVAR-104] A declared package the lockfile resolves to more than one version, none of them
+  marked direct, keeps its constraint; both versions are listed as transitive.
+- [UNVAR-104] Transitive packages carry a dev flag only where the lockfile records one
+  (package-lock, pnpm v5 and v6, poetry.lock, composer.lock); elsewhere a dev-only transitive
+  package is listed as required.
+- [UNVAR-104] go.mod's `// indirect` requirements are listed as direct, since go.mod declares
+  them; telling them apart would lower a Go tool's declared count and narrow its SBOM's
+  `dependsOn`, so it waits for its own ticket.
+- [UNVAR-104] A truncated YAML or Gemfile.lock that still parses is read as far as it goes;
+  only a file that fails to parse, or an entry without a version, falls back with a note.
 - [UNVAR-93] Licence findings cover dev-only packages from a lockfile too, which are not
   distributed with the tool; the finding lists them by name for the consultant to judge.
 - [UNVAR-93] Licence identifiers match exactly (case aside): an allowlist with `GPL-3.0-only`
@@ -366,6 +414,7 @@ Fixed in the known-issues burn-down (see the CHANGELOG for details):
 - `--template` treats any non-`.docx` as CSS: only `.css`; anything else is an error.
 - Exporting one tool exports the comparison: only when no tools are named or `--doc comparison`.
 - Dependencies reinstall on every source change; `VOLUME` hides a missing `-v`: dependency layer before source; no `VOLUME`; warn when `/engagement` is not a mount.
+- The image and site kit had no exploit data bundle, so their runs said "exploit data: not checked" (UNVAR-90): the image now fetches it beside the end-of-life bundle (`EXPLOIT_DATA=skip` builds without it), and the site-kit check prints its date (UNVAR-101).
 - Windows paths in osv output: backslashes normalised before relativising.
 
 Fixed earlier:

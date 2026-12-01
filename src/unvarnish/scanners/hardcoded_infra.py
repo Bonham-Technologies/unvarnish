@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 from unvarnish.analysis.languages import Classification
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
-from unvarnish.scanners.secrets import redact_text, shannon_entropy
+from unvarnish.scanners.secrets import mask_userinfo, redact_text, shannon_entropy
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.util.plural import plural
 
@@ -24,9 +24,6 @@ EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b
 PATH_RE = re.compile(
     r"(?<![\w.:/\\])(?:/(?:home|Users|opt|srv|mnt|data|root|Volumes|var/(?:lib|www|opt))"
     r"/[\w.\-/]+|[A-Za-z]:\\[\w.\-\\ ]+)")
-# Credentials before the host: greedy to the last "@" so passwords containing "/", "@", or ")"
-# are removed whole. A user name without a password ("token@host") is removed too.
-USERINFO_RE = re.compile(r"(?<=://)[^\s/@'\"`<>]+(?::[^\s'\"`<>]*)?@")
 USER_PATH_RE = re.compile(r"^(?:/(?:home|Users|root|Volumes)/|[A-Za-z]:\\)")
 TEMPLATE_MARKERS = ("{", "$", "<", "%s", "%(", "%d")
 CODE_KEYWORD_BEFORE_RE = re.compile(
@@ -67,10 +64,6 @@ IMPACT = {
 }
 REMEDIATION = "Move these values to configuration (environment variables or a config file) " \
               "and document each one in the deployment guide."
-
-
-def mask_userinfo(url: str) -> str:
-    return USERINFO_RE.sub("***@", url)
 
 
 HEX_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")

@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from unvarnish.analysis.languages import Classification, tool_cache_dir
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
+from unvarnish.scanners.gitleaks import DISABLE_ENV as GITLEAKS_DISABLE_ENV
 from unvarnish.scanners.gitleaks import run_gitleaks
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.util.gitcmd import GitError, git, git_lines, is_git_repo
@@ -172,6 +173,37 @@ RULES: list[SecretRule] = [
 ]
 
 
+# Credentials before the host: everything between "://" and the last "@" before the path,
+# as a URL parser reads the authority, so a password with a raw "@" goes whole and a VCS
+# "@<rev>" in the path stays (UNVAR-108). Once a "user:" or a "user@" has started the
+# authority, a raw "?" or "#" before that last "@" is read as part of the password, not as a
+# query or fragment (UNVAR-127); before either, it ends the host as usual, so
+# `https://host?email=a@b.com` keeps its host. Failing that, a "user:password@" is greedy to
+# the last "@" within 256 characters (a bound that keeps a long line linear), so a password
+# with a raw "/" goes whole too, unless the ":" is a port (`http://localhost:5173/@vite/client`)
+# or inside an IPv6 host. Only a scheme URL ("://") matches: an e-mail address,
+# `git@host:org/repo` or a decorator never does. A user name without a password
+# ("token@host") is removed too.
+_NOT_PORT = r"(?!\d{1,5}(?:/|$))"  # a port before a path, or alone
+USERINFO_RE = re.compile(
+    r"(?<=://)(?:[^\s/?#:@\['\"`<>]*(?:@|:" + _NOT_PORT + r")[^\s/'\"`<>]*@"
+    r"|[^\s/?#'\"`<>]+@"
+    r"|[^\s/?#@:\['\"`<>]*:" + _NOT_PORT + r"[^\s'\"`<>]{0,256}@)")
+
+
+# Joins the extract phase's inputs hash, and a unit's when its file holds URL credentials:
+# bump it when `redact_text` masks more, so stored model text is redacted again once, from
+# the model cache where it still holds the call (UNVAR-127).
+MODEL_TEXT_REDACTION = "url-userinfo-masked"
+
+
+def mask_userinfo(text: str, mask: str = "***") -> str:
+    """`text` with the user and password of every scheme URL replaced by `mask`."""
+    if "://" not in text or "@" not in text:  # the common case, and no regex cost
+        return text
+    return USERINFO_RE.sub(lambda _: mask + "@", text)
+
+
 def fingerprint(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
@@ -293,8 +325,20 @@ def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
     return out
 
 
+URL_CLIP_MARGIN = 512  # past the 256-character "/" fallback cap, so a cut URL is masked whole
+
+
+def clip_masked(text: str, limit: int) -> str:
+    """The first `limit` characters of `text`, with URL user and password masked first over a
+    window past the limit: masking after the cut would miss a URL whose "@host" fell beyond
+    it, and keep `https://user:pass` (UNVAR-127)."""
+    return mask_userinfo(text[:limit + URL_CLIP_MARGIN])[:limit]
+
+
 def redact_text(text: str) -> str:
-    """Redact every secret the rules recognise anywhere in free text (model output, notes)."""
+    """Redact every secret the rules recognise anywhere in free text (model output, notes),
+    and the user and password of every scheme URL (UNVAR-127)."""
+    text = mask_userinfo(text)
     matches = scan_text("", text)
     if not matches:
         return text
@@ -517,7 +561,11 @@ class SecretsScanner:
     def _gitleaks(self, ctx: ScanContext, tree_seen: set, history_seen: set) -> list[Finding]:
         tree, history, note = run_gitleaks(ctx.source_root, history=is_git_repo(ctx.source_root))
         if note:
-            log.info("secrets: %s", note)
+            if note == f"disabled by {GITLEAKS_DISABLE_ENV}":
+                # only gitleaks is off; the built-in rules above have already run (UNVAR-121)
+                log.info("secrets: gitleaks %s; built-in rules still ran", note)
+            else:
+                log.info("secrets: %s", note)
             self.notes.append(f"gitleaks: {note}")
             return []
         skipped = {r.path for r in ctx.census.files

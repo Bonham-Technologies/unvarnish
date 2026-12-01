@@ -1,10 +1,11 @@
 """A CycloneDX 1.6 SBOM per tool, from dependencies.json and its stored advisories (UNVAR-93).
 
 Written by Unvarnish itself, with no osv-scanner call, so it works offline. Components are the
-declared dependencies (purl, exact version or the manifest's constraint, manifest path), then
-the packages osv-scanner resolved online and the packages advisories name that no manifest
-declares. Licences appear only as deps.dev declared them in online mode; otherwise the
-document says, in its metadata, that they were not checked."""
+dependency records (purl, the exact version a lockfile resolved or the manifest pins, else the
+manifest's constraint; manifest and lockfile paths; direct or transitive, UNVAR-104), then the
+packages osv-scanner resolved online and the packages advisories name that no record covers.
+Licences appear only as deps.dev declared them in online mode; otherwise the document says, in
+its metadata, that they were not checked."""
 
 from __future__ import annotations
 
@@ -89,7 +90,8 @@ def _props(**values: str | None) -> list[dict]:
 
 def _component(eco: str, name: str, version: str | None, manifest: str, *,
                constraint: str | None = None, dev: bool = False, scope: bool = True,
-               licences: list[str] | None = None, ref: str) -> dict:
+               licences: list[str] | None = None, ref: str, lockfile: str | None = None,
+               dependency: str | None = None, version_source: str | None = None) -> dict:
     group, short = _group_name(eco, name)
     comp: dict = {"type": "library", "bom-ref": ref}
     if group:
@@ -104,7 +106,9 @@ def _component(eco: str, name: str, version: str | None, manifest: str, *,
     url = purl(eco, name, version)
     if url:
         comp["purl"] = url
-    comp["properties"] = _props(manifest=manifest, constraint=constraint, ecosystem=eco)
+    comp["properties"] = _props(manifest=manifest, lockfile=lockfile, constraint=constraint,
+                                ecosystem=eco, dependency=dependency,
+                                version_source=version_source)
     return comp
 
 
@@ -140,19 +144,31 @@ def cyclonedx_document(tool: str, deps: Dependencies, *, timestamp: datetime,
     resolved: dict[tuple[str, str, str], set[str]] = {}
     for p in deps.packages:
         resolved.setdefault(package_key(p.ecosystem, p.name, p.manifest), set()).add(p.version)
+    by_version: dict[tuple[str, str, str, str], str] = {}
     for rec in deps.dependencies:
         key = package_key(rec.ecosystem, rec.name, rec.manifest)
-        version = exact_version(rec)
+        version, source = rec.version, "lockfile"  # read offline (UNVAR-104)
+        if version is None:
+            version, source = exact_version(rec), "manifest"
         if version is None and len(resolved.get(key, ())) == 1:
-            version = next(iter(resolved[key]))  # the one version the lockfile resolved
-        ref = refs.new(f"{purl(rec.ecosystem, rec.name, None) or rec.name}?manifest="
-                       f"{rec.manifest}")
-        components.append(_component(rec.ecosystem, rec.name, version, rec.manifest,
-                                     constraint=rec.constraint, dev=rec.dev,
-                                     licences=rec.licences, ref=ref))
+            version = next(iter(resolved[key]))  # the one version osv-scanner resolved
+            source = "osv-scanner"
+        if version is None:
+            source = "constraint only" if rec.constraint else "not stated"
+        # a lockfile can hold several versions of one package, so a transitive ref names one
+        base = purl(rec.ecosystem, rec.name, None if rec.direct else version) or rec.name
+        ref = refs.new(f"{base}?manifest={rec.manifest}")
+        components.append(_component(
+            rec.ecosystem, rec.name, version, rec.manifest, constraint=rec.constraint,
+            dev=rec.dev, licences=rec.licences, ref=ref, lockfile=rec.lockfile,
+            dependency="direct" if rec.direct else "transitive", version_source=source))
         by_key.setdefault(key, ref)
-        direct.append(ref)
-    by_version: dict[tuple[str, str, str, str], str] = {}
+        if version:
+            by_version.setdefault((*key, version), ref)
+        if rec.direct:
+            direct.append(ref)
+    counted = len(components)
+    n_direct = sum(1 for rec in deps.dependencies if rec.direct)
 
     def extra(eco_osv: str, name: str, version: str, manifest: str,
               licences: list[str] | None) -> str:
@@ -162,7 +178,8 @@ def cyclonedx_document(tool: str, deps: Dependencies, *, timestamp: datetime,
             ver = version if version and version != "?" else None
             ref = refs.new(f"{purl(eco, name, ver) or name}?manifest={manifest}")
             components.append(_component(eco, name, ver, manifest, scope=False,
-                                         licences=licences, ref=ref))
+                                         licences=licences, ref=ref,
+                                         version_source="osv-scanner" if ver else None))
             by_version[vkey] = ref
         return by_version[vkey]
 
@@ -175,7 +192,8 @@ def cyclonedx_document(tool: str, deps: Dependencies, *, timestamp: datetime,
         vid = str(a.get("id") or "?")
         eco, name = a.get("ecosystem", "?"), a.get("package", "?")
         manifest, version = a.get("manifest") or ".", str(a.get("version") or "?")
-        ref = by_key.get(package_key(eco, name, manifest)) or extra(
+        key = package_key(eco, name, manifest)
+        ref = by_version.get((*key, version)) or by_key.get(key) or extra(
             eco, name, version, manifest, None)
         v = vulns.get(vid)
         if v is None:
@@ -202,7 +220,11 @@ def cyclonedx_document(tool: str, deps: Dependencies, *, timestamp: datetime,
                             f"not checked ({deps.advisories_note or 'unknown reason'})"),
                 advisories_note=deps.advisories_note if deps.advisories_checked else None,
                 exploit_data=(f"dated {deps.exploit_data_date}" if deps.exploit_data_date
-                              else None)),
+                              else None),
+                lockfiles=", ".join(deps.lockfiles) or None,
+                components=str(len(components)),
+                direct_dependencies=str(n_direct),
+                transitive_dependencies=str(counted - n_direct)),
         },
         "components": components,
         "dependencies": [{"ref": tool_ref, "dependsOn": list(dict.fromkeys(direct))}],

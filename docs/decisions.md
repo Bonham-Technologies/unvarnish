@@ -24,6 +24,13 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   locally on 2026-11-11, so the cap becomes an exclusion of 0.26.0 alone and the Dependabot
   ignore stays for it. *Cost if wrong:* a parse tree larger than any the suite builds still
   crashes 0.26.1 mid-scan; the fix is restoring `<0.26` and re-locking 0.25.2.
+  **Superseded 2026-12-01 (Dependabot #63): `>=0.23,!=0.26.0,<0.28`.** tree-sitter 0.27
+  refuses a parser that another thread is using ("the parser is already in use"), and
+  `get_parser` was one cached parser per language shared by the parallel tool threads, so
+  `split` failed on files parsed at the same moment. `get_parser` now keeps one parser per
+  thread and language; a grammar that failed to load stays unavailable for the process, so
+  no other thread downloads it again (UNVAR-45). *Cost if wrong:* one parser object per worker thread and language
+  (a few KB each); a caller that hands its parser to another thread would hit the same error.
 - **Run log file deferred to slice 2.** `failures.json` and `status` covered slice 1's reporting.
   *Resolved in slice 2* (`logs/run-<timestamp>.log`).
 
@@ -1796,6 +1803,43 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   text version bump: the new scanner name already changes every scan's inputs hash.
   *Cost if wrong:* an Opengrep upgrade keeps an older scan until `--force`.
 
+## Offline readiness check and bundled exploit data (UNVAR-101)
+
+- **One `doctor` command, plus exploit data in the image and site kit (owner's choice,
+  option A).** Each data set is located by the module a run reads it with (`analysis.eol`,
+  `analysis.vulndata`, `analysis.advisories`, `analysis.treesitter`) and each tool by the same
+  `which` and version checks `export` uses, so the check cannot disagree with a run about where
+  a bundle lives or which pandoc is too old. *Cost if wrong:* none known.
+- **Exit 1 only when something needed is absent, partial, unreadable or too old; stale data
+  passes.** A run uses old data with a note, so stale is a warning in the table, not a failure;
+  `docs/operations.md` ("Before you travel") tells the operator to refresh every stale row.
+  Exit 2 is kept for an unreadable engagement, as elsewhere. *Cost if wrong:* a script that
+  gates on the exit code ships a month-old kit; it can read `--json` and test `status`.
+- **Outside an engagement, `doctor` judges against a new engagement's defaults** rather than
+  refusing or passing everything: a laptop check before `init` is the common case, and the
+  defaults are what `init` writes. An explicit `-e` that is not an engagement is an error (2).
+  *Cost if wrong:* a machine meant only for HTML export fails on a missing weasyprint; `--json`
+  shows that row alone failed.
+- **The offline OSV databases are held to the exploit data's age limit**
+  (`scanners.dependencies.max_data_age_days`, default 30) in `doctor` only: they are the same
+  scanner's advisory data and have no limit of their own, and a run does not note their age.
+  *Cost if wrong:* `doctor` calls a deliberately old database stale; raise the limit.
+- **`--probe-backend` is a plain unauthenticated GET of each backend's models listing**
+  (`<base_url>/models`, or Anthropic's `/v1/models`), counting any HTTP answer, a 401
+  included, as reachable. It answers "can this machine reach the server" without a key,
+  without tokens and without the cost ledger; `config check` remains the test of the key and
+  the model. Without the flag nothing opens a socket (a test makes every connect raise).
+  *Cost if wrong:* a proxy that answers for an unreachable host reads as reachable;
+  `config check` still fails then.
+- **The image writes `vulndata.gz` into `/opt/eol` and sets no `UNVARNISH_VULNDATA_DIR`**, so
+  the folder a run reads by default holds both bundles and the existing `-v ...:/opt/eol`
+  refresh covers both. The build step mirrors the end-of-life one: `EXPLOIT_DATA=fetch` (the
+  default) fails the build when a feed fails, `skip` builds without it, anything else fails.
+  CI's docker job prints both bundles' dates, runs `doctor --json` in the image, and builds
+  once more with both skip arguments. *Cost if wrong:* about 3 MB per image and two more
+  downloads per build; a CISA or FIRST outage fails the image build, as an endoflife.date
+  outage already does (build with `EXPLOIT_DATA=skip` meanwhile).
+
 ## Leadership brief (UNVAR-99)
 
 - **A separate `comparison/brief.md`, not a section of comparison.md (owner's choice, option
@@ -1902,3 +1946,248 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   architecture.md can say which deployment files were read without reading the source again.
   No scanner text version bump: the new scanner name already changes every scan's inputs
   hash, and its options are hashed with every other scanner's.
+
+- **Evidence notes are flattened to one line, not escaped (UNVAR-107).** The note sits
+  mid-line after the path, so joining its lines is enough to stop any of it opening a block;
+  `inert_block` would leave blank lines and backslashes in a parenthesis. A note with no line
+  break is returned unchanged, so scanner notes render byte for byte as before. The change is
+  in `findings.md.j2`, so its hash re-renders stale documents with no prose or version bump.
+  *Cost if wrong:* a note that was meant to span lines reads as one run-on line.
+- **Credentials in a dependency's URL are masked where the dependency record is built**, in
+  `parse_manifests` for every manifest type, with the same `mask_userinfo` the findings
+  document uses (`https://***@host/...`). One place covers `dependencies.json` and the SBOM,
+  and every scanner and document that reads that artifact; `ask` indexes no dependency
+  record, and no consumer needs the raw URL (osv-scanner reads the manifests themselves).
+  Pinned detection reads the masked text, and the mask keeps the scheme and everything after
+  the userinfo, so no pinned or unpinned verdict changes. A constant mixed into the
+  inventory's inputs hash makes an older inventory, which holds the secret, rerun once.
+  *Cost if wrong:* a user:password form the pattern misses stays in the artifacts; the manifest
+  itself still holds it, and the secrets scanner reports it there.
+- **The userinfo mask reads the authority first, then falls back to the last "@" (UNVAR-108).**
+  The old pattern stopped at a password's first raw "@" and left the rest of it in the text.
+  It now takes the last "@" before the path, as a URL parser does, so a VCS `@<rev>` keeps its
+  host; with no "@" before the path it is greedy to the last "@" as before, so a raw "/" in a
+  password still goes whole. `SCANNER_TEXT_VERSION` is bumped because hardcoded-infrastructure
+  notes use the same mask. *Cost if wrong:* a password with both a raw "@" and a raw "/" (not
+  a URL any client accepts) keeps its part after the "@".
+
+## Candidate verdict per tool (UNVAR-102)
+
+- **Fixed ordered rules, first match wins, and no model (owner's choice, option A).** A
+  consultant has to defend a "retire" in the room, so every verdict traces to one numbered
+  rule and three to five stated facts; the same inputs always give the same verdict. No model
+  sentence was added: the why line is the rule's own text, and the verdicts are kept out of
+  the prose facts so model text cannot restate or contradict them. *Cost if wrong:* the rules
+  miss context a reader would weigh (a tool's business value), which is why each verdict is
+  labelled a starting point.
+- **Order: retire, merge, replace, fix, not enough evidence, keep.** Constraints are the
+  consultant's own input, so they come first; merging a duplicate beats repairing or
+  rebuilding it; a rebuild question beats a plain fix. *Cost if wrong:* a tool that is both a
+  duplicate and badly broken reads "merge" rather than "replace"; the facts show both.
+- **`must_keep` skips the retire, merge and replace rules, and wins over `retire`.** Keeping a
+  tool the client wanted gone is reversible; retiring one they said must survive is not. A
+  tool in both lists says so in its first fact. *Cost if wrong:* a conflicting config reads as
+  keep or fix until the consultant resolves it.
+- **A constraint names a tool by exact name, ignoring case and edge punctuation.** The lists
+  also hold systems ("SAP integration"), and fuzzy matching would retire the wrong thing.
+  *Cost if wrong:* `retire: [Alpha tool]` does not match a tool called `alpha`; the facts
+  show no constraint, so the miss is visible.
+- **Merge needs more than half of a tool's capabilities in one other tool that ranks ahead
+  of it** (fewer critical and high findings, then more capabilities, then listed first in
+  `engagement.yaml`). A majority is the only threshold that needs no tuning; exactly half is
+  not a merge. Only tools that rank ahead and hold a majority are candidates; of those the
+  partner shares the most rows, a tie going to the better-ranked one. Choosing by shared rows
+  first and checking rank after missed a valid merge when the most-shared tool ranked behind.
+  Only the weaker of two overlapping tools merges, and never into a tool named in
+  `retire`. *Cost if wrong:* at equal health the tool listed second merges into the first;
+  the ranking is in the why line, so the consultant can swap them.
+- **Replace means a critical finding with effort L or XL**, the brief's large bands
+  (UNVAR-99), not a new threshold. A critical problem that takes a week or more to fix is the
+  point at which a rebuild is worth pricing. A critical with no band is fix, as the brief
+  treats an unknown effort as no evidence of a large job. Engineer-days are not used: they are
+  optional and only scale the bands. *Cost if wrong:* one large critical marks a large tool
+  "replace" when the rest of it is sound; the facts give the count.
+- **Fix means any critical or high finding**, the severities the brief's "fix now" and "fix
+  before scaling" buckets start from. Known-exploited advisories (raised to critical,
+  UNVAR-90) and runtimes past end of life (high) arrive through the severity counts, and bus
+  factor through the bus-factor scanner's own high or medium finding; they are listed as facts
+  so they are not counted twice. *Cost if wrong:* a single-author tool with clean code reads
+  "fix" (its fix is a second maintainer); the bus factor fact says why.
+- **"Not enough evidence" is a missing verdict (`null`), not a sixth word**, and only when a
+  tool without a complete model analysis has nothing critical or high: the scanners alone can
+  show a tool needs fixing but not that it is fit to keep. A model analysis is complete only
+  when the model findings exist too: they are written later, by `verify`, so a tool whose
+  `verify` failed or stopped on the budget has a tool model but no model findings, and would
+  otherwise read "keep" on the scanners alone. *Cost if wrong:* a scanner-only tool with one
+  high finding reads "fix" though its code was never read; its facts say "no model analysis"
+  or "model findings missing".
+- **Verdicts live in comparison.json, and the brief reads them from there**, the brief's one
+  input that is not a tool's own artifact (the overlap needs the capability matrix). The
+  brief's inputs hash now includes comparison.json. `VERDICT_RULES_VERSION` joins compare's
+  inputs hash, so upgrading reruns `compare` once to add verdicts to an existing comparison;
+  its model calls come from the cache unless the cache was cleared. *Cost if wrong:* an
+  engagement without a cache repeats two or three model calls once after upgrading.
+
+## Exact versions from lockfiles (UNVAR-104)
+
+- **Lockfiles are parsed by Unvarnish itself, offline, with no new runtime dependency.**
+  TOML formats use `tomllib`, JSON `json`, and the YAML ones (pnpm, yarn berry) PyYAML, which
+  was already a runtime dependency, with its base loader so every scalar stays a string (the
+  safe loader reads the version `5.10` as the float 5.1). osv-scanner already reads lockfiles,
+  but only to look up advisories, and its package list is kept only online (UNVAR-93); a parse
+  of our own gives the offline SBOM its versions without a network or a scanner binary. The
+  parse follows osv-scanner's extractors for what a package and its version are. *Cost if
+  wrong:* a format variant the parsers do not know is a "not analysed" note and its folder
+  falls back to the manifest, as before this change. A YAML lockfile with an alias is not
+  analysed: an alias lets a few hundred bytes stand for billions of values, and neither pnpm
+  nor yarn writes one, so the node graph is checked before anything is built from it.
+- **A lockfile resolves the manifests in its own folder and the workspace members it names,
+  and the manifest record keeps its constraint.** A declared dependency the lockfile resolves
+  gains `version` and `lockfile`; every other package the lockfile lists becomes a record with
+  `direct: false`, its lockfile as `manifest`, and no constraint. Which entry resolves a
+  declaration comes from what the lockfile records about each workspace folder (package-lock
+  v2/v3 `packages[""]` and workspace folders, pnpm importers, yarn berry workspaces, uv's
+  editable or virtual projects), else from the name (package-lock v1, yarn classic,
+  poetry.lock, composer.lock, go.sum). A member folder resolves only from what the lockfile
+  says that folder declares, so a folder the lockfile does not name (an example project, say)
+  keeps its constraint; a member with its own lockfile is resolved by that one, read first.
+- **A lockfile is additive: the direct records are the manifests' own.** Beside a manifest
+  Unvarnish reads, a package the lockfile marks direct but no manifest record matches (a peer
+  or optional dependency, a uv `[dependency-groups]` entry, a Cargo workspace member's
+  dependency) is listed as transitive, never as a new direct record, so the declared count,
+  the SBOM's `dependsOn`, framework and AI-provider detection and the unpinned finding are
+  exactly what the manifests alone give. Only a lockfile no manifest covers (Gemfile.lock,
+  since the Gemfile is not read) says which packages are direct. *Cost if wrong:* a direct
+  dependency only the lockfile records is labelled transitive in the SBOM; known-issues says
+  which.
+- **A manifest's exact pin wins over a lockfile that disagrees.** A declaration pinned to one
+  version (`flask==2.0.0`, a bare Poetry, npm or Composer version, Cargo `=1.2.3`, every
+  go.mod requirement) takes the lockfile's version only when it is that version; otherwise it
+  keeps the pin, without `lockfile`, so the SBOM's version source says "manifest". The other
+  version the lockfile lists is a transitive record (for Go it is dropped, below). *Cost if
+  wrong:* a stale lockfile's version is shown as transitive beside the declared pin rather
+  than hidden.
+- **go.sum follows go.mod.** For go.sum, direct means required in go.mod, `// indirect`
+  lines included: go.mod declares them, and they were declared records before this change, so
+  the declared count, the SBOM's `dependsOn` and framework and AI-provider detection for a Go
+  tool stay what they were. Only modules whose code go.sum hashes are listed (a `/go.mod`-only
+  line is the module graph, not the build), and a version other than the one go.mod selects is
+  dropped, even when go.sum holds no line for the selected one. osv-scanner lists both; ours
+  keeps what is built. *Cost if wrong:* a Cargo workspace member, or a yarn classic one,
+  keeps its constraint without a version, since those lockfiles do not say which folder
+  declares what, and a Go module only another module needs is called direct; known-issues
+  says so.
+- **Consumers count direct records only.** Every record from before this change is direct,
+  so each consumer sees what it saw before, and the transitive records a lockfile adds are new
+  to the SBOM and the counts alone. The findings and architecture documents' "Dependencies
+  declared", the unpinned-dependency finding, the licence note on unresolved declarations, the
+  AI-provider rows and the detected frameworks all read direct records; the findings row adds
+  how many packages the lockfiles resolved, as counts, never one row per package. The SBOM lists
+  every record, with `unvarnish:dependency` direct or transitive, `unvarnish:lockfile`, and
+  `unvarnish:version_source` (lockfile, manifest, osv-scanner, or "constraint only"); the tool
+  `dependsOn` its direct dependencies only, and the metadata counts components, direct and
+  transitive. An advisory joins the component at its version first, so an advisory on a nested
+  `lodash 3.10.1` affects that component, not the declared `lodash 4.17.21`. *Cost if wrong:* a
+  scanner that should see transitive packages misses them; advisories are unaffected, since
+  osv-scanner reads the lockfiles itself and never consumes these records.
+- **A resolved URL is never stored.** Lockfiles carry `resolved`, `source`, `dist` and `remote`
+  URLs, which can hold a registry token; the parsers never read those fields, and a version
+  that is itself a URL (a package-lock v1 git dependency) is kept only as a masked constraint
+  (`mask_userinfo`, UNVAR-108). A parse error is reported by its kind and line, never its
+  message, which can quote the file. *Cost if wrong:* none known; a token outside a URL's
+  userinfo in a version string would be kept, which no lockfile format writes.
+- **Lockfiles over 25 MB are noted, not parsed.** A large monorepo's npm lockfile runs to tens
+  of megabytes; the cap bounds the inventory's time and memory, and the note says its folder
+  falls back to the manifest. `DEPENDENCY_RECORDS` (renamed from `DEPENDENCY_MASKING`) joins the
+  inventory's inputs hash, so an inventory written before lockfiles were read reruns once; a
+  lockfile added later changes the source tree's hash, which reruns it once more. *Cost if
+  wrong:* a tool whose only lockfile is over the cap gets constraint-only records, as before.
+
+## URL credentials in model text (UNVAR-127)
+
+- **`redact_text` masks the userinfo of every scheme URL, with the one shared mask.** A model
+  quoting a manifest or config line repeated `https://user:password@host/...` into units,
+  findings, documents and `ask`, because the redactor only knew key shapes. `mask_userinfo`
+  moved to `scanners/secrets.py` beside it, and `ai_usage` excerpts use it too in place of
+  their own pattern, which stopped at a password's first raw "@". Only text after `://`
+  matches, so an e-mail address, `git@host:org/repo` and a decorator are untouched; a
+  `ssh://git@host/...` user is masked, as a dependency URL's is. *Cost if wrong:* a
+  credential URL written without a scheme, or with whitespace or a quote in the password,
+  passes through; the secrets scanner still reports the source line.
+- **Once a "user:" or "user@" starts the authority, a raw "?" or "#" before the last "@"
+  ahead of the path is part of the password**, not a query or fragment, and a requirements
+  line is masked before its comment is cut. Before either, "?" and "#" end the host as a URL
+  parser reads them, so `https://host?email=a@b.com` and a URL inside a query keep their
+  host. A port before a path (`http://localhost:5173/@vite/client`) or an IPv6 host is no
+  longer read as a password, as UNVAR-108's greedy fallback read it. *Cost if wrong:* `https://u:p@host?email=a@b.com`
+  and `http://host:8080?next=a@b.com` (an "@" in a query with no path, after a password or
+  a port) read `https://***@b.com`, hiding the host: they cannot be told from a password
+  that holds "@" and "?", so they are masked; a user name with a raw "?" or "#" and no
+  password, or a password that is one to five digits followed by a raw "/"
+  (`user:1234/x@host`), is not masked, nor is one with a raw "/" longer than 256
+  characters (the bound that keeps the fallback linear on a long line, which matters now
+  that extract checks whole files).
+- **Stored model text is redacted again once, through the existing hashes.**
+  `MODEL_TEXT_REDACTION` joins the extract phase's inputs hash, and a unit's only when its
+  file holds such a URL, so only those units are asked again (from the model cache when it
+  still holds the call); the later phases rerun through their file hashes. The inventory
+  constant and `SCANNER_TEXT_VERSION` are bumped for the dependency records and scanner
+  excerpts. `verify` reads `://***@` as a redaction marker, so a masked excerpt still
+  grounds against its source and is never taken for a placeholder value
+  (`VERIFY_LOGIC_VERSION` bumped). *Cost if wrong:* with a cleared model cache, the tool rollup and verify calls are
+  repeated once after upgrading.
+
+## Model self-test (UNVAR-103)
+
+- **One request per case, the real prompts and schemas, at most four calls.** `unvarnish
+  model selftest` sends the extract, tool rollup and verify requests a run sends, built by
+  the same functions, so it measures what a run depends on; a reply is parsed as a run's
+  first attempt is (fences and prose stripped, unquoted keys and trailing commas repaired)
+  but never retried or repaired by a second call, because a model that needs those pays for
+  them on every unit. The one extra call is a JSON-in-prompt resend when the server rejects
+  a schema as too large, as a run does, and only while the four-call limit leaves room for
+  the cases still to send. *Cost if wrong:* a model that a run would rescue with a retry is
+  rated weak on schema; the detail names the case, and the run still works.
+- **The model is called directly: no response cache, no refusal fallback.** A cached reply
+  says nothing about the model configured today, and a fallback would score another model.
+  The extract phase's model is tested unless `--backend` or `--model` names another.
+  *Cost if wrong:* a refusal of the fixture counts as an invalid reply, which a run with a
+  fallback configured would survive.
+- **Five dimensions, each pass, weak or unfit; the verdict is the worst.** Unfit is kept for
+  what makes a run's output untrustworthy: two or more replies that do not validate, a
+  finding citing lines the file does not have, a verifier that confirms a false high
+  finding. Everything else that fails is weak, as is a dimension left unscored because its
+  case had no valid reply. Thresholds are in `docs/operations.md`. *Cost if wrong:* one
+  small fixture is a sample of one; a model can pass it and still do badly on a large
+  codebase, which is why the result is a warning, not a gate.
+- **The placeholder is a template value, not `changeme`.** The verify phase already treats
+  `changeme`, `password` and the empty string as weak real credentials and rejects only
+  template values such as `<your-key>` without a model call; the fixture uses
+  `<your-gateway-key-here>` so the self-test agrees with the run. A credential claim at
+  medium or above on that line fails; a low note that the key belongs in the environment
+  does not. *Cost if wrong:* a model that reports placeholders at low severity is not
+  flagged, and those findings are not verified.
+- **The verify case is a false SQL injection claim, not a placeholder claim.** A run rejects
+  placeholder claims before the model sees them, so a placeholder there would measure
+  nothing a run uses; rejecting a confident claim against a parameterised query is the
+  verifier's real job. *Cost if wrong:* a verifier that rejects everything passes this
+  dimension; the citations dimension does not catch that either.
+- **The record is model-selftest.json at the engagement root, and only a matching model is
+  noted in a document.** The latest result is kept (each run replaces it). The note a tool's
+  findings document would get, not the file, is an input of that tool's render phase, so
+  engagements without a record, and a passing or unrelated self-test, re-render nothing (the
+  render phase writes prose with the model). A weak or unfit result is noted under "Not analysed" in the findings document of a
+  tool whose extraction used the same backend and model. *Cost if wrong:* a tool analysed
+  before the self-test was run on its model gets the note on its next render, which is
+  correct about the model but not about when it was tested; the note gives the date.
+- **The self-test honours the budget cap, and "no model" exits 0.** It is a command that
+  spends tokens, so `budget.max_tokens` stops it before the next call once spent, with exit
+  3 as `run`, `compare` and `ask` use, and no verdict kept. With no model configured it
+  prints why and exits 0 (`--json`: verdict `skipped`), as `config check` does: a run then
+  uses no model, so nothing unfit can analyse code, and a script gating `run` on the
+  self-test should not fail a scanners-only engagement. *Cost if wrong:* a script that reads
+  only the exit code takes "no model" for a pass; the JSON verdict says `skipped`.
+- **The findings document names a failed schema case, never the server's error text.** The
+  text is redacted for secrets but can still name an internal model host or quote the
+  server; it stays in `model-selftest.json` and on the console, where the consultant reads
+  it. *Cost if wrong:* a reader of the document must open the JSON to see why a reply failed.

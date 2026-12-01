@@ -210,6 +210,20 @@ def test_inert_block_neutralises_every_block_opener():
     assert inert_block("[a\\]b]: http://x") == "\\[a\\]b]: http://x"
 
 
+def test_one_line_leaves_no_line_break_of_any_kind():
+    """UNVAR-107: an evidence note sits mid-line in a list item, so any line terminator in
+    it, a lone trailing one or a Unicode separator included, must go; a note with none is
+    returned byte for byte."""
+    from unvarnish.render.markdown import one_line
+
+    assert one_line("x\n") == "x" and one_line("x\r") == "x" and one_line("x\r\n") == "x"
+    assert one_line("a\u2028# H\u2029| t |\x85- l\x0b> q\x0c```") == "a # H | t | - l > q ```"
+    assert one_line("x\n\n# H\n\n| a |\n|---|") == "x # H | a | |---|"
+    for note in ("licence MIT: a, b", "  padded  ", "unpinned: x>=1", ""):
+        assert one_line(note) == note
+    assert one_line(None) == ""
+
+
 def test_prose_cannot_open_a_section_heading():
     """UNVAR-76: a prose block keeps its own sub-headings but not the outline's levels."""
     from unvarnish.render.markdown import cap_headings

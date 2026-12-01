@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -50,12 +51,18 @@ from unvarnish.model.base import (
     Message,
 )
 from unvarnish.model.batch import RETENTION_NOTICE, batch_configured
-from unvarnish.model.budget import BudgetTracker, load_ledger, record_cost
+from unvarnish.model.budget import BudgetExceeded, BudgetTracker, load_ledger, record_cost
 from unvarnish.model.cache import CachingBackend, clear_cache
 from unvarnish.model.estimate import estimate_plan
 from unvarnish.model.limit import allow_new_calls, stop_new_calls
 from unvarnish.model.probe import PROBE_CAP_TOKENS, probe_context
-from unvarnish.model.registry import NoModelConfigured, resolve_backend, resolve_model_ref
+from unvarnish.model.registry import (
+    NoModelConfigured,
+    build_backend,
+    resolve_backend,
+    resolve_model_ref,
+)
+from unvarnish.model.selftest import run_selftest, selftest_target
 from unvarnish.model.structured import complete_structured
 from unvarnish.phases import default_phases
 from unvarnish.phases.base import (
@@ -72,6 +79,8 @@ from unvarnish.phases.compare import (
     EngagementContext,
     comparison_phases,
     run_comparison,
+    stale_comparison_docs,
+    stale_comparison_warning,
 )
 from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta
 from unvarnish.scanners import load_scanners
@@ -541,6 +550,13 @@ def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase:
             table.add_row(name, r.phase, f"[{colour}]{r.status}[/{colour}]", detail)
     console.print(table)
     console.print(f"Log: {escape(str(log_path))}")
+    try:  # the comparison and brief lag a changed tool until `compare` reruns (UNVAR-111)
+        stale_docs = stale_comparison_docs(eng)
+    except Exception:  # noqa: BLE001 - a hint must never fail the run
+        stale_docs = []
+    if stale_docs:
+        note = escape(stale_comparison_warning(stale_docs))
+        err_console.print(f"[yellow]warning:[/yellow] {note}", soft_wrap=True)
     if any_stopped:
         err_console.print("Budget cap reached; rerun [cyan]unvarnish run[/cyan] to resume.")
         if missing:
@@ -993,15 +1009,11 @@ def grammars_fetch(
 @grammars_app.command("status")
 def grammars_status() -> None:
     """Show which grammars are on disk, without downloading anything."""
-    import tree_sitter_language_pack as pack
-
     from unvarnish.analysis import treesitter
 
-    names = treesitter.grammar_languages()
-    have = set(pack.downloaded_languages())
-    missing = [n for n in names if n not in have]
-    console.print(f"{len(names) - len(missing)} of {len(names)} grammars in "
-                  f"{escape(str(pack.cache_dir()))}", soft_wrap=True)
+    where, missing, total = treesitter.grammar_status()
+    console.print(f"{total - len(missing)} of {total} grammars in {escape(where)}",
+                  soft_wrap=True)
     if missing:
         console.print(f"missing: {escape(', '.join(missing))}; run `unvarnish grammars fetch`",
                       soft_wrap=True)
@@ -1099,16 +1111,102 @@ def vulndata_refresh(
                   soft_wrap=True)
 
 
+@app.command()
+def doctor(
+    engagement: Path | None = typer.Option(
+        None, "--engagement", "-e",
+        help="Engagement directory (default: search upward from cwd; outside one, a new "
+             "engagement's defaults)."),
+    as_json: bool = typer.Option(False, "--json", help="Print the checks as JSON."),
+    probe_backend: bool = typer.Option(
+        False, "--probe-backend",
+        help="Also check each model backend in use answers over the network (no key sent, "
+             "no tokens spent)."),
+) -> None:
+    """Check the offline data and tools a run needs, their age, and how to refresh each,
+    without touching the network. Exits 1 when anything the engagement needs is missing."""
+    from unvarnish import doctor as checks
+    from unvarnish.schemas.doctor import DoctorReport
+
+    if engagement is not None:
+        eng: Engagement | None = _load_engagement(engagement)
+    else:
+        try:
+            eng = Engagement.find(Path.cwd())
+        except NotAnEngagement:
+            eng = None
+        except ConfigError as exc:
+            _print_errors(exc.problems)
+            raise typer.Exit(code=2) from exc
+        except UnsupportedSchemaVersion as exc:
+            err_console.print(f"[red]error:[/red] {escape(str(exc))}", soft_wrap=True)
+            raise typer.Exit(code=2) from exc
+    cfg = eng.config if eng is not None else EngagementConfig()
+    today = datetime.now(UTC).date()
+    rows = checks.run_checks(cfg, today=today)
+    backends = checks.probe_backends(cfg) if probe_backend else None
+    ready = all(r.ready for r in rows) and all(b.reachable for b in backends or [])
+    report = DoctorReport(engagement=str(eng.root) if eng is not None else None,
+                          checked=today, checks=rows, backends=backends, ready=ready)
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+        raise typer.Exit(code=0 if ready else 1)
+
+    colour = {"present": "green", "stale": "yellow"}
+    # A command is folded, never cut short with an ellipsis: it is there to be copied.
+    table = Table(*(Column(header, min_width=max(len(word) for word in header.split()),
+                           overflow="fold")
+                    for header in ("data or tool", "status", "date or version",
+                                   "needed for", "refresh or install")))
+    for r in rows:
+        style = colour.get(r.status, "red" if r.needed else "yellow")
+        when = r.version or ""
+        if r.date:
+            when = f"{r.date}, {plural(r.age_days or 0, 'day')} old (limit {r.max_age_days})"
+        needed = escape(r.needed_for) if r.needed else f"[dim]{escape(r.needed_for)}[/dim]"
+        show_refresh = r.kind == "data" or r.status not in ("present", "stale")
+        table.add_row(escape(r.name), f"[{style}]{escape(r.status)}[/{style}]",
+                      escape(when), needed,
+                      escape(r.refresh) if show_refresh else "")
+    console.print(table)
+    for r in rows:
+        for line in (r.detail if r.status != "present" else None, r.note):
+            if line:
+                console.print(f"{escape(r.name)}: {escape(line)}", soft_wrap=True,
+                              highlight=False)
+    for b in backends or []:
+        state = "[green]reachable[/green]" if b.reachable else "[red]unreachable[/red]"
+        console.print(f"backend {escape(b.backend)} ({escape(b.url) or 'no URL'}): {state}, "
+                      f"{escape(b.detail)}", soft_wrap=True, highlight=False)
+    if backends == []:
+        console.print("No model configured: no backend to probe.", highlight=False)
+    if eng is None:
+        console.print("No engagement here: checked against a new engagement's defaults "
+                      "(-e <folder> checks one).", highlight=False, soft_wrap=True)
+    else:
+        console.print(f"Checked against {escape(str(eng.root))}.", highlight=False,
+                      soft_wrap=True)
+    if ready:
+        console.print("[green]Ready[/green]: everything needed is here.", highlight=False)
+        return
+    missing = [r.name for r in rows if not r.ready]
+    missing += [f"backend {b.backend}" for b in backends or [] if not b.reachable]
+    console.print(f"[red]Not ready[/red]: {escape(', '.join(missing))}.", highlight=False,
+                  soft_wrap=True)
+    raise typer.Exit(code=1)
+
+
 config_app = typer.Typer(help="Configuration commands.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
 cache_app = typer.Typer(help="Model response cache.", no_args_is_help=True)
 app.add_typer(cache_app, name="cache")
 
 
-def _record_probe(eng: Engagement, backend: Backend, usage: Usage) -> None:
+def _record_probe(eng: Engagement, backend: Backend, usage: Usage, *,
+                  phase: str = "config-check") -> None:
     """Probes spend real tokens: they belong in the ledger like every other call."""
     if usage.total():
-        record_cost(eng, CostEntry(tool=ENGAGEMENT_TOOL, phase="config-check",
+        record_cost(eng, CostEntry(tool=ENGAGEMENT_TOOL, phase=phase,
                                    backend=backend.name, model=backend.model, usage=usage,
                                    at=datetime.now(UTC)))
 
@@ -1224,3 +1322,74 @@ def cache_clear(
         raise typer.Exit(code=1)
     n = clear_cache(eng.cache_dir / "responses")
     console.print(f"Removed {plural(n, 'cached response')}.")
+
+
+model_app = typer.Typer(help="Model checks.", no_args_is_help=True)
+app.add_typer(model_app, name="model")
+SELFTEST_EXIT = {"pass": 0, "weak": 1, "unfit": 2}
+SELFTEST_NO_MODEL = ("No model configured: nothing to test. Set models.default in "
+                     "engagement.yaml, then run `unvarnish model selftest` again.")
+
+
+@model_app.command("selftest")
+def model_selftest(
+    engagement: Path | None = EngagementOption,
+    backend_name: str | None = typer.Option(
+        None, "--backend",
+        help="Backend to test (default: the one the extract phase uses)."),
+    model_name: str | None = typer.Option(
+        None, "--model", help="Model to test on that backend (default: the one the engagement "
+                              "uses with it)."),
+    as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
+) -> None:
+    """Score the model on a small bundled fixture: pass, weak or unfit (exit 0, 1 or 2).
+
+    Three requests at most four calls, recorded in the cost ledger and in
+    model-selftest.json; nothing is downloaded."""
+    eng = _load_engagement(engagement)
+    try:
+        ref = selftest_target(eng.config, backend_name, model_name)
+        if ref is None:
+            if as_json:
+                typer.echo(json.dumps({"verdict": "skipped", "reason": SELFTEST_NO_MODEL}))
+            else:
+                console.print(SELFTEST_NO_MODEL, highlight=False, soft_wrap=True)
+            return
+        cfg = eng.config.backends.get(ref.backend)
+        if cfg is None:
+            known = ", ".join(eng.config.backends) or "none"
+            raise BackendConfigError(f"the model names backend {ref.backend!r}; known: {known}")
+        backend = build_backend(ref.backend, cfg, ref.model,
+                                rate_limit_retries=eng.config.pipeline.rate_limit_retries)
+        result = run_selftest(backend, effort=ref.effort,
+                              on_usage=partial(_record_probe, eng, backend,
+                                               phase="model-selftest"),
+                              budget=BudgetTracker(eng.config.budget.max_tokens))
+    except (BackendConfigError, BackendUnavailable) as exc:
+        if as_json:  # exit 2 is also unfit: a script tells them apart by the verdict
+            typer.echo(json.dumps({"verdict": "error", "reason": redact_secrets(str(exc))}))
+        _print_errors([str(exc)])
+        raise typer.Exit(code=2) from exc
+    except BudgetExceeded as exc:  # what was spent is in the ledger; no verdict is kept
+        if as_json:
+            typer.echo(json.dumps({"verdict": "stopped", "reason": str(exc)}))
+        err_console.print(f"Budget cap reached: {escape(str(exc))}; the self-test is "
+                          "incomplete. Raise budget.max_tokens to run it.", soft_wrap=True,
+                          highlight=False)
+        raise typer.Exit(code=3) from exc
+    write_artifact(eng.model_selftest_file, result, produced_by="model-selftest",
+                   inputs_hash="")
+    if as_json:
+        typer.echo(result.model_dump_json(indent=2))
+    else:
+        console.print(f"Model self-test of {escape(result.backend)}/{escape(result.model)}: "
+                      f"[bold]{result.verdict}[/bold]", highlight=False, soft_wrap=True)
+        for d in result.dimensions:
+            console.print(f"  {d.status:<6} {d.name:<13} {escape(redact_secrets(d.detail))}",
+                          highlight=False, soft_wrap=True)
+        console.print(f"{plural(result.calls, 'call')}, {result.usage.total():,} tokens. "
+                      f"Recorded in {eng.model_selftest_file.name}.", highlight=False)
+        if result.verdict != "pass":
+            console.print('What to do about it: "Model self-test" in docs/operations.md.',
+                          highlight=False)
+    raise typer.Exit(code=SELFTEST_EXIT[result.verdict])

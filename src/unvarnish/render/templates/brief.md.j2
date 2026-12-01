@@ -49,6 +49,16 @@ Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks.{% 
 | `{{ r.tool }}` | {{ r.files | fmt_int }} | {% for sev in severities %}{{ r.by_severity[sev] }} | {% endfor %}{{ r.effort_text }} |{% if trends %} {{ r.trend or "—" }} |{% endif %}{{ "" }}
 {% endfor %}
 | **Total** | {{ totals.files | fmt_int }} | {% for sev in severities %}{{ totals.by_severity.get(sev, 0) }} | {% endfor %}{{ totals.effort_days or totals.effort_bands }} |{% if trends %} |{% endif %}{{ "" }}
+{% if verdicts %}
+
+## Candidate verdicts
+
+The consultant's starting point, not a decision: fixed rules over the findings, the capabilities the tools share and the consultant's constraints. The comparison document lists the facts behind each.
+
+{% for v in verdicts %}
+- `{{ v.tool }}`: **{{ v.verdict or "not enough evidence" }}**{% if v.merge_into %} into `{{ v.merge_into }}`{% endif %}. {{ v.why | cell }}
+{% endfor %}
+{% endif %}
 
 ## Highest-severity findings
 

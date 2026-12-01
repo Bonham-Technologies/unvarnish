@@ -86,6 +86,13 @@ class DependencyRecord(BaseModel):
     # The licences deps.dev declares for the package osv-scanner resolved for this record, in
     # online mode only; None (and left out of the artifact) when not checked (UNVAR-93).
     licences: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Read offline from a lockfile (UNVAR-104): the exact version it resolved, the lockfile,
+    # and whether the tool declares the package (direct) or another package brings it in
+    # (transitive). Each is left out at its default, so a record without a lockfile is what
+    # it was before. A transitive record's `manifest` is its lockfile and its constraint None.
+    version: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    lockfile: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    direct: bool = Field(default=True, exclude_if=lambda v: v)
 
 
 class PackageLicences(BaseModel):
@@ -116,3 +123,6 @@ class Dependencies(BaseModel):
     licences_checked: bool = Field(default=False, exclude_if=lambda v: not v)
     licences_note: str | None = Field(default=None, exclude_if=lambda v: v is None)  # why not
     packages: list[PackageLicences] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The lockfiles the inventory read versions from (UNVAR-104); one it could not read is a
+    # census note instead. Left out when empty.
+    lockfiles: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
