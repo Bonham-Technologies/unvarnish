@@ -84,12 +84,14 @@ def cell(v: object) -> str:
 
 def one_line(v: object) -> str:
     """Model text on one line (UNVAR-107): line breaks become single spaces, so no part of it
-    starts a line. Text without a line break comes back unchanged, scanner notes included."""
+    starts a line. Every terminator `str.splitlines` knows counts, a lone trailing one and the
+    Unicode line and paragraph separators included. Text without one comes back unchanged,
+    scanner notes included."""
     if v is None:
         return ""
     text = str(v)
     lines = text.splitlines()
-    if len(lines) <= 1:
+    if lines == [text] or not text:
         return text
     return " ".join(ln.strip() for ln in lines if ln.strip())
 
