@@ -74,6 +74,32 @@ def _entry(name: object, version: object, **kw) -> Locked | None:
     return Locked(name=name, version=version, **kw)
 
 
+def _load_yaml(text: str) -> object:
+    """The document, built only after its node graph is checked for aliases. An alias makes
+    one node appear many times, so a file of a few hundred bytes can stand for billions of
+    values that a later str() or walk would expand; pnpm and yarn never write one, so a file
+    with one is not analysed. The base loader builds no Python objects from tags."""
+    loader = YAML_LOADER(text)
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        seen: set[int] = set()
+        stack = [node]
+        while stack:
+            n = stack.pop()
+            if id(n) in seen:
+                raise ValueError("a YAML alias, which no lockfile writer uses")
+            seen.add(id(n))
+            if isinstance(n, yaml.MappingNode):
+                stack += [part for pair in n.value for part in pair]
+            elif isinstance(n, yaml.SequenceNode):
+                stack += n.value
+        return loader.construct_document(node)
+    finally:
+        loader.dispose()
+
+
 def _object(data: object, what: str) -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"{what} is not a mapping")
@@ -178,7 +204,7 @@ def _yarn_classic(text: str) -> list[Locked]:
 
 def _yarn_berry(text: str) -> list[Locked]:
     """YAML keyed by specs; the root workspace's entry lists what the project declares."""
-    data = _object(yaml.load(text, Loader=YAML_LOADER), "yarn.lock")
+    data = _object(_load_yaml(text), "yarn.lock")
     declared: dict[str, bool] = {}
     workspaces = 0
     out = []
@@ -230,7 +256,7 @@ def _pnpm_key(key: str, major: int) -> tuple[str | None, str | None]:
 
 
 def parse_pnpm_lock(text: str) -> list[Locked]:
-    data = _object(yaml.load(text, Loader=YAML_LOADER), "pnpm-lock.yaml")
+    data = _object(_load_yaml(text), "pnpm-lock.yaml")
     raw = str(data.get("lockfileVersion") or "")
     major = int(m.group(0)) if (m := re.match(r"\d+", raw.strip("'\""))) else 0
     importers = _object(data.get("importers") or {".": data}, "importers")

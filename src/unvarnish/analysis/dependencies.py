@@ -117,10 +117,8 @@ def _parse_go_mod(text: str, manifest: str) -> list[DependencyRecord]:
             continue
         m = GO_REQ_RE.match(candidate)
         if m:
-            # `// indirect` marks a module only another module needs (UNVAR-104)
-            direct = not re.search(r"//\s*indirect\b", candidate)
             out.append(DependencyRecord(ecosystem="go", name=m.group(1), constraint=m.group(2),
-                                        manifest=manifest, direct=direct))
+                                        manifest=manifest))
     return out
 
 

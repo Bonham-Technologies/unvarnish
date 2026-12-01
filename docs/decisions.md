@@ -1934,7 +1934,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   of our own gives the offline SBOM its versions without a network or a scanner binary. The
   parse follows osv-scanner's extractors for what a package and its version are. *Cost if
   wrong:* a format variant the parsers do not know is a "not analysed" note and its folder
-  falls back to the manifest, as before this change.
+  falls back to the manifest, as before this change. A YAML lockfile with an alias is not
+  analysed: an alias lets a few hundred bytes stand for billions of values, and neither pnpm
+  nor yarn writes one, so the node graph is checked before anything is built from it.
 - **A lockfile resolves the manifests in its own folder, and the manifest record keeps its
   constraint.** A declared dependency the lockfile resolves gains `version` and `lockfile`;
   every other package the lockfile lists becomes a record with `direct: false`, its lockfile as
@@ -1942,13 +1944,17 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   project (package-lock v2/v3 `packages[""]`, pnpm importers, yarn berry's root workspace, uv's
   editable or virtual project, Cargo's crates without a source, Gemfile.lock `DEPENDENCIES`),
   else from the manifest beside it (package-lock v1, yarn classic, poetry.lock, composer.lock,
-  go.sum). For go.sum, direct means required in go.mod without `// indirect`, so go.mod's own
-  indirect requirements are now records with `direct: false`; only modules whose code go.sum
-  hashes are listed (a `/go.mod`-only line is the module graph, not the build), and a version
-  other than the one go.mod selects is dropped. osv-scanner lists both; ours keeps what is built.
-  *Cost if wrong:* an npm or pnpm workspace's sub-package, resolved by the root lockfile, keeps
-  its constraint without a version; known-issues says so.
-- **Consumers count direct records only.** The findings and architecture documents' "Dependencies
+  go.sum). For go.sum, direct means required in go.mod, `// indirect` lines included: go.mod
+  declares them, and they were declared records before this change, so the declared count, the
+  SBOM's `dependsOn` and framework and AI-provider detection for a Go tool stay what they were.
+  Only modules whose code go.sum hashes are listed (a `/go.mod`-only line is the module graph,
+  not the build), and a version other than the one go.mod selects is dropped. osv-scanner lists
+  both; ours keeps what is built. *Cost if wrong:* an npm or pnpm workspace's sub-package,
+  resolved by the root lockfile, keeps its constraint without a version, and a Go module only
+  another module needs is called direct; known-issues says so.
+- **Consumers count direct records only.** Every record from before this change is direct,
+  so each consumer sees what it saw before, and the transitive records a lockfile adds are new
+  to the SBOM and the counts alone. The findings and architecture documents' "Dependencies
   declared", the unpinned-dependency finding, the licence note on unresolved declarations, the
   AI-provider rows and the detected frameworks all read direct records; the findings row adds
   how many packages the lockfiles resolved, as counts, never one row per package. The SBOM lists

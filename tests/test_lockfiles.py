@@ -693,14 +693,14 @@ def test_composer_lock(tmp_path):
     assert {d.ecosystem for d in deps} == {"packagist"}
 
 
-def test_go_sum_direct_means_required_without_indirect(tmp_path):
+def test_go_sum_direct_means_required_in_go_mod(tmp_path):
     deps, _, notes = _resolve(tmp_path, FIXTURES["go"])
     assert notes == []
     # go.sum lines for a go.mod hash alone are module-graph entries, not built code, and an
     # older version of a module go.mod selects is not built either
     assert _rows(deps) == {
         ("github.com/gin-gonic/gin", "v1.9.1", True, False),
-        ("golang.org/x/text", "v0.14.0", False, False),
+        ("golang.org/x/text", "v0.14.0", True, False),
         ("github.com/go-playground/validator/v10", "v10.14.0", False, False)}
 
 
@@ -1072,3 +1072,51 @@ def test_entries_without_a_usable_name_or_version_are_skipped():
         .direct is False
     assert [e.version for e in lockfiles.parse_go_sum("m v1.0.0 h1:x\nm v1.0.0 h1:y\n\n")] == [
         "v1.0.0"]
+
+
+# --- hostile YAML: an alias can expand a tiny file into gigabytes -------------------------------
+
+def _laughs(levels: int) -> str:
+    """A flow mapping of anchors, each repeating the one before ten times; pnpm and yarn never
+    write an anchor."""
+    out = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"]
+    out += [f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 10) + "]" for i in range(1, levels)]
+    return "{" + ", ".join(out) + "}"
+
+
+BERRY_ENTRY = '"lib@npm:1":\n  version: 1.0.0\n  resolution: "lib@npm:1.0.0"\n  bin: '
+
+
+@pytest.mark.parametrize("name, text", [
+    ("yarn.lock", '__metadata:\n  version: 8\n' + BERRY_ENTRY + _laughs(3)
+     + '\n"evil@npm:1":\n  version: *a2\n  resolution: "evil@npm:1.0.0"\n'),
+    ("yarn.lock", '__metadata:\n  version: 8\n' + BERRY_ENTRY + _laughs(3)
+     + '\n"evil@npm:1":\n  version: 1.0.0\n  resolution: *a2\n'),
+    ("pnpm-lock.yaml", "lockfileVersion: '6.0'\npackages:\n  /lib@1.0.0:\n    bin: "
+     + _laughs(3) + "\n  /evil@1.0.0:\n    dev: *a2\n"),
+    ("pnpm-lock.yaml", "x: " + _laughs(3) + "\nlockfileVersion: *a2\n"),
+])
+def test_a_yaml_lockfile_with_an_alias_is_not_analysed(tmp_path, name, text):
+    manifest = YARN_BERRY_MANIFEST if name == "yarn.lock" else PNPM_MANIFEST
+    deps, read, notes = _resolve(tmp_path, {"package.json": manifest, name: text})
+    assert read == []
+    [note] = notes
+    assert note.startswith(f"{name}: lockfile not analysed") and "manifest" in note
+    assert all(d.version is None for d in deps)
+
+
+def test_the_yaml_loader_refuses_aliases_before_building_anything():
+    with pytest.raises(ValueError, match="alias"):
+        lockfiles._load_yaml("a: " + _laughs(2) + "\nb: *a1\n")
+    # an anchor that is never referred to is harmless and still read
+    assert lockfiles._load_yaml("a: &x 1\nb: 2\n") == {"a": "1", "b": "2"}
+    assert lockfiles._load_yaml("") is None
+
+
+# --- go.mod's `// indirect` requirements stay declared, as before UNVAR-104 ---------------------
+
+def test_a_go_mod_indirect_requirement_is_still_declared(tmp_path):
+    records = _records(tmp_path, {"go.mod": GO_MOD})
+    deps, _, _ = parse_manifests(tmp_path, records)
+    assert {(d.name, d.direct) for d in deps} == {
+        ("github.com/gin-gonic/gin", True), ("golang.org/x/text", True)}

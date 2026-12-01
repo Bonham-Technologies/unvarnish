@@ -128,6 +128,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-104] Transitive packages carry a dev flag only where the lockfile records one
   (package-lock, pnpm v5 and v6, poetry.lock, composer.lock); elsewhere a dev-only transitive
   package is listed as required.
+- [UNVAR-104] go.mod's `// indirect` requirements are listed as direct, since go.mod declares
+  them; telling them apart would lower a Go tool's declared count and narrow its SBOM's
+  `dependsOn`, so it waits for its own ticket.
 - [UNVAR-104] A truncated YAML or Gemfile.lock that still parses is read as far as it goes;
   only a file that fails to parse, or an entry without a version, falls back with a note.
 - [UNVAR-93] Licence findings cover dev-only packages from a lockfile too, which are not
