@@ -401,3 +401,14 @@ def test_a_failed_data_export_is_recorded(tool, monkeypatch):
     assert [(i.fmt, i.status) for i in report.items] == [("csv", "failed"), ("sarif", "ok")]
     assert "disk full" in report.items[0].detail
     assert not list(tool.exports_dir.glob("*.csv"))
+
+
+def test_csv_further_evidence_keeps_each_note_on_one_line():
+    """UNVAR-107: a multi-line note must not split a "Further evidence" bullet."""
+    f = _finding(evidence=[
+        Evidence(path="a.py", line_start=1),
+        Evidence(path="b.py", line_start=2, note="x\n\n# H\r\n| a |\n|---|"),
+        Evidence(path="c.py", line_start=3, note="plain")])
+    desc = findings_data._description(f)
+    further = desc.split("Further evidence:\n", 1)[1].splitlines()
+    assert further == ["- b.py:2 (x # H | a | |---|)", "- c.py:3 (plain)"]

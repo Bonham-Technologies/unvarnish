@@ -1,0 +1,176 @@
+"""A candidate verdict per tool (UNVAR-102): keep, fix, replace, retire or merge.
+
+Ordered rules, first match wins, from numbers compare already has; no model is asked and no
+model output changes a verdict. The rule table is in docs/operations.md ("Candidate verdicts")
+and each threshold's ruling in docs/decisions.md; keep the three in step."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from unvarnish.analysis.comparison import normalise_name
+from unvarnish.config import ConsolidationConstraints
+from unvarnish.render.findings import merged_findings
+from unvarnish.scanners.end_of_life import eol_counts
+from unvarnish.schemas.comparison import MatrixRow, RiskRow, ToolVerdict
+from unvarnish.schemas.finding import Effort, Severity
+from unvarnish.schemas.inventory import Dependencies
+from unvarnish.schemas.scan import ScannerFindings
+
+if TYPE_CHECKING:
+    from unvarnish.phases.compare import ToolInputs
+
+# Joins compare's inputs hash: a change to the rules reruns compare (its model calls come
+# from the cache) so every comparison carries verdicts from the current rules.
+VERDICT_RULES_VERSION = "2026-12-01.2"
+LARGE_BANDS = (Effort.L, Effort.XL)  # the brief's "large" bands (UNVAR-99)
+
+WHY = {
+    1: "The engagement config lists it under `consolidation.retire`.",
+    2: "Most of its capabilities already exist in `{into}`, which ranks ahead of it (fewer "
+       "critical or high findings, then more capabilities, then listed first): merge there.",
+    3: "A critical finding needs a large (L or XL) fix, so price a rebuild against the repair.",
+    4: "It has critical or high findings to fix before it can be relied on.",
+    5: "Without a complete model analysis its code findings are unknown, and the scanners "
+       "found nothing critical or high.",
+    6: "No critical or high findings; nothing in the rules argues against keeping it.",
+}
+VERDICTS = {1: "retire", 2: "merge", 3: "replace", 4: "fix", 5: None, 6: "keep"}
+
+
+@dataclass(frozen=True)
+class VerdictInputs:
+    tool: str
+    model_analysed: bool       # the tool model exists (rollup_tool ran)
+    model_findings: bool       # verify wrote the model findings
+    by_severity: Mapping[str, int]
+    critical_large: int        # critical findings sized L or XL
+    kev: int | None            # known-exploited advisories; None when not checked
+    eol_past: int | None       # runtimes past end of life; None when not checked
+    bus_factor: int | None
+
+
+def exposure_checks(scan: ScannerFindings, deps: Dependencies) -> tuple[dict | None, int | None]:
+    """(end-of-life counts, known-exploited advisories), each None when not checked; the
+    same tests as the brief's portfolio rows."""
+    eol = (eol_counts(scan.findings)
+           if "end_of_life" in scan.scanners_run and deps.eol_data_date else None)
+    kev = (sum(1 for a in deps.advisories if a.get("kev"))
+           if deps.exploit_data_date and deps.advisories_checked else None)
+    return eol, kev
+
+
+def verdict_inputs(i: ToolInputs, risk: RiskRow) -> VerdictInputs:
+    findings = merged_findings(i.scan.findings,
+                               i.model_findings.findings if i.model_findings else [])
+    eol, kev = exposure_checks(i.scan, i.deps)
+    return VerdictInputs(
+        tool=i.tool, model_analysed=risk.model_analysed,
+        model_findings=i.model_findings is not None, by_severity=risk.findings_by_severity,
+        critical_large=sum(1 for f in findings
+                           if f.severity == Severity.critical and f.effort in LARGE_BANDS),
+        kev=kev, eol_past=eol["past"] if eol else None, bus_factor=risk.bus_factor)
+
+
+def _named(tool: str, names: list[str]) -> bool:
+    return normalise_name(tool) in {normalise_name(n) for n in names}
+
+
+def _severe(i: VerdictInputs) -> int:
+    return i.by_severity.get("critical", 0) + i.by_severity.get("high", 0)
+
+
+def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
+                  constraints: ConsolidationConstraints | None, *,
+                  normalised: bool) -> list[ToolVerdict]:
+    """One verdict per tool, in `inputs` order (the engagement's tool order)."""
+    c = constraints or ConsolidationConstraints()
+    order = {i.tool: n for n, i in enumerate(inputs)}
+    by_tool = {i.tool: i for i in inputs}
+    caps: dict[str, set[int]] = {}
+    for n, row in enumerate(matrix):
+        for cell in row.cells:
+            if cell.labels:
+                caps.setdefault(cell.tool, set()).add(n)
+
+    def rank(t: str) -> tuple[int, int, int]:  # lower is the better merge target
+        return (_severe(by_tool[t]), -len(caps.get(t, ())), order[t])
+
+    out: list[ToolVerdict] = []
+    for i in inputs:
+        keep, retire = _named(i.tool, c.must_keep), _named(i.tool, c.retire)
+        mine = caps.get(i.tool, set())
+        # Merge partners: tools ahead of it sharing more than half its capabilities. The partner
+        # shares the most rows, then ranks best (rank ends in engagement order, so no ties).
+        # With none, the facts name the closest tool (most rows, ties to the earlier tool).
+        partner = closest = None
+        overlap: dict[str, int] = {}
+        if normalised and mine:
+            overlap = {o.tool: len(mine & caps.get(o.tool, set())) for o in inputs
+                       if o.tool != i.tool and not _named(o.tool, c.retire)}
+            ahead = [(-n, rank(t), t) for t, n in overlap.items()
+                     if 2 * n > len(mine) and rank(t) < rank(i.tool)]
+            if ahead:
+                partner = min(ahead)[2]
+            elif any(overlap.values()):
+                closest = max(overlap, key=lambda t: (overlap[t], -order[t]))
+        complete = i.model_analysed and i.model_findings
+        if retire and not keep:
+            rule = 1
+        elif partner and not keep:
+            rule = 2
+        elif i.critical_large and not keep:
+            rule = 3
+        elif _severe(i):
+            rule = 4
+        elif not complete:
+            rule = 5
+        else:
+            rule = 6
+
+        facts: list[str] = []
+        if keep and retire:
+            facts.append("named in both `consolidation.must_keep` and `consolidation.retire`: "
+                         "must_keep wins until the conflict is resolved")
+        elif keep:
+            facts.append("named in `consolidation.must_keep`: never retire, replace or merge")
+        elif retire:
+            facts.append("named in `consolidation.retire`")
+        crit, high = i.by_severity.get("critical", 0), i.by_severity.get("high", 0)
+        sev = (f"{crit} critical, {high} high findings" if crit or high
+               else "no critical or high findings")
+        if i.critical_large:
+            sev += f" ({i.critical_large} critical sized L or XL)"
+        if i.model_analysed and not i.model_findings:
+            sev = f"model findings missing (`verify` did not finish), scanners only: {sev}"
+        facts.append(sev)
+        facts.append(f"known-exploited advisories: {_checked(i.kev)}, "
+                     f"past end-of-life runtimes: {_checked(i.eol_past)}")
+        if not i.model_analysed:
+            facts.append("no model analysis: capabilities and code findings unknown")
+        elif not mine:
+            facts.append("capabilities not compared across tools")
+        elif not normalised:
+            facts.append("capabilities not grouped across tools")
+        elif near := partner or closest:
+            facts.append(f"{overlap[near]} of {len(mine)} capabilities also in `{near}`")
+        else:
+            facts.append(f"no capability shared with another tool ({len(mine)} in all)")
+        facts.append("bus factor unknown" if i.bus_factor is None
+                     else f"bus factor {i.bus_factor}")
+        why = WHY[rule].format(into=partner)
+        if keep:  # the brief shows only this line, so the constraint is stated here too
+            why += (" It is named in `consolidation.must_keep`"
+                    + (" (and in `consolidation.retire`; must_keep wins)" if retire else "")
+                    + ", so it is never retired, merged or replaced.")
+        out.append(ToolVerdict(
+            tool=i.tool, verdict=VERDICTS[rule], rule=rule,  # type: ignore[arg-type]
+            why=why, facts=facts,
+            merge_into=partner if rule == 2 else None))
+    return out
+
+
+def _checked(n: int | None) -> str:
+    return "not checked" if n is None else str(n)

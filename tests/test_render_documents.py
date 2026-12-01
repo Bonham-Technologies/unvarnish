@@ -245,3 +245,36 @@ def test_empty_module_map_renders_a_sentence_not_a_none_diagram(ingested, tmp_pa
     html = out.read_text(encoding="utf-8")
     assert failures == []
     assert 'alt="Module map' not in html
+
+
+NOTE_INJECTED = "x\n\n# H\n\n| a |\n|---|"
+
+
+def test_model_evidence_note_stays_on_one_line(ingested, tmp_path):
+    """UNVAR-107: a non-verbatim multi-line excerpt moves to the evidence note, and the
+    note printed raw let it plant a heading and a table in findings.md."""
+    import re
+    import shutil
+
+    def injected(req):
+        reply = json.loads(_unit_reply(req)) if "lines " in req.messages[0].content else None
+        if reply is None:
+            return "garbage"
+        for f in reply["candidate_findings"]:
+            f["excerpt"] = NOTE_INJECTED
+        return json.dumps(reply)
+
+    eng, tool = ingested
+    ctx = build_context(eng, tool, budget=BudgetTracker(None))
+    PhaseRunner(_phases(_stub(UnitExtraction=injected))).run(ctx)
+    md = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert "x # H | a | |---|" in md  # the words are kept, on the evidence line
+    assert not [ln for ln in md.splitlines() if ln.startswith(("# H", "| a |"))]
+    if shutil.which("pandoc") is None or shutil.which("dot") is None:
+        pytest.skip("pandoc and graphviz needed for the export check")
+    from unvarnish.config import BrandingConfig
+    from unvarnish.export.pandoc import export_markdown
+    out = tmp_path / "findings.html"
+    export_markdown(ctx.paths.findings_doc, "html", out, diagrams={},
+                    branding=BrandingConfig(), template=None, work_dir=tmp_path / "w")
+    assert len(re.findall(r"<h1[\s>]", out.read_text(encoding="utf-8"))) == 1

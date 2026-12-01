@@ -24,9 +24,11 @@ EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\b
 PATH_RE = re.compile(
     r"(?<![\w.:/\\])(?:/(?:home|Users|opt|srv|mnt|data|root|Volumes|var/(?:lib|www|opt))"
     r"/[\w.\-/]+|[A-Za-z]:\\[\w.\-\\ ]+)")
-# Credentials before the host: greedy to the last "@" so passwords containing "/", "@", or ")"
-# are removed whole. A user name without a password ("token@host") is removed too.
-USERINFO_RE = re.compile(r"(?<=://)[^\s/@'\"`<>]+(?::[^\s'\"`<>]*)?@")
+# Credentials before the host. First the authority as a URL parser reads it: up to the last
+# "@" before the path, so a password with a raw "@" goes whole (UNVAR-108) and a VCS
+# "@<rev>" in the path stays. Failing that, greedy to the last "@" so a password with a raw
+# "/" or ")" goes whole too. A user name without a password ("token@host") is removed too.
+USERINFO_RE = re.compile(r"(?<=://)(?:[^\s/?#'\"`<>]+@|[^\s/@'\"`<>]+(?::[^\s'\"`<>]*)?@)")
 USER_PATH_RE = re.compile(r"^(?:/(?:home|Users|root|Volumes)/|[A-Za-z]:\\)")
 TEMPLATE_MARKERS = ("{", "$", "<", "%s", "%(", "%d")
 CODE_KEYWORD_BEFORE_RE = re.compile(
