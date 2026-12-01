@@ -356,7 +356,7 @@ UV_MANIFEST = """\
 [project]
 name = "app"
 version = "0.1.0"
-dependencies = ["httpx>=0.27"]
+dependencies = ["requests>=0.27"]
 
 [project.optional-dependencies]
 cli = ["typer"]
@@ -379,7 +379,7 @@ name = "app"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "httpx" },
+    { name = "requests" },
 ]
 
 [package.optional-dependencies]
@@ -393,7 +393,7 @@ dev = [
 ]
 
 [[package]]
-name = "httpx"
+name = "requests"
 version = "0.27.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
@@ -655,10 +655,12 @@ def test_poetry_lock(tmp_path):
 def test_uv_lock(tmp_path):
     deps, _, notes = _resolve(tmp_path, FIXTURES["uv"])
     assert notes == []
-    # the project itself is not a dependency; its dev group comes from the lockfile alone
+    # the project itself is not a dependency; its dev group, which pyproject.toml's parser
+    # does not read, is listed from the lockfile as transitive, so the declared set stays
+    # what the manifest says
     assert _rows(deps) == {
-        ("httpx", "0.27.0", True, False), ("typer", "0.12.3", True, True),
-        ("pytest", "8.2.0", True, True), ("anyio", "4.3.0", False, False)}
+        ("requests", "0.27.0", True, False), ("typer", "0.12.3", True, True),
+        ("pytest", "8.2.0", False, True), ("anyio", "4.3.0", False, False)}
     pytest_rec = next(d for d in deps if d.name == "pytest")
     assert pytest_rec.manifest == pytest_rec.lockfile == "uv.lock"
 
@@ -1120,3 +1122,330 @@ def test_a_go_mod_indirect_requirement_is_still_declared(tmp_path):
     deps, _, _ = parse_manifests(tmp_path, records)
     assert {(d.name, d.direct) for d in deps} == {
         ("github.com/gin-gonic/gin", True), ("golang.org/x/text", True)}
+
+
+# --- a manifest's exact pin is never overwritten by another lockfile version ---------------------
+
+GO_MOD_PIN = "module example.com/app\n\ngo 1.22\n\nrequire a.example/b v1.2.0\n"
+
+
+@pytest.mark.parametrize("files, name, pin", [
+    ({"go.mod": GO_MOD_PIN, "go.sum": "a.example/b v1.1.0 h1:fake=\n"}, "a.example/b", "v1.2.0"),
+    ({"requirements.txt": "flask==2.0.0\n", "poetry.lock": POETRY_LOCK}, "flask", "==2.0.0"),
+    ({"pyproject.toml": POETRY_MANIFEST.replace('Flask = "^2.3"', 'Flask = "2.0.0"'),
+      "poetry.lock": POETRY_LOCK}, "flask", "2.0.0"),
+    ({"package.json": NPM_MANIFEST.replace('"1.2.3"', '"1.2.2"'),
+      "package-lock.json": NPM_LOCK_V3}, "@scope/ui", "1.2.2"),
+])
+def test_a_manifest_pin_keeps_its_version_when_the_lockfile_disagrees(tmp_path, files, name,
+                                                                     pin):
+    deps, _, _ = _resolve(tmp_path, files)
+    [rec] = [d for d in deps if d.name == name and d.direct]
+    # the record keeps the manifest's pin, and nothing calls another version the lockfile's
+    assert (rec.constraint, rec.version, rec.lockfile) == (pin, None, None)
+    from datetime import UTC, datetime
+    doc = cyclonedx_document("t", Dependencies(tool="t", dependencies=deps),
+                             timestamp=datetime.now(UTC))
+    [comp] = [c for c in doc["components"]
+              if c["name"].endswith(name.rsplit("/", 1)[-1])
+              and {"name": "unvarnish:dependency", "value": "direct"} in c["properties"]]
+    props = {p["name"]: p["value"] for p in comp["properties"]}
+    assert comp["version"] == pin.lstrip("=")
+    assert props["unvarnish:version_source"] == "manifest"
+    assert "unvarnish:lockfile" not in props
+
+
+def test_go_sum_drops_a_version_other_than_the_one_go_mod_pins(tmp_path):
+    deps, _, _ = _resolve(tmp_path, {"go.mod": GO_MOD_PIN,
+                                     "go.sum": "a.example/b v1.1.0 h1:fake=\n"})
+    assert [(d.name, d.version, d.direct) for d in deps] == [("a.example/b", None, True)]
+
+
+def test_a_pin_that_matches_the_lockfile_gains_its_version(tmp_path):
+    deps, _, _ = _resolve(tmp_path, {"requirements.txt": "flask==2.3.2\n",
+                                     "poetry.lock": POETRY_LOCK})
+    [rec] = [d for d in deps if d.name == "flask"]
+    assert (rec.version, rec.lockfile, rec.direct) == ("2.3.2", "poetry.lock", True)
+
+
+# --- additive: the direct records are exactly what the manifests declare ------------------------
+
+def _declared_rows(deps: list[DependencyRecord]) -> list[tuple]:
+    return sorted((d.ecosystem, d.name, d.constraint, d.manifest, d.dev) for d in deps)
+
+
+def _assert_additive(root: Path, files: dict[str, str]) -> list[DependencyRecord]:
+    """The records main wrote, unchanged but for `version` and `lockfile`: a lockfile adds
+    transitive records only."""
+    records = _records(root, files)
+    declared, frameworks, _ = parse_manifests(root, records)
+    deps, _, _ = apply_lockfiles(root, records, declared)
+    from unvarnish.analysis.dependencies import frameworks_of
+    assert _declared_rows([d for d in deps if d.direct]) == _declared_rows(declared)
+    assert frameworks_of(deps) == frameworks
+    return deps
+
+
+@pytest.mark.parametrize("fixture", sorted(set(FIXTURES) - {"bundler"}))
+def test_every_fixture_keeps_the_manifest_records(tmp_path, fixture):
+    _assert_additive(tmp_path, FIXTURES[fixture])
+
+
+WS_ROOT = json.dumps({"name": "app", "workspaces": ["packages/*"],
+                      "dependencies": {"lodash": "^4.17.0"}})
+WS_MEMBER = json.dumps({"name": "a", "dependencies": {"lodash": "^4.17.0",
+                                                      "left-pad": "1.3.0"},
+                        "devDependencies": {"ms": "^2.0.0"}})
+
+PNPM_WORKSPACE = """\
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      lodash:
+        specifier: ^4.17.0
+        version: 4.17.21
+
+  packages/a:
+    dependencies:
+      left-pad:
+        specifier: 1.3.0
+        version: 1.3.0
+      lodash:
+        specifier: ^4.17.0
+        version: 4.17.21
+    devDependencies:
+      ms:
+        specifier: ^2.0.0
+        version: 2.1.3
+
+packages:
+
+  left-pad@1.3.0:
+    resolution: {integrity: sha512-fake}
+
+  lodash@4.17.21:
+    resolution: {integrity: sha512-fake}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-fake}
+
+  debug@4.3.4:
+    resolution: {integrity: sha512-fake}
+"""
+
+YARN_BERRY_WORKSPACE = """\
+__metadata:
+  version: 8
+  cacheKey: 10c0
+
+"a@workspace:packages/a":
+  version: 0.0.0-use.local
+  resolution: "a@workspace:packages/a"
+  dependencies:
+    left-pad: "npm:1.3.0"
+    lodash: "npm:^4.17.0"
+  devDependencies:
+    ms: "npm:^2.0.0"
+  languageName: unknown
+  linkType: soft
+
+"app@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:."
+  dependencies:
+    lodash: "npm:^4.17.0"
+  languageName: unknown
+  linkType: soft
+
+"debug@npm:^4.3.0":
+  version: 4.3.4
+  resolution: "debug@npm:4.3.4"
+
+"left-pad@npm:1.3.0":
+  version: 1.3.0
+  resolution: "left-pad@npm:1.3.0"
+
+"lodash@npm:^4.17.0":
+  version: 4.17.21
+  resolution: "lodash@npm:4.17.21"
+
+"ms@npm:^2.0.0":
+  version: 2.1.3
+  resolution: "ms@npm:2.1.3"
+"""
+
+NPM_LOCK_WORKSPACE = json.dumps({
+    "name": "app", "lockfileVersion": 3,
+    "packages": {
+        "": {"name": "app", "workspaces": ["packages/*"],
+             "dependencies": {"lodash": "^4.17.0"}},
+        "packages/a": {"name": "a", "dependencies": {"lodash": "^4.17.0", "left-pad": "1.3.0"},
+                       "devDependencies": {"ms": "^2.0.0"}},
+        "node_modules/a": {"resolved": "packages/a", "link": True},
+        "node_modules/lodash": {"version": "4.17.21"},
+        "node_modules/left-pad": {"version": "1.3.0"},
+        "node_modules/debug": {"version": "4.3.4"},
+        "packages/a/node_modules/ms": {"version": "2.1.3", "dev": True},
+        "node_modules/ms": {"version": "2.0.0"},
+    },
+})
+
+
+@pytest.mark.parametrize("lockfile, text", [
+    ("pnpm-lock.yaml", PNPM_WORKSPACE),
+    ("yarn.lock", YARN_BERRY_WORKSPACE),
+    ("package-lock.json", NPM_LOCK_WORKSPACE),
+])
+def test_an_npm_workspace_lockfile_resolves_each_member_once(tmp_path, lockfile, text):
+    deps = _assert_additive(tmp_path, {"package.json": WS_ROOT,
+                                       "packages/a/package.json": WS_MEMBER, lockfile: text})
+    # each member's own declarations gain the root lockfile's versions
+    assert {(d.manifest, d.name, d.version) for d in deps if d.direct} == {
+        ("package.json", "lodash", "4.17.21"),
+        ("packages/a/package.json", "lodash", "4.17.21"),
+        ("packages/a/package.json", "left-pad", "1.3.0"),
+        ("packages/a/package.json", "ms", "2.1.3")}
+    assert all(d.lockfile == lockfile for d in deps)
+    # a package nothing declares is transitive, listed once
+    assert [(d.name, d.version, d.direct) for d in deps if d.name == "debug"] == [
+        ("debug", "4.3.4", False)]
+
+
+def test_a_workspace_member_with_its_own_lockfile_is_resolved_by_it(tmp_path):
+    own = json.dumps({"lockfileVersion": 3, "packages": {
+        "": {"dependencies": {"lodash": "^4.17.0", "left-pad": "1.3.0"},
+             "devDependencies": {"ms": "^2.0.0"}},
+        "node_modules/lodash": {"version": "4.17.20"},
+        "node_modules/left-pad": {"version": "1.3.0"},
+        "node_modules/ms": {"version": "2.1.2", "dev": True}}})
+    deps = _assert_additive(tmp_path, {
+        "package.json": WS_ROOT, "packages/a/package.json": WS_MEMBER,
+        "pnpm-lock.yaml": PNPM_WORKSPACE, "packages/a/package-lock.json": own})
+    member = {d.name: (d.version, d.lockfile) for d in deps
+              if d.manifest == "packages/a/package.json"}
+    assert member["lodash"] == ("4.17.20", "packages/a/package-lock.json")
+
+
+def test_a_folder_the_lockfile_does_not_name_is_not_resolved_by_it(tmp_path):
+    deps = _assert_additive(tmp_path, {"package.json": WS_ROOT,
+                                       "examples/demo/package.json": WS_MEMBER,
+                                       "pnpm-lock.yaml": PNPM_WORKSPACE})
+    assert all(d.version is None for d in deps if d.manifest.startswith("examples/"))
+
+
+CARGO_WS_ROOT = '[workspace]\nmembers = ["crates/a"]\n'
+CARGO_WS_MEMBER = '[package]\nname = "a"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1.0"\n'
+CARGO_WS_LOCK = """\
+version = 3
+
+[[package]]
+name = "a"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "serde"
+version = "1.0.197"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"""
+
+UV_WS_ROOT = """\
+[project]
+name = "app"
+version = "0.1.0"
+dependencies = ["requests>=0.27"]
+
+[tool.uv.workspace]
+members = ["packages/a"]
+"""
+UV_WS_MEMBER = '[project]\nname = "a"\nversion = "0.1.0"\ndependencies = ["anyio>=4"]\n'
+UV_WS_LOCK = """\
+version = 1
+requires-python = ">=3.12"
+
+[manifest]
+members = ["a", "app"]
+
+[[package]]
+name = "a"
+version = "0.1.0"
+source = { editable = "packages/a" }
+dependencies = [
+    { name = "anyio" },
+]
+
+[[package]]
+name = "anyio"
+version = "4.3.0"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "requests" },
+]
+
+[[package]]
+name = "requests"
+version = "0.27.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+]
+"""
+
+
+def test_a_cargo_workspace_member_is_not_duplicated(tmp_path):
+    deps = _assert_additive(tmp_path, {"Cargo.toml": CARGO_WS_ROOT,
+                                       "crates/a/Cargo.toml": CARGO_WS_MEMBER,
+                                       "Cargo.lock": CARGO_WS_LOCK})
+    assert [(d.manifest, d.direct) for d in deps if d.name == "serde"] == [
+        ("crates/a/Cargo.toml", True), ("Cargo.lock", False)]
+
+
+def test_a_uv_workspace_member_is_resolved_once(tmp_path):
+    deps = _assert_additive(tmp_path, {"pyproject.toml": UV_WS_ROOT,
+                                       "packages/a/pyproject.toml": UV_WS_MEMBER,
+                                       "uv.lock": UV_WS_LOCK})
+    assert {(d.manifest, d.name, d.version, d.direct) for d in deps} == {
+        ("pyproject.toml", "requests", "0.27.0", True),
+        ("packages/a/pyproject.toml", "anyio", "4.3.0", True)}
+
+
+def test_package_lock_peer_and_optional_dependencies_are_not_new_direct_records(tmp_path):
+    lock = json.dumps({"lockfileVersion": 3, "packages": {
+        "": {"dependencies": {"lodash": "^4.17.0"}, "peerDependencies": {"react": "^18.0.0"},
+             "optionalDependencies": {"fsevents": "^2.3.0"}},
+        "node_modules/lodash": {"version": "4.17.21"},
+        "node_modules/react": {"version": "18.2.0", "peer": True},
+        "node_modules/fsevents": {"version": "2.3.3", "optional": True}}})
+    manifest = json.dumps({"dependencies": {"lodash": "^4.17.0"},
+                           "peerDependencies": {"react": "^18.0.0"},
+                           "optionalDependencies": {"fsevents": "^2.3.0"}})
+    deps = _assert_additive(tmp_path, {"package.json": manifest, "package-lock.json": lock})
+    assert {(d.name, d.version, d.direct) for d in deps} == {
+        ("lodash", "4.17.21", True), ("react", "18.2.0", False), ("fsevents", "2.3.3", False)}
+    # with no manifest beside it either, the lockfile's root declares only what package.json's
+    # dependencies and devDependencies would
+    alone = lockfiles.parse_package_lock(lock)
+    assert {(e.name, e.direct) for e in alone} == {
+        ("lodash", True), ("react", False), ("fsevents", False)}
+
+
+def test_folders_and_versions_compare_as_the_lockfile_means_them():
+    assert lockfiles._rel(".", ".") == "." and lockfiles._rel("a/b", ".") == "a/b"
+    assert lockfiles._rel("web/sub", "web") == "sub" and lockfiles._rel("web", "web") == "."
+    assert lockfiles._rel("webapp", "web") is None and lockfiles._rel(".", "web") is None
+    assert lockfiles._same_version("packagist", "v10.48.4", "10.48.4")
+    assert lockfiles._same_version("pypi", "2.0.0", "2.0")
+    assert not lockfiles._same_version("go", "1.2.0", "v1.2.0")
+    assert not lockfiles._same_version("npm", None, "1.0.0")
+    assert lockfiles._folder_key("./packages/a/") == "packages/a"
+    assert lockfiles._folder_key("") == lockfiles._folder_key(".") == "."

@@ -199,9 +199,15 @@ configuration error.
 - The inventory reads exact versions offline from the lockfile beside each manifest
   (UNVAR-104): package-lock.json (v1 to v3), yarn.lock (classic and berry), pnpm-lock.yaml,
   poetry.lock, uv.lock, Cargo.lock, Gemfile.lock, composer.lock and go.sum. Each declared
-  dependency gains the version the lockfile resolved, and every other package it lists is
-  recorded as transitive; the findings document's "Dependencies declared" row adds how many
-  packages the lockfiles resolved. A lockfile that cannot be parsed, or one over 25 MB, is
+  dependency gains the version the lockfile resolved, unless the manifest pins another
+  version exactly, and every other package it lists is recorded as transitive. A root
+  lockfile also resolves the workspace members it names (pnpm importers, yarn berry and uv
+  workspaces, package-lock workspace folders). The declared dependencies are always the
+  manifests' own, so a lockfile never changes the declared count, the frameworks or the
+  unpinned finding; the findings document's "Dependencies declared" row adds how many
+  packages the lockfiles resolved. `composer.json` is read as a manifest too: its `require`
+  and `require-dev` packages (platform requirements such as `php` and `ext-json` are not
+  packages). A lockfile that cannot be parsed, or one over 25 MB, is
   listed under "Not analysed" and its folder's dependencies stay as the manifest declares them.
   No resolved URL is stored. Adding or changing a lockfile reruns the inventory once.
 - `unvarnish export --format cyclonedx [tool...]` writes `exports/sbom-<tool>-<timestamp>.cdx.json`

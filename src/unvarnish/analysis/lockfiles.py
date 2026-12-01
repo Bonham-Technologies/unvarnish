@@ -7,9 +7,13 @@ dependency), so nothing touches the network. The parse follows osv-scanner's loc
 extractors where they say what a package and its version are; the direct flag comes from what
 the lockfile records about the root project, else from the manifest beside it.
 
-A lockfile resolves the manifests in its own folder. A declared dependency it resolves keeps
-its manifest and constraint and gains the version and the lockfile; every other package it
-lists becomes a record of its own, transitive unless the lockfile says the root declares it.
+A lockfile resolves the manifests in its own folder, and those of the workspace members it
+names. A declared dependency it resolves keeps its manifest and constraint and gains the
+version and the lockfile, unless the manifest pins another version exactly. Every other
+package it lists becomes a record of its own, transitive: the direct records are always the
+manifests' own, so a lockfile adds versions and transitive packages and changes nothing a
+manifest declared. Only where no manifest Unvarnish reads covers the lockfile's folder
+(Gemfile.lock) does the lockfile say which packages are direct.
 A resolved URL, which can carry a registry token, is never stored: a version that is a URL is
 kept masked as the record's constraint, and every other URL in a lockfile is not read at all.
 A lockfile that cannot be parsed, or is over the size limit, is a note, and its folder's
@@ -28,6 +32,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from unvarnish.analysis.licences import normal_name
+from unvarnish.export.sbom import exact_version
 from unvarnish.scanners.hardcoded_infra import mask_userinfo
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
@@ -57,6 +62,15 @@ class Locked:
     dev: bool = False
     constraint: str | None = None
     specs: frozenset[str] = field(default_factory=frozenset)  # yarn: "name@range" keys
+    # The folders, relative to the lockfile, whose manifest the lockfile says declares this
+    # package ("." for its own): pnpm importers, yarn berry and uv workspaces, package-lock
+    # workspace folders. Empty where the lockfile does not say.
+    importers: frozenset[str] = field(default_factory=frozenset)
+
+
+def _folder_key(path: str) -> str:
+    """A workspace folder as the lockfile wrote it ("", ".", "./a/") -> "." or "a"."""
+    return PurePosixPath(path.strip().strip("/") or ".").as_posix()
 
 
 def _entry(name: object, version: object, **kw) -> Locked | None:
@@ -121,12 +135,22 @@ def parse_package_lock(text: str) -> list[Locked]:
 
 
 def _package_lock_packages(packages: dict) -> list[Locked]:
-    root = _object(packages.get("") or {}, "the root package")
-    declared: dict[str, bool] = {}
-    for key, dev in (("dependencies", False), ("optionalDependencies", False),
-                     ("peerDependencies", False), ("devDependencies", True)):
-        for name in _object(root.get(key) or {}, key):
-            declared.setdefault(name, dev)
+    """The root ("") and each workspace folder declare what their package.json's dependencies
+    and devDependencies name, as the manifest parser reads them; peer and optional
+    dependencies are not declarations. A member's package resolves to its own
+    node_modules copy if it has one, else the root's hoisted one."""
+    owners: dict[str, set[str]] = defaultdict(set)
+    for folder, info in packages.items():
+        if "node_modules/" in folder:
+            continue
+        info = _object(info, folder or "the root package")
+        member = _folder_key(folder)
+        for key in ("dependencies", "devDependencies"):
+            for name in _object(info.get(key) or {}, key):
+                path = f"{folder}/node_modules/{name}" if folder else f"node_modules/{name}"
+                if path not in packages:
+                    path = f"node_modules/{name}"  # hoisted to the root
+                owners[path].add(member)
     out = []
     for path, info in packages.items():
         if "node_modules/" not in path:
@@ -135,9 +159,9 @@ def _package_lock_packages(packages: dict) -> list[Locked]:
         if info.get("link"):
             continue
         key_name = path.rsplit("node_modules/", 1)[1]
-        top = path.startswith("node_modules/") and path.count("node_modules/") == 1
+        importers = frozenset(owners.get(path, ()))
         entry = _entry(info.get("name") or key_name, info.get("version"),
-                       direct=top and key_name in declared,
+                       direct=bool(importers), importers=importers,
                        dev=bool(info.get("dev") or info.get("devOptional")))
         if entry:
             out.append(entry)
@@ -205,7 +229,7 @@ def _yarn_classic(text: str) -> list[Locked]:
 def _yarn_berry(text: str) -> list[Locked]:
     """YAML keyed by specs; the root workspace's entry lists what the project declares."""
     data = _object(_load_yaml(text), "yarn.lock")
-    declared: dict[str, bool] = {}
+    declared: dict[str, set[str]] = defaultdict(set)  # "name@range" -> workspace folders
     workspaces = 0
     out = []
     for key, info in data.items():
@@ -216,9 +240,10 @@ def _yarn_berry(text: str) -> list[Locked]:
         specs = frozenset(s.strip() for s in key.split(",") if s.strip())
         if "@workspace:" in resolution:
             workspaces += 1
-            for dkey, dev in (("dependencies", False), ("devDependencies", True)):
+            member = _folder_key(resolution.split("@workspace:", 1)[1])
+            for dkey in ("dependencies", "devDependencies"):
                 for name, rng in _object(info.get(dkey) or {}, dkey).items():
-                    declared.setdefault(f"{name}@{rng}", dev)
+                    declared[f"{name}@{rng}"].add(member)
             continue
         version = info.get("version")
         if not version:
@@ -231,7 +256,8 @@ def _yarn_berry(text: str) -> list[Locked]:
             out.append(entry)
     if workspaces:
         for entry in out:
-            entry.direct = bool(entry.specs & declared.keys())
+            entry.importers = frozenset().union(*(declared.get(s, ()) for s in entry.specs))
+            entry.direct = bool(entry.importers)
     return out
 
 
@@ -261,15 +287,18 @@ def parse_pnpm_lock(text: str) -> list[Locked]:
     major = int(m.group(0)) if (m := re.match(r"\d+", raw.strip("'\""))) else 0
     importers = _object(data.get("importers") or {".": data}, "importers")
     direct: dict[tuple[str, str], bool] = {}
-    for importer in importers.values():
+    owners: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for folder, importer in importers.items():
         importer = _object(importer or {}, "an importer")
-        for key, dev in (("dependencies", False), ("optionalDependencies", False),
-                         ("devDependencies", True)):
+        # what package.json's dependencies and devDependencies name, as the manifest parser
+        # reads them; an optional dependency is not a declaration
+        for key, dev in (("dependencies", False), ("devDependencies", True)):
             for name, value in _object(importer.get(key) or {}, key).items():
                 version = value.get("version") if isinstance(value, dict) else value
                 if isinstance(version, str) and version:
                     pair = (name, _strip_peers(version))
                     direct[pair] = direct.get(pair, True) and dev
+                    owners[pair].add(_folder_key(str(folder)))
     out = []
     seen: set[tuple[str, str]] = set()
     for key, info in _object(data.get("packages") or {}, "packages").items():
@@ -282,7 +311,8 @@ def parse_pnpm_lock(text: str) -> list[Locked]:
         seen.add((name, version))
         is_direct = (name, version) in direct
         dev = direct[(name, version)] if is_direct else str(info.get("dev")) == "true"
-        entry = _entry(name, version, direct=is_direct, dev=dev)
+        entry = _entry(name, version, direct=is_direct, dev=dev,
+                       importers=frozenset(owners.get((name, version), ())))
         if entry:
             out.append(entry)
     return out
@@ -313,9 +343,13 @@ def parse_poetry_lock(text: str) -> list[Locked]:
     return out
 
 
-def _local_uv(p: dict) -> bool:
+def _local_uv(p: dict) -> str | None:
+    """The folder of the project or a workspace member (an editable or virtual source)."""
     source = p.get("source")
-    return isinstance(source, dict) and bool({"editable", "virtual"} & source.keys())
+    if not isinstance(source, dict):
+        return None
+    where = source.get("editable", source.get("virtual"))
+    return _folder_key(where) if isinstance(where, str) else None
 
 
 def parse_uv_lock(text: str) -> list[Locked]:
@@ -324,20 +358,24 @@ def parse_uv_lock(text: str) -> list[Locked]:
     packages = _toml_packages(text)
     roots = [p for p in packages if _local_uv(p)]
     declared: dict[str, bool] = {}
+    owners: dict[str, set[str]] = defaultdict(set)
     for r in roots:
         for d in r.get("dependencies") or []:
             declared[normal_name("pypi", d["name"])] = False
+            owners[normal_name("pypi", d["name"])].add(_local_uv(r))
         for key in ("optional-dependencies", "dev-dependencies"):
             for group in (r.get(key) or {}).values():
                 for d in group:
                     declared.setdefault(normal_name("pypi", d["name"]), True)
+                    owners[normal_name("pypi", d["name"])].add(_local_uv(r))
     out = []
     for p in packages:
         if _local_uv(p):
             continue
         n = normal_name("pypi", p["name"])
         entry = _entry(p["name"], p.get("version"),
-                       direct=(n in declared) if roots else None, dev=declared.get(n, False))
+                       direct=(n in declared) if roots else None, dev=declared.get(n, False),
+                       importers=frozenset(owners.get(n, ())))
         if entry:
             out.append(entry)
     return out
@@ -431,7 +469,8 @@ def parse_composer_lock(text: str) -> list[Locked]:
 def parse_go_sum(text: str) -> list[Locked]:
     """`module version hash` lines. A `/go.mod` line hashes only a module's go.mod, read to
     walk the module graph, so only a module whose code is hashed is listed. go.sum has no
-    direct flag: go.mod's `require` without `// indirect` is."""
+    direct flag: every module go.mod requires is, `// indirect` ones included, since go.mod
+    declares them."""
     out = []
     seen = set()
     for n, line in enumerate(text.splitlines(), start=1):
@@ -506,8 +545,10 @@ def apply_lockfiles(source_root: Path, files: list[FileRecord],
     read: list[str] = []
     notes: list[str] = []
     seen: set[tuple[str, str, str | None, str]] = set()
+    # the deepest first, so a workspace member's own lockfile resolves it before the root's
     locks = sorted((r for r in files if _readable(r)),
-                   key=lambda r: (_folder(r.path), ORDER[PurePosixPath(r.path).name]))
+                   key=lambda r: (-len(PurePosixPath(r.path).parts), _folder(r.path),
+                                  ORDER[PurePosixPath(r.path).name]))
     for rec in locks:
         eco, parser = LOCKFILES[PurePosixPath(rec.path).name]
         if rec.bytes > MAX_LOCKFILE_BYTES:
@@ -525,6 +566,7 @@ def apply_lockfiles(source_root: Path, files: list[FileRecord],
         note = _merge(deps, eco, rec.path, locked, seen)
         if note:
             notes.append(note)
+    read.sort(key=lambda path: (_folder(path), ORDER[PurePosixPath(path).name]))
     return deps, read, notes
 
 
@@ -541,44 +583,76 @@ def _dedupe(eco: str, locked: list[Locked]) -> list[Locked]:
             have.direct = bool(have.direct) or entry.direct
         have.dev = have.dev and entry.dev
         have.specs = have.specs | entry.specs
+        have.importers = have.importers | entry.importers
         have.constraint = have.constraint or entry.constraint
     return list(out.values())
 
 
-def _pick(rec: DependencyRecord, eco: str, by_spec: dict[str, Locked],
+def _same_version(eco: str, a: str | None, b: str) -> bool:
+    """A lockfile's version and a manifest's pin name one release: "v1.2.3" is "1.2.3" outside
+    Go, and a PyPI "2.0" is "2.0.0"."""
+    if a is None:
+        return False
+    if eco != "go":
+        a, b = a.lower().removeprefix("v"), b.lower().removeprefix("v")
+    if eco == "pypi":
+        a, b = re.sub(r"(\.0)+$", "", a), re.sub(r"(\.0)+$", "", b)
+    return a == b
+
+
+def _rel(folder: str, lock_folder: str) -> str | None:
+    """A manifest's folder relative to a lockfile's ("." for its own), or None outside it."""
+    if folder == lock_folder:
+        return "."
+    if lock_folder == ".":
+        return folder
+    return folder[len(lock_folder) + 1:] if folder.startswith(lock_folder + "/") else None
+
+
+def _pick(rec: DependencyRecord, rel: str, eco: str, by_spec: dict[str, Locked],
           by_name: dict[str, list[Locked]]) -> list[Locked]:
-    """The lockfile entries that resolve one declared dependency: the one its exact range
-    names (yarn), else the one at the version it pins, else the one the lockfile marks
-    direct, else the only one."""
-    if rec.constraint and (hit := by_spec.get(f"{rec.name}@{rec.constraint}")):
-        return [hit]
-    found = by_name.get(normal_name(eco, rec.name), [])
-    pinned = (rec.constraint or "").strip().lstrip("=").strip()
-    return ([e for e in found if e.version == pinned] or [e for e in found if e.direct]
-            or [e for e in found if e.direct is None] or found)
+    """The lockfile entries that resolve one declared dependency, from the manifest at `rel`
+    (its folder relative to the lockfile's). A workspace member's own declarations only; for
+    the lockfile's own folder, the one its exact range names (yarn), else the ones the
+    lockfile says this folder declares. A manifest that pins an exact version takes that
+    version or nothing; otherwise the one the lockfile marks direct, else the only one."""
+    if rel == "." and rec.constraint and (hit := by_spec.get(f"{rec.name}@{rec.constraint}")):
+        found = [hit]
+    else:
+        found = by_name.get(normal_name(eco, rec.name), [])
+        scoped = [e for e in found if rel in e.importers]
+        found = scoped if rel != "." else (scoped or found)
+    if pin := exact_version(rec):
+        return [e for e in found if _same_version(eco, e.version, pin)]
+    return ([e for e in found if e.direct] or [e for e in found if e.direct is None]
+            or found)
 
 
 def _merge(deps: list[DependencyRecord], eco: str, lockfile: str, locked: list[Locked],
            seen: set[tuple[str, str, str | None, str]]) -> str | None:
     folder = _folder(lockfile)
     locked = _dedupe(eco, locked)
-    declared = [d for d in deps if d.ecosystem == eco and d.lockfile is None
-                and _folder(d.manifest) == folder]
+    # what the manifests at or under this folder declare, resolved or not: the direct records
+    manifests = [d for d in deps if d.ecosystem == eco and d.manifest != d.lockfile
+                 and _rel(_folder(d.manifest), folder) is not None]
+    members = {m for e in locked for m in e.importers} | {"."}
+    declared = [(d, rel) for d in manifests if d.lockfile is None
+                and (rel := _rel(_folder(d.manifest), folder)) in members]
     by_spec = {s: e for e in locked for s in e.specs}
     by_name: dict[str, list[Locked]] = defaultdict(list)
     for e in locked:
         by_name[normal_name(eco, e.name)].append(e)
     used: set[int] = set()
-    for rec in declared:
-        picked = _pick(rec, eco, by_spec, by_name)
+    for rec, rel in declared:
+        picked = _pick(rec, rel, eco, by_spec, by_name)
         versions = {e.version for e in picked}
         if len(versions) != 1 or None in versions:
-            continue  # absent from the lockfile, or ambiguous: the constraint stays
+            continue  # absent, ambiguous or another version than the pin: the manifest's stays
         rec.version, rec.lockfile = versions.pop(), lockfile
         used.update(id(e) for e in picked)
         seen.add((eco, normal_name(eco, rec.name), rec.version, folder))
     # go.mod selects one version of each module it requires; go.sum's others are not built
-    selected = ({normal_name(eco, d.name) for d in declared} if eco == "go" else set())
+    selected = ({normal_name(eco, d.name) for d, _ in declared} if eco == "go" else set())
     added = 0
     for e in locked:
         n = normal_name(eco, e.name)
@@ -587,9 +661,12 @@ def _merge(deps: list[DependencyRecord], eco: str, lockfile: str, locked: list[L
             continue
         seen.add(key)
         added += 1
+        # beside a manifest, the manifest's records are the direct ones (UNVAR-104 is
+        # additive); only a lockfile no manifest covers says which packages are direct
         deps.append(DependencyRecord(
             ecosystem=eco, name=e.name, constraint=e.constraint, manifest=lockfile,
-            version=e.version, lockfile=lockfile, direct=bool(e.direct), dev=e.dev))
+            version=e.version, lockfile=lockfile, direct=bool(e.direct) and not manifests,
+            dev=e.dev))
     if added and not declared and all(e.direct is None for e in locked):
         return (f"{lockfile}: no manifest beside it says which packages are direct, so all "
                 f"{added} it resolved are listed as transitive")
