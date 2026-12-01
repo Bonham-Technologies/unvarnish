@@ -37,8 +37,9 @@ from unvarnish.util.gitcmd import GitError, git, is_git_repo
 from unvarnish.util.plural import plural
 
 # Mixed into the inputs hash: an inventory written before dependency URLs were masked holds
-# their credentials, so it reruns once (UNVAR-108). Bump it when the masking changes.
-DEPENDENCY_MASKING = "url-userinfo-masked"
+# their credentials, so it reruns once (UNVAR-108). Bump it when the masking changes: a
+# password with a raw "#" was cut before it was masked (UNVAR-127).
+DEPENDENCY_MASKING = "url-userinfo-masked.2"
 SAMPLE_BYTES = 8192
 METRICS_CLASSES = {Classification.source, Classification.test}
 

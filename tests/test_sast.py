@@ -173,7 +173,8 @@ def test_excerpts_are_redacted(tmp_path, monkeypatch):
     dumped = json.dumps([f.model_dump(mode="json") for f in _sast(scan)])
     assert "hunter2" not in dumped
     db = next(e for f in _sast(scan) for e in f.evidence if e.path == "db.py")
-    assert db.excerpt and "redacted" in db.excerpt
+    # the URL's user and password are masked whole (UNVAR-127), before the secret rules run
+    assert db.excerpt and "postgres://***@db.internal" in db.excerpt
 
 
 # --- criterion 2: not checked without the binary or the rules -------------------------------

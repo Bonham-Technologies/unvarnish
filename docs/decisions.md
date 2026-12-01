@@ -1924,6 +1924,40 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   its model calls come from the cache unless the cache was cleared. *Cost if wrong:* an
   engagement without a cache repeats two or three model calls once after upgrading.
 
+## URL credentials in model text (UNVAR-127)
+
+- **`redact_text` masks the userinfo of every scheme URL, with the one shared mask.** A model
+  quoting a manifest or config line repeated `https://user:password@host/...` into units,
+  findings, documents and `ask`, because the redactor only knew key shapes. `mask_userinfo`
+  moved to `scanners/secrets.py` beside it, and `ai_usage` excerpts use it too in place of
+  their own pattern, which stopped at a password's first raw "@". Only text after `://`
+  matches, so an e-mail address, `git@host:org/repo` and a decorator are untouched; a
+  `ssh://git@host/...` user is masked, as a dependency URL's is. *Cost if wrong:* a
+  credential URL written without a scheme, or with whitespace or a quote in the password,
+  passes through; the secrets scanner still reports the source line.
+- **Once a "user:" or "user@" starts the authority, a raw "?" or "#" before the last "@"
+  ahead of the path is part of the password**, not a query or fragment, and a requirements
+  line is masked before its comment is cut. Before either, "?" and "#" end the host as a URL
+  parser reads them, so `https://host?email=a@b.com` and a URL inside a query keep their
+  host. A port before a path (`http://localhost:5173/@vite/client`) or an IPv6 host is no
+  longer read as a password, as UNVAR-108's greedy fallback read it. *Cost if wrong:* `https://u:p@host?email=a@b.com`
+  and `http://host:8080?next=a@b.com` (an "@" in a query with no path, after a password or
+  a port) read `https://***@b.com`, hiding the host: they cannot be told from a password
+  that holds "@" and "?", so they are masked; a user name with a raw "?" or "#" and no
+  password, or a password that is one to five digits followed by a raw "/"
+  (`user:1234/x@host`), is not masked, nor is one with a raw "/" longer than 256
+  characters (the bound that keeps the fallback linear on a long line, which matters now
+  that extract checks whole files).
+- **Stored model text is redacted again once, through the existing hashes.**
+  `MODEL_TEXT_REDACTION` joins the extract phase's inputs hash, and a unit's only when its
+  file holds such a URL, so only those units are asked again (from the model cache when it
+  still holds the call); the later phases rerun through their file hashes. The inventory
+  constant and `SCANNER_TEXT_VERSION` are bumped for the dependency records and scanner
+  excerpts. `verify` reads `://***@` as a redaction marker, so a masked excerpt still
+  grounds against its source and is never taken for a placeholder value
+  (`VERIFY_LOGIC_VERSION` bumped). *Cost if wrong:* with a cleared model cache, the tool rollup and verify calls are
+  repeated once after upgrading.
+
 ## Model self-test (UNVAR-103)
 
 - **One request per case, the real prompts and schemas, at most four calls.** `unvarnish

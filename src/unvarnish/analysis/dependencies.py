@@ -5,7 +5,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from unvarnish.scanners.hardcoded_infra import mask_userinfo
+from unvarnish.scanners.secrets import mask_userinfo
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
 FRAMEWORK_HINTS: dict[str, str] = {
@@ -36,7 +36,9 @@ def _framework_for(name: str) -> str | None:
 
 
 def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
-    line = line.split("#", 1)[0].strip()
+    # Masked before the comment is cut: a raw "#" in a URL password would otherwise cut the
+    # password and leave its first part in the record (UNVAR-127).
+    line = mask_userinfo(line).split("#", 1)[0].strip()
     if not line or line.startswith(("-", "git+", "http")):
         return None
     m = PY_SPLIT_RE.match(line)

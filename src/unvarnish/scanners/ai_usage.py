@@ -22,7 +22,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.hardcoded_infra import COMMENT_LINE_RE
-from unvarnish.scanners.secrets import redact_text
+from unvarnish.scanners.secrets import clip_masked, mask_userinfo, redact_text
 from unvarnish.schemas.ai_usage import AICall, AIService, AIToolDefinition, AIUsage
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.util.plural import plural
@@ -267,7 +267,6 @@ NAME_SEP_RE = re.compile(
 SECRET_NAME_RE = re.compile(
     r"(?i)key|auth|token|secret|passw|pwd|sig|credential|cookie|pass(?:phrase|$|[-_.])"
     r"|(?:^|[-_.])(?:pass|pin|otp|session|sid|pw)(?:$|[-_.])|^(?:pass|pin|otp|pw)[A-Z0-9]")
-URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@\"'`]+@")
 URL_QUERY_RE = re.compile(r"([?&][\w.\-\[\]]+=)[^&#\s\"'`]+")
 ENV_DEFAULT_RE = re.compile(
     r"((?:getenv|environ\.get|env\.get)\(\s*[^,()\n]{0,200},\s*[rbufRBUF]{0,2})"
@@ -400,9 +399,9 @@ def scrub(text: str, language: str | None = None) -> str:
     trailing comment. What remains can still show a credential with none of these shapes: a
     short or letters-only value with no secret-like name, passed positionally or written
     into shell text. A key beside a call is the secrets scanner's finding, not ours."""
-    text = redact_text(text[:SCRUB_CHARS])
+    text = redact_text(clip_masked(text, SCRUB_CHARS))
     text = _drop_comment(text, language)
-    text = URL_USERINFO_RE.sub(lambda m: f"{m.group(1)}{R}@", text)
+    text = mask_userinfo(text, R)  # the shared last-"@" rule (UNVAR-127)
     text = URL_QUERY_RE.sub(lambda m: f"{m.group(1)}{R}", text)
     text = ENV_DEFAULT_RE.sub(
         lambda m: (f"{m.group(1)}{m.group(2)}{R}{m.group(2)}" if m.group(1) is not None
