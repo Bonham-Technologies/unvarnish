@@ -61,4 +61,5 @@ def test_builtin_registry_order():
         "sast",
         "ai_usage",
         "deployment_exposure",
+        "sensitive_data",
     ]
