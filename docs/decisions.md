@@ -1836,3 +1836,11 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   severity counts only for all tools together, so the existing severity-count check holds
   against the totals. *Cost if wrong:* none for cached text; the brief's own hash covers the
   template.
+- **Credentials in a dependency's URL are masked where the dependency record is built**, in
+  `parse_manifests` for every manifest type, with the same `mask_userinfo` the findings
+  document uses (`https://***@host/...`). One place covers `dependencies.json`, the SBOM and
+  `ask`, which read that artifact. Pinned detection reads the masked text, and the mask
+  touches only the userinfo, so no pinned or unpinned verdict changes. A constant mixed into
+  the inventory's inputs hash makes an older inventory, which holds the secret, rerun once.
+  *Cost if wrong:* a user:password form the pattern misses stays in the artifacts; the manifest
+  itself still holds it, and the secrets scanner reports it there.

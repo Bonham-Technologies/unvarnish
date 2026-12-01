@@ -5,6 +5,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from unvarnish.scanners.hardcoded_infra import mask_userinfo
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
 FRAMEWORK_HINTS: dict[str, str] = {
@@ -184,5 +185,8 @@ def parse_manifests(
                 deps += _parse_pom(text, rec.path)
         except Exception as exc:  # one bad manifest never kills a run
             failures.append(f"{rec.path}: could not parse manifest ({exc!r})")
+    for d in deps:  # one place for every parser: a URL's user:password never leaves here
+        if d.constraint:
+            d.constraint = mask_userinfo(d.constraint)
     frameworks = sorted({fw for d in deps if (fw := _framework_for(d.name))})
     return deps, frameworks, failures
