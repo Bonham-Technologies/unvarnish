@@ -77,6 +77,20 @@ def test_must_keep_is_never_retire_replace_or_merge():
     assert clean.verdict == "keep" and clean.facts[0].startswith("named in `consolidation.must")
 
 
+def test_must_keep_says_so_in_the_why_line():
+    """The brief shows only the why line, so a kept tool's constraint must be in it too."""
+    fix = _one(tool_verdicts([_inp("a", critical=1, critical_large=1), _inp("b")], [],
+                             ConsolidationConstraints(must_keep=["a"]), normalised=True), "a")
+    assert fix.verdict == "fix" and "`consolidation.must_keep`" in fix.why
+    both = _one(tool_verdicts([_inp("a"), _inp("b")], [],
+                              ConsolidationConstraints(must_keep=["a"], retire=["a"]),
+                              normalised=True), "a")
+    assert both.verdict == "keep"
+    assert "`consolidation.must_keep`" in both.why and "`consolidation.retire`" in both.why
+    plain = _one(tool_verdicts([_inp("a"), _inp("b")], [], None, normalised=True), "a")
+    assert "must_keep" not in plain.why
+
+
 def test_must_keep_scanner_only_tool_is_not_enough_evidence():
     v = _one(tool_verdicts([_inp("a", model=False), _inp("b")], [],
                            ConsolidationConstraints(must_keep=["a"]), normalised=True), "a")
@@ -173,6 +187,8 @@ def test_compare_writes_verdicts_to_json_document_and_brief(engagement, syntheti
     doc = engagement.comparison_doc.read_text(encoding="utf-8")
     assert "### Candidate verdict per tool" in doc
     assert "| Tool | Candidate verdict | Why | Facts |" in doc
+    # Its own subsection after the proposal, not between section 5's heading and its prose.
+    assert doc.index("### Open questions") < doc.index("### Candidate verdict per tool")
     for v in cmp.verdicts:
         assert f"| `{v.tool}` | **{v.verdict}**" in doc
     brief = engagement.brief_doc.read_text(encoding="utf-8")

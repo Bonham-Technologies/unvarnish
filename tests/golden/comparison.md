@@ -70,15 +70,6 @@ flowchart LR
 > This proposal is a starting point for the consultant's architecture work, generated from the
 > matrix, the integration map, and the tool models. It is not a design.
 
-### Candidate verdict per tool
-
-The consultant's starting point, not a decision: each verdict comes from fixed rules over the numbers above and the consultant constraints, first match wins, and no model writes or changes it. The rules are in the operations guide under "Candidate verdicts".
-
-| Tool | Candidate verdict | Why | Facts |
-|---|---|---|---|
-| `alpha` | **fix** (rule 4) | It has critical or high findings to fix before it can be relied on. | 0 critical, 11 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `beta`; bus factor 1 |
-| `beta` | **merge** into `alpha` (rule 2) | Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there. | 0 critical, 11 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `alpha`; bus factor 1 |
-
 PROSE Write the consolidation proposal in thre
 
 ### Union of capabilities
@@ -105,3 +96,12 @@ PROSE Write the consolidation proposal in thre
 ### Open questions
 
 - who owns the data?
+
+### Candidate verdict per tool
+
+The consultant's starting point, not a decision: each verdict comes from fixed rules over the numbers above and the consultant constraints, first match wins, and no model writes or changes it. The rules are in the operations guide under "Candidate verdicts".
+
+| Tool | Candidate verdict | Why | Facts |
+|---|---|---|---|
+| `alpha` | **fix** (rule 4) | It has critical or high findings to fix before it can be relied on. | 0 critical, 11 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `beta`; bus factor 1 |
+| `beta` | **merge** into `alpha` (rule 2) | Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there. | 0 critical, 11 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `alpha`; bus factor 1 |

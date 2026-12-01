@@ -519,8 +519,9 @@ rules run in order and the first that matches wins:
 
 - **Names.** A tool is named in a constraint when an entry equals its name, ignoring case and
   punctuation at either end. `must_keep: [alpha]` skips rules 1 to 3 for `alpha`, so it is
-  only ever fix, keep or "not enough evidence"; named in both lists, `must_keep` wins and the
-  facts say the constraints conflict.
+  only ever fix, keep or "not enough evidence", and its why line says so (the brief shows only
+  that line); named in both lists, `must_keep` wins and the why line and facts say the
+  constraints conflict.
 - **Merge.** Its partner is the tool it shares the most matrix rows with (a tie goes to the
   tool listed first in `engagement.yaml`), never a tool named in `consolidation.retire`. It
   needs more than half: exactly half is not a merge. "Ranks ahead" means fewer critical and

@@ -371,7 +371,8 @@ class RenderComparisonPhase:
 class RenderBriefPhase(RenderComparisonPhase):
     """comparison/brief.md, the leadership brief (UNVAR-99). Its numbers come from each
     tool's own artifacts, not from comparison.json, so it renders whatever compare's model
-    calls did; a budget stop upstream still lets it run (the scanner counts are complete)."""
+    calls did; a budget stop upstream still lets it run (the scanner counts are complete).
+    Only the candidate verdicts are read from comparison.json (UNVAR-102)."""
 
     name = "render_brief"
     TEMPLATE = "brief.md.j2"

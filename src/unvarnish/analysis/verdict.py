@@ -151,9 +151,14 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
             facts.append(f"no capability shared with another tool ({len(mine)} in all)")
         facts.append("bus factor unknown" if i.bus_factor is None
                      else f"bus factor {i.bus_factor}")
+        why = WHY[rule].format(into=partner)
+        if keep:  # the brief shows only this line, so the constraint is stated here too
+            why += (" It is named in `consolidation.must_keep`"
+                    + (" (and in `consolidation.retire`; must_keep wins)" if retire else "")
+                    + ", so it is never retired, merged or replaced.")
         out.append(ToolVerdict(
             tool=i.tool, verdict=VERDICTS[rule], rule=rule,  # type: ignore[arg-type]
-            why=WHY[rule].format(into=partner), facts=facts,
+            why=why, facts=facts,
             merge_into=partner if rule == 2 else None))
     return out
 
