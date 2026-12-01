@@ -1,1 +1,0 @@
-- A model-written evidence note in `findings.md` and in the CSV "Further evidence" lines now stays on one line, so a multi-line excerpt cannot plant headings, tables or lists in a document. (UNVAR-107)
