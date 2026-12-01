@@ -657,5 +657,5 @@ def test_inventory_hash_changes_with_the_url_masking(ingested, monkeypatch):
     eng, tool = ingested
     ctx = build_context(eng, tool)
     unmasked_hash = InventoryPhase().inputs_hash(ctx)
-    monkeypatch.setattr("unvarnish.phases.inventory.DEPENDENCY_MASKING", "", raising=False)
+    monkeypatch.setattr("unvarnish.phases.inventory.DEPENDENCY_RECORDS", "")
     assert InventoryPhase().inputs_hash(ctx) != unmasked_hash

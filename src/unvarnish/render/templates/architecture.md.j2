@@ -93,7 +93,7 @@ Tools and agents handed to a model: {{ ai_services.tools | join(", ") }}{% if ai
 | Languages (source lines) | {% for lang, n in languages %}{{ lang }} {{ n | fmt_int }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
 | Frameworks (detected) | {{ census.frameworks | join(", ") if census.frameworks else "none detected" }} |
 | Stack (from code) | {{ tm.internal_stack | join("; ") | cell if tm.internal_stack else "—" }} |
-| Dependencies declared | {{ deps.dependencies | length }} |
+| Dependencies declared | {{ deps.dependencies | selectattr("direct") | list | length }} |
 
 ## 4. Module map and interactions
 

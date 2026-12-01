@@ -4,6 +4,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-127] Model text masks a URL's user and password only in a scheme URL (`://`) whose
+  password has no whitespace or quote; a credential written another way, such as
+  `user:password@host` with no scheme, passes through the redactor unless a secrets rule
+  knows its shape. So does a user name with a raw "?" or "#" and no password, and a password
+  of one to five digits followed by a raw "/", which reads as a host and port. The
+  comparison's model text is not run through the redactor: it is built from tool models that
+  already are. The mask also over-reaches on a few shapes that hold no password: an image
+  digest such as `docker://nginx:1.25@sha256:...` reads `docker://***@sha256:...`, a path
+  with a later "@" (`https://u:pa/ss@host/x@v1`) keeps only `***@v1`, and
+  `http://localhost:3000;a@b.com` loses its host. Excerpts clipped to a length are masked on
+  a window 512 characters past the cut, so a URL whose user and password run longer than
+  that can still leave a fragment.
 - [UNVAR-103] `unvarnish model selftest` scores one small Python file, so a model that
   passes can still do badly on another language or a large codebase, and a verifier that
   rejects every claim passes the verification dimension. A weak or unfit result is noted in
@@ -131,10 +143,29 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   band; it is in `findings.json` and the documents.
 - [UNVAR-42] The executive summary prose does not mention the remediation outlook.
 
-- [UNVAR-93] An offline SBOM lists the declared dependencies and the packages advisories name,
-  not the full set a lockfile resolves: osv-scanner's package list is kept only online, with
-  the licences. A declared range shows as a constraint, without a version, unless online
-  resolution found exactly one version for it.
+- [UNVAR-93] An offline SBOM has exact versions and transitive packages only where a lockfile
+  Unvarnish reads sits beside the manifest (UNVAR-104). Without one (requirements.txt with
+  ranges, pom.xml, Pipfile.lock, pdm.lock, bun.lockb, a Gradle or NuGet lockfile) a declared
+  range shows as a constraint, without a version, unless online resolution found exactly one
+  version for it. Licences remain "not checked" offline.
+- [UNVAR-104] A root lockfile resolves a workspace member only where it says which folder
+  declares what (package-lock v2/v3, pnpm, yarn berry, uv): a Cargo or yarn classic workspace
+  member keeps its declared constraint without a version, though its packages are listed from
+  the root lockfile as transitive.
+- [UNVAR-104] A direct dependency only the lockfile records, beside a manifest that does not
+  declare it, is listed as transitive, so the declared records stay the manifests' own: uv's
+  `[dependency-groups]`, package-lock and pnpm peer and optional dependencies, and a package
+  the manifest parser misses.
+- [UNVAR-104] A declared package the lockfile resolves to more than one version, none of them
+  marked direct, keeps its constraint; both versions are listed as transitive.
+- [UNVAR-104] Transitive packages carry a dev flag only where the lockfile records one
+  (package-lock, pnpm v5 and v6, poetry.lock, composer.lock); elsewhere a dev-only transitive
+  package is listed as required.
+- [UNVAR-104] go.mod's `// indirect` requirements are listed as direct, since go.mod declares
+  them; telling them apart would lower a Go tool's declared count and narrow its SBOM's
+  `dependsOn`, so it waits for its own ticket.
+- [UNVAR-104] A truncated YAML or Gemfile.lock that still parses is read as far as it goes;
+  only a file that fails to parse, or an entry without a version, falls back with a note.
 - [UNVAR-93] Licence findings cover dev-only packages from a lockfile too, which are not
   distributed with the tool; the finding lists them by name for the consultant to judge.
 - [UNVAR-93] Licence identifiers match exactly (case aside): an allowlist with `GPL-3.0-only`
