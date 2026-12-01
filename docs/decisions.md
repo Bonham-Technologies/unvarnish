@@ -24,6 +24,13 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   locally on 2026-11-11, so the cap becomes an exclusion of 0.26.0 alone and the Dependabot
   ignore stays for it. *Cost if wrong:* a parse tree larger than any the suite builds still
   crashes 0.26.1 mid-scan; the fix is restoring `<0.26` and re-locking 0.25.2.
+  **Superseded 2026-12-01 (Dependabot #63): `>=0.23,!=0.26.0,<0.28`.** tree-sitter 0.27
+  refuses a parser that another thread is using ("the parser is already in use"), and
+  `get_parser` was one cached parser per language shared by the parallel tool threads, so
+  `split` failed on files parsed at the same moment. `get_parser` now keeps one parser per
+  thread and language; a grammar that failed to load stays unavailable for the process, so
+  no other thread downloads it again (UNVAR-45). *Cost if wrong:* one parser object per worker thread and language
+  (a few KB each); a caller that hands its parser to another thread would hit the same error.
 - **Run log file deferred to slice 2.** `failures.json` and `status` covered slice 1's reporting.
   *Resolved in slice 2* (`logs/run-<timestamp>.log`).
 
