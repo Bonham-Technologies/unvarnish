@@ -2320,3 +2320,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   text is redacted for secrets but can still name an internal model host or quote the
   server; it stays in `model-selftest.json` and on the console, where the consultant reads
   it. *Cost if wrong:* a reader of the document must open the JSON to see why a reply failed.
+
+## File names in code spans and table cells (UNVAR-114)
+
+- **A name from the vetted repository goes through `code_span`, and through `cell` as well in a
+  table; `cell` keeps a pipe escaped behind a backslash.** File and module names, hardcoded
+  values and model ids come from the client's code, so a backtick or pipe in one would end
+  the span or add a column. GFM reads `\\` as an escaped backslash before it looks for cell
+  borders, so `cell` gives a pipe behind an odd run of backslashes one more backslash. A code
+  span has no escapes, so such a name (`a\|b.py`) shows one backslash too many inside a
+  table; prose cells show the text as written. *Cost if wrong:* a reader sees `a\\|b.py` for
+  a file named `a\|b.py`, in a table only.

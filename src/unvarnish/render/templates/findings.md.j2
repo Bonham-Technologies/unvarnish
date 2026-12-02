@@ -1,7 +1,7 @@
 # {{ tool.name }}: Findings
 
 {% if client %}**Client:** {{ client }} · {% endif %}{% if consultant %}**Prepared by:** {{ consultant }} · {% endif %}**Generated:** {{ generated_at }}\
-**Source:** {{ tool.origin_kind }} `{{ tool.origin }}`{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
+**Source:** {{ tool.origin_kind }} {{ tool.origin | code_span }}{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
 
 {{ "" }}
 {% if numbers.model_findings is none %}
@@ -31,7 +31,7 @@ Compared with the previous review ({{ delta.compared }}): {{ delta.totals.resolv
 | Finding | Severity | Source | Was at | Id |
 |---|---|---|---|---|
 {% for r in delta.resolved %}
-| {{ r.title | cell }} | {{ r.severity }} | {{ r.source }} | `{{ r.location | cell }}` | `{{ r.id }}` |
+| {{ r.title | cell }} | {{ r.severity }} | {{ r.source }} | {{ r.location | code_span | cell }} | `{{ r.id }}` |
 {% endfor %}
 {% else %}
 No findings resolved.
@@ -43,7 +43,7 @@ No findings resolved.
 | Finding | Severity | Source | Location | Id |
 |---|---|---|---|---|
 {% for r in delta.new %}
-| {{ r.title | cell }} | {{ r.severity }} | {{ r.source }} | `{{ r.location | cell }}` | `{{ r.id }}` |
+| {{ r.title | cell }} | {{ r.severity }} | {{ r.source }} | {{ r.location | code_span | cell }} | `{{ r.id }}` |
 {% endfor %}
 {% else %}
 No new findings.
@@ -55,7 +55,7 @@ No new findings.
 | Finding | Severity | Location | Change |
 |---|---|---|---|
 {% for r in delta.changed %}
-| {{ r.title | cell }} | {{ r.severity }} | `{{ r.location | cell }}` | {{ r.change | cell }} |
+| {{ r.title | cell }} | {{ r.severity }} | {{ r.location | code_span | cell }} | {{ r.change | cell }} |
 {% endfor %}
 {% endif %}
 {% if delta.accepted %}
@@ -67,7 +67,7 @@ The client accepted these risks (`baseline.accepted` in `engagement.yaml`); they
 | Finding | Severity | Location | Now |
 |---|---|---|---|
 {% for r in delta.accepted %}
-| {{ r.title | cell }} | {{ r.severity }} | `{{ r.location | cell }}` | {{ r.change | cell }} |
+| {{ r.title | cell }} | {{ r.severity }} | {{ r.location | code_span | cell }} | {{ r.change | cell }} |
 {% endfor %}
 {% endif %}
 
@@ -96,10 +96,10 @@ Scanner findings: {{ numbers.scanner_findings }}. Model findings: {{ numbers.mod
 | Files analysed / total | {{ numbers.analysed_files | fmt_int }} / {{ census.totals.files | fmt_int }} |
 | Source lines | {{ numbers.source_lines | fmt_int }} |
 {% if numbers.largest_file %}
-| Largest source file | `{{ numbers.largest_file.path }}` ({{ numbers.largest_file.lines | fmt_int }} lines) |
+| Largest source file | {{ numbers.largest_file.path | code_span | cell }} ({{ numbers.largest_file.lines | fmt_int }} lines) |
 {% endif %}
 {% if numbers.longest_function %}
-| Longest source function | `{{ numbers.longest_function.max_function_name }}` in `{{ numbers.longest_function.path }}` ({{ numbers.longest_function.max_function_lines | fmt_int }} lines) |
+| Longest source function | {{ numbers.longest_function.max_function_name | code_span | cell }} in {{ numbers.longest_function.path | code_span | cell }} ({{ numbers.longest_function.max_function_lines | fmt_int }} lines) |
 {% endif %}
 | Languages (source lines) | {% for lang, n in numbers.languages %}{{ lang }} {{ n | fmt_int }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
 | Frameworks | {{ census.frameworks | join(", ") if census.frameworks else "none detected" }} |
@@ -134,7 +134,7 @@ Scanner findings: {{ numbers.scanner_findings }}. Model findings: {{ numbers.mod
 | File | Lines | Longest function |
 |---|---:|---|
 {% for m in numbers.largest_files %}
-| `{{ m.path }}` | {{ m.lines | fmt_int }} | {% if m.max_function_name %}`{{ m.max_function_name }}` ({{ m.max_function_lines | fmt_int }}){% else %}—{% endif %} |
+| {{ m.path | code_span | cell }} | {{ m.lines | fmt_int }} | {% if m.max_function_name %}{{ m.max_function_name | code_span | cell }} ({{ m.max_function_lines | fmt_int }}){% else %}—{% endif %} |
 {% endfor %}
 {% endif %}
 
@@ -164,13 +164,15 @@ No findings.
 ### {{ sev | capitalize }} ({{ group | length }})
 
 {% if sev in compact_severities %}
-One row per finding. Impact, remediation, and excerpts for each are in
-`analysis/findings.json`, and `unvarnish ask` can explain any of them.
+{% set from_scanner = group | selectattr("source", "equalto", "scanner") | list %}
+{% set from_model = group | selectattr("source", "equalto", "model") | list %}
+One row per finding. Impact, remediation, and evidence for each are in
+{% if from_scanner and from_model %}`inventory/scanner-findings.json` (scanner findings) and `analysis/findings.json` (model findings){% elif from_model %}`analysis/findings.json`{% else %}`inventory/scanner-findings.json`{% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
 
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|
 {% for f in group %}
-| {{ f.title | cell }} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% else %}model{% endif %} | {{ f.effort or "not estimated" }} | `{{ f.evidence[0].path | cell }}{% if f.evidence[0].line_start %}:{{ f.evidence[0].line_start }}{% endif %}`{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
+| {{ f.title | cell }} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% else %}model{% endif %} | {{ f.effort or "not estimated" }} | {{ (f.evidence[0].path ~ (":" ~ f.evidence[0].line_start if f.evidence[0].line_start else "")) | code_span | cell }}{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
 {% endfor %}
 {{ "" }}
 {% else %}
@@ -195,7 +197,7 @@ One row per finding. Impact, remediation, and excerpts for each are in
 
 **Evidence.**
 {% for e in f.evidence %}
-- `{{ e.path }}{% if e.line_start %}:{{ e.line_start }}{% if e.line_end and e.line_end != e.line_start %}-{{ e.line_end }}{% endif %}{% endif %}`{% if e.excerpt %} — {{ e.excerpt | code_span }}{% endif %}{% if e.note %} ({{ e.note | one_line }}){% endif %}{{ "" }}
+- {{ (e.path ~ (":" ~ e.line_start ~ ("-" ~ e.line_end if e.line_end and e.line_end != e.line_start else "") if e.line_start else "")) | code_span }}{% if e.excerpt %} — {{ e.excerpt | code_span }}{% endif %}{% if e.note %} ({{ e.note | one_line }}){% endif %}{{ "" }}
 {% endfor %}
 {{ "" }}
 {% endfor %}
@@ -207,7 +209,7 @@ One row per finding. Impact, remediation, and excerpts for each are in
 Excluded from analysis but counted in totals:
 
 {% for group in not_analysed %}
-- **{{ group.reason }}**: {{ group.count | plural("file") }}{% if group.examples %} — e.g. {% for p in group.examples %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}{% endif %}{{ "" }}
+- **{{ group.reason }}**: {{ group.count | plural("file") }}{% if group.examples %} — e.g. {% for p in group.examples %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}{% endif %}{{ "" }}
 {% endfor %}
 
 {% if not_analysed | selectattr("reason", "equalto", "gitignore") | list %}
@@ -216,15 +218,15 @@ The secrets scanner still read gitignored text files, except tool caches such as
 {% endif %}
 {% endif %}
 {% if skipped_at_ingest %}
-Directories skipped when the repository was copied, as untracked dependency or build output (not counted in totals): {% for p in skipped_at_ingest[:10] %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}{% if skipped_at_ingest | length > 10 %}, and {{ skipped_at_ingest | length - 10 }} more{% endif %}.
+Directories skipped when the repository was copied, as untracked dependency or build output (not counted in totals): {% for p in skipped_at_ingest[:10] %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}{% if skipped_at_ingest | length > 10 %}, and {{ skipped_at_ingest | length - 10 }} more{% endif %}.
 
 {% endif %}
 {% if tracked_despite_gitignore %}
-Analysed although a `.gitignore` rule matches them, because they are tracked in git ({{ tracked_despite_gitignore | length }}): {% for p in tracked_despite_gitignore[:10] %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}{% if tracked_despite_gitignore | length > 10 %}, and {{ tracked_despite_gitignore | length - 10 }} more{% endif %}.
+Analysed although a `.gitignore` rule matches them, because they are tracked in git ({{ tracked_despite_gitignore | length }}): {% for p in tracked_despite_gitignore[:10] %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}{% if tracked_despite_gitignore | length > 10 %}, and {{ tracked_despite_gitignore | length - 10 }} more{% endif %}.
 
 {% endif %}
 {% if binaries %}
-Binary files ({{ binaries | length }}): {% for p in binaries[:10] %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}{% if binaries | length > 10 %}, …{% endif %}{{ "" }}
+Binary files ({{ binaries | length }}): {% for p in binaries[:10] %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}{% if binaries | length > 10 %}, …{% endif %}{{ "" }}
 
 {% endif %}
 {% if census.failures %}
@@ -255,7 +257,7 @@ Scanner notes:
 Scanners that failed and were skipped:
 
 {% for s in scan.skipped %}
-- **{{ s.name }}**: `{{ s.error }}`
+- **{{ s.name }}**: {{ s.error | code_span }}
 {% endfor %}
 
 {% endif %}
@@ -263,12 +265,12 @@ Scanners that failed and were skipped:
 Files not split for model analysis ({{ model_gaps.skipped_split | length }}):
 
 {% for s in model_gaps.skipped_split %}
-- `{{ s.path }}`: {{ s.reason }}
+- {{ s.path | code_span }}: {{ s.reason }}
 {% endfor %}
 
 {% endif %}
 {% if model_gaps.too_large %}
-Files too large to scan (over 5 MB; the secrets, hygiene, and hardcoded-infrastructure scanners and model analysis did not read them; they still count in totals): {% for f in model_gaps.too_large %}`{{ f.path }}` ({{ f.size }}){{ ", " if not loop.last }}{% endfor %}.
+Files too large to scan (over 5 MB; the secrets, hygiene, and hardcoded-infrastructure scanners and model analysis did not read them; they still count in totals): {% for f in model_gaps.too_large %}{{ f.path | code_span }} ({{ f.size }}){{ ", " if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if numbers.hardcoded %}
@@ -276,27 +278,27 @@ Hardcoded-infrastructure scanning reads the first 4,000 characters of each line.
 
 {% endif %}
 {% if model_gaps.windowed.count %}
-Windowed regions: {{ model_gaps.windowed.count | plural("unit") }} {{ "was" if model_gaps.windowed.count == 1 else "were" }} analysed as fixed-size windows because no structural boundary fit, so findings there may lack context — e.g. {% for p in model_gaps.windowed.examples %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}.
+Windowed regions: {{ model_gaps.windowed.count | plural("unit") }} {{ "was" if model_gaps.windowed.count == 1 else "were" }} analysed as fixed-size windows because no structural boundary fit, so findings there may lack context — e.g. {% for p in model_gaps.windowed.examples %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if model_gaps.failed_units %}
 Units the model could not analyse ({{ model_gaps.failed_units_count }}{% if model_gaps.failed_units_count > model_gaps.failed_units | length %}, first {{ model_gaps.failed_units | length }} shown{% endif %}):
 
 {% for u in model_gaps.failed_units %}
-- `{{ u.path }}`: {{ u.error }}
+- {{ u.path | code_span }}: {{ u.error }}
 {% endfor %}
 
 {% endif %}
 {% if model_gaps.failed_modules %}
-Files whose module rollup failed: {% for p in model_gaps.failed_modules %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}.
+Files whose module rollup failed: {% for p in model_gaps.failed_modules %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if model_gaps.modules_without_units %}
-Files with no analysed units (every unit failed or was skipped): {% for p in model_gaps.modules_without_units %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}.
+Files with no analysed units (every unit failed or was skipped): {% for p in model_gaps.modules_without_units %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if model_gaps.failed_chunks %}
-Directory chunks whose rollup failed (their modules did not reach the tool-level analysis): {% for p in model_gaps.failed_chunks %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %}.
+Directory chunks whose rollup failed (their modules did not reach the tool-level analysis): {% for p in model_gaps.failed_chunks %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if model_gaps.tool_rollup_failed %}
@@ -308,7 +310,7 @@ The tool-level rollup failed, so no architecture or requirements document was pr
 
 {% endif %}
 {% if model_selftest %}
-Model self-test: `unvarnish model selftest` rated `{{ model_selftest.backend }}/{{ model_selftest.model }}` **{{ model_selftest.verdict }}** on {{ model_selftest.date }}. That model analysed this tool, so its findings and descriptions may be incomplete or wrong; weigh them with the scanner findings. What it saw:
+Model self-test: `unvarnish model selftest` rated {{ (model_selftest.backend ~ "/" ~ model_selftest.model) | code_span }} **{{ model_selftest.verdict }}** on {{ model_selftest.date }}. That model analysed this tool, so its findings and descriptions may be incomplete or wrong; weigh them with the scanner findings. What it saw:
 
 {% for line in model_selftest.failed %}
 - {{ line | one_line }}

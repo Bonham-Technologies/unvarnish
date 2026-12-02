@@ -80,12 +80,24 @@ def first_sentence(text: str | None) -> str:
     return m.group(1) if m else text
 
 
+# A pipe and the backslashes just before it. GFM reads "\\" as an escaped backslash before it
+# looks for cell borders, so a pipe behind an odd run still ends the cell (UNVAR-114).
+PIPE_RE = re.compile(r"(\\*)\|")
+
+
+def _escape_pipe(m: re.Match[str]) -> str:
+    run = m.group(1)
+    return run + ("\\" if len(run) % 2 else "") + "\\|"
+
+
 def cell(v: object) -> str:
-    """Model text made safe for a Markdown table cell: one line, pipes escaped."""
+    """Model text made safe for a Markdown table cell: one line, pipes escaped. A pipe behind
+    an odd run of backslashes gets one more backslash, so the pipe stays escaped: prose shows
+    the text as written, a code span (which has no escapes) one backslash too many."""
     if v is None:
         return ""
     text = " ".join(str(v).split())
-    return text.replace("|", "\\|")
+    return PIPE_RE.sub(_escape_pipe, text)
 
 
 def one_line(v: object) -> str:

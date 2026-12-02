@@ -62,7 +62,7 @@ AI model providers are not included because the ai_usage scanner did not run for
 # {{ tool.name }}: Requirements Inventory
 
 {% if client %}**Client:** {{ client }} · {% endif %}{% if consultant %}**Prepared by:** {{ consultant }} · {% endif %}**Generated:** {{ generated_at }}\
-**Source:** {{ tool.origin_kind }} `{{ tool.origin }}`{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
+**Source:** {{ tool.origin_kind }} {{ tool.origin | code_span }}{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
 
 {{ "" }}
 {% if req is not none %}
@@ -85,7 +85,7 @@ AI model providers are not included because the ai_usage scanner did not run for
 | Actor | Can | Object | Implicit | Implementing modules | Data touched |
 |---|---|---|---|---|---|
 {% for c in capabilities | cap %}
-| {{ c.actor | cell }} | {{ c.action | cell }} | {{ c.object | cell }} | {{ "yes" if c.implicit else "" }} | {% for e in c.evidence %}`{{ e.path }}`{{ ", " if not loop.last }}{% else %}*no implementing module identified*{% endfor %} | {{ c.data_touched | join(", ") | cell if c.data_touched else "—" }} |
+| {{ c.actor | cell }} | {{ c.action | cell }} | {{ c.object | cell }} | {{ "yes" if c.implicit else "" }} | {% for e in c.evidence %}{{ e.path | code_span | cell }}{{ ", " if not loop.last }}{% else %}*no implementing module identified*{% endfor %} | {{ c.data_touched | join(", ") | cell if c.data_touched else "—" }} |
 {% else %}
 | — | — | — | — | None identified | — |
 {% endfor %}
@@ -124,7 +124,7 @@ AI model providers are not included because the ai_usage scanner did not run for
 | Rule | Kind | Module |
 |---|---|---|
 {% for r in req.business_rules | cap %}
-| {{ r.description | cell }} | {{ r.kind }} | `{{ r.module }}` |
+| {{ r.description | cell }} | {{ r.kind }} | {{ r.module | code_span | cell }} |
 {% else %}
 | — | — | None identified |
 {% endfor %}

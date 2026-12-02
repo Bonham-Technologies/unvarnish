@@ -1,4 +1,7 @@
 import json
+import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -322,3 +325,124 @@ def test_findings_not_analysed_notes_a_weak_model_selftest(ingested):
     assert "Everything in the source tree was analysed" not in doc
     assert "self-test" not in rerender("other-model", "unfit")  # not the model used here
     assert "self-test" not in rerender("stub-model", "pass", stale=False, day=2)
+
+
+ODD_NAME = "we`ird|na[me](x).py"
+BACKSLASH_NAME = "back\\|slash.py"  # a backslash just before the pipe
+# A pipe that ends a cell: one behind an even run of backslashes (none included), since
+# GFM reads "\\" as an escaped backslash before it looks for cell borders.
+CELL_BORDER_RE = re.compile(r"(?<!\\)(?:\\\\)*\|")
+
+
+def _table_blocks(md: str) -> list[list[str]]:
+    blocks: list[list[str]] = []
+    prev_table = False
+    for ln in md.splitlines():
+        is_row = ln.startswith("|")
+        if is_row and not prev_table:
+            blocks.append([])
+        if is_row:
+            blocks[-1].append(ln)
+        prev_table = is_row
+    return blocks
+
+
+def test_cell_escapes_a_pipe_behind_a_backslash():
+    """UNVAR-114: `cell` turned `\|` into `\\|`, an escaped backslash and a cell border."""
+    from unvarnish.render.markdown import cell, code_span
+
+    assert cell("a|b") == "a\\|b"
+    assert cell("a\\|b") == "a\\\\\\|b"
+    assert cell("a\\\\|b") == "a\\\\\\|b"  # an even run already leaves the pipe escapable
+    assert cell(code_span(BACKSLASH_NAME)) == "`back\\\\\\|slash.py`"
+    assert len(CELL_BORDER_RE.findall("| " + cell("x\\|y\\\\|z|") + " |")) == 2
+
+
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc needed")
+def test_code_span_cells_survive_the_gfm_reader():
+    """UNVAR-114: the cells the documents write stay one cell and one code span through the
+    reader the export uses, and a pipe in a code span outside a table shows no backslash."""
+    from unvarnish.render.markdown import cell, code_span
+
+    names = [ODD_NAME, BACKSLASH_NAME, "p|q.py", "<x>&y.py", "``", " lead.py", "nl\nx.py"]
+    md = "| File | Lines |\n|---|---:|\n" + "".join(
+        f"| {cell(code_span(n))} | 1 |\n" for n in names) + f"\n{code_span('p|q.py')}\n"
+    out = subprocess.run(["pandoc", "-f", "gfm-raw_html", "-t", "html"], input=md,
+                         capture_output=True, text=True, check=True).stdout
+    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", out, re.S)[1:]
+    assert len(rows) == len(names)
+    for name, row in zip(names, rows, strict=True):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+        assert len(cells) == 2 and cells[0].startswith("<code>"), (name, row)
+    assert "<p><code>p|q.py</code></p>" in out
+
+
+def test_file_name_with_backtick_and_pipe_is_one_code_span_in_one_cell(
+        engagement, synthetic_repo, tmp_path):
+    """UNVAR-114: paths were printed as raw `{{ path }}` in the per-tool documents, so a
+    backtick ended the span early and a pipe added a table column."""
+    from tests.conftest import _commit
+    from unvarnish.phases.ingest import ingest_tool
+
+    repo = tmp_path / "expense-bot"
+    shutil.copytree(synthetic_repo, repo)
+    subprocess.run(["git", "-C", str(repo), "mv", "app.py", ODD_NAME], check=True)
+    (repo / BACKSLASH_NAME).write_text("x = 1\n")
+    (repo / "settings.py").write_text('DB = "https://db.corp.internal/a|b"\n')
+    _commit(repo, "odd name", "Alice", "alice@example.com", "2026-03-01T10:00:00+00:00")
+    ingest_tool(engagement, "expense-bot", str(repo), "repo")
+
+    tool = json.loads(TOOL.replace("app.py", ODD_NAME))
+    ctx, results = _run_all(engagement, "expense-bot", _stub(ToolRollup=json.dumps(tool),
+                                                             ModuleRollup=MODULE))
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    span_in_row = "`we'ird\\|na[me](x).py`"
+    for doc in (ctx.paths.findings_doc, ctx.paths.architecture_doc, ctx.paths.requirements_doc):
+        md = doc.read_text(encoding="utf-8")
+        assert "`we`ird" not in md, doc.name  # a raw backtick would end the span early
+        for block in _table_blocks(md):
+            width = len(CELL_BORDER_RE.findall(block[0]))
+            for row in block:
+                assert len(CELL_BORDER_RE.findall(row)) == width, (doc.name, row)
+    findings = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert span_in_row in findings  # "Largest source files"
+    assert "| `back\\\\\\|slash.py` |" in findings
+    assert "`https://db.corp.internal/a\\|b`" in ctx.paths.architecture_doc.read_text(
+        encoding="utf-8")  # hardcoded infrastructure, a value from the vetted repo
+    assert span_in_row in ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    assert span_in_row in ctx.paths.requirements_doc.read_text(encoding="utf-8")
+
+
+def _intro(doc: str, sev: str = "Low") -> str:
+    group = doc.split(f"### {sev} (", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
+    return group.split("| Finding |", 1)[0]
+
+
+def test_low_table_without_model_points_at_scanner_findings_only(ingested):
+    """UNVAR-115: a no-model run has no analysis/findings.json and `ask` cannot run."""
+    eng, tool = ingested
+    ctx = build_context(eng, tool)
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), RenderPhase()]).run(ctx)
+    intro = _intro(ctx.paths.findings_doc.read_text())
+    assert "`inventory/scanner-findings.json`" in intro
+    assert "analysis/findings.json" not in intro
+    assert "unvarnish ask" not in intro
+    # Repository-level scanner findings ("No license file" at `.`) carry no excerpt.
+    assert "excerpts" not in intro and "evidence for each" in intro
+
+
+def test_compact_table_names_the_files_that_hold_its_rows(ingested):
+    """UNVAR-115: a model run names analysis/findings.json only for a table with model rows."""
+    eng, tool = ingested
+    ctx, _ = _run_all(eng, tool, _stub())
+    low = _intro(ctx.paths.findings_doc.read_text())  # scanner rows only in this fixture
+    assert "`inventory/scanner-findings.json`" in low
+    assert "analysis/findings.json" not in low
+    assert "unvarnish ask" in low
+    eng.config.report.detail_from = "critical"  # the high table, with model rows, compacts
+    ctx = build_context(eng, tool)
+    assert RenderPhase(backend=_stub()).run(ctx).status == PhaseStatus.ok
+    high = _intro(ctx.paths.findings_doc.read_text(), "High")
+    assert "`inventory/scanner-findings.json`" in high
+    assert "`analysis/findings.json`" in high
+    assert "unvarnish ask" in high

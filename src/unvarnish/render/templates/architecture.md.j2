@@ -1,7 +1,7 @@
 # {{ tool.name }}: Architecture
 
 {% if client %}**Client:** {{ client }} · {% endif %}{% if consultant %}**Prepared by:** {{ consultant }} · {% endif %}**Generated:** {{ generated_at }}\
-**Source:** {{ tool.origin_kind }} `{{ tool.origin }}`{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
+**Source:** {{ tool.origin_kind }} {{ tool.origin | code_span }}{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
 
 {{ "" }}
 > Rendered from Unvarnish's analysis artifacts. Prose sections are model-written from those artifacts
@@ -24,7 +24,7 @@
 | Entry point | Kind | Module | Description |
 |---|---|---|---|
 {% for e in tm.entry_points | cap %}
-| {{ e.name | cell }} | {{ e.kind }} | `{{ e.module }}` | {{ e.description | cell }} |
+| {{ e.name | cell }} | {{ e.kind }} | {{ e.module | code_span | cell }} | {{ e.description | cell }} |
 {% else %}
 | — | — | — | None identified |
 {% endfor %}
@@ -45,7 +45,7 @@
 | System | Kind | Direction | Description | Modules |
 |---|---|---|---|---|
 {% for s in tm.external_systems | cap %}
-| {{ s.name | cell }} | {{ s.kind }} | {{ s.direction }} | {{ s.description | cell }} | {% for m in s.modules %}`{{ m }}`{{ ", " if not loop.last }}{% else %}—{% endfor %} |
+| {{ s.name | cell }} | {{ s.kind }} | {{ s.direction }} | {{ s.description | cell }} | {% for m in s.modules %}{{ m | code_span | cell }}{{ ", " if not loop.last }}{% else %}—{% endfor %} |
 {% else %}
 | — | — | — | None identified | — |
 {% endfor %}
@@ -60,7 +60,7 @@
 | Kind | Value | Location |
 |---|---|---|
 {% for h in hardcoded %}
-| {{ h.kind }} | {{ h.value | code_span }} | `{{ h.location }}` |
+| {{ h.kind }} | {{ h.value | code_span | cell }} | {{ h.location | code_span | cell }} |
 {% endfor %}
 
 {% endif %}
@@ -72,7 +72,7 @@ Not checked: the ai_usage scanner did not run for this tool.
 | Provider | Model | Location | Hosting |
 |---|---|---|---|
 {% for a in ai_services.rows %}
-| {{ a.provider | cell }} | {{ a.model | code_span if a.model else "—" }} | `{{ a.location }}` | {{ a.hosting }} |
+| {{ a.provider | cell }} | {{ a.model | code_span | cell if a.model else "—" }} | {{ a.location | code_span | cell }} | {{ a.hosting }} |
 {% else %}
 | — | — | None found | — |
 {% endfor %}
@@ -113,7 +113,7 @@ No module map was identified, so there is no diagram of how the files depend on 
 | Module | Role | Depends on | Units | Lines | Findings |
 |---|---|---|---:|---:|---:|
 {% for m in module_rows %}
-| `{{ m.path }}` | {{ m.role | cell }} | {% for d in m.depends_on %}`{{ d }}`{{ ", " if not loop.last }}{% else %}—{% endfor %} | {{ m.units | fmt_int }} | {{ m.lines | fmt_int }} | {{ m.findings | fmt_int }} |
+| {{ m.path | code_span | cell }} | {{ m.role | cell }} | {% for d in m.depends_on %}{{ d | code_span | cell }}{{ ", " if not loop.last }}{% else %}—{% endfor %} | {{ m.units | fmt_int }} | {{ m.lines | fmt_int }} | {{ m.findings | fmt_int }} |
 {% else %}
 | — | None identified | — | — | — | — |
 {% endfor %}
@@ -123,7 +123,7 @@ No module map was identified, so there is no diagram of how the files depend on 
 | Store | Kind | Description | Modules |
 |---|---|---|---|
 {% for s in tm.data_stores | cap %}
-| {{ s.name | cell }} | {{ s.kind }} | {{ s.description | cell }} | {% for m in s.modules %}`{{ m }}`{{ ", " if not loop.last }}{% else %}—{% endfor %} |
+| {{ s.name | cell }} | {{ s.kind }} | {{ s.description | cell }} | {% for m in s.modules %}{{ m | code_span | cell }}{{ ", " if not loop.last }}{% else %}—{% endfor %} |
 {% else %}
 | — | — | None identified | — |
 {% endfor %}
@@ -188,7 +188,7 @@ Git history unavailable ({{ git.reason }}).
 | Modules rolled up / failed / without units | {{ coverage.modules_rolled }} / {{ coverage.modules_failed }} / {{ coverage.modules_without_units }} |
 | Tool rollup | {% if tm.hierarchical %}hierarchical, {{ tm.chunks }} of {{ tm.chunks_attempted }} directory chunks{% else %}single pass{% endif %} covering {{ tm.modules_covered }} of {{ coverage.modules_rolled }} modules |
 {% if tm.chunks_failed %}
-| Directory chunks failed | {% for p in tm.chunks_failed %}`{{ p }}`{{ ", " if not loop.last }}{% endfor %} (their modules are missing from the sections above) |
+| Directory chunks failed | {% for p in tm.chunks_failed %}{{ p | code_span | cell }}{{ ", " if not loop.last }}{% endfor %} (their modules are missing from the sections above) |
 {% endif %}
 | Files not split | {{ coverage.skipped_split }} |
 | Model confidence (tool rollup) | {{ tm.confidence | pct }} |
