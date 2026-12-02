@@ -322,3 +322,53 @@ def test_findings_not_analysed_notes_a_weak_model_selftest(ingested):
     assert "Everything in the source tree was analysed" not in doc
     assert "self-test" not in rerender("other-model", "unfit")  # not the model used here
     assert "self-test" not in rerender("stub-model", "pass", stale=False, day=2)
+
+
+ODD_NAME = "we`ird|na[me](x).py"
+
+
+def _table_blocks(md: str) -> list[list[str]]:
+    blocks: list[list[str]] = []
+    prev_table = False
+    for ln in md.splitlines():
+        is_row = ln.startswith("|")
+        if is_row and not prev_table:
+            blocks.append([])
+        if is_row:
+            blocks[-1].append(ln)
+        prev_table = is_row
+    return blocks
+
+
+def test_file_name_with_backtick_and_pipe_is_one_code_span_in_one_cell(
+        engagement, synthetic_repo, tmp_path):
+    """UNVAR-114: paths were printed as raw `{{ path }}` in the per-tool documents, so a
+    backtick ended the span early and a pipe added a table column."""
+    import re
+    import shutil
+    import subprocess
+
+    from tests.conftest import _commit
+    from unvarnish.phases.ingest import ingest_tool
+
+    repo = tmp_path / "expense-bot"
+    shutil.copytree(synthetic_repo, repo)
+    subprocess.run(["git", "-C", str(repo), "mv", "app.py", ODD_NAME], check=True)
+    _commit(repo, "odd name", "Alice", "alice@example.com", "2026-03-01T10:00:00+00:00")
+    ingest_tool(engagement, "expense-bot", str(repo), "repo")
+
+    tool = json.loads(TOOL.replace("app.py", ODD_NAME))
+    ctx, results = _run_all(engagement, "expense-bot", _stub(ToolRollup=json.dumps(tool),
+                                                             ModuleRollup=MODULE))
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    span_in_row = "`we'ird\\|na[me](x).py`"
+    for doc in (ctx.paths.findings_doc, ctx.paths.architecture_doc, ctx.paths.requirements_doc):
+        md = doc.read_text(encoding="utf-8")
+        assert "`we`ird" not in md, doc.name  # a raw backtick would end the span early
+        for block in _table_blocks(md):
+            width = len(re.findall(r"(?<!\\)\|", block[0]))
+            for row in block:
+                assert len(re.findall(r"(?<!\\)\|", row)) == width, (doc.name, row)
+    assert span_in_row in ctx.paths.findings_doc.read_text(encoding="utf-8")  # "Largest" table
+    assert span_in_row in ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    assert span_in_row in ctx.paths.requirements_doc.read_text(encoding="utf-8")

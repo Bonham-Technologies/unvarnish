@@ -1,0 +1,1 @@
+- A file, module or tool name containing a backtick or a pipe now stays inside one code span and one table cell in the findings, architecture and requirements documents; a backtick in such a name is written as an apostrophe, as in the leadership brief. Documents re-render once, with no model calls. (UNVAR-114)
