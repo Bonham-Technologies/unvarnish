@@ -411,3 +411,38 @@ def test_file_name_with_backtick_and_pipe_is_one_code_span_in_one_cell(
         encoding="utf-8")  # hardcoded infrastructure, a value from the vetted repo
     assert span_in_row in ctx.paths.architecture_doc.read_text(encoding="utf-8")
     assert span_in_row in ctx.paths.requirements_doc.read_text(encoding="utf-8")
+
+
+def _intro(doc: str, sev: str = "Low") -> str:
+    group = doc.split(f"### {sev} (", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
+    return group.split("| Finding |", 1)[0]
+
+
+def test_low_table_without_model_points_at_scanner_findings_only(ingested):
+    """UNVAR-115: a no-model run has no analysis/findings.json and `ask` cannot run."""
+    eng, tool = ingested
+    ctx = build_context(eng, tool)
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), RenderPhase()]).run(ctx)
+    intro = _intro(ctx.paths.findings_doc.read_text())
+    assert "`inventory/scanner-findings.json`" in intro
+    assert "analysis/findings.json" not in intro
+    assert "unvarnish ask" not in intro
+    # Repository-level scanner findings ("No license file" at `.`) carry no excerpt.
+    assert "excerpts" not in intro and "evidence for each" in intro
+
+
+def test_compact_table_names_the_files_that_hold_its_rows(ingested):
+    """UNVAR-115: a model run names analysis/findings.json only for a table with model rows."""
+    eng, tool = ingested
+    ctx, _ = _run_all(eng, tool, _stub())
+    low = _intro(ctx.paths.findings_doc.read_text())  # scanner rows only in this fixture
+    assert "`inventory/scanner-findings.json`" in low
+    assert "analysis/findings.json" not in low
+    assert "unvarnish ask" in low
+    eng.config.report.detail_from = "critical"  # the high table, with model rows, compacts
+    ctx = build_context(eng, tool)
+    assert RenderPhase(backend=_stub()).run(ctx).status == PhaseStatus.ok
+    high = _intro(ctx.paths.findings_doc.read_text(), "High")
+    assert "`inventory/scanner-findings.json`" in high
+    assert "`analysis/findings.json`" in high
+    assert "unvarnish ask" in high

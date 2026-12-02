@@ -19,6 +19,8 @@ FRAMEWORK_HINTS: dict[str, str] = {
     "spring-boot-starter": "Spring Boot", "rails": "Rails", "laravel/framework": "Laravel",
 }
 
+PY_OPTION_RE = re.compile(r"\s--[A-Za-z]")  # pip's per-requirement options: --hash=sha256:...
+PY_COMMENT_RE = re.compile(r"(^|\s)#")  # pip's comment start; a "#" inside a URL is not one
 PY_SPLIT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-\[\]]+)\s*(.*)$")
 GO_REQ_RE = re.compile(r"^\s*([\w./\-~]+)\s+(v[\w.+\-]+)")
 POM_BLOCK_RE = re.compile(r"<dependency>(.*?)</dependency>", re.DOTALL)
@@ -35,6 +37,25 @@ def _framework_for(name: str) -> str | None:
     return None
 
 
+def _requirement_lines(text: str) -> list[str]:
+    """A requirements file's lines with pip's backslash continuations joined, as
+    `pip-compile --generate-hashes` writes them: the `--hash` options sit on the lines after
+    the requirement (UNVAR-112). As in pip, a line holding a comment is never continued, so a
+    comment ending in a backslash cannot swallow the next requirement."""
+    out: list[str] = []
+    cur = ""
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith("\\") and not PY_COMMENT_RE.search(line):
+            cur += line[:-1] + " "
+        else:
+            out.append(cur + line)
+            cur = ""
+    if cur:
+        out.append(cur)
+    return out
+
+
 def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
     # Masked before the comment is cut: a raw "#" in a URL password would otherwise cut the
     # password and leave its first part in the record (UNVAR-127).
@@ -45,7 +66,12 @@ def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
     if not m:
         return None
     name = re.split(r"\[", m.group(1), maxsplit=1)[0].lower()
-    constraint = m.group(2).strip() or None
+    # An environment marker (`; python_version >= "3.8"`) and pip options (`--hash=...`) are not
+    # part of the version constraint (UNVAR-112).
+    # A URL requirement's marker needs whitespace before the ";" (PEP 508): the URL may hold one.
+    rest = m.group(2)
+    rest = re.split(r"\s;" if rest.startswith("@") else ";", rest, maxsplit=1)[0]
+    constraint = PY_OPTION_RE.split(" " + rest)[0].strip() or None
     return DependencyRecord(ecosystem="pypi", name=name, constraint=constraint, manifest=manifest)
 
 
@@ -190,9 +216,8 @@ def parse_manifests(
             elif name == "pyproject.toml":
                 deps += _parse_pyproject(text, rec.path)
             elif name.startswith("requirements") and name.endswith(".txt"):
-                deps += [
-                    r for r in (_py_requirement(ln, rec.path) for ln in text.splitlines()) if r
-                ]
+                reqs = (_py_requirement(ln, rec.path) for ln in _requirement_lines(text))
+                deps += [r for r in reqs if r]
             elif name == "go.mod":
                 deps += _parse_go_mod(text, rec.path)
             elif name == "Cargo.toml":

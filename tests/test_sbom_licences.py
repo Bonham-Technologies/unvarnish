@@ -659,3 +659,74 @@ def test_inventory_hash_changes_with_the_url_masking(ingested, monkeypatch):
     unmasked_hash = InventoryPhase().inputs_hash(ctx)
     monkeypatch.setattr("unvarnish.phases.inventory.DEPENDENCY_RECORDS", "")
     assert InventoryPhase().inputs_hash(ctx) != unmasked_hash
+
+
+# --- markers and hashes do not hide a pinned version (UNVAR-112) --------------------------------
+
+PIP_COMPILE = (
+    'requests[security]==2.31.0 ; python_version >= "3.8"\n'
+    "Django==4.2.1 --hash=sha256:abc\n"
+    "flask==2.3.2 \\\n"
+    "    --hash=sha256:abc \\\n"
+    "    --hash=sha256:def\n"
+    "# a comment \\\n"
+    "idna>=3.0 ; sys_platform == 'win32'\n"
+    "six\n")
+
+
+def test_markers_and_hashes_do_not_hide_a_pinned_version(tmp_path):
+    from datetime import UTC, datetime
+
+    from unvarnish.analysis.dependencies import parse_manifests
+    from unvarnish.export.sbom import cyclonedx_document
+    from unvarnish.scanners.dependencies import is_pinned
+
+    (tmp_path / "requirements.txt").write_text(PIP_COMPILE, encoding="utf-8")
+    from unvarnish.schemas.inventory import Classification, FileRecord
+
+    files = [FileRecord(path="requirements.txt", bytes=1, lines=1, language=None,
+                        classification=Classification.config, excluded=False,
+                        exclusion_reason=None)]
+    records, _, failures = parse_manifests(tmp_path, files)
+    assert failures == []
+    assert [(r.name, r.constraint, is_pinned(r)) for r in records] == [
+        ("requests", "==2.31.0", True), ("django", "==4.2.1", True),
+        ("flask", "==2.3.2", True), ("idna", ">=3.0", False), ("six", None, False)]
+    deps = Dependencies(tool="t", dependencies=records)
+    doc = cyclonedx_document("t", deps, timestamp=datetime.now(UTC))
+    purls = {c.get("purl") for c in doc["components"]}
+    assert {"pkg:pypi/requests@2.31.0", "pkg:pypi/django@4.2.1",
+            "pkg:pypi/flask@2.3.2", "pkg:pypi/idna", "pkg:pypi/six"} <= purls
+    assert len(doc["components"]) == 5  # no hash line became a dependency
+
+
+def test_inventory_hash_changes_with_marker_and_hash_stripping():
+    from unvarnish.phases.inventory import DEPENDENCY_RECORDS
+
+    assert "markers-hashes" in DEPENDENCY_RECORDS
+
+
+def test_a_comment_ending_in_a_backslash_does_not_swallow_the_next_requirement():
+    # pip never continues a line that holds a comment (its COMMENT_RE), so neither an inline
+    # comment nor a comment line inside a continuation may join the next requirement (UNVAR-112).
+    from unvarnish.analysis.dependencies import _py_requirement, _requirement_lines
+
+    text = ("requests==2.31.0  # pinned \\\n"
+            "django==4.2.1\n"
+            "flask==2.3.2 \\\n"
+            "    # via app \\\n"
+            "six==1.16.0\n"
+            "pkg @ https://u:p#w@h/x.whl \\\n"
+            "    --hash=sha256:abc\n")
+    recs = [r for r in (_py_requirement(ln, "r.txt") for ln in _requirement_lines(text)) if r]
+    assert [(r.name, r.constraint) for r in recs] == [
+        ("requests", "==2.31.0"), ("django", "==4.2.1"), ("flask", "==2.3.2"),
+        ("six", "==1.16.0"), ("pkg", "@ https://***@h/x.whl")]
+
+
+def test_a_semicolon_inside_a_url_requirement_is_not_a_marker():
+    # PEP 508: a URL requirement's marker needs whitespace before the ";" (UNVAR-112).
+    from unvarnish.analysis.dependencies import _py_requirement
+
+    rec = _py_requirement('pkg @ https://h/p;v=1/pkg.whl ; python_version > "3"', "r.txt")
+    assert rec is not None and rec.constraint == "@ https://h/p;v=1/pkg.whl"
