@@ -103,10 +103,11 @@ def one_line(v: object) -> str:
 
 
 # A line that would open a block: an ATX heading, a blockquote, a bullet, a fence, a table row,
-# a link reference or footnote definition. Ordered-list markers are handled apart (the
-# backslash goes before their "." or ")").
+# a link reference or footnote definition, whose label may also run onto the next line
+# (UNVAR-110), so a `[` not closed on its own line counts too. Ordered-list markers are handled
+# apart (the backslash goes before their "." or ")").
 BLOCK_START_RE = re.compile(r"(?:#{1,6}(?=\s|$)|>|[-*+](?=\s|$)|`{3,}|~{3,}|\||<[!?/A-Za-z]"
-                            r"|\[(?:\\.|[^\]\\])*\]:)")
+                            r"|\[(?:\\.|[^\]\\])*(?:\]:|\\?$))")
 ORDERED_RE = re.compile(r"(\d{1,9})([.)])(?=\s|$)")
 # A thematic break, a setext underline, or a table delimiter row.
 RULE_LINE_RE = re.compile(r"(?:[-*_](?:\s*[-*_]){2,}|=+|-+|[\s|:-]*-[\s|:-]*\|[\s|:-]*"

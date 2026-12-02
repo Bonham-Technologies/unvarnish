@@ -53,3 +53,11 @@ function Link(el)
   if scheme ~= nil and LINK_SCHEMES[scheme] then return nil end
   return inert(el.content, el.target)
 end
+
+-- TeX math in model-written text stays the text it was typed as. pandoc's gfm reader reads
+-- $...$ and $$...$$ as math, which Word renders as an equation: an array there is a grid of
+-- numbers that reads like a table (UNVAR-110). No template writes math.
+function Math(el)
+  local fence = el.mathtype == "DisplayMath" and "$$" or "$"
+  return pandoc.Str(fence .. el.text .. fence)
+end

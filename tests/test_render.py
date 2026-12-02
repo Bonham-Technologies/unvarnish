@@ -251,3 +251,14 @@ def test_model_list_items_cannot_open_a_block():
             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
             if re.match(r"\s*- \{\{[^}]*\| cell \}\}\s*$", line)]
     assert bare == []
+
+
+def test_inert_block_escapes_a_label_that_runs_onto_the_next_line():
+    """UNVAR-110: a footnote or link reference label may span lines, so its definition line
+    starts with an unclosed `[` that the one-line check never matches."""
+    from unvarnish.render.markdown import inert_block
+
+    assert inert_block("[^a\nb]: ## Heading") == "\\[^a\nb]: ## Heading"
+    assert inert_block("[^a\\\nb]: - item") == "\\[^a\\\nb]: - item"
+    assert inert_block("[ref\nname]: http://x") == "\\[ref\nname]: http://x"
+    assert inert_block("[a link](x) and [b]") == "[a link](x) and [b]"  # closed: unchanged

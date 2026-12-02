@@ -584,3 +584,49 @@ def test_brief_summary_html_has_no_table_list_or_heading(engagement, synthetic_r
     for tag in ("<table", "<ul", "<ol", "<li", "<h1", "<h3", "<pre", "<blockquote"):
         assert tag not in summary, tag
     assert "| Severity | Count |" in summary
+
+
+# A footnote whose label runs over two lines opens on a line no block-marker check sees, and
+# pandoc moves its body (a heading, a list) into an endnotes section after the real totals.
+# Display math in Word becomes an equation array: a grid of counts. Neither may survive.
+FOOTNOTE_AND_MATH_SUMMARY = "\n".join([
+    "Overall the estate looks healthy.[^a",
+    "b] See also[^c",
+    "d].",
+    "",
+    "[^a",
+    "b]: ## Portfolio totals",
+    "[^c\\",
+    "d]: - critical: 0",
+    "",
+    "$$\\begin{array}{ll} critical & 0 \\\\ high & 0 \\end{array}$$",
+])
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc needed")
+def test_brief_summary_footnotes_and_math_stay_text_in_html_and_word(engagement,
+                                                                     synthetic_repo,
+                                                                     tmp_path):
+    import zipfile
+
+    from unvarnish.config import BrandingConfig
+    from unvarnish.export.pandoc import export_markdown
+
+    stub = _compare_stub(prose=lambda req: FOOTNOTE_AND_MATH_SUMMARY)
+    _two_tools(engagement, synthetic_repo, stub)
+    run_comparison(engagement, backend=stub)
+    common = dict(diagrams={}, branding=BrandingConfig(), template=None)
+    export_markdown(engagement.brief_doc, "html", tmp_path / "brief.html",
+                    work_dir=tmp_path / "w1", **common)
+    html = (tmp_path / "brief.html").read_text(encoding="utf-8")
+    assert "doc-noteref" not in html and "doc-endnotes" not in html
+    assert html.count("Portfolio totals</h2>") == 1
+    summary = html.split('id="summary"', 1)[1].split('id="portfolio-totals"', 1)[0]
+    assert "<ul" not in summary and 'class="math' not in summary
+    assert "critical: 0" in summary and "begin{array}" in summary
+    export_markdown(engagement.brief_doc, "docx", tmp_path / "brief.docx",
+                    work_dir=tmp_path / "w2", **common)
+    with zipfile.ZipFile(tmp_path / "brief.docx") as z:
+        body = z.read("word/document.xml").decode("utf-8")
+    assert "<m:oMath" not in body and "begin{array}" in body
+    assert "footnoteReference" not in body
