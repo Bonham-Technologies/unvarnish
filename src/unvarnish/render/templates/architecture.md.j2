@@ -60,7 +60,7 @@
 | Kind | Value | Location |
 |---|---|---|
 {% for h in hardcoded %}
-| {{ h.kind }} | {{ h.value | code_span }} | {{ h.location | code_span | cell }} |
+| {{ h.kind }} | {{ h.value | code_span | cell }} | {{ h.location | code_span | cell }} |
 {% endfor %}
 
 {% endif %}
@@ -72,7 +72,7 @@ Not checked: the ai_usage scanner did not run for this tool.
 | Provider | Model | Location | Hosting |
 |---|---|---|---|
 {% for a in ai_services.rows %}
-| {{ a.provider | cell }} | {{ a.model | code_span if a.model else "—" }} | {{ a.location | code_span | cell }} | {{ a.hosting }} |
+| {{ a.provider | cell }} | {{ a.model | code_span | cell if a.model else "—" }} | {{ a.location | code_span | cell }} | {{ a.hosting }} |
 {% else %}
 | — | — | None found | — |
 {% endfor %}
