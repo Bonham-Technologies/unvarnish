@@ -704,3 +704,29 @@ def test_inventory_hash_changes_with_marker_and_hash_stripping():
     from unvarnish.phases.inventory import DEPENDENCY_RECORDS
 
     assert "markers-hashes" in DEPENDENCY_RECORDS
+
+
+def test_a_comment_ending_in_a_backslash_does_not_swallow_the_next_requirement():
+    # pip never continues a line that holds a comment (its COMMENT_RE), so neither an inline
+    # comment nor a comment line inside a continuation may join the next requirement (UNVAR-112).
+    from unvarnish.analysis.dependencies import _py_requirement, _requirement_lines
+
+    text = ("requests==2.31.0  # pinned \\\n"
+            "django==4.2.1\n"
+            "flask==2.3.2 \\\n"
+            "    # via app \\\n"
+            "six==1.16.0\n"
+            "pkg @ https://u:p#w@h/x.whl \\\n"
+            "    --hash=sha256:abc\n")
+    recs = [r for r in (_py_requirement(ln, "r.txt") for ln in _requirement_lines(text)) if r]
+    assert [(r.name, r.constraint) for r in recs] == [
+        ("requests", "==2.31.0"), ("django", "==4.2.1"), ("flask", "==2.3.2"),
+        ("six", "==1.16.0"), ("pkg", "@ https://***@h/x.whl")]
+
+
+def test_a_semicolon_inside_a_url_requirement_is_not_a_marker():
+    # PEP 508: a URL requirement's marker needs whitespace before the ";" (UNVAR-112).
+    from unvarnish.analysis.dependencies import _py_requirement
+
+    rec = _py_requirement('pkg @ https://h/p;v=1/pkg.whl ; python_version > "3"', "r.txt")
+    assert rec is not None and rec.constraint == "@ https://h/p;v=1/pkg.whl"

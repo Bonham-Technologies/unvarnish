@@ -20,6 +20,7 @@ FRAMEWORK_HINTS: dict[str, str] = {
 }
 
 PY_OPTION_RE = re.compile(r"\s--[A-Za-z]")  # pip's per-requirement options: --hash=sha256:...
+PY_COMMENT_RE = re.compile(r"(^|\s)#")  # pip's comment start; a "#" inside a URL is not one
 PY_SPLIT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-\[\]]+)\s*(.*)$")
 GO_REQ_RE = re.compile(r"^\s*([\w./\-~]+)\s+(v[\w.+\-]+)")
 POM_BLOCK_RE = re.compile(r"<dependency>(.*?)</dependency>", re.DOTALL)
@@ -39,14 +40,13 @@ def _framework_for(name: str) -> str | None:
 def _requirement_lines(text: str) -> list[str]:
     """A requirements file's lines with pip's backslash continuations joined, as
     `pip-compile --generate-hashes` writes them: the `--hash` options sit on the lines after
-    the requirement (UNVAR-112). A comment line is never continued."""
+    the requirement (UNVAR-112). As in pip, a line holding a comment is never continued, so a
+    comment ending in a backslash cannot swallow the next requirement."""
     out: list[str] = []
     cur = ""
     for raw in text.splitlines():
         line = raw.rstrip()
-        if not cur and line.lstrip().startswith("#"):
-            out.append(line)
-        elif line.endswith("\\"):
+        if line.endswith("\\") and not PY_COMMENT_RE.search(line):
             cur += line[:-1] + " "
         else:
             out.append(cur + line)
@@ -68,7 +68,10 @@ def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
     name = re.split(r"\[", m.group(1), maxsplit=1)[0].lower()
     # An environment marker (`; python_version >= "3.8"`) and pip options (`--hash=...`) are not
     # part of the version constraint (UNVAR-112).
-    constraint = PY_OPTION_RE.split(" " + m.group(2).split(";", 1)[0])[0].strip() or None
+    # A URL requirement's marker needs whitespace before the ";" (PEP 508): the URL may hold one.
+    rest = m.group(2)
+    rest = re.split(r"\s;" if rest.startswith("@") else ";", rest, maxsplit=1)[0]
+    constraint = PY_OPTION_RE.split(" " + rest)[0].strip() or None
     return DependencyRecord(ecosystem="pypi", name=name, constraint=constraint, manifest=manifest)
 
 
