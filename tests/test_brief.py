@@ -511,3 +511,122 @@ def test_a_failing_staleness_check_never_fails_an_export(engagement, synthetic_r
                                template=None, render=_fake_render)
     assert [(i.doc, i.status) for i in report.items] == [("brief", "ok")]
     assert not any("out of date" in w for w in report.warnings)
+
+
+# --- model text in the summary is paragraphs only (UNVAR-110) ------------------------------
+
+HOSTILE_SUMMARY = "\n".join([
+    "Overall the estate looks healthy.",
+    "",
+    "| Severity | Count |",
+    "|---|---|",
+    "| critical | 0 |",
+    "",
+    "Severity | Count",
+    "---|---",
+    "critical | 0",
+    "",
+    "   - a list item",
+    "+ another",
+    "1. numbered",
+    "# A heading",
+    "Setext heading",
+    "===============",
+    "    indented code",
+])
+
+
+def _hostile_brief(engagement, synthetic_repo) -> str:
+    stub = _compare_stub(prose=lambda req: HOSTILE_SUMMARY)
+    _two_tools(engagement, synthetic_repo, stub)
+    run_comparison(engagement, backend=stub)
+    return engagement.brief_doc.read_text(encoding="utf-8")
+
+
+def test_brief_summary_keeps_model_tables_lists_and_headings_literal(engagement,
+                                                                      synthetic_repo):
+    doc = _hostile_brief(engagement, synthetic_repo)
+    summary = doc.split("## Summary", 1)[1].split("## Portfolio totals", 1)[0]
+    assert "Overall the estate looks healthy." in summary
+    for line in summary.splitlines():
+        if line.strip():
+            assert not line.startswith((" ", "\t")), line  # no indented code
+    assert "\\| Severity | Count |" in summary
+    assert "\\|---|---|" in summary
+    assert "\\---|---" in summary
+    assert "\\- a list item" in summary and "\\+ another" in summary
+    assert "1\\. numbered" in summary and "\\# A heading" in summary
+    assert "\\===============" in summary
+    # The brief's own tables are untouched.
+    assert "| Measure | Value |" in doc
+
+
+def test_other_documents_prose_still_allows_lists():
+    from jinja2 import Environment
+
+    from unvarnish.render.markdown import ProseExtension
+    env = Environment(extensions=[ProseExtension], autoescape=False)
+    text = "- item\n\n| a | b |\n|---|---|"
+    plain = env.from_string('{% prose "x" %}').render(prose={"x": text})
+    flat = env.from_string('{% prose "x" paragraphs %}').render(prose={"x": text})
+    assert plain == text
+    assert flat.startswith("\\- item") and "\\| a | b |" in flat
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc needed")
+def test_brief_summary_html_has_no_table_list_or_heading(engagement, synthetic_repo):
+    import subprocess
+
+    doc = _hostile_brief(engagement, synthetic_repo)
+    html = subprocess.run(["pandoc", "-f", "gfm-raw_html", "-t", "html"], input=doc,
+                          capture_output=True, text=True, check=True).stdout
+    summary = html.split('<h2 id="summary">', 1)[1].split('<h2 id="portfolio-totals">', 1)[0]
+    for tag in ("<table", "<ul", "<ol", "<li", "<h1", "<h3", "<pre", "<blockquote"):
+        assert tag not in summary, tag
+    assert "| Severity | Count |" in summary
+
+
+# A footnote whose label runs over two lines opens on a line no block-marker check sees, and
+# pandoc moves its body (a heading, a list) into an endnotes section after the real totals.
+# Display math in Word becomes an equation array: a grid of counts. Neither may survive.
+FOOTNOTE_AND_MATH_SUMMARY = "\n".join([
+    "Overall the estate looks healthy.[^a",
+    "b] See also[^c",
+    "d].",
+    "",
+    "[^a",
+    "b]: ## Portfolio totals",
+    "[^c\\",
+    "d]: - critical: 0",
+    "",
+    "$$\\begin{array}{ll} critical & 0 \\\\ high & 0 \\end{array}$$",
+])
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc needed")
+def test_brief_summary_footnotes_and_math_stay_text_in_html_and_word(engagement,
+                                                                     synthetic_repo,
+                                                                     tmp_path):
+    import zipfile
+
+    from unvarnish.config import BrandingConfig
+    from unvarnish.export.pandoc import export_markdown
+
+    stub = _compare_stub(prose=lambda req: FOOTNOTE_AND_MATH_SUMMARY)
+    _two_tools(engagement, synthetic_repo, stub)
+    run_comparison(engagement, backend=stub)
+    common = dict(diagrams={}, branding=BrandingConfig(), template=None)
+    export_markdown(engagement.brief_doc, "html", tmp_path / "brief.html",
+                    work_dir=tmp_path / "w1", **common)
+    html = (tmp_path / "brief.html").read_text(encoding="utf-8")
+    assert "doc-noteref" not in html and "doc-endnotes" not in html
+    assert html.count("Portfolio totals</h2>") == 1
+    summary = html.split('id="summary"', 1)[1].split('id="portfolio-totals"', 1)[0]
+    assert "<ul" not in summary and 'class="math' not in summary
+    assert "critical: 0" in summary and "begin{array}" in summary
+    export_markdown(engagement.brief_doc, "docx", tmp_path / "brief.docx",
+                    work_dir=tmp_path / "w2", **common)
+    with zipfile.ZipFile(tmp_path / "brief.docx") as z:
+        body = z.read("word/document.xml").decode("utf-8")
+    assert "<m:oMath" not in body and "begin{array}" in body
+    assert "footnoteReference" not in body

@@ -1336,6 +1336,25 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   sits under a `##` section. Scanner findings pass through the same filter, which leaves their
   single-line text unchanged. *Cost if wrong:* a list in a finding's remediation shows as one
   paragraph with its markers visible.
+- **The leadership brief's summary goes through `inert_block`, not `cap_headings`
+  (UNVAR-110).** The brief tells leadership that only the summary paragraph is model-written,
+  and a model-made table of counts would sit directly above the real totals. The template tag
+  `{% prose "portfolio_summary" paragraphs %}` renders that one block as paragraphs only: every
+  table row, delimiter row (with or without outer pipes), list item, heading, setext underline,
+  thematic break, quote, fence, HTML opener and link or footnote definition is made literal
+  and indentation is dropped. A definition whose label runs onto the next line starts with an
+  unclosed `[`, so `inert_block` now escapes that too: pandoc would otherwise move its body, a
+  heading or list included, into endnotes after the real totals. Every other document's prose
+  blocks keep `cap_headings` and their lists. The brief's template text changed, so existing
+  briefs re-render once, from the cached model text where the cache holds it; findings
+  documents pick up the `inert_block` change when they next re-render. *Cost if wrong:* a
+  summary that the model writes as a list shows its bullets as plain text, with no list
+  layout, and a line that opens a multi-line link shows its brackets.
+- **Exported documents show TeX math as the text it was typed as (UNVAR-110).** pandoc's gfm
+  reader reads `$...$` and `$$...$$` as math, and Word renders an `array` as an equation grid
+  that reads like a table of counts; no template writes math, so `inert-html.lua` turns every
+  math element back into its `$` text in every format. *Cost if wrong:* none known; a pair of
+  `$` in model text no longer turns the words between them into italic math in Word.
 
 ## A backend outage is recorded as one (UNVAR-78)
 

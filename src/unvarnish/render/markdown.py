@@ -19,25 +19,31 @@ from unvarnish.artifacts import hash_inputs
 from unvarnish.util.hidden_text import escape_hidden
 from unvarnish.util.plural import is_are, plural, pluralize
 
-PROSE_TAG_RE = re.compile(r"{%-?\s*prose\s+[\"']([a-z_][a-z0-9_]*)[\"']\s*-?%}")
+PROSE_TAG_RE = re.compile(
+    r"{%-?\s*prose\s+[\"']([a-z_][a-z0-9_]*)[\"'](?:\s+paragraphs)?\s*-?%}")
 
 
 class ProseExtension(Extension):
-    """`{% prose "name" %}` renders `prose["name"]`, a model-written block, or fails loudly."""
+    """`{% prose "name" %}` renders `prose["name"]`, a model-written block, or fails loudly.
+    `{% prose "name" paragraphs %}` renders it as paragraphs only (UNVAR-110): no table, list,
+    heading, quote or code block, whatever the model wrote."""
 
     tags = {"prose"}
 
     def parse(self, parser):
         lineno = next(parser.stream).lineno
         name = parser.parse_expression()
-        call = self.call_method("_lookup", [name, nodes.Name("prose", "load")], lineno=lineno)
+        flat = parser.stream.skip_if("name:paragraphs")
+        call = self.call_method(
+            "_lookup", [name, nodes.Name("prose", "load"), nodes.Const(bool(flat))],
+            lineno=lineno)
         return nodes.Output([call], lineno=lineno)
 
     @staticmethod
-    def _lookup(name: str, prose) -> str:
+    def _lookup(name: str, prose, paragraphs: bool = False) -> str:
         if not isinstance(prose, dict) or name not in prose:
             raise TemplateRuntimeError(f"unknown prose block {name!r}")
-        return cap_headings(prose[name])
+        return inert_block(prose[name]) if paragraphs else cap_headings(prose[name])
 
 
 def prose_block_names(env: Environment, template_name: str) -> list[str]:
@@ -109,10 +115,11 @@ def one_line(v: object) -> str:
 
 
 # A line that would open a block: an ATX heading, a blockquote, a bullet, a fence, a table row,
-# a link reference or footnote definition. Ordered-list markers are handled apart (the
-# backslash goes before their "." or ")").
+# a link reference or footnote definition, whose label may also run onto the next line
+# (UNVAR-110), so a `[` not closed on its own line counts too. Ordered-list markers are handled
+# apart (the backslash goes before their "." or ")").
 BLOCK_START_RE = re.compile(r"(?:#{1,6}(?=\s|$)|>|[-*+](?=\s|$)|`{3,}|~{3,}|\||<[!?/A-Za-z]"
-                            r"|\[(?:\\.|[^\]\\])*\]:)")
+                            r"|\[(?:\\.|[^\]\\])*(?:\]:|\\?$))")
 ORDERED_RE = re.compile(r"(\d{1,9})([.)])(?=\s|$)")
 # A thematic break, a setext underline, or a table delimiter row.
 RULE_LINE_RE = re.compile(r"(?:[-*_](?:\s*[-*_]){2,}|=+|-+|[\s|:-]*-[\s|:-]*\|[\s|:-]*"
