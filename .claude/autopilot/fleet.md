@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v47. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v52. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -105,7 +105,7 @@ statusCategory != Done`.
    in the site's Jira key starts with that key (for SC-3 and SC-5, also one created in the last 28
    days), with its evidence, labels `ap-site-review`, `ap-seo` and the class step 3 gives; a finding
    with `cls` (SC-3, SC-5) is `ap-decision` and `ap-asked`. Any non-zero exit, a site's `error`, a
-   timeout or a crash is "not read" with the reason the tool printed; say so and go on.
+   timeout or a crash is "not read" with the reason the tool printed; say so and go on. Then run `bin/bing-webmaster sites` (`docs/seo/bing-webmaster.md`), and `bin/bing-webmaster report --json <site>` and `sitemaps --json <site>` for each fleet site it lists (matched by host, `www.` aside; pass the URL as `sites` prints it); a site it doesn't list is "not in Bing". Exit 3 is "Bing: no access", any other failure "Bing: not read" with the reason; say so and go on. The fleet role never runs `submit-sitemap` or `submit-urls`.
 5. BTS has no builder: the owner has its tickets built from a bonham-ops thread on
    request, and the digest lists its open findings under **Waiting on you**, as
    "bonham.tech".
@@ -173,7 +173,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   checked"), with `--psi` its LCP, INP and CLS (or "no field data" or "not checked"),
   the findings filed (linked), and the oldest open
   finding (`ap-site-review`) with its age, or "none". Then one **Search** line per site:
-  `review`'s `line` and the findings filed, or "not read".
+  `review`'s `line` and the findings filed, or "not read"; under it a short **Bing:** line: `report`'s `line` and its sitemaps' statuses, or "not in Bing", "not read" or "no access".
 
 **Sites and brand** (bonham.tech, `on-request`): its **Public sites** and **Search** lines
 as above, its open PRs (`needs-owner` first) and its Jira project's open tickets by class,
