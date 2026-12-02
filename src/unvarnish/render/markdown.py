@@ -19,25 +19,31 @@ from unvarnish.artifacts import hash_inputs
 from unvarnish.util.hidden_text import escape_hidden
 from unvarnish.util.plural import is_are, plural, pluralize
 
-PROSE_TAG_RE = re.compile(r"{%-?\s*prose\s+[\"']([a-z_][a-z0-9_]*)[\"']\s*-?%}")
+PROSE_TAG_RE = re.compile(
+    r"{%-?\s*prose\s+[\"']([a-z_][a-z0-9_]*)[\"'](?:\s+paragraphs)?\s*-?%}")
 
 
 class ProseExtension(Extension):
-    """`{% prose "name" %}` renders `prose["name"]`, a model-written block, or fails loudly."""
+    """`{% prose "name" %}` renders `prose["name"]`, a model-written block, or fails loudly.
+    `{% prose "name" paragraphs %}` renders it as paragraphs only (UNVAR-110): no table, list,
+    heading, quote or code block, whatever the model wrote."""
 
     tags = {"prose"}
 
     def parse(self, parser):
         lineno = next(parser.stream).lineno
         name = parser.parse_expression()
-        call = self.call_method("_lookup", [name, nodes.Name("prose", "load")], lineno=lineno)
+        flat = parser.stream.skip_if("name:paragraphs")
+        call = self.call_method(
+            "_lookup", [name, nodes.Name("prose", "load"), nodes.Const(bool(flat))],
+            lineno=lineno)
         return nodes.Output([call], lineno=lineno)
 
     @staticmethod
-    def _lookup(name: str, prose) -> str:
+    def _lookup(name: str, prose, paragraphs: bool = False) -> str:
         if not isinstance(prose, dict) or name not in prose:
             raise TemplateRuntimeError(f"unknown prose block {name!r}")
-        return cap_headings(prose[name])
+        return inert_block(prose[name]) if paragraphs else cap_headings(prose[name])
 
 
 def prose_block_names(env: Environment, template_name: str) -> list[str]:

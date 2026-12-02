@@ -1336,6 +1336,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   sits under a `##` section. Scanner findings pass through the same filter, which leaves their
   single-line text unchanged. *Cost if wrong:* a list in a finding's remediation shows as one
   paragraph with its markers visible.
+- **The leadership brief's summary goes through `inert_block`, not `cap_headings`
+  (UNVAR-110).** The brief tells leadership that only the summary paragraph is model-written,
+  and a model-made table of counts would sit directly above the real totals. The template tag
+  `{% prose "portfolio_summary" paragraphs %}` renders that one block as paragraphs only: every
+  table row, delimiter row (with or without outer pipes), list item, heading, setext underline,
+  quote and fence is made literal and indentation is dropped. Every other document's prose
+  blocks keep `cap_headings` and their lists. The brief's template text changed, so existing
+  briefs re-render once. *Cost if wrong:* a summary that the model writes as a list shows its
+  bullets as plain text, with no list layout.
 
 ## A backend outage is recorded as one (UNVAR-78)
 
