@@ -324,9 +324,9 @@ def test_findings_not_analysed_notes_a_weak_model_selftest(ingested):
     assert "self-test" not in rerender("stub-model", "pass", stale=False, day=2)
 
 
-def _low_intro(doc: str) -> str:
-    low = doc.split("### Low (", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
-    return low.split("| Finding |", 1)[0]
+def _intro(doc: str, sev: str = "Low") -> str:
+    group = doc.split(f"### {sev} (", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
+    return group.split("| Finding |", 1)[0]
 
 
 def test_low_table_without_model_points_at_scanner_findings_only(ingested):
@@ -334,16 +334,26 @@ def test_low_table_without_model_points_at_scanner_findings_only(ingested):
     eng, tool = ingested
     ctx = build_context(eng, tool)
     PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), RenderPhase()]).run(ctx)
-    intro = _low_intro(ctx.paths.findings_doc.read_text())
+    intro = _intro(ctx.paths.findings_doc.read_text())
     assert "`inventory/scanner-findings.json`" in intro
     assert "analysis/findings.json" not in intro
     assert "unvarnish ask" not in intro
+    # Repository-level scanner findings ("No license file" at `.`) carry no excerpt.
+    assert "excerpts" not in intro and "evidence for each" in intro
 
 
-def test_low_table_with_model_names_both_files_and_ask(ingested):
+def test_compact_table_names_the_files_that_hold_its_rows(ingested):
+    """UNVAR-115: a model run names analysis/findings.json only for a table with model rows."""
     eng, tool = ingested
     ctx, _ = _run_all(eng, tool, _stub())
-    intro = _low_intro(ctx.paths.findings_doc.read_text())
-    assert "`inventory/scanner-findings.json`" in intro
-    assert "`analysis/findings.json`" in intro
-    assert "unvarnish ask" in intro
+    low = _intro(ctx.paths.findings_doc.read_text())  # scanner rows only in this fixture
+    assert "`inventory/scanner-findings.json`" in low
+    assert "analysis/findings.json" not in low
+    assert "unvarnish ask" in low
+    eng.config.report.detail_from = "critical"  # the high table, with model rows, compacts
+    ctx = build_context(eng, tool)
+    assert RenderPhase(backend=_stub()).run(ctx).status == PhaseStatus.ok
+    high = _intro(ctx.paths.findings_doc.read_text(), "High")
+    assert "`inventory/scanner-findings.json`" in high
+    assert "`analysis/findings.json`" in high
+    assert "unvarnish ask" in high

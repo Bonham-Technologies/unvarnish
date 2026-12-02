@@ -164,8 +164,10 @@ No findings.
 ### {{ sev | capitalize }} ({{ group | length }})
 
 {% if sev in compact_severities %}
-One row per finding. Impact, remediation, and excerpts for each are in
-`inventory/scanner-findings.json` (scanner findings){% if numbers.model_findings is not none %} and `analysis/findings.json` (model findings){% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
+{% set from_scanner = group | selectattr("source", "equalto", "scanner") | list %}
+{% set from_model = group | selectattr("source", "equalto", "model") | list %}
+One row per finding. Impact, remediation, and evidence for each are in
+{% if from_scanner and from_model %}`inventory/scanner-findings.json` (scanner findings) and `analysis/findings.json` (model findings){% elif from_model %}`analysis/findings.json`{% else %}`inventory/scanner-findings.json`{% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
 
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|

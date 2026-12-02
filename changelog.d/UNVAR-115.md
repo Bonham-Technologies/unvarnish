@@ -1,1 +1,1 @@
-- The low and info findings table now names the file that holds scanner findings (`inventory/scanner-findings.json`), and mentions `analysis/findings.json` and `unvarnish ask` only when the run used a model. (UNVAR-115)
+- The compact findings tables now name the file that holds their rows (`inventory/scanner-findings.json` for scanner findings, `analysis/findings.json` only when the table lists model findings), say "evidence" rather than "excerpts", and mention `unvarnish ask` only when the run used a model. (UNVAR-115)
