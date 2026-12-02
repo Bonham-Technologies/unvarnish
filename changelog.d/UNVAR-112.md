@@ -1,0 +1,1 @@
+Pinned Python requirements that carry an environment marker or `--hash` options, such as `requests==2.31.0 ; python_version >= "3.8"` or the multi-line entries `pip-compile --generate-hashes` writes, now keep their version in the dependency inventory and the CycloneDX SBOM instead of coming out as `pkg:pypi/requests` with no version. Inventories rerun once. (UNVAR-112)
