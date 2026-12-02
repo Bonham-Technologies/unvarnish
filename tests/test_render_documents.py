@@ -322,3 +322,28 @@ def test_findings_not_analysed_notes_a_weak_model_selftest(ingested):
     assert "Everything in the source tree was analysed" not in doc
     assert "self-test" not in rerender("other-model", "unfit")  # not the model used here
     assert "self-test" not in rerender("stub-model", "pass", stale=False, day=2)
+
+
+def _low_intro(doc: str) -> str:
+    low = doc.split("### Low (", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
+    return low.split("| Finding |", 1)[0]
+
+
+def test_low_table_without_model_points_at_scanner_findings_only(ingested):
+    """UNVAR-115: a no-model run has no analysis/findings.json and `ask` cannot run."""
+    eng, tool = ingested
+    ctx = build_context(eng, tool)
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), RenderPhase()]).run(ctx)
+    intro = _low_intro(ctx.paths.findings_doc.read_text())
+    assert "`inventory/scanner-findings.json`" in intro
+    assert "analysis/findings.json" not in intro
+    assert "unvarnish ask" not in intro
+
+
+def test_low_table_with_model_names_both_files_and_ask(ingested):
+    eng, tool = ingested
+    ctx, _ = _run_all(eng, tool, _stub())
+    intro = _low_intro(ctx.paths.findings_doc.read_text())
+    assert "`inventory/scanner-findings.json`" in intro
+    assert "`analysis/findings.json`" in intro
+    assert "unvarnish ask" in intro

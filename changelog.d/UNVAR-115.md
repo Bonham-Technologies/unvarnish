@@ -1,0 +1,1 @@
+- The low and info findings table now names the file that holds scanner findings (`inventory/scanner-findings.json`), and mentions `analysis/findings.json` and `unvarnish ask` only when the run used a model. (UNVAR-115)

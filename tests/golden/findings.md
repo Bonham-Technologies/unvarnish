@@ -344,7 +344,7 @@ s
 ### Low (2)
 
 One row per finding. Impact, remediation, and excerpts for each are in
-`analysis/findings.json`, and `unvarnish ask` can explain any of them.
+`inventory/scanner-findings.json` (scanner findings) and `analysis/findings.json` (model findings), and `unvarnish ask` can explain any of them.
 
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|

@@ -165,7 +165,7 @@ No findings.
 
 {% if sev in compact_severities %}
 One row per finding. Impact, remediation, and excerpts for each are in
-`analysis/findings.json`, and `unvarnish ask` can explain any of them.
+`inventory/scanner-findings.json` (scanner findings){% if numbers.model_findings is not none %} and `analysis/findings.json` (model findings){% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
 
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|
