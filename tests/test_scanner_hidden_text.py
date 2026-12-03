@@ -269,7 +269,7 @@ def test_prompts_are_escaped_at_the_shared_structured_call():
 
 def test_scanner_is_registered_and_scans_rerun():
     assert "hidden_text" in [s.name for s in builtin_scanners()]
-    assert SCANNER_TEXT_VERSION == "2026-12-01.3"
+    assert SCANNER_TEXT_VERSION == "2026-12-03.1"
 
 
 # --- criterion 6: extract's prompt payload ----------------------------------------------------
@@ -544,3 +544,30 @@ def test_the_detector_pattern_is_written_with_escapes_only():
 
     source = Path(__file__).parents[1] / "src/unvarnish/util/hidden_text.py"
     assert not has_hidden(source.read_text(encoding="utf-8"))
+
+
+# --- UNVAR-117: hidden characters in file and directory names ---------------------------------
+
+def test_path_names_with_hidden_characters(tmp_path: Path):
+    files = {
+        f"inv{RLO}yp.exe.py": "x = 1\n",
+        f"tag{chr(0xE0049)}{chr(0xE0067)}.py": "y = 2\n",
+        f"zero{ZWSP}width.py": "z = 3\n",
+        "שלום.py": "a = 1\n",
+        "مرحبا.py": "b = 2\n",
+    }
+    found = [f for f in _run(tmp_path, files) if "file names" in f.title]
+    high = [f for f in found if f.severity == Severity.high]
+    medium = [f for f in found if f.severity == Severity.medium]
+    assert len(found) == 2 and len(high) == 1 and len(medium) == 1
+    assert "inv[U+202E]yp.exe.py" in high[0].summary
+    assert "tag[U+E0049][U+E0067].py" in high[0].summary
+    assert len(high[0].evidence) == 2
+    assert "zero[U+200B]width.py" in medium[0].summary and len(medium[0].evidence) == 1
+    for f in found:
+        blob = f.model_dump_json(ensure_ascii=False)
+        assert _raw_free(blob) and "שלום" not in blob and "مرحبا" not in blob
+
+
+def test_rtl_names_without_controls_give_no_path_finding(tmp_path: Path):
+    assert _run(tmp_path, {"שלום.py": "a = 1\n", "مرحبا.py": "b = 2\n"}) == []

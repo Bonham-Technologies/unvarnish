@@ -31,6 +31,7 @@ from unvarnish.util.hidden_text import (
     CANDIDATE_RE,
     ENCODED,
     TAG,
+    ZERO_WIDTH,
     HiddenRun,
     escape_hidden,
     hidden_runs,
@@ -73,6 +74,8 @@ RULES: dict[str, tuple[Severity, str]] = {
     "tag": (Severity.high, "Unicode tag characters in source"),
     "encoded_run": (Severity.high, "Long run of invisible encoded characters"),
     "invisible": (Severity.medium, "Invisible characters in source"),
+    "path_bidi": (Severity.high, "Bidirectional or tag characters in file names"),
+    "path_zero_width": (Severity.medium, "Zero-width characters in file names"),
 }
 SUMMARY = {
     "bidi": "bidirectional override, embedding or isolate characters: the code a "
@@ -196,6 +199,47 @@ class HiddenTextScanner:
         for rule, located in hits.items():
             if located:
                 out.append(self._grouped(rule, located))
+        out.extend(self._paths(ctx))
+        return out
+
+    def _paths(self, ctx: ScanContext) -> list[Finding]:
+        """Bidi, tag and zero-width characters in a directory or file name (UNVAR-117): a name
+        like `inv<RLO>yp.exe.py` shows a different extension than it has. One finding per
+        rule, listing every such path escaped as [U+XXXX]; right-to-left names without
+        controls are plain text and give nothing."""
+        found: dict[str, list[_Hit]] = {"path_bidi": [], "path_zero_width": []}
+        for rec in ctx.census.files:
+            if tree_skip_reason(rec) or rec.exclusion_reason == "gitignore":
+                continue
+            if not CANDIDATE_RE.search(rec.path):
+                continue
+            runs = hidden_runs(rec.path)
+            for rule, kinds in (("path_bidi", {BIDI, BIDI_MARK, TAG}),
+                                ("path_zero_width", {ZERO_WIDTH})):
+                rs = [r for r in runs if r.kind in kinds]
+                if rs:
+                    found[rule].append(_Hit(escape_hidden(rec.path), 1,
+                                            escape_hidden(rec.path), _describe(rs)))
+        out = []
+        for rule, located in found.items():
+            if not located:
+                continue
+            severity, title = RULES[rule]
+            located.sort(key=lambda h: h.path)
+            names = ", ".join(h.path for h in located[:self._max])
+            more = f" and {len(located) - self._max} more" if len(located) > self._max else ""
+            what = ("bidirectional control or Unicode tag characters" if rule == "path_bidi"
+                    else "zero-width characters")
+            out.append(self._finding(
+                rule, severity, title,
+                f"{plural(len(located), 'path')} carry {what} in a directory or file name "
+                f"that display as nothing or reorder the name on screen: {names}{more}. "
+                "They are shown here as [U+XXXX] escapes.",
+                "A name can look like a harmless file type or another path in a listing, a "
+                "review or a terminal while it is something else.",
+                "Rename the files without the characters (each path is shown with [U+XXXX] "
+                "escapes) and add a check to CI that rejects them.",
+                located, [f"{NAME}:{rule}"]))
         return out
 
     def _finding(self, rule: str, severity: Severity, title: str, summary: str, impact: str,

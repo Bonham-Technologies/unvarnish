@@ -1,0 +1,1 @@
+- The hidden-text scanner now reports bidirectional, tag and zero-width characters in directory and file names (one high and one medium finding listing the paths as [U+XXXX] escapes) instead of reading file content only; right-to-left names without controls give nothing (UNVAR-117)
