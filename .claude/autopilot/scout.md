@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v47. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v61. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: scout role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -22,7 +22,8 @@ section says "none: paused by control panel". `Scout proposals` replaces the 5 b
 - the company direction:
   `space = OPS AND type = page AND title = "Bonham.Tech — Brand realignment: agent-built software (2026-10)"`;
 - the repo's `README.md`;
-- the latest digest: the newest comment on the steward log ticket.
+- the latest digest: the newest comment on the steward log ticket;
+- the room's posts of the last 72 hours (**Agent room**).
 
 **Then research on the web:**
 - competing and adjacent tools: what they do that this product doesn't, and what they
