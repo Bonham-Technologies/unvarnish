@@ -630,3 +630,38 @@ def test_brief_summary_footnotes_and_math_stay_text_in_html_and_word(engagement,
         body = z.read("word/document.xml").decode("utf-8")
     assert "<m:oMath" not in body and "begin{array}" in body
     assert "footnoteReference" not in body
+
+
+def test_odd_tool_name_and_location_are_one_code_span_in_one_cell(
+        engagement, synthetic_repo, monkeypatch):
+    """UNVAR-130: tool names and locations were raw in the brief's and the comparison's
+    tables, so a backtick ended the span and a pipe added a column."""
+    import re
+
+    from tests.test_render_documents import CELL_BORDER_RE, _table_blocks
+    from unvarnish import engagement as engagement_module
+    from unvarnish.phases import ingest as ingest_module
+    from unvarnish.render import brief as brief_module
+    from unvarnish.render.markdown import cell, code_span
+
+    odd, loc = "a`b|c", "src/x|y`z.py:3"
+    loose = re.compile(r".+")
+    monkeypatch.setattr(engagement_module, "TOOL_NAME_RE", loose)
+    monkeypatch.setattr(ingest_module, "TOOL_NAME_RE", loose)
+    monkeypatch.setattr(brief_module, "_location", lambda f: loc)
+    stub = _compare_stub()
+    for name in (odd, "beta"):
+        ingest_tool(engagement, name, str(synthetic_repo), "repo")
+        ctx = build_context(engagement, name, budget=BudgetTracker(None))
+        results = PhaseRunner(_phases(stub)).run(ctx)
+        assert all(r.status == PhaseStatus.ok for r in results), name
+    results = run_comparison(engagement, backend=stub)
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    for doc_path in (engagement.brief_doc, engagement.comparison_doc):
+        md = doc_path.read_text(encoding="utf-8")
+        for block in _table_blocks(md):
+            width = len(CELL_BORDER_RE.findall(block[0]))
+            for row in block:
+                assert len(CELL_BORDER_RE.findall(row)) == width, (doc_path.name, row)
+        assert cell(code_span(odd)) in md, doc_path.name
+    assert f"| {cell(code_span(loc))} |" in engagement.brief_doc.read_text(encoding="utf-8")

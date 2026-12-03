@@ -1,6 +1,6 @@
 # {{ client or "Engagement" }}: Leadership Brief
 
-{% if consultant %}**Prepared by:** {{ consultant }} · {% endif %}**Generated:** {{ generated_at }} · **Tools:** {% for t in tools %}`{{ t }}`{{ ", " if not loop.last }}{% endfor %}
+{% if consultant %}**Prepared by:** {{ consultant }} · {% endif %}**Generated:** {{ generated_at }} · **Tools:** {% for t in tools %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}
 
 {{ "" }}
 > Every number in this brief is counted from the per-tool scanner and analysis results; only the
@@ -12,11 +12,11 @@ Only one tool was reviewed, so the comparison sections (tools compared with each
 {% endif %}
 {% if not_run %}
 
-Not reviewed yet, so not counted: {% for t in not_run %}`{{ t }}`{{ ", " if not loop.last }}{% endfor %}.
+Not reviewed yet, so not counted: {% for t in not_run %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 {% endif %}
 {% if scanner_only %}
 
-Scanner findings only (no model analysis): {% for t in scanner_only %}`{{ t }}`{{ ", " if not loop.last }}{% endfor %}.
+Scanner findings only (no model analysis): {% for t in scanner_only %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 {% endif %}
 
 ## Summary
@@ -27,7 +27,7 @@ Scanner findings only (no model analysis): {% for t in scanner_only %}`{{ t }}`{
 
 | Measure | Value |
 |---|---|
-| Tools reviewed | {{ totals.tools }} ({% for t in tools %}`{{ t }}`{{ ", " if not loop.last }}{% endfor %}) |
+| Tools reviewed | {{ totals.tools }} ({% for t in tools %}{{ t | code_span | cell }}{{ ", " if not loop.last }}{% endfor %}) |
 | Files analysed | {{ totals.files | fmt_int }} |
 | Findings | {{ totals.findings | fmt_int }}{% if totals.findings %} ({% for sev in severities if totals.by_severity.get(sev) %}{{ totals.by_severity[sev] }} {{ sev }}{{ ", " if not loop.last }}{% endfor %}){% endif %} |
 | Credential-like values (secrets scanner) | {{ totals.secrets_current }} in the working tree, {{ totals.secrets_history }} only in git history |
@@ -46,7 +46,7 @@ Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks.{% 
 | Tool | Files | {% for sev in severities %}{{ sev | capitalize }} | {% endfor %}Effort to fix |{% if trends %} Since the previous review |{% endif %}{{ "" }}
 |---|---:|{% for sev in severities %}---:|{% endfor %}---|{% if trends %}---|{% endif %}{{ "" }}
 {% for r in rows %}
-| `{{ r.tool }}` | {{ r.files | fmt_int }} | {% for sev in severities %}{{ r.by_severity[sev] }} | {% endfor %}{{ r.effort_text }} |{% if trends %} {{ r.trend or "—" }} |{% endif %}{{ "" }}
+| {{ r.tool | code_span | cell }} | {{ r.files | fmt_int }} | {% for sev in severities %}{{ r.by_severity[sev] }} | {% endfor %}{{ r.effort_text }} |{% if trends %} {{ r.trend or "—" }} |{% endif %}{{ "" }}
 {% endfor %}
 | **Total** | {{ totals.files | fmt_int }} | {% for sev in severities %}{{ totals.by_severity.get(sev, 0) }} | {% endfor %}{{ totals.effort_days or totals.effort_bands }} |{% if trends %} |{% endif %}{{ "" }}
 {% if verdicts %}
@@ -56,7 +56,7 @@ Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks.{% 
 The consultant's starting point, not a decision: fixed rules over the findings, the capabilities the tools share and the consultant's constraints. The comparison document lists the facts behind each.
 
 {% for v in verdicts %}
-- `{{ v.tool }}`: **{{ v.verdict or "not enough evidence" }}**{% if v.merge_into %} into `{{ v.merge_into }}`{% endif %}. {{ v.why | cell }}
+- {{ v.tool | code_span }}: **{{ v.verdict or "not enough evidence" }}**{% if v.merge_into %} into {{ v.merge_into | code_span }}{% endif %}. {{ v.why | cell }}
 {% endfor %}
 {% endif %}
 
@@ -68,7 +68,7 @@ The consultant's starting point, not a decision: fixed rules over the findings, 
 | # | Severity | Finding | Tool | Location | Effort |
 |---|---|---|---|---|---|
 {% for f in top %}
-| {{ loop.index }} | {{ f.severity }} | {{ f.title | cell }}{% if f.known_exploited %} (known exploited){% endif %} | `{{ f.tool }}` | {{ f.location | code_span if f.location else "whole tool" }} | {{ f.effort }} |
+| {{ loop.index }} | {{ f.severity }} | {{ f.title | cell }}{% if f.known_exploited %} (known exploited){% endif %} | {{ f.tool | code_span | cell }} | {{ f.location | code_span | cell if f.location else "whole tool" }} | {{ f.effort }} |
 {% endfor %}
 {% else %}
 No findings.
@@ -81,5 +81,5 @@ Each finding goes into one bucket by its severity and effort band alone.
 | Bucket | Rule | Findings | By tool | Effort to fix |
 |---|---|---:|---|---|
 {% for p in plan %}
-| {{ p.label }} | {{ p.rule }} | {{ p.count }} | {% for t, n in p.by_tool %}`{{ t }}` {{ n }}{{ ", " if not loop.last }}{% else %}—{% endfor %} | {{ p.effort }} |
+| {{ p.label }} | {{ p.rule }} | {{ p.count }} | {% for t, n in p.by_tool %}{{ t | code_span | cell }} {{ n }}{{ ", " if not loop.last }}{% else %}—{% endfor %} | {{ p.effort }} |
 {% endfor %}
