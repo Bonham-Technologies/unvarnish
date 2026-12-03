@@ -1,0 +1,1 @@
+- A tool name, finding location or merge target containing a backtick or a pipe now stays inside one code span and one table cell in the leadership brief and the comparison, as in the per-tool documents. (UNVAR-130)
