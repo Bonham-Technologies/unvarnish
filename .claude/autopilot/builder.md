@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v47. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v56. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: builder role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -8,12 +8,14 @@ Part of the autopilot policy. `.claude/rules/autopilot.md` and
 
 Take ready tickets: those labelled `ap-auto` or `ap-owner-merge`, with no open PR, and
 never one labelled `ap-decision`, `ap-watch`, `needs-operator`, `needs-owner`,
-`ap-triage` or `ap-merging`, nor a `duet` one without `duet-verified` (**Duet intake**):
+`needs-review`, `ap-triage` or `ap-merging`, nor a `duet` or `claude-duet` one without
+`duet-verified` (**Duet intake**), nor a `gpt` or `gpt-brief-suggestion` one, or one with any other label starting `gpt`, without `gpt-verified` (**GPT intake**). bonham-ops `bin/fleet ready-jql <KEY>` prints the same:
 
 ```
 project = UNVAR AND statusCategory != Done AND labels in (ap-auto, ap-owner-merge)
-  AND labels not in (ap-decision, ap-watch, needs-operator, needs-owner, ap-triage, ap-merging)
-  AND (labels not in (duet) OR labels = duet-verified)
+  AND labels not in (ap-decision, ap-watch, needs-operator, needs-owner, needs-review, ap-triage, ap-merging)
+  AND (labels not in (duet, claude-duet) OR labels = duet-verified)
+  AND (labels not in (gpt, gpt-brief-suggestion) OR labels = gpt-verified)
 ```
 
 **Control panel.** First read this project's settings as **Control panel**
@@ -66,7 +68,7 @@ voice** section listing each finding adopted and each finding declined, with the
 Take the highest priority first, then the oldest first. Stop after the run's ticket
 budget, or after two failures in a row. For each ticket:
 
-1. Move the ticket to In Progress. Branch `claude/<issue-key>-<slug>` from the latest
+1. Post the claim (**Agent room**), then move the ticket to In Progress. Branch `claude/<issue-key>-<slug>` from the latest
    `main`, or from its base PR's branch when **Stacking** applies. One ticket per PR.
 2. **Write a failing test first**, one that fails for the reason the ticket describes.
    Pure visual polish may assert on the DOM or styles instead. Then make the smallest
@@ -130,9 +132,9 @@ budget, or after two failures in a row. For each ticket:
      `ap-owner-merge` above, saying the merge was refused; Reconcile moves it to Done
      once the owner merges.
 7. If a ticket turns out ambiguous, bigger than described, or of a stricter class,
-   relabel it, comment on what you found, move it back to To Do, and move on.
+   relabel it, comment on what you found, move it back to To Do, post `blocked <KEY>` or `note <KEY>` in the room, and move on.
 8. If you stop on a ticket without a PR, move it back to To Do with a comment saying
-   exactly what blocked it.
+   exactly what blocked it, and post `blocked <KEY>` in the room.
 
 **A refresh PR** is one bonham-ops's propagation workflow opened on a branch
 `autopilot/refresh-v<N>`. Before taking tickets, find them:
@@ -145,6 +147,8 @@ which condition failed.
 A refused merge goes as step 6's **Merge refused**.
 Refresh PRs are the only `.claude/rules/` and `.claude/autopilot/` changes that aren't
 owner-merged: the owner approved them when they merged in bonham-ops.
+
+**External PRs** (BORG-167). After refresh PRs and before tickets, run **External PR review** (`.claude/autopilot/external-prs.md`): a Duet, ChatGPT or other external PR merges only after it.
 
 **Keep fresh** (BORG-98, BORG-135). Last in every run, after its final merge, unless `Builder
 paused` or `main` is red: keep owner-merge PRs one click from mergeable. List the open
