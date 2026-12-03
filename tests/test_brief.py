@@ -632,6 +632,47 @@ def test_brief_summary_footnotes_and_math_stay_text_in_html_and_word(engagement,
     assert "footnoteReference" not in body
 
 
+@pytest.mark.skipif(shutil.which("pandoc") is None, reason="pandoc needed")
+def test_brief_html_gives_tool_and_bucket_rows_a_row_header(engagement, synthetic_repo,
+                                                            tmp_path):
+    """UNVAR-116: "By tool" and "Action plan" name their rows in the first column, so the HTML
+    export marks it <th scope="row">; the findings list keeps data cells."""
+    from html.parser import HTMLParser
+
+    from unvarnish.config import BrandingConfig
+    from unvarnish.export.pandoc import export_markdown
+
+    class Tables(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.tables: list[list[tuple[str, str | None]]] = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "table":
+                self.tables.append([])
+            elif tag in ("th", "td"):
+                self.tables[-1].append((tag, dict(attrs).get("scope")))
+
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub)
+    run_comparison(engagement, backend=stub)
+    out = tmp_path / "brief.html"
+    export_markdown(engagement.brief_doc, "html", out, diagrams={}, branding=BrandingConfig(),
+                    template=None, work_dir=tmp_path / "work")
+    html = out.read_text(encoding="utf-8")
+    assert '<th scope="row"><code>alpha</code>' in html
+    assert '<th scope="row"><code>beta</code>' in html
+    assert '<th scope="row"><strong>Total</strong>' in html
+    assert '<th scope="row">Fix now' in html
+    page = Tables()
+    page.feed(html)
+    totals, by_tool, top, plan = page.tables
+    for table in (totals, by_tool, plan):
+        assert ("th", "row") in table
+    # the list of findings keeps data cells: its first column is a rank, not a row label
+    assert ("th", "row") not in top
+
+
 def test_odd_tool_name_and_location_are_one_code_span_in_one_cell(
         engagement, synthetic_repo, monkeypatch):
     """UNVAR-130: tool names and locations were raw in the brief's and the comparison's
