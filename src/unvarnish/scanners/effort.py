@@ -95,6 +95,8 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "tag": (S, "remove the characters and add a CI check"),
         "encoded_run": (M, "remove the payload and find how it got in"),
         "invisible": (S, "remove the characters"),
+        "path_bidi": (S, "rename the files and add a CI check"),
+        "path_zero_width": (S, "rename the files"),
         "mcp_unpinned": (S, "pin each server to an exact version"),
     },
     "sast": {

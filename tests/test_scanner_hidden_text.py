@@ -269,7 +269,7 @@ def test_prompts_are_escaped_at_the_shared_structured_call():
 
 def test_scanner_is_registered_and_scans_rerun():
     assert "hidden_text" in [s.name for s in builtin_scanners()]
-    assert SCANNER_TEXT_VERSION == "2026-12-01.3"
+    assert SCANNER_TEXT_VERSION == "2026-12-03.1"
 
 
 # --- criterion 6: extract's prompt payload ----------------------------------------------------
@@ -544,3 +544,88 @@ def test_the_detector_pattern_is_written_with_escapes_only():
 
     source = Path(__file__).parents[1] / "src/unvarnish/util/hidden_text.py"
     assert not has_hidden(source.read_text(encoding="utf-8"))
+
+
+# --- UNVAR-117: hidden characters in file and directory names ---------------------------------
+
+def test_path_names_with_hidden_characters(tmp_path: Path):
+    files = {
+        f"inv{RLO}yp.exe.py": "x = 1\n",
+        f"tag{chr(0xE0049)}{chr(0xE0067)}.py": "y = 2\n",
+        f"zero{ZWSP}width.py": "z = 3\n",
+        "שלום.py": "a = 1\n",
+        "مرحبا.py": "b = 2\n",
+    }
+    found = [f for f in _run(tmp_path, files) if "file names" in f.title]
+    high = [f for f in found if f.severity == Severity.high]
+    medium = [f for f in found if f.severity == Severity.medium]
+    assert len(found) == 2 and len(high) == 1 and len(medium) == 1
+    assert "inv[U+202E]yp.exe.py" in high[0].summary
+    assert "tag[U+E0049][U+E0067].py" in high[0].summary
+    assert len(high[0].evidence) == 2
+    assert "zero[U+200B]width.py" in medium[0].summary and len(medium[0].evidence) == 1
+    for f in found:
+        blob = f.model_dump_json(ensure_ascii=False)
+        assert _raw_free(blob) and "שלום" not in blob and "مرحبا" not in blob
+
+
+def test_rtl_names_without_controls_give_no_path_finding(tmp_path: Path):
+    assert _run(tmp_path, {"שלום.py": "a = 1\n", "مرحبا.py": "b = 2\n"}) == []
+
+
+def test_path_names_are_checked_in_binary_vendored_and_lock_files(tmp_path: Path):
+    # The classic right-to-left override trick is a binary named to look like a document; a
+    # name is a trick whatever the census thinks of the file's content. Gitignored files and
+    # tool caches are not part of the repository, so their names are not reported.
+    root = tmp_path
+    (root / f"invoice{RLO}fdp.exe").write_bytes(b"MZ\0\0binary")
+    _write(root, {f"vendor/lib{RLO}sj.py": "v = 1\n", f"pkg{ZWSP}/package-lock.json": "{}\n",
+                  ".gitignore": "local/\n", f"local/x{RLO}y.py": "l = 1\n",
+                  f"__pycache__/c{RLO}d.py": "c = 1\n"})
+    found = [f for f in HiddenTextScanner().run(_ctx(root)) if "file names" in f.title]
+    high = next(f for f in found if f.severity == Severity.high)
+    assert {e.path for e in high.evidence} == {"invoice[U+202E]fdp.exe",
+                                               "vendor/lib[U+202E]sj.py"}
+    medium = next(f for f in found if f.severity == Severity.medium)
+    assert [e.path for e in medium.evidence] == ["pkg[U+200B]/package-lock.json"]
+
+
+def test_path_evidence_cites_the_file_not_a_line(tmp_path: Path):
+    found = [f for f in _run(tmp_path, {f"a{RLO}b.py": "x = 1\n"}) if "file names" in f.title]
+    assert len(found) == 1
+    e = found[0].evidence[0]
+    assert e.line_start is None and e.line_end is None and e.excerpt is None
+    assert e.note and "U+202E" in e.note
+
+
+def test_a_bom_at_the_start_of_a_name_is_reported_and_escaped(tmp_path: Path):
+    found = [f for f in _run(tmp_path, {f"{BOM}start.py": "x = 1\n"}) if "file names" in f.title]
+    assert len(found) == 1 and found[0].severity == Severity.medium
+    assert found[0].evidence[0].path == "[U+FEFF]start.py"
+    assert _raw_free(found[0].model_dump_json())
+
+
+def test_a_bidi_mark_in_a_right_to_left_name_is_normal_text(tmp_path: Path):
+    # As on a line of source: a mark beside right-to-left letters fixes their display.
+    assert _run(tmp_path, {f"שלום{RLM}.py": "a = 1\n"}) == []
+    found = _run(tmp_path / "latin", {f"plain{RLM}.py": "b = 1\n"})
+    assert [f.severity for f in found] == [Severity.high]
+
+
+def test_no_raw_hidden_character_from_a_name_reaches_an_export(tmp_path: Path):
+    # The name findings are escaped in the artifact itself. A hidden-named file's other
+    # findings keep its raw path in findings.json, which opens the file by it (UNVAR-92), and
+    # are escaped on the way out: the exports read findings through redact_model_text, as
+    # the documents are escaped whole when rendered.
+    from unvarnish.export.findings_data import csv_text, sarif_documents
+    from unvarnish.scanners.secrets import redact_model_text
+
+    found = _run(tmp_path, {f"rules{RLO}/.cursorrules": f"be nice{ZWSP}\n",
+                            f"inv{RLO}yp.exe.py": TROJAN})
+    assert {f.title for f in found} >= {RULE_TITLE, BIDI_TITLE}
+    for f in found:
+        if "file names" in f.title:
+            assert _raw_free(f.model_dump_json(ensure_ascii=False))
+    exported = [redact_model_text(f) for f in found]
+    assert _raw_free(csv_text(exported))
+    assert _raw_free(json.dumps(sarif_documents("t", exported), ensure_ascii=False))
