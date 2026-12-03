@@ -422,6 +422,11 @@ configuration error.
 - Runs of variation selectors or private-use characters shorter than
   `scanners.hidden_text.long_run` (32) are not reported in source: icon fonts and variation
   sequences make short runs normal. Lower it to search for smaller payloads.
+- The file-name findings ("Bidirectional or tag characters in file names", "Zero-width
+  characters in file names") list each path with `[U+XXXX]` escapes, binary, vendored and
+  lock files included. Find the raw names with
+  `git ls-files -z | grep -zP '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{E0000}-\x{E007F}]' | tr '\0' '\n' | od -c`
+  and rename them with `git mv`.
 - The MCP finding is a review item: pin `npx`/`uvx` servers to an exact version
   (`pkg@1.2.3`, `pkg==1.2.3`); a server given by `url` is not reported.
 

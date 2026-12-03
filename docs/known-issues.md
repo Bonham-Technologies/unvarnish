@@ -342,6 +342,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   U+034F, U+115F/U+1160/U+3164 Hangul fillers, U+180E) are neither reported nor escaped, and
   a path or file name with a hidden character is escaped in documents and exports but kept
   raw in the JSON artifacts, which need it to open the file.
+- [UNVAR-117] File names are checked from the census, so a directory is seen only through
+  the files in it: an empty directory with a hidden character in its name is not reported.
+  Gitignored files and tool caches are not checked, and runs of variation selectors or
+  private-use characters in a name are escaped but not reported. The name findings' evidence
+  paths are the escaped names, so a SARIF location points at a path that does not exist as
+  written; other findings on such a file keep the raw path in the JSON artifacts.
 - [UNVAR-92] The MCP check reads JSON configs (`.mcp.json`, `claude_desktop_config.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json` with comments, and the Windsurf, Roo, Gemini, Kiro
   and Amazon Q names): `npx`, `bunx`, `pnpm dlx`, `yarn dlx`, `npm exec`, `uvx`, `uv tool run`,
