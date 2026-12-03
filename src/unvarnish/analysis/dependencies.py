@@ -60,7 +60,10 @@ def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
     # Masked before the comment is cut: a raw "#" in a URL password would otherwise cut the
     # password and leave its first part in the record (UNVAR-127).
     line = mask_userinfo(line).split("#", 1)[0].strip()
-    if not line or line.startswith(("-", "git+", "http")):
+    # A bare URL line is skipped by its scheme alone, so a package named httpx or httplib2 is
+    # still declared (UNVAR-129).
+    if not line or line.startswith(("-", "git+")) or line.lower().startswith(
+            ("http://", "https://")):
         return None
     m = PY_SPLIT_RE.match(line)
     if not m:
