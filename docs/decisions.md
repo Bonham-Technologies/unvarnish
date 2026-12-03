@@ -2331,3 +2331,20 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   span has no escapes, so such a name (`a\|b.py`) shows one backslash too many inside a
   table; prose cells show the text as written. *Cost if wrong:* a reader sees `a\\|b.py` for
   a file named `a\|b.py`, in a table only.
+
+## Hidden characters in file names (UNVAR-117)
+
+- **Every file in the repository counts, whatever its content.** The right-to-left override
+  trick is classically a binary (`invoice<RLO>fdp.exe` shows as `invoiceexe.pdf`), and a
+  committed vendored or lock file is as much the repository's as source, so binary, vendored,
+  build-output, lock and oversized files are checked by name even though their content is
+  not read. Gitignored files and tool caches (`__pycache__/`, `.pytest_cache/`, ...) are
+  not: they are not part of what is committed or shipped. *Cost if wrong:* a third-party
+  vendored tree with a strange name adds a finding to rename or accept.
+- **One finding per rule per tool, the same classes as source.** Bidi controls, bidi marks
+  and tag characters are `path_bidi` (high); zero-width characters, a BOM at the start of a
+  name included, are `path_zero_width` (medium). A bidi mark in a name with a right-to-left
+  letter is normal text, as on a line of source. Each finding lists the paths escaped, capped
+  at `max_evidence`, with file-level evidence (no line) whose path is the escaped name.
+  *Cost if wrong:* a mark planted in a Hebrew or Arabic name is missed; the escaped
+  evidence path cannot be opened, which no phase needs for a name.
