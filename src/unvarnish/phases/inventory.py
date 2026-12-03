@@ -41,9 +41,10 @@ from unvarnish.util.plural import plural
 # their credentials (UNVAR-108), and one written before lockfiles were read has no exact
 # versions (UNVAR-104), so each reruns once. A password with a raw "#" was cut before it was
 # masked (UNVAR-127), and a marker or `--hash` stayed in a pinned requirement's constraint
-# (UNVAR-112). Bump it when what the inventory reads from manifests or lockfiles, or
-# how it masks them, changes. A lockfile added or edited later changes the tree's hash.
-DEPENDENCY_RECORDS = "url-userinfo-masked.2;lockfile-versions;markers-hashes"
+# (UNVAR-112); a package whose name starts with "http" was skipped as a URL (UNVAR-129).
+# Bump it when what the inventory reads from manifests or lockfiles, or how it masks them,
+# changes. A lockfile added or edited later changes the tree's hash.
+DEPENDENCY_RECORDS = "url-userinfo-masked.2;lockfile-versions;markers-hashes;http-names"
 SAMPLE_BYTES = 8192
 METRICS_CLASSES = {Classification.source, Classification.test}
 

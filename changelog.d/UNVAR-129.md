@@ -1,0 +1,1 @@
+- A requirements.txt package whose name starts with "http" (httpx, httplib2, httpcore) is now declared as a dependency; only bare `http://` and `https://` URL lines are skipped. Cached inventories rerun once. (UNVAR-129)
