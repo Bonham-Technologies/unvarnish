@@ -1429,6 +1429,12 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   too. *Cost if wrong:* a renamed header silently loses its row headers (a test pins the
   severity table in a rendered findings document), and other label tables, such as the
   comparison's Capability table, stay without them until added to the set.
+- **`Tool` and `Bucket` join the set (UNVAR-116).** The brief's "By tool" table (with its
+  **Total** row) and "Action plan", and the comparison's per-tool summary and candidate
+  verdicts, each label a row by its first cell. Every template table headed `Tool` or `Bucket`
+  is such a table today; the brief's findings list leads with `#` and stays data cells.
+  *Cost if wrong:* a future list of items headed `Tool` (one row per finding, say) would get
+  row headers it should not have; lead such a list with another column.
 - **`report.css` styles `tbody th` like `td`** (same rule, no wash, normal weight, body colour),
   so the HTML looks as it did: headless Chrome and weasyprint screenshots of a findings page
   before and after were pixel-identical. *Cost if wrong:* a custom `report.branding.html_css`

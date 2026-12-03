@@ -6,11 +6,14 @@
 -- 2. Every column header gets scope="col".
 -- 3. In summary tables, the first cell of each body row becomes <th scope="row">. A summary
 --    table is one whose first column header names a row label: the severity counts in
---    findings.md and the Measure and Layer tables (Measure | Value, per-tool measures in the
---    comparison, Layer | Value). Lists of findings, files or systems keep plain data cells:
---    their first column is an item, not a label for the row.
+--    findings.md, the Measure and Layer tables (Measure | Value, per-tool measures in the
+--    comparison, Layer | Value), and the per-tool and per-bucket tables of the brief and the
+--    comparison (Tool | ..., Bucket | ...; UNVAR-116). Lists of findings, files or systems
+--    keep plain data cells: their first column is an item, not a label for the row.
 --    report.css styles these row headers like the data cells they replace.
-local ROW_LABEL_HEADERS = { Severity = true, Measure = true, Layer = true }
+local ROW_LABEL_HEADERS = {
+  Severity = true, Measure = true, Layer = true, Tool = true, Bucket = true,
+}
 
 function Table(tbl)
   local head = tbl.head.rows
