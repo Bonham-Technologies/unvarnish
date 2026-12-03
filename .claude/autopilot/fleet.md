@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v47. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v58. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -9,12 +9,12 @@ Part of the autopilot policy. `.claude/rules/autopilot.md` and
 The fleet role runs as bonham-ops's steward, in place of the dimension sweep under
 **Steward**. The run still starts with **Main must stay green** and **Reconcile**, and
 everything else in `steward.md` still applies: **Security sweep** of this repo, **Watch
-tickets**, **Duet intake** (`steward.md`) for this project and for BTS, which has no steward,
+tickets**, **Duet intake** and **GPT intake** (`steward.md`) for this project and for BTS, which has no steward,
 **Decision Log** and **Record in Confluence**; the **Fleet digest** below
 replaces the **Weekly digest**. bonham-ops is the only repo where the role runs. The
 projects are the `autopilot` entries of `autopilot/fleet.json` in this checkout; skip the
 entry with `"fleet": true`, which is this repo. `on-request` and `tracked` entries
-(`repos.md`) are only read, in their lane's section of the digest (`bin/fleet lanes`). BTS also gets **Duet intake**. Its panel row's `Steward paused: yes` skips only
+(`repos.md`) are only read, in their lane's section of the digest (`bin/fleet lanes`). BTS also gets **Duet intake**, **GPT intake** and the **Agent room** rotation. Its panel row's `Steward paused: yes` skips only
 the signal table's **Policy tickets**; the digest still runs. Its `Steward ticket cap`
 caps security tickets only; Policy tickets keep their cap of 10.
 
@@ -30,11 +30,11 @@ For each project, read:
    `fleet.json`'s `stewardDays` and `scoutDays`), and the builder's two most recent scheduled nights
    (`space = OPS AND type = page AND title = "<record> — Session Log"`);
 4. the week's counts, over the last 7 days:
-   - tickets filed: `project = <jiraKey> AND created >= -7d AND (labels is EMPTY OR labels not in (ap-steward-log))`;
+   - tickets filed: `project = <jiraKey> AND created >= -7d AND (labels is EMPTY OR labels not in (ap-steward-log, agent-room))`;
    - decisions answered: the `ap-asked` query under **Decision Log**, with `updated >= -7d`;
 5. the ready backlog, split `ap-auto` / `ap-owner-merge` / `ap-feature-*` (a feature
    ticket counts only under feature):
-   `project = <jiraKey> AND statusCategory != Done AND labels in (ap-auto, ap-owner-merge) AND labels not in (needs-owner, needs-operator, ap-decision, ap-watch, ap-triage, ap-merging) AND (labels not in (duet) OR labels = duet-verified)`;
+   `project = <jiraKey> AND statusCategory != Done AND labels in (ap-auto, ap-owner-merge) AND labels not in (ap-decision, ap-watch, needs-operator, needs-owner, needs-review, ap-triage, ap-merging) AND (labels not in (duet, claude-duet) OR labels = duet-verified) AND (labels not in (gpt, gpt-brief-suggestion) OR labels = gpt-verified)`, less any ticket with another label starting `gpt` and no `gpt-verified`;
 6. **its repo's `main`, read directly.** Attach the repo read-only (`add_repo`), then
    read the `policy v<N>` header line of `.claude/rules/autopilot.md`
    (`gh api 'repos/<repo>/contents/.claude/rules/autopilot.md?ref=main' --jq .content | base64 -d | head -1`)
@@ -105,8 +105,11 @@ statusCategory != Done`.
    in the site's Jira key starts with that key (for SC-3 and SC-5, also one created in the last 28
    days), with its evidence, labels `ap-site-review`, `ap-seo` and the class step 3 gives; a finding
    with `cls` (SC-3, SC-5) is `ap-decision` and `ap-asked`. Any non-zero exit, a site's `error`, a
-   timeout or a crash is "not read" with the reason the tool printed; say so and go on.
-5. BTS has no builder: the owner has its tickets built from a bonham-ops thread on
+   timeout or a crash is "not read" with the reason the tool printed; say so and go on. Then run `bin/bing-webmaster sites` (`docs/seo/bing-webmaster.md`), and `bin/bing-webmaster report --json <site>` and `sitemaps --json <site>` for each fleet site it lists (matched by host, `www.` aside; pass the URL as `sites` prints it); a site it doesn't list is "not in Bing". Exit 3 is "Bing: no access", any other failure "Bing: not read" with the reason; say so and go on. The fleet role never runs `submit-sitemap` or `submit-urls`.
+5. Clone `Bonham-Technologies/design-system` once (public), then for each site `bin/fleet designs` lists (pinned; `none` opts out) run `bin/design-sync review <site> --pin <tag> --from <clone>` with a 10-minute command timeout (BORG-127): its version, the newest tag and each finding.
+   File a `behind` finding once per site and version, summary "take design-system <newest>", unless an open ticket there already takes or adopts the design system (then comment the newer version on it), and a `differs` one with its lines as evidence unless an open `ap-site-review` ticket there has it; both in the site's Jira key, labels `ap-owner-merge` and `ap-site-review`.
+   A take ticket names the site's folder and quotes the stamp line `bin/design-sync <scratch dir> <newest>` writes, so a builder without bonham-ops puts it above that tag's `tokens.css` and copies its `fonts/` into `<folder>/design-system/`. The fleet run never opens the PR. A `pin:` line goes in the digest; exit 2 is "not read".
+6. BTS has no builder: the owner has its tickets built from a bonham-ops thread on
    request, and the digest lists its open findings under **Waiting on you**, as
    "bonham.tech".
 
@@ -120,12 +123,16 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 - **Waiting on you**, every lane, grouped by project, every item linked: each project's waiting
   tickets and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
-  policy ticket under the project it concerns, and this repo's and Bonham.Tech's unattributed
+  policy ticket under the project it concerns, and this repo's and Bonham.Tech's external
   PRs (**Weekly digest**). This is the owner's inbox.
 - **Decided this week:** the "Decisions" rows of the last 7 days (**Decisions**), each with
   its scope and follow-through: landed (Done, merged, published), open (linked) or not needed;
   or "none". File each "for the fleet run" now (unless BORG has it: search its link), as **Decisions** routes it, and link it here.
 - **From Duet**, as **Weekly digest** gives it, for BORG and BTS, with the `duet` pages listed once; each product's tickets come from its digest.
+- **From GPT**, as **Weekly digest** gives it, for BORG and BTS; each product's tickets come from its digest.
+- **External PRs**, as **Weekly digest** gives it, for BORG and BTS; each product's come from its digest.
+- **Agent room:** one line per `autopilot` project and BTS: its room's posts this week, by agent and status, and each `blocked` or `starting`
+  post older than 48 hours with no later `done` (or, for `starting`, `blocked`) for its ticket; "no room" where none is open.
 - **Missed runs.** A task whose `last_run.status` is not `ROUTINE_RUN_STATUS_SUCCEEDED`,
   or whose last run is older than its previous scheduled time (a builder's `builder` cron, the shared
   tasks' `fleetTasks`, in `fleet.json`), is missed: quote the status and time. The expected tasks are `bin/fleet tasks`. Skip this run's own task and a
@@ -170,10 +177,10 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   count in its digest's list); the security counts; tickets filed
   (input 4) and shipped (the digest's shipped list).
 - **Public sites:** the product sites checked with each one's SEO errors and warnings (or "not
-  checked"), with `--psi` its LCP, INP and CLS (or "no field data" or "not checked"),
+  checked") and its design-system version (or "not adopted", "not read"), with `--psi` its LCP, INP and CLS (or "no field data" or "not checked"),
   the findings filed (linked), and the oldest open
   finding (`ap-site-review`) with its age, or "none". Then one **Search** line per site:
-  `review`'s `line` and the findings filed, or "not read".
+  `review`'s `line` and the findings filed, or "not read"; under it a short **Bing:** line: `report`'s `line` and its sitemaps' statuses, or "not in Bing", "not read" or "no access".
 
 **Sites and brand** (bonham.tech, `on-request`): its **Public sites** and **Search** lines
 as above, its open PRs (`needs-owner` first) and its Jira project's open tickets by class,
@@ -261,8 +268,8 @@ product repo, and never writes to a product's Session Log. Besides the steward d
 under **Fleet** (a **Main must stay green** revert PR and the **Decision Log**),
 its only writes are tickets in this project, site findings, the steward log (this
 project's digest comment), this repo's `propagation` issues, the control
-panel's **Status** section and this repo's Session Log entry. **Duet intake** in BTS (its label,
-comment or close) is a steward duty too. Its tickets live in this project, so no product builder can take them; its owner-action tickets carry
+panel's **Status** section and this repo's Session Log entry. **Duet intake** and **GPT intake** in BTS (a label, class,
+comment or close) and its **Agent room** rotation are steward duties too. Its tickets live in this project, so no product builder can take them; its owner-action tickets carry
 `needs-operator`, so no builder, this repo's included, takes those. Its **Record in
 Confluence** entry goes to this repo's Session Log, with the role name `autopilot fleet`
 in the heading and the once-per-day check; in place of **Scores** it lists the tickets
