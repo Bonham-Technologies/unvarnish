@@ -1,0 +1,1 @@
+- In HTML exports, the leadership brief's "By tool" and "Action plan" tables and the comparison's per-tool tables now mark their first column as row headers, so a screen reader names the tool or bucket each number belongs to. Word and PDF output is unchanged. (UNVAR-116)
