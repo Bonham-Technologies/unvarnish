@@ -497,6 +497,38 @@ def test_cluster_ip_and_untyped_services_are_not_reported(tmp_path: Path):
     assert findings == []
 
 
+def test_secret_template_placeholders_and_switches_are_not_literals(tmp_path: Path):
+    """UNVAR-144 review: a Helm chart's quoted `{{ .Values.x }}` parses as YAML but is a
+    placeholder, and a switch (`enabled: "true"`) is not a credential."""
+    manifest = (
+        "apiVersion: v1\nkind: Secret\nmetadata: {name: chart}\nstringData:\n"
+        '  password: "{{ .Values.password }}"\n'
+        "  token: '{{ required \"set it\" .Values.token | quote }}'\n"
+        '  enabled: "true"\n'
+        "data:\n"
+        '  api-key: "{{ .Values.apiKey | b64enc }}"\n')
+    findings, _ = _scan(tmp_path, {"chart/templates/secret.yaml": manifest})
+    assert findings == []
+
+
+def test_a_value_on_the_next_line_never_shows_in_part(tmp_path: Path):
+    """UNVAR-144 review: a value written on the line after its key, holding the key's name,
+    must not be cut at that name and shown up to it (Secrets and Compose alike)."""
+    value = f"{K8S_SECRET}-token-{K8S_SECRET}"
+    env = f"{K8S_SECRET}-API_TOKEN-{K8S_SECRET}"
+    files = {
+        "k8s/secret.yaml": ("apiVersion: v1\nkind: Secret\nmetadata: {name: s}\n"
+                            f"stringData:\n  token:\n    {value}\n"),
+        "docker-compose.yml": ("services:\n  app:\n    image: app:1\n    environment:\n"
+                               f"      API_TOKEN:\n        {env}\n"),
+    }
+    findings, notes = _scan(tmp_path, files)
+    rules = _by_rule(findings)
+    assert {"k8s_secret_literal", "compose_literal_password"} <= set(rules)
+    blob = json.dumps([x.model_dump(mode="json") for x in findings]) + "\n".join(notes)
+    assert K8S_SECRET not in blob
+
+
 def test_terraform_rules_find_open_ingress_and_public_storage(tmp_path: Path):
     findings, _ = _scan(tmp_path, {"infra/main.tf": TERRAFORM})
     rules = _by_rule(findings)
@@ -1022,6 +1054,10 @@ def test_architecture_says_what_was_checked_when_nothing_matched(engagement):
     arch = ctx.paths.architecture_doc.read_text(encoding="utf-8")
     assert ("**Deployment exposure.** The deployment files (4 Dockerfiles) were checked "
             "offline: no port published on all interfaces") in arch
+    # UNVAR-144: the Kubernetes checks are named among what was checked.
+    for checked in ("LoadBalancer or NodePort Service", "host PID, IPC or path",
+                    "SYS_ADMIN or ALL capability", "Secret value"):
+        assert checked in arch
 
 
 # --- review fixes: redaction across one line, and hostile input -------------------------------

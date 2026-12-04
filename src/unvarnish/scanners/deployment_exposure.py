@@ -452,10 +452,13 @@ def redact_excerpt(line: str, raws: Iterable[str] = ()) -> str:
 
 def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = ()) -> str:
     """The line up to `key` and its separator, then a redaction marker: never the value.
-    `raws` are the other values to redact from what comes before the key."""
-    i = line.find(key)
-    if i < 0:
+    `raws` are the other values to redact from what comes before the key. The key must stand
+    as a whole name: a value on the line after its key (`token:` then `abc-token-xyz`) would
+    otherwise be cut at the name inside it and shown up to there."""
+    found = re.search(r"(?<![\w.\-])" + re.escape(key) + r"(?![\w.\-])", line)
+    if found is None:
         return "[line redacted]"
+    i = found.start()
     m = re.match(r"[\"']?[ \t]*[:=\s][ \t]*[\"']?", line[i + len(key):])
     head = line[:i + len(key)] + (m.group(0) if m else "")
     marker = f"…[redacted {len(raw)} chars]" if raw else REDACTED
@@ -993,12 +996,14 @@ class DeploymentExposureScanner:
 
     def _k8s_secret(self, path: str, lines: list[str], obj: yaml.Node, label: str) -> None:
         """Each literal value of a Secret's `stringData` or `data`, cut after its key and
-        identified by fingerprint, never shown. A placeholder (`${VAR}`) is not a literal."""
+        identified by fingerprint, never shown. A placeholder (`${VAR}`, a Helm chart's quoted
+        `{{ .Values.x }}`) and a switch (`"true"`) are not literals."""
         for section in ("stringData", "data"):
             for key, node in items(get(obj, section)):
                 value = scalar(node)
                 if (value is None or node.tag == "tag:yaml.org,2002:null"
-                        or not value.strip() or INTERP_RE.fullmatch(value.strip())):
+                        or not value.strip() or INTERP_RE.fullmatch(value.strip())
+                        or "{{" in value or value.strip().lower() in SWITCH_VALUES):
                     continue
                 n = line_of(node)
                 self._hit("k8s_secret_literal", path, n, lines[n - 1] if n <= len(lines)
