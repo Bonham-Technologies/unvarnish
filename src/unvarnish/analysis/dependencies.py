@@ -21,8 +21,9 @@ FRAMEWORK_HINTS: dict[str, str] = {
 
 PY_OPTION_RE = re.compile(r"\s--[A-Za-z]")  # pip's per-requirement options: --hash=sha256:...
 PY_COMMENT_RE = re.compile(r"(^|\s)#")  # pip's comment start; a "#" inside a URL is not one
-# name, an optional PEP 508 extras list (commas and spaces allowed, UNVAR-143), then the rest
-PY_SPLIT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(?:\[[^\]]*\])?\s*(.*)$")
+# name, an optional PEP 508 extras list (commas and spaces allowed, UNVAR-143), then the rest.
+# Possessive: a pyproject.toml string may hold a newline, and backtracking on it was cubic.
+PY_SPLIT_RE = re.compile(r"^\s*+([A-Za-z0-9_.\-]++)\s*+(?:\[[^\]]*+\])?+\s*+(.*+)$")
 GO_REQ_RE = re.compile(r"^\s*([\w./\-~]+)\s+(v[\w.+\-]+)")
 POM_BLOCK_RE = re.compile(r"<dependency>(.*?)</dependency>", re.DOTALL)
 POM_EXCLUSIONS_RE = re.compile(r"<exclusions>.*?</exclusions>", re.DOTALL)

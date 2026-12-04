@@ -131,3 +131,19 @@ def test_inventory_records_version_names_the_extras_fix():
     from unvarnish.phases.inventory import DEPENDENCY_RECORDS
 
     assert "extras-list" in DEPENDENCY_RECORDS
+
+
+@pytest.mark.parametrize("req", [
+    "a" + " " * 1500 + "x\\ny",
+    "a" + " " * 1500 + "[]" + " " * 1500 + "x\\ny",
+])
+def test_python_requirement_split_is_linear_on_a_multiline_pyproject_string(req):
+    """A pyproject.toml string may hold a newline; the extras split must not backtrack on it."""
+    import time
+
+    from unvarnish.analysis.dependencies import _parse_pyproject
+
+    text = f'[project]\ndependencies = ["{req}"]\n'
+    start = time.perf_counter()
+    _parse_pyproject(text, "pyproject.toml")
+    assert time.perf_counter() - start < 2.0
