@@ -456,18 +456,29 @@ def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = (),
     `raws` are the other values to redact from what comes before the key. The key is looked
     for from column `start` (where the YAML key node begins) and must stand as a whole name;
     the line is withheld when there is no such key, or when the cut would fall inside a known
-    value, so a key name inside a value (`a: "x token y", token: z`) never shows part of it."""
+    value, so a key name inside a value (`a: "x token y", token: z`) never shows part of it.
+    With a `start` column (a YAML key node), nothing left of it is shown, since a sibling
+    value written with escapes or wrapped across lines never matches its parsed text, and
+    the key must begin there (after an optional tag, anchor or quote): an escaped key
+    (`"pass\\u0077ord"`) is withheld rather than cut at its name inside the value."""
     found = re.compile(r"(?<![\w.\-])" + re.escape(key) + r"(?![\w.\-])").search(line, start)
     if found is None:
         return "[line redacted]"
     i = found.start()
+    if start and not KEY_LEAD_RE.fullmatch(line, start, i):
+        return "[line redacted]"
     m = re.match(r"[\"']?[ \t]*[:=\s][ \t]*[\"']?", line[i + len(key):])
-    head = line[:i + len(key)] + (m.group(0) if m else "")
+    head = line[start:i + len(key)] + (m.group(0) if m else "")
     every = [r for r in (raw, *raws) if r]
     if _splits_value(line, len(head), every):
         return "[line redacted]"
     marker = f"…[redacted {len(raw)} chars]" if raw else REDACTED
     return redact_excerpt(head + marker, every)
+
+
+# What may stand between a YAML key node's first column and the key's name: tags (`!!str`),
+# anchors (`&k`) and an opening quote. Bounded so a crafted line can't make it slow.
+KEY_LEAD_RE = re.compile(r"(?:[!&][^\s]{0,200}[ \t]{1,20}){0,4}[\"']?")
 
 
 def _splits_value(line: str, cut: int, raws: Iterable[str]) -> bool:

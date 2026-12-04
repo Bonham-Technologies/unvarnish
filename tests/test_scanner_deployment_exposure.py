@@ -557,8 +557,24 @@ COMPOSE_HDR = "services:\n  app:\n    image: app:1\n    environment:\n"
      "compose_literal_password"),
     ("Dockerfile", f'FROM alpine:3\nENV DB_PASSWORD="{HALF_A} API_TOKEN {HALF_B}" '
      "API_TOKEN=abcdefghijk\nUSER app\n", "dockerfile_secret_literal"),
+    # A sibling whose source text differs from its parsed value (escapes, wrapping) is never
+    # matched as a known value, so nothing left of the key may be shown at all.
+    ("k8s/s.yaml", SECRET_HDR + f"stringData: {{a: 'it''s {HALF_A}', token: {HALF_B}xx}}\n",
+     "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f'stringData: {{a: "q\\"{HALF_A}", token: {HALF_B}xx}}\n',
+     "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f'stringData: {{a: "{HALF_A}\\u0041", token: abcdefghijk}}\n',
+     "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f'stringData: {{a: "{HALF_A}\n    {HALF_B}", '
+     "token: abcdefghijk}\n", "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f"stringData: {{a: {HALF_A}\n    {HALF_B}, "
+     "token: abcdefghijk}\n", "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f'stringData:\n  "pass\\u0077ord": "{HALF_A} password '
+     f'{HALF_B}\n    more"\n', "k8s_secret_literal"),
 ], ids=["space", "json-quoted", "equals", "slash", "flow", "flow-fallback", "compose-equals",
-        "compose-space", "compose-flow", "dockerfile"])
+        "compose-space", "compose-flow", "dockerfile", "flow-single-quote-escape",
+        "flow-double-quote-escape", "flow-unicode-escape", "flow-wrapped-quoted",
+        "flow-wrapped-plain", "escaped-key"])
 def test_no_fragment_of_a_value_survives_a_cut(tmp_path: Path, path: str, text: str,
                                                rule: str):
     """UNVAR-144 QC: the key's name inside a value (after a space, `=`, `/`, a quote or a
