@@ -106,3 +106,44 @@ def test_dev_dependencies_are_ignored():
 
 def test_registered():
     assert "dependencies" in {s.name for s in builtin_scanners()}
+
+
+@pytest.mark.parametrize(("line", "name", "constraint", "pinned", "exact"), [
+    ("celery[redis,msgpack]==5.3.4", "celery", "==5.3.4", True, "5.3.4"),
+    ("celery[redis]==5.3.4", "celery", "==5.3.4", True, "5.3.4"),
+    ("pydantic[email, dotenv]==1.10.2", "pydantic", "==1.10.2", True, "1.10.2"),
+    ("fastapi [all] >= 0.100", "fastapi", ">= 0.100", False, None),
+    ("pkg (>=1.0)", "pkg", ">=1.0", False, None),
+])
+def test_python_requirement_extras_list_is_not_the_constraint(line, name, constraint, pinned,
+                                                              exact):
+    from unvarnish.analysis.dependencies import _py_requirement
+    from unvarnish.export.sbom import exact_version
+
+    rec = _py_requirement(line, "requirements.txt")
+    assert rec is not None
+    assert (rec.name, rec.constraint) == (name, constraint)
+    assert is_pinned(rec) is pinned
+    assert exact_version(rec) == exact
+
+
+def test_inventory_records_version_names_the_extras_fix():
+    from unvarnish.phases.inventory import DEPENDENCY_RECORDS
+
+    assert "extras-list" in DEPENDENCY_RECORDS
+
+
+@pytest.mark.parametrize("req", [
+    "a" + " " * 1500 + "x\\ny",
+    "a" + " " * 1500 + "[]" + " " * 1500 + "x\\ny",
+])
+def test_python_requirement_split_is_linear_on_a_multiline_pyproject_string(req):
+    """A pyproject.toml string may hold a newline; the extras split must not backtrack on it."""
+    import time
+
+    from unvarnish.analysis.dependencies import _parse_pyproject
+
+    text = f'[project]\ndependencies = ["{req}"]\n'
+    start = time.perf_counter()
+    _parse_pyproject(text, "pyproject.toml")
+    assert time.perf_counter() - start < 2.0
