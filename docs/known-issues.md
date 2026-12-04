@@ -342,6 +342,30 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   U+034F, U+115F/U+1160/U+3164 Hangul fillers, U+180E) are neither reported nor escaped, and
   a path or file name with a hidden character is escaped in documents and exports but kept
   raw in the JSON artifacts, which need it to open the file.
+- [UNVAR-142] The unquoted secret rule reads YAML, INI, `.cfg`, `.conf`, `.properties`,
+  `.env*`, `.npmrc`, `.pypirc` and `.yarnrc` files only, never source code, Dockerfiles
+  (`ENV DB_PASSWORD=...`) or shell scripts. Its key must end in a secret word (`password`,
+  `token`, `api_key`, `secret_key`, ...), so `SECRET_KEY_BASE` or a key ending in `_KEY`
+  alone is missed, and a non-secret key ending in one (`num_token: 12345678`) is reported.
+  The value must be one unquoted token running to the end of the line or a ` #` comment
+  (in a YAML flow mapping, to the next `,` or `}`), 8 to 1024 characters long; anything
+  else (a value with spaces, `S3cret more words`, or a properties `\ ` escape) is not
+  reported, so a match never leaves part of a value in the excerpt. Text after ` #` is read
+  as a comment in every format, though an INI parser without inline comments reads it as
+  part of the value, so it is not shown. In a YAML flow mapping only one blank may follow
+  the `{` or `,`, so an aligned map (`{a: 1,  password: x}`) is not reported. On a
+  config-file line with any finding, everything after the first secret-named key or
+  Kubernetes `value:` is shown as `…[redacted]` unless it is the one redacted value, so a
+  value the rule declines (spaces, a bare CR) never shows beside one it reports. A key with
+  more than 64 characters before its secret word is neither reported nor masked. A
+  Kubernetes `env` entry is read in the flow form and in the block form with `name` before
+  `value` and nothing between them; its quoted values may hold spaces. A URL password is
+  reported in any file, Markdown included, unless it is a placeholder; one longer than 256
+  characters, with a raw `/`, `#` or `?`, or in a lockfile on the working tree (lockfiles
+  are read in history only) is not; when another URL on the same line is reported, the
+  start of that long one shows in the excerpt.
+  Two rules matching the same value on one line make one match, so a value repeated on one
+  line counts once in the "more occurrences" note.
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through
   the files in it: an empty directory with a hidden character in its name is not reported.
   Gitignored files and tool caches are not checked, and runs of variation selectors or

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from tests.conftest import LEAKED_DB_URL, LEAKED_KEY
 from unvarnish.artifacts import read_artifact
 from unvarnish.engagement import Engagement
@@ -393,3 +395,323 @@ def test_build_output_secret_found_without_git_history(engagement: Engagement, t
     out = _scan(engagement, "pile")
     hits = [f for f in out.findings if f.evidence[0].path == "dist/bundle.js"]
     assert hits and all(f.severity == Severity.critical for f in hits)
+
+
+# --- UNVAR-142: passwords in URLs and unquoted config values -------------------
+# Every credential-shaped fixture is built from fragments, like the ones above.
+URL_PW_CODE = "Vq7pL2" + "xR9mZk4"
+URL_PW_PIP = "Pp9wQ4" + "zT6nYb2"
+NPM_TOKEN = "npm_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"
+YAML_PASSWORD = "Hq3!vN8" + "sW2rLx"
+YAML_API_TOKEN = "tk_" + "7Fh2Kd9Lm4Qp8Rs1"
+SMTP_PW = "Mx4rT8" + "vB2nQw"
+REQ_PW = "Bu1ld3r" + "Kp9Zq7"
+K8S_PW = "Kz8Wn3" + "pR5tYv"
+K8S_FLOW_TOKEN = "Fl0w" + "Tk9Jh2Gd"
+FIXTURE_VALUES = [URL_PW_CODE, URL_PW_PIP, NPM_TOKEN, YAML_PASSWORD, YAML_API_TOKEN, SMTP_PW,
+                  REQ_PW, K8S_PW, K8S_FLOW_TOKEN]
+
+UNVAR_142_FILES = {
+    "app.py": f'BASE = "https://svc:{URL_PW_CODE}@api.internal.example/v1"\n',
+    "pip.conf": f"[global]\nindex-url = https://ci:{URL_PW_PIP}@pypi.internal.example/simple\n",
+    ".npmrc": f"//registry.npmjs.org/:_authToken={NPM_TOKEN}\n",
+    "config.yaml": f"db:\n  password: {YAML_PASSWORD}\n  api_token: {YAML_API_TOKEN}\n",
+    ".env": f"SMTP_URL=smtps://mailer:{SMTP_PW}@smtp.internal.example:465\n",
+    "requirements.txt": (f"--index-url https://builder:{REQ_PW}@pypi.internal.example/simple\n"
+                         "requests==2.32.3\n"),
+    "deploy.yaml": ("spec:\n  containers:\n    - name: app\n      env:\n"
+                    "        - name: LOG_LEVEL\n          value: debug-verbose\n"
+                    f"        - name: DB_PASSWORD\n          value: {K8S_PW}\n"),
+    "worker.yaml": ("env: [{name: MODE, value: production},"
+                    f" {{name: API_TOKEN, value: {K8S_FLOW_TOKEN}}}]\n"),
+    "notes.md": ("Run against http://localhost:3000 after cloning git@github.com:org/repo.git;\n"
+                 "questions to ops@internal.example or https://internal.example/help.\n"),
+}
+
+
+def test_urls_and_unquoted_config_values_are_findings(engagement: Engagement, tmp_path: Path):
+    out = _scan_pile(engagement, tmp_path, UNVAR_142_FILES)
+    by_path: dict[str, list] = {}
+    for f in out.findings:
+        by_path.setdefault(f.evidence[0].path, []).append(f)
+    for path in ("app.py", "pip.conf", ".npmrc", ".env", "requirements.txt", "deploy.yaml",
+                 "worker.yaml"):
+        assert len(by_path.get(path, [])) == 1, (path, sorted(by_path))  # one per shape
+    assert len(by_path["config.yaml"]) == 2  # password and api_token
+    assert len(by_path["worker.yaml"]) == 1
+    assert "notes.md" not in by_path
+    for fs in by_path.values():
+        for f in fs:
+            assert f.severity == Severity.critical
+            ev = f.evidence[0]
+            assert ev.fingerprint and len(ev.fingerprint) == 12
+            assert "redacted" in (ev.excerpt or "")
+    raw_json = engagement.tool_paths("pile").scanner_findings.read_text(encoding="utf-8")
+    for value in FIXTURE_VALUES:
+        assert value not in raw_json, value
+
+
+def test_url_password_rule_and_its_negatives():
+    for text in (f'u = "https://svc:{URL_PW_CODE}@api.internal.example/v1"\n',
+                 f"amqps://u:{URL_PW_CODE}@mq.internal.example\n",
+                 f"postgresql+psycopg2://u:{URL_PW_CODE}@db.internal.example/app\n"):
+        found = scan_text("f.py", text)
+        assert [m.raw for m in found] == [URL_PW_CODE], text
+    # a database URL keeps its own rule, once
+    db = scan_text("f.py", f'db = "{LEAKED_DB_URL}"\n')
+    assert [m.rule for m in db] == ["connection_string"]
+    for text in ("http://localhost:3000\n", "git@github.com:org/repo.git\n",
+                 "mail ops@internal.example\n", "https://internal.example?e=a@b.example\n",
+                 "https://u:${PASSWORD}@h.example\n", "https://u:<password>@h.example\n",
+                 "https://u:changeme@h.example\n", "https://u:xxx@h.example\n",
+                 "https://u:@h.example\n", "https://user:password@h.example\n",
+                 'f"https://{user}:{password}@h.example"\n',
+                 "https://u:%(password)s@h.example\n"):
+        assert scan_text("f.py", text) == [], text
+
+
+def test_unquoted_config_placeholders_and_code_are_not_findings():
+    yaml = ("password: changeme\napi_token: ${API_TOKEN}\nsecret: <password>\ntoken: xxx\n"
+            "password:\nauth_token: xxxxxxxxxxxx\nclient_secret: ${{ secrets.CLIENT }}\n"
+            "password: *db_password\nsecret: /run/secrets/db\nmax_tokens: 4096000000\n"
+            "password_file: /etc/app/pw.txt\n")
+    assert scan_text("config.yaml", yaml) == []
+    assert scan_text(".env", "DB_PASSWORD=${DB_PASSWORD}\nAPI_KEY=changeme\n") == []
+    assert scan_text("app.ini", "password = <password>\n") == []
+    k8s = ("env:\n  - name: DB_PASSWORD\n    value: changeme\n"
+           "  - name: API_TOKEN\n    valueFrom:\n      secretKeyRef: {name: s, key: k}\n"
+           "  - name: JWT_SECRET\n    value: ${JWT_SECRET}\n")
+    assert scan_text("deploy.yaml", k8s) == []
+    # Ordinary code: an unquoted value is a call or a type, never a literal.
+    code = ("password = get_password()\ntoken: str\napi_key = settings.API_KEY\n"
+            "secret: Optional[str] = None\npassword = os.environ['DB_PASSWORD']\n")
+    for path in ("app.py", "app.ts", "Main.java"):
+        assert scan_text(path, code) == [], path
+
+
+def test_unquoted_config_value_rule():
+    assert [m.raw for m in scan_text("c.yml", f"  password: {YAML_PASSWORD}  # prod\n")] \
+        == [YAML_PASSWORD]
+    assert [m.raw for m in scan_text("app.ini", f"db.password = {YAML_PASSWORD}\n")] \
+        == [YAML_PASSWORD]
+    assert [m.raw for m in scan_text(".env.local", f"export API_KEY={YAML_API_TOKEN}\n")] \
+        == [YAML_API_TOKEN]
+    npm = scan_text(".npmrc", f"//registry.npmjs.org/:_authToken={NPM_TOKEN}\n")
+    assert [m.raw for m in npm] == [NPM_TOKEN]
+    assert NPM_TOKEN not in redact_line(npm[0].line_text, npm)
+    # a value another rule already matched on the line is one match, not two
+    token = "ghp_" + "Zq7Xw2Vr9Ts4Up6Ny8Mk3Lj5Hg1Fd0Sa7Pb2"
+    assert [m.rule for m in scan_text("c.yaml", f"token: {token}\n")] == ["github_token"]
+
+
+def test_kubernetes_env_literal_in_history():
+    lines = ["\x1e" + "c" * 40, "+++ b/k8s/deploy.yaml",
+             "+        - name: DB_PASSWORD", f"+          value: '{K8S_PW}'"]
+    matches = scan_history_lines(iter(lines))
+    assert [(m.rule, m.raw) for m in matches] == [("kubernetes_env", K8S_PW)]
+
+
+def test_env_file_finding_counts_a_url_with_a_password(engagement: Engagement,
+                                                       tmp_path: Path):
+    from unvarnish.scanners.client_exposure import ClientExposureScanner
+
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / ".env").write_text(
+        f"SMTP_URL=smtps://mailer:{SMTP_PW}@smtp.internal.example:465\n"
+        "HOME_URL=https://internal.example/\nCACHE_URL=redis://cache:${REDIS_PW}@cache:6379\n",
+        encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile")
+    assert InventoryPhase().run(ctx).status == PhaseStatus.ok
+    assert GitPhase().run(ctx).status == PhaseStatus.ok
+    assert ScanPhase(scanners=[ClientExposureScanner()]).run(ctx).status == PhaseStatus.ok
+    out = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+    creds = [f for f in out.findings if f.title == "Credentials in committed .env file"]
+    assert len(creds) == 1
+    assert len(creds[0].evidence) == 1 and creds[0].evidence[0].line_start == 1
+    raw_json = ctx.paths.scanner_findings.read_text(encoding="utf-8")
+    assert SMTP_PW not in raw_json
+
+
+def test_url_password_with_a_raw_at_sign_is_redacted_whole():
+    pw = "abc1@" + "Defg9"
+    text = f"u = 'https://u:{pw}@h.example/x?e=a@b.example'\n"
+    found = scan_text("f.py", text)
+    assert [m.raw for m in found] == [pw]
+    excerpt = redact_line(found[0].line_text, found)
+    assert "Defg9" not in excerpt and "h.example/x" in excerpt
+
+
+# --- UNVAR-142 review: shapes the first cut missed or misread ----------------------------------
+def test_url_password_with_an_empty_user_or_an_encoded_first_character():
+    for text, raw in ((f"redis://:{URL_PW_CODE}@cache.internal.example:6379\n", URL_PW_CODE),
+                      (f"https://:{URL_PW_CODE}@h.internal.example/x\n", URL_PW_CODE),
+                      (f"https://u:%21{URL_PW_CODE}@h.internal.example\n", "%21" + URL_PW_CODE)):
+        assert [m.raw for m in scan_text("f.py", text)] == [raw], text
+    # an image digest pinned after a tag, and anonymous FTP, hold no password
+    for text in ("docker://nginx:1.25@sha256:0123456789abcdef0123456789abcdef\n",
+                 "ftp://anonymous:anonymous@ftp.internal.example/pub\n"):
+        assert scan_text("f.py", text) == [], text
+
+
+def test_database_url_rule_stays_linear_on_a_long_line():
+    import time
+
+    line = "redis://a:" * 20_000  # 200 KB with no "@": each start scanned to the end
+    start = time.perf_counter()
+    assert scan_text("f.py", line + "\n") == []
+    assert time.perf_counter() - start < 3  # 30 s before the bound
+
+
+def test_kubernetes_env_with_crlf_line_endings():
+    text = f"env:\r\n  - name: DB_PASSWORD\r\n    value: {K8S_PW}\r\n"
+    assert [(m.rule, m.raw) for m in scan_text("deploy.yaml", text)] \
+        == [("kubernetes_env", K8S_PW)]
+
+
+def test_unquoted_values_that_are_not_literal_secrets():
+    sops = "password: ENC[AES256_GCM,data:" + "q8Zk2Lw9" + ",iv:Xy3=,tag:Ab4=,type:str]\n"
+    helm = "auth:\n  existingSecret: postgres-credentials\n  existing_secret: app-creds-v2\n"
+    assert scan_text("secrets.enc.yaml", sops) == []
+    assert scan_text("values.yaml", helm) == []
+    # a URL with a password under a secret-named key is one secret, reported by the URL rule
+    env = f"DATABASE_PASSWORD=https://u:{SMTP_PW}@h.internal.example/x\n"
+    assert [(m.rule, m.raw) for m in scan_text(".env", env)] == [("url_password", SMTP_PW)]
+
+
+def test_secret_key_names_are_secret_named():
+    value = "dj-" + "Wq8Lz3Nx7Rv2Tk"
+    assert [m.raw for m in scan_text(".env", f"SECRET_KEY={value}\n")] == [value]
+    assert [m.raw for m in scan_text("values.yaml", f"minio:\n  secretKey: {value}\n")] \
+        == [value]
+    k8s = f"env:\n  - name: SECRET_KEY\n    value: {value}\n"
+    assert [m.raw for m in scan_text("deploy.yaml", k8s)] == [value]
+
+
+def test_long_unquoted_values_are_reported_whole():
+    value = "eyJ" + "hb7Gc2Lq9Zx4" * 30  # over 256 characters, like a service JWT
+    for path, text in (("c.yaml", f"service_token: {value}\n"),
+                       (".env", f"SERVICE_ROLE_SECRET={value}\n"),
+                       ("w.yaml", f"env: [{{name: API_TOKEN, value: {value}}}]\n"),
+                       ("d.yaml", f"- name: API_TOKEN\n  value: {value}\n")):
+        found = scan_text(path, text)
+        assert [m.raw for m in found] == [value], path
+        assert value[-12:] not in redact_line(found[0].line_text, found)
+
+
+# --- UNVAR-142 QC: a match never ends inside the value, so no tail of it survives ------------
+QC_S = "Sx" + "Qz7Lm2Vp9K"
+QC_S2 = "Sy" + "Rw4Hn8Bt3J"
+QC_T = "TAIL" + "wB4nR8"
+# (path, text, the raws expected; [] when the value is not reported at all)
+QC_SHAPES = [
+    # config values: one token to the end of the line or a " #" comment, or not reported
+    ("c.yaml", f"password: {QC_S} {QC_T} horse\n", []),
+    ("c.yaml", f"api_token: {QC_S}'{QC_T}\n", [f"{QC_S}'{QC_T}"]),
+    ("c.yaml", f"secret: {QC_S}#{QC_T}\n", [f"{QC_S}#{QC_T}"]),
+    ("c.yaml", f"password: {QC_S} {QC_T} # rotated\n", []),
+    ("c.yaml", f"password: {QC_S}  # rotated 2026\n", [QC_S]),
+    ("c.yaml", f"{{user: admin, password: {QC_S}, token: {QC_S2}}}\n", [QC_S, QC_S2]),
+    (".env", f"SECRET={QC_S} {QC_T}\n", []),
+    (".env", f'PASSWORD={QC_S}"{QC_T}\n', [f'{QC_S}"{QC_T}']),
+    (".env", f"API_KEY={QC_S}`{QC_T}\n", [f"{QC_S}`{QC_T}"]),
+    ("a.ini", f"password = {QC_S}'s{QC_T}\n", [f"{QC_S}'s{QC_T}"]),
+    ("a.ini", f"password = {QC_S} ; {QC_T} note\n", []),
+    ("a.properties", f"db.password={QC_S}\\ {QC_T}\n", []),
+    # Kubernetes values: a quoted value to its closing quote, a plain one to "," or "}"
+    ("d.yaml", f'- name: DB_PASSWORD\n  value: "{QC_S}\\"{QC_T}"\n', [f'{QC_S}\\"{QC_T}']),
+    ("d.yaml", f"- name: API_TOKEN\n  value: '{QC_S}''{QC_T}'\n", [f"{QC_S}''{QC_T}"]),
+    ("d.yaml", f"- name: API_TOKEN\n  value: {QC_S} {QC_T} # c\n", [f"{QC_S} {QC_T}"]),
+    ("w.yaml", f"env: [{{name: API_TOKEN, value: '{QC_S} {QC_T}'}}]\n", [f"{QC_S} {QC_T}"]),
+    ("w.yaml", f'env: [{{name: X_SECRET, value: "{QC_S},{QC_T}"}}]\n', [f"{QC_S},{QC_T}"]),
+    ("w.yaml", f"env: [{{name: X_SECRET, value: {QC_S}}}]\n", [QC_S]),
+    # text after a closing quote (not valid YAML): the whole rest is the value, or no match
+    ("d.yaml", f"- name: DB_PASSWORD\n  value: '{QC_S}' '{QC_T}'\n", [f"{QC_S}' '{QC_T}'"]),
+    ("d.yaml", f'- name: DB_PASSWORD\n  value: "{QC_S}"{QC_T}\n', [f'{QC_S}"{QC_T}']),
+    ("w.yaml", f'env: [{{name: A_TOKEN, value: "{QC_S}"{QC_T}}}]\n', []),
+    ("w.yaml", f'env: [{{name: A_TOKEN, value: "{QC_S}\\\\"{QC_T}}}]\n', []),
+    # a URL password longer than the 256-character window with a raw "@" in it
+    ("f.py", f"u = 'https://u:{QC_S}@{'x' * 300}{QC_T}@h.example/x'\n", []),
+]
+
+
+@pytest.mark.parametrize(("path", "text", "raws"), QC_SHAPES)
+def test_no_tail_of_a_value_survives_in_the_excerpt(path: str, text: str, raws: list[str]):
+    found = scan_text(path, text)
+    assert [m.raw for m in found] == raws
+    for line in {m.line_text for m in found}:
+        excerpt = redact_line(line, [m for m in found if m.line_text == line])
+        for fragment in (QC_S, QC_S2, QC_T):
+            assert fragment not in excerpt, (fragment, excerpt)
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, f"+++ b/{path}",
+                                       *("+" + line for line in text.splitlines())]))
+    assert [m.raw for m in history] == raws
+    for m in history:
+        excerpt = redact_line(m.line_text, [h for h in history if h.line_text == m.line_text])
+        assert QC_T not in excerpt and QC_S not in excerpt
+
+
+def test_no_tail_of_a_value_survives_in_the_artifact(engagement: Engagement, tmp_path: Path):
+    files: dict[str, str] = {}
+    for n, (path, text, _) in enumerate(QC_SHAPES):
+        name = f"d{n}/{path}"
+        files[name] = text
+    pile = tmp_path / "pile"
+    for name, text in files.items():
+        (pile / name).parent.mkdir(parents=True, exist_ok=True)
+        (pile / name).write_text(text, encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    _scan(engagement, "pile")
+    raw_json = engagement.tool_paths("pile").scanner_findings.read_text(encoding="utf-8")
+    for fragment in (QC_S, QC_S2, QC_T):
+        assert fragment not in raw_json, fragment
+
+
+# Lines where a secret-keyed value is not reported (spaces, an aligned flow map, a bare CR)
+# but another value on the same line is: the unreported one must not show in the excerpt.
+QC_MIXED = [
+    ("c.yaml", f"{{a: 1,  password: {QC_S}, b: [x, token: {QC_S2}]}}\n"),
+    (".env", f"export PASSWORD={QC_S} TOKEN={QC_S2}\n"),
+    ("c.yaml", f"{{password: {QC_S} {QC_T}, token: {QC_S2}}}\n"),
+    (".env", f"SECRET={QC_S}\rTOKEN={QC_S2}\r\n"),
+    (".env", f"SECRET={QC_S}\u2028TOKEN={QC_S2}\n"),
+    ("w.yaml", f"env: [{{name: API_TOKEN, value: {QC_S2}}}, "
+     f"{{name: DB_PASSWORD, value: {QC_S} {QC_T}}}]\n"),
+    ("w.yaml", f"env: [{{name: DB_PASSWORD, value: {QC_S} {QC_T}}}, "
+     f"{{name: API_TOKEN, value: {QC_S2}}}]\n"),
+    ("w.yaml", f"env: [{{name: API_TOKEN, value: {QC_S2}}}, "
+     f"{{value: {QC_S} {QC_T}, name: DB_PASSWORD}}]\n"),
+]
+
+
+@pytest.mark.parametrize(("path", "text"), QC_MIXED)
+def test_an_unreported_value_beside_a_reported_one_stays_hidden(path: str, text: str):
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, f"+++ b/{path}",
+                                       *("+" + line for line in text.split("\n") if line)]))
+    for found in (scan_text(path, text), history):
+        assert found
+        for line in {m.line_text for m in found}:
+            excerpt = redact_line(line, [m for m in found if m.line_text == line])
+            for fragment in (QC_S, QC_S2, QC_T):
+                assert fragment not in excerpt, (fragment, excerpt)
+
+
+def test_a_lone_redacted_value_keeps_its_marker_in_a_config_file():
+    key = "sk-ant-" + "api03-Wq8Lz3Nx7Rv2Tk5Pm9Hb4Jc"
+    for line in (f"api_key: {key}", f"api_key: '{key}'"):
+        found = scan_text("c.yaml", line + "\n")
+        assert redact_line(found[0].line_text, found).startswith("api_key: "), line
+        assert "sk-a…[redacted" in redact_line(found[0].line_text, found), line
+
+
+def test_unquoted_config_rule_stays_linear_on_a_long_line():
+    import time
+
+    # each line once to its end, and once with a trailing word, so every start fails late
+    units = ("pwd:", "token:", "api_key=", "'token':'", "a.password: ", "token=ab&")
+    for unit, tail in ((u, t) for u in units for t in ("", " x")):
+        line = unit * (200_000 // len(unit)) + tail
+        start = time.perf_counter()
+        scan_text("c.yaml", line + "\n")
+        assert time.perf_counter() - start < 1, unit

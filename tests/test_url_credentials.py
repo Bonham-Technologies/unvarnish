@@ -121,7 +121,7 @@ def test_versions_bump_so_stored_text_is_redacted_again(ingested, monkeypatch):
     monkeypatch.setattr(inventory, "DEPENDENCY_RECORDS", "older")
     after = (extract.ExtractPhase().inputs_hash(ctx), inventory.InventoryPhase().inputs_hash(ctx))
     assert before[0] != after[0] and before[1] != after[1]
-    assert scan.SCANNER_TEXT_VERSION == "2026-12-04.2"
+    assert scan.SCANNER_TEXT_VERSION == "2026-12-04.3"
 
 
 def test_only_a_unit_in_a_file_with_url_credentials_is_asked_again(monkeypatch):
