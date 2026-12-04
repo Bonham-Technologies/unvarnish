@@ -352,11 +352,16 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   else (a value with spaces, `S3cret more words`, or a properties `\ ` escape) is not
   reported, so a match never leaves part of a value in the excerpt. Text after ` #` is read
   as a comment in every format, though an INI parser without inline comments reads it as
-  part of the value, and it stays in the excerpt. A Kubernetes `env` entry is read in the
+  part of the value. In a YAML flow mapping only one blank may follow the `{` or `,`, so an
+  aligned map (`{a: 1,  password: x}`) is not reported. On a config-file line with any
+  finding, everything after the first secret-named key is shown as `…[redacted]` unless it
+  is the one redacted value, so a value the rule declines (spaces, a bare CR) never shows
+  beside one it reports. A Kubernetes `env` entry is read in the
   flow form and in the block form with `name` before `value` and nothing between them; its
   quoted values may hold spaces. A URL password is reported in any file, Markdown included,
   unless it is a placeholder; one longer than 256 characters, with a raw `/`, `#` or `?`, or
-  in a lockfile on the working tree (lockfiles are read in history only) is not.
+  in a lockfile on the working tree (lockfiles are read in history only) is not; when another
+  URL on the same line is reported, the start of that long one shows in the excerpt.
   Two rules matching the same value on one line make one match, so a value repeated on one
   line counts once in the "more occurrences" note.
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through

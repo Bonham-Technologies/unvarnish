@@ -626,6 +626,11 @@ QC_SHAPES = [
     ("w.yaml", f"env: [{{name: API_TOKEN, value: '{QC_S} {QC_T}'}}]\n", [f"{QC_S} {QC_T}"]),
     ("w.yaml", f'env: [{{name: X_SECRET, value: "{QC_S},{QC_T}"}}]\n', [f"{QC_S},{QC_T}"]),
     ("w.yaml", f"env: [{{name: X_SECRET, value: {QC_S}}}]\n", [QC_S]),
+    # text after a closing quote (not valid YAML): the whole rest is the value, or no match
+    ("d.yaml", f"- name: DB_PASSWORD\n  value: '{QC_S}' '{QC_T}'\n", [f"{QC_S}' '{QC_T}'"]),
+    ("d.yaml", f'- name: DB_PASSWORD\n  value: "{QC_S}"{QC_T}\n', [f'{QC_S}"{QC_T}']),
+    ("w.yaml", f'env: [{{name: A_TOKEN, value: "{QC_S}"{QC_T}}}]\n', []),
+    ("w.yaml", f'env: [{{name: A_TOKEN, value: "{QC_S}\\\\"{QC_T}}}]\n', []),
     # a URL password longer than the 256-character window with a raw "@" in it
     ("f.py", f"u = 'https://u:{QC_S}@{'x' * 300}{QC_T}@h.example/x'\n", []),
 ]
@@ -663,11 +668,36 @@ def test_no_tail_of_a_value_survives_in_the_artifact(engagement: Engagement, tmp
         assert fragment not in raw_json, fragment
 
 
+# Lines where a secret-keyed value is not reported (spaces, an aligned flow map, a bare CR)
+# but another value on the same line is: the unreported one must not show in the excerpt.
+QC_MIXED = [
+    ("c.yaml", f"{{a: 1,  password: {QC_S}, b: [x, token: {QC_S2}]}}\n"),
+    (".env", f"export PASSWORD={QC_S} TOKEN={QC_S2}\n"),
+    ("c.yaml", f"{{password: {QC_S} {QC_T}, token: {QC_S2}}}\n"),
+    (".env", f"SECRET={QC_S}\rTOKEN={QC_S2}\r\n"),
+    (".env", f"SECRET={QC_S}\u2028TOKEN={QC_S2}\n"),
+]
+
+
+@pytest.mark.parametrize(("path", "text"), QC_MIXED)
+def test_an_unreported_value_beside_a_reported_one_stays_hidden(path: str, text: str):
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, f"+++ b/{path}",
+                                       *("+" + line for line in text.split("\n") if line)]))
+    for found in (scan_text(path, text), history):
+        assert found
+        for line in {m.line_text for m in found}:
+            excerpt = redact_line(line, [m for m in found if m.line_text == line])
+            for fragment in (QC_S, QC_S2, QC_T):
+                assert fragment not in excerpt, (fragment, excerpt)
+
+
 def test_unquoted_config_rule_stays_linear_on_a_long_line():
     import time
 
-    for unit in ("pwd:", "token:", "api_key=", "'token':'", "a.password: "):
-        line = unit * (200_000 // len(unit))
+    # each line once to its end, and once with a trailing word, so every start fails late
+    units = ("pwd:", "token:", "api_key=", "'token':'", "a.password: ", "token=ab&")
+    for unit, tail in ((u, t) for u in units for t in ("", " x")):
+        line = unit * (200_000 // len(unit)) + tail
         start = time.perf_counter()
         scan_text("c.yaml", line + "\n")
         assert time.perf_counter() - start < 1, unit

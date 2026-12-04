@@ -242,14 +242,14 @@ RULES: list[SecretRule] = [
     # `existingSecret` names a Secret object, not a value. The value is one token that runs to
     # the end of the line or a " #" comment, or, after "{" or ", " (a YAML flow mapping), to
     # the next "," or "}": a match never ends inside a value, so no tail of it is left in the
-    # excerpt, and a value with spaces is not reported. The run is possessive, so a long line
-    # is read once.
+    # excerpt, and a value with spaces is not reported. The run is possessive and bounded, so
+    # a long line of failed starts (`pwd:pwd:... x`) costs at most 1 KB each.
     SecretRule(
         "config_assignment",
         re.compile(
             rf"(?i)((?<=[{{,])|(?<=[{{,][ \t]))?(?<![\w.-])['\"]?[\w.-]{{0,64}}"
             rf"(?<!existing)(?<!existing[_-])(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*"
-            r"((?(1)[^\s,}'\"`][^\s,}]*+|[^\s'\"`]\S*+))"
+            r"((?(1)[^\s,}'\"`][^\s,}]{0,1023}+|[^\s'\"`]\S{0,1023}+))"
             r"(?(1)(?=[ \t]*[,}])|(?=[ \t\r]*$|[ \t]+#))"
         ),
         Severity.critical, "Hardcoded credential in a configuration file", value_group=2,
@@ -258,14 +258,15 @@ RULES: list[SecretRule] = [
     # A Kubernetes `env` entry with a secret name and a literal value (UNVAR-142): this
     # pattern reads the one-line flow form; `KubeEnvTracker` reads the usual two-line form. A
     # quoted value runs to its closing quote (`\"` and `''` stay inside it), a plain one to the
-    # next "," or "}"; anything else is not reported, so no tail of a value is left behind.
+    # next "," or "}", and either must then end at "," or "}"; anything else is not reported,
+    # so no tail of a value is left behind.
     SecretRule(
         "kubernetes_env",
         re.compile(
             rf"(?i)\{{[ \t]*name:[ \t]*['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?[ \t]*,"
             r"[ \t]*value:[ \t]*(?:(\")|(')|)"
             r"((?(1)(?:[^\"\\\r\n]|\\.)*+|(?(2)(?:[^'\r\n]|'')*+|[^\s,}'\"][^\s,}]*+)))"
-            r"(?(1)\"|(?(2)'|(?=[ \t]*[,}])))"
+            r"(?(1)\"|(?(2)'|))(?=[ \t]*[,}])"
         ),
         Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=3,
         validate=_plausible_unquoted_value, applies=is_yaml_path,
@@ -284,13 +285,15 @@ YAML_SINGLE_QUOTED_RE = re.compile(r"'((?:[^']|'')*+)'")
 
 def _yaml_scalar(text: str) -> str:
     """The scalar a YAML value holds, as written: the text inside its quotes (an escaped `\"`
-    or a doubled `''` stays inside), or up to a comment. An unclosed quote runs to the end of
-    the line, so the whole value is redacted, never a prefix of it."""
+    or a doubled `''` stays inside), or up to a comment. An unclosed quote, or text after the
+    closing one, runs to the end of the line, so the whole value is redacted, never a prefix."""
     text = text.strip()
     if text[:1] in ("'", '"'):
         quoted = YAML_DOUBLE_QUOTED_RE if text[0] == '"' else YAML_SINGLE_QUOTED_RE
         m = quoted.match(text)
-        return m.group(1) if m else text[1:]
+        if m and (m.end() == len(text) or re.match(r"\s+#", text[m.end():])):
+            return m.group(1)
+        return text[1:]  # unclosed, or text after the closing quote: all of it is the value
     return text.split(" #", 1)[0].strip()
 
 
@@ -457,6 +460,23 @@ def _rule(name: str) -> SecretRule:
     return next(r for r in RULES if r.name == name)
 
 
+# A secret-named key and its separator, for masking in config files (below).
+CONFIG_KEY_SEP_RE = re.compile(
+    rf"(?i)(?<![\w.-])['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*")
+LONE_MARKER_RE = re.compile(r"['\"]?\w{0,4}…\[redacted \d+ chars\]['\"]?\s*")
+
+
+def _mask_after_config_key(text: str) -> str:
+    """In a config file, everything after the first secret-named key on the line: a value the
+    rules decline to report (it has spaces, sits in an aligned flow map, or ends at a bare
+    CR) must not show beside one they do report (UNVAR-142 QC). A lone redaction marker,
+    the usual case, is kept as it is."""
+    key = CONFIG_KEY_SEP_RE.search(text)
+    if key is None or not text[key.end():] or LONE_MARKER_RE.fullmatch(text, key.end()):
+        return text
+    return text[:key.end()] + "…[redacted]"
+
+
 def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
     """Redact every matched value on a line. Never returns a line containing a raw value."""
     matches = list(matches)
@@ -465,6 +485,8 @@ def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
         rule = _rule(m.rule)
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""
         out = out.replace(m.raw, f"{keep}…[redacted {len(m.raw)} chars]")
+    if any(is_config_path(m.path) for m in matches):
+        out = _mask_after_config_key(out)
     out = out.strip()[:200]
     if any(m.raw in out for m in matches):
         return "[line redacted]"
