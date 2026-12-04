@@ -172,18 +172,23 @@ def _sast_rules(value: object, base: Path | None) -> DoctorCheck:
     needed = note != opengrep.NO_RULES
     needed_for = ("sast scanner (Opengrep rules)" if needed else
                   "nothing: scanners.sast.rules is not set")
-    refresh = "put the consultant's Opengrep rule files (.yml, .yaml) in this folder"
     if rules is not None:
         count = len(opengrep.rule_files(rules))
-        return _check(name="sast rules", kind="data", status="present",
-                      detail=f"{count} rule {'file' if count == 1 else 'files'} in {rules}",
-                      needed=needed, needed_for=needed_for, refresh=refresh)
+        # The table prints a present row's note, not its detail, so the count goes there.
+        return _check(name="sast rules", kind="data", status="present", detail=f"in {rules}",
+                      note=f"{count} rule {'file' if count == 1 else 'files'}",
+                      needed=needed, needed_for=needed_for,
+                      refresh=f"put Opengrep rule files (.yml, .yaml) in {rules}")
     status: Status = "unreadable"
+    refresh = ("set scanners.sast.rules to a local folder of Opengrep rule files "
+               "(.yml, .yaml)")
     if note == opengrep.NO_RULES:
         status = "absent"
         note = "scanners.sast.rules is not set"
-    elif note.startswith(("rules directory not found", "no rule files")):
+    elif note.startswith((opengrep.RULES_NOT_FOUND, opengrep.NO_RULE_FILES)):
+        # An existing folder with no rule files is shown as absent, its detail says empty.
         status = "absent"
+        refresh = "put Opengrep rule files (.yml, .yaml) in the scanners.sast.rules folder"
     return _check(name="sast rules", kind="data", status=status, detail=note, needed=needed,
                   needed_for=needed_for, refresh=refresh)
 

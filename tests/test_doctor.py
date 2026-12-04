@@ -477,6 +477,8 @@ def test_sast_rows_are_not_needed_without_rules(env: FakeEnv, tmp_path: Path):
         assert rows[name]["needed"] is False and rows[name]["ready"] is True, rows[name]
         assert rows[name]["status"] == "absent"
     assert "sast" in rows["opengrep"]["needed_for"]
+    # No folder to put rules in: the refresh says to configure one.
+    assert "set scanners.sast.rules" in rows["sast rules"]["refresh"]
 
 
 def test_missing_opengrep_fails_when_rules_are_set(env: FakeEnv, tmp_path: Path):
@@ -519,7 +521,18 @@ def test_the_rules_folder_is_absent_empty_or_counted(env: FakeEnv, tmp_path: Pat
     (rules / "sub" / "b.yaml").write_text("rules: []\n", encoding="utf-8")
     code, report = _doctor("-e", str(eng))
     row = _rows(report)["sast rules"]
-    assert code == 0 and row["status"] == "present" and "2 rule files" in row["detail"]
+    assert code == 0 and row["status"] == "present" and row["note"] == "2 rule files"
+    assert str(rules.resolve()) in row["detail"]
+    assert str(rules.resolve()) in row["refresh"]
+
+
+def test_the_rule_file_count_shows_in_the_table(env: FakeEnv, tmp_path: Path):
+    # The table prints a present row's note, not its detail: the count must be in the note.
+    eng = _sast_engagement(tmp_path)
+    (eng / "rules").mkdir()
+    (eng / "rules" / "one.yml").write_text("rules: []\n", encoding="utf-8")
+    out = runner.invoke(app, ["doctor", "-e", str(eng)], env={"COLUMNS": "200"})
+    assert "sast rules: 1 rule file" in out.output and "1 rule files" not in out.output
 
 
 def test_a_registry_value_is_not_a_usable_rules_folder(env: FakeEnv, tmp_path: Path):
