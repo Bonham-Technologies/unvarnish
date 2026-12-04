@@ -676,6 +676,12 @@ QC_MIXED = [
     ("c.yaml", f"{{password: {QC_S} {QC_T}, token: {QC_S2}}}\n"),
     (".env", f"SECRET={QC_S}\rTOKEN={QC_S2}\r\n"),
     (".env", f"SECRET={QC_S}\u2028TOKEN={QC_S2}\n"),
+    ("w.yaml", f"env: [{{name: API_TOKEN, value: {QC_S2}}}, "
+     f"{{name: DB_PASSWORD, value: {QC_S} {QC_T}}}]\n"),
+    ("w.yaml", f"env: [{{name: DB_PASSWORD, value: {QC_S} {QC_T}}}, "
+     f"{{name: API_TOKEN, value: {QC_S2}}}]\n"),
+    ("w.yaml", f"env: [{{name: API_TOKEN, value: {QC_S2}}}, "
+     f"{{value: {QC_S} {QC_T}, name: DB_PASSWORD}}]\n"),
 ]
 
 
@@ -689,6 +695,14 @@ def test_an_unreported_value_beside_a_reported_one_stays_hidden(path: str, text:
             excerpt = redact_line(line, [m for m in found if m.line_text == line])
             for fragment in (QC_S, QC_S2, QC_T):
                 assert fragment not in excerpt, (fragment, excerpt)
+
+
+def test_a_lone_redacted_value_keeps_its_marker_in_a_config_file():
+    key = "sk-ant-" + "api03-Wq8Lz3Nx7Rv2Tk5Pm9Hb4Jc"
+    for line in (f"api_key: {key}", f"api_key: '{key}'"):
+        found = scan_text("c.yaml", line + "\n")
+        assert redact_line(found[0].line_text, found).startswith("api_key: "), line
+        assert "sk-a…[redacted" in redact_line(found[0].line_text, found), line
 
 
 def test_unquoted_config_rule_stays_linear_on_a_long_line():

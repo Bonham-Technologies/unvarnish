@@ -460,17 +460,20 @@ def _rule(name: str) -> SecretRule:
     return next(r for r in RULES if r.name == name)
 
 
-# A secret-named key and its separator, for masking in config files (below).
+# A secret-named key, or a Kubernetes `value:` (its secret name sits in `name:`), and its
+# separator, for masking in config files (below).
 CONFIG_KEY_SEP_RE = re.compile(
-    rf"(?i)(?<![\w.-])['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*")
-LONE_MARKER_RE = re.compile(r"['\"]?\w{0,4}…\[redacted \d+ chars\]['\"]?\s*")
+    rf"(?i)(?<![\w.-])(?:['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?|value)[ \t]*[:=][ \t]*")
+# One redaction marker (with a kept key prefix such as `sk-a`), quoted or not. A comment
+# after it is masked too: it may hold the rest of a value an INI parser reads as one.
+LONE_MARKER_RE = re.compile(r"['\"]?\S{0,4}…\[redacted \d+ chars\]['\"]?\s*")
 
 
 def _mask_after_config_key(text: str) -> str:
-    """In a config file, everything after the first secret-named key on the line: a value the
-    rules decline to report (it has spaces, sits in an aligned flow map, or ends at a bare
-    CR) must not show beside one they do report (UNVAR-142 QC). A lone redaction marker,
-    the usual case, is kept as it is."""
+    """In a config file, everything after the first secret-named key (or Kubernetes `value:`)
+    on the line: a value the rules decline to report (it has spaces, sits in an aligned flow
+    map, or ends at a bare CR) must not show beside one they do report (UNVAR-142 QC). A lone
+    redaction marker, the usual case, is kept as it is."""
     key = CONFIG_KEY_SEP_RE.search(text)
     if key is None or not text[key.end():] or LONE_MARKER_RE.fullmatch(text, key.end()):
         return text
