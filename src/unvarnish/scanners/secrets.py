@@ -134,7 +134,12 @@ def _plausible_url_password(raw: str) -> bool:
 NOT_A_LITERAL_PREFIXES = ("*", "&", "!", "|", ">", "/", "./", "../", "~/", "ENC[")
 
 
+MIN_UNQUOTED_CHARS, MAX_UNQUOTED_CHARS = 8, 1024
+
+
 def _plausible_unquoted_value(raw: str) -> bool:
+    if not MIN_UNQUOTED_CHARS <= len(raw) <= MAX_UNQUOTED_CHARS:
+        return False
     if "://" in raw and "@" in raw:  # a URL's password is the URL rules' (one finding)
         return False
     return not raw.startswith(NOT_A_LITERAL_PREFIXES) and _plausible_generic_value(raw)
@@ -218,40 +223,51 @@ RULES: list[SecretRule] = [
     # the rule above. The password runs to the last "@" before the path, as USERINFO_RE
     # reads it, so one with a raw "@" is redacted whole. The user may be empty, here and in
     # the rule above (`redis://:pw@host`); an image digest after a tag
-    # (`docker://nginx:1.25@sha256:...`) is not a host. Every run is bounded, and the "://"
-    # hint skips lines without a URL.
+    # (`docker://nginx:1.25@sha256:...`) is not a host. Only the last "@" before the host
+    # ends the password, so one longer than the window with a raw "@" is not reported rather
+    # than cut short with its tail left in the excerpt. Every run is bounded or possessive,
+    # and the "://" hint skips lines without a URL.
     SecretRule(
         "url_password",
         re.compile(
             rf"(?<![A-Za-z0-9+.-])(?!(?:{_DB_SCHEMES})://)[A-Za-z][A-Za-z0-9+.-]{{0,31}}://"
             r"[^\s:/?#@'\"`<>\[\]]{0,256}:([^\s/?#'\"`<>]{1,256})@"
-            r"(?!sha(?:256|384|512):)[^\s/?#@'\"`<>]"
+            r"(?![^\s/?#@'\"`<>]*+@)(?!sha(?:256|384|512):)[^\s/?#@'\"`<>]"
         ),
         Severity.critical, "URL with embedded password", value_group=1,
         validate=_plausible_url_password,
     ),
     # `password: s3cret`, `db.password = s3cret`, `//registry/:_authToken=npm_...` in YAML,
     # INI, .npmrc and .env-style files (UNVAR-142). Quoted values are the rule above's. A Helm
-    # `existingSecret` names a Secret object, not a value.
+    # `existingSecret` names a Secret object, not a value. The value is one token that runs to
+    # the end of the line or a " #" comment, or, after "{" or ", " (a YAML flow mapping), to
+    # the next "," or "}": a match never ends inside a value, so no tail of it is left in the
+    # excerpt, and a value with spaces is not reported. The run is possessive, so a long line
+    # is read once.
     SecretRule(
         "config_assignment",
         re.compile(
-            rf"(?i)(?<![\w.-])['\"]?[\w.-]{{0,64}}(?<!existing)(?<!existing[_-])"
-            rf"(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*"
-            r"([^\s'\"`]{8,1024})(?![^\s'\"`])"
+            rf"(?i)((?<=[{{,])|(?<=[{{,][ \t]))?(?<![\w.-])['\"]?[\w.-]{{0,64}}"
+            rf"(?<!existing)(?<!existing[_-])(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*"
+            r"((?(1)[^\s,}'\"`][^\s,}]*+|[^\s'\"`]\S*+))"
+            r"(?(1)(?=[ \t]*[,}])|(?=[ \t\r]*$|[ \t]+#))"
         ),
-        Severity.critical, "Hardcoded credential in a configuration file", value_group=1,
+        Severity.critical, "Hardcoded credential in a configuration file", value_group=2,
         validate=_plausible_unquoted_value, applies=is_config_path,
     ),
     # A Kubernetes `env` entry with a secret name and a literal value (UNVAR-142): this
-    # pattern reads the one-line flow form; `KubeEnvTracker` reads the usual two-line form.
+    # pattern reads the one-line flow form; `KubeEnvTracker` reads the usual two-line form. A
+    # quoted value runs to its closing quote (`\"` and `''` stay inside it), a plain one to the
+    # next "," or "}"; anything else is not reported, so no tail of a value is left behind.
     SecretRule(
         "kubernetes_env",
         re.compile(
             rf"(?i)\{{[ \t]*name:[ \t]*['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?[ \t]*,"
-            r"[ \t]*value:[ \t]*['\"]?([^\s,}'\"]{8,1024})(?![^\s,}'\"])"
+            r"[ \t]*value:[ \t]*(?:(\")|(')|)"
+            r"((?(1)(?:[^\"\\\r\n]|\\.)*+|(?(2)(?:[^'\r\n]|'')*+|[^\s,}'\"][^\s,}]*+)))"
+            r"(?(1)\"|(?(2)'|(?=[ \t]*[,}])))"
         ),
-        Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=1,
+        Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=3,
         validate=_plausible_unquoted_value, applies=is_yaml_path,
     ),
 ]
@@ -262,12 +278,19 @@ K8S_VALUE_RE = re.compile(r"^([ \t]*(?:-[ \t]+)?)value:[ \t]*(\S.{0,1023})$")
 SECRET_NAME_RE = re.compile(rf"(?i)[\w.-]{{0,64}}(?:{_CONFIG_KEYS})")
 
 
+YAML_DOUBLE_QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*+)"')
+YAML_SINGLE_QUOTED_RE = re.compile(r"'((?:[^']|'')*+)'")
+
+
 def _yaml_scalar(text: str) -> str:
-    """The scalar a YAML value holds: the text inside its quotes, or up to a comment."""
+    """The scalar a YAML value holds, as written: the text inside its quotes (an escaped `\"`
+    or a doubled `''` stays inside), or up to a comment. An unclosed quote runs to the end of
+    the line, so the whole value is redacted, never a prefix of it."""
     text = text.strip()
     if text[:1] in ("'", '"'):
-        end = text.find(text[0], 1)
-        return text[1:end] if end > 0 else text[1:]
+        quoted = YAML_DOUBLE_QUOTED_RE if text[0] == '"' else YAML_SINGLE_QUOTED_RE
+        m = quoted.match(text)
+        return m.group(1) if m else text[1:]
     return text.split(" #", 1)[0].strip()
 
 

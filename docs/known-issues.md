@@ -347,11 +347,16 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   (`ENV DB_PASSWORD=...`) or shell scripts. Its key must end in a secret word (`password`,
   `token`, `api_key`, `secret_key`, ...), so `SECRET_KEY_BASE` or a key ending in `_KEY`
   alone is missed, and a non-secret key ending in one (`num_token: 12345678`) is reported.
-  Values shorter than 8 characters or longer than 1024 are not reported, nor are values with
-  spaces. A Kubernetes `env` entry is read in the flow form and in the block form with `name`
-  before `value` and nothing between them. A URL password is reported in any file, Markdown
-  included, unless it is a placeholder; one longer than 256 characters, with a raw `/`, `#`
-  or `?`, or in a lockfile on the working tree (lockfiles are read in history only) is not.
+  The value must be one unquoted token running to the end of the line or a ` #` comment
+  (in a YAML flow mapping, to the next `,` or `}`), 8 to 1024 characters long; anything
+  else (a value with spaces, `S3cret more words`, or a properties `\ ` escape) is not
+  reported, so a match never leaves part of a value in the excerpt. Text after ` #` is read
+  as a comment in every format, though an INI parser without inline comments reads it as
+  part of the value, and it stays in the excerpt. A Kubernetes `env` entry is read in the
+  flow form and in the block form with `name` before `value` and nothing between them; its
+  quoted values may hold spaces. A URL password is reported in any file, Markdown included,
+  unless it is a placeholder; one longer than 256 characters, with a raw `/`, `#` or `?`, or
+  in a lockfile on the working tree (lockfiles are read in history only) is not.
   Two rules matching the same value on one line make one match, so a value repeated on one
   line counts once in the "more occurrences" note.
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through

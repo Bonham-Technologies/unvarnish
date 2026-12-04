@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from tests.conftest import LEAKED_DB_URL, LEAKED_KEY
 from unvarnish.artifacts import read_artifact
 from unvarnish.engagement import Engagement
@@ -596,3 +598,76 @@ def test_long_unquoted_values_are_reported_whole():
         found = scan_text(path, text)
         assert [m.raw for m in found] == [value], path
         assert value[-12:] not in redact_line(found[0].line_text, found)
+
+
+# --- UNVAR-142 QC: a match never ends inside the value, so no tail of it survives ------------
+QC_S = "Sx" + "Qz7Lm2Vp9K"
+QC_S2 = "Sy" + "Rw4Hn8Bt3J"
+QC_T = "TAIL" + "wB4nR8"
+# (path, text, the raws expected; [] when the value is not reported at all)
+QC_SHAPES = [
+    # config values: one token to the end of the line or a " #" comment, or not reported
+    ("c.yaml", f"password: {QC_S} {QC_T} horse\n", []),
+    ("c.yaml", f"api_token: {QC_S}'{QC_T}\n", [f"{QC_S}'{QC_T}"]),
+    ("c.yaml", f"secret: {QC_S}#{QC_T}\n", [f"{QC_S}#{QC_T}"]),
+    ("c.yaml", f"password: {QC_S} {QC_T} # rotated\n", []),
+    ("c.yaml", f"password: {QC_S}  # rotated 2026\n", [QC_S]),
+    ("c.yaml", f"{{user: admin, password: {QC_S}, token: {QC_S2}}}\n", [QC_S, QC_S2]),
+    (".env", f"SECRET={QC_S} {QC_T}\n", []),
+    (".env", f'PASSWORD={QC_S}"{QC_T}\n', [f'{QC_S}"{QC_T}']),
+    (".env", f"API_KEY={QC_S}`{QC_T}\n", [f"{QC_S}`{QC_T}"]),
+    ("a.ini", f"password = {QC_S}'s{QC_T}\n", [f"{QC_S}'s{QC_T}"]),
+    ("a.ini", f"password = {QC_S} ; {QC_T} note\n", []),
+    ("a.properties", f"db.password={QC_S}\\ {QC_T}\n", []),
+    # Kubernetes values: a quoted value to its closing quote, a plain one to "," or "}"
+    ("d.yaml", f'- name: DB_PASSWORD\n  value: "{QC_S}\\"{QC_T}"\n', [f'{QC_S}\\"{QC_T}']),
+    ("d.yaml", f"- name: API_TOKEN\n  value: '{QC_S}''{QC_T}'\n", [f"{QC_S}''{QC_T}"]),
+    ("d.yaml", f"- name: API_TOKEN\n  value: {QC_S} {QC_T} # c\n", [f"{QC_S} {QC_T}"]),
+    ("w.yaml", f"env: [{{name: API_TOKEN, value: '{QC_S} {QC_T}'}}]\n", [f"{QC_S} {QC_T}"]),
+    ("w.yaml", f'env: [{{name: X_SECRET, value: "{QC_S},{QC_T}"}}]\n', [f"{QC_S},{QC_T}"]),
+    ("w.yaml", f"env: [{{name: X_SECRET, value: {QC_S}}}]\n", [QC_S]),
+    # a URL password longer than the 256-character window with a raw "@" in it
+    ("f.py", f"u = 'https://u:{QC_S}@{'x' * 300}{QC_T}@h.example/x'\n", []),
+]
+
+
+@pytest.mark.parametrize(("path", "text", "raws"), QC_SHAPES)
+def test_no_tail_of_a_value_survives_in_the_excerpt(path: str, text: str, raws: list[str]):
+    found = scan_text(path, text)
+    assert [m.raw for m in found] == raws
+    for line in {m.line_text for m in found}:
+        excerpt = redact_line(line, [m for m in found if m.line_text == line])
+        for fragment in (QC_S, QC_S2, QC_T):
+            assert fragment not in excerpt, (fragment, excerpt)
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, f"+++ b/{path}",
+                                       *("+" + line for line in text.splitlines())]))
+    assert [m.raw for m in history] == raws
+    for m in history:
+        excerpt = redact_line(m.line_text, [h for h in history if h.line_text == m.line_text])
+        assert QC_T not in excerpt and QC_S not in excerpt
+
+
+def test_no_tail_of_a_value_survives_in_the_artifact(engagement: Engagement, tmp_path: Path):
+    files: dict[str, str] = {}
+    for n, (path, text, _) in enumerate(QC_SHAPES):
+        name = f"d{n}/{path}"
+        files[name] = text
+    pile = tmp_path / "pile"
+    for name, text in files.items():
+        (pile / name).parent.mkdir(parents=True, exist_ok=True)
+        (pile / name).write_text(text, encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    _scan(engagement, "pile")
+    raw_json = engagement.tool_paths("pile").scanner_findings.read_text(encoding="utf-8")
+    for fragment in (QC_S, QC_S2, QC_T):
+        assert fragment not in raw_json, fragment
+
+
+def test_unquoted_config_rule_stays_linear_on_a_long_line():
+    import time
+
+    for unit in ("pwd:", "token:", "api_key=", "'token':'", "a.password: "):
+        line = unit * (200_000 // len(unit))
+        start = time.perf_counter()
+        scan_text("c.yaml", line + "\n")
+        assert time.perf_counter() - start < 1, unit
