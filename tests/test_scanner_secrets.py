@@ -393,3 +393,150 @@ def test_build_output_secret_found_without_git_history(engagement: Engagement, t
     out = _scan(engagement, "pile")
     hits = [f for f in out.findings if f.evidence[0].path == "dist/bundle.js"]
     assert hits and all(f.severity == Severity.critical for f in hits)
+
+
+# --- UNVAR-142: passwords in URLs and unquoted config values -------------------
+# Every credential-shaped fixture is built from fragments, like the ones above.
+URL_PW_CODE = "Vq7pL2" + "xR9mZk4"
+URL_PW_PIP = "Pp9wQ4" + "zT6nYb2"
+NPM_TOKEN = "npm_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"
+YAML_PASSWORD = "Hq3!vN8" + "sW2rLx"
+YAML_API_TOKEN = "tk_" + "7Fh2Kd9Lm4Qp8Rs1"
+SMTP_PW = "Mx4rT8" + "vB2nQw"
+REQ_PW = "Bu1ld3r" + "Kp9Zq7"
+K8S_PW = "Kz8Wn3" + "pR5tYv"
+K8S_FLOW_TOKEN = "Fl0w" + "Tk9Jh2Gd"
+FIXTURE_VALUES = [URL_PW_CODE, URL_PW_PIP, NPM_TOKEN, YAML_PASSWORD, YAML_API_TOKEN, SMTP_PW,
+                  REQ_PW, K8S_PW, K8S_FLOW_TOKEN]
+
+UNVAR_142_FILES = {
+    "app.py": f'BASE = "https://svc:{URL_PW_CODE}@api.internal.example/v1"\n',
+    "pip.conf": f"[global]\nindex-url = https://ci:{URL_PW_PIP}@pypi.internal.example/simple\n",
+    ".npmrc": f"//registry.npmjs.org/:_authToken={NPM_TOKEN}\n",
+    "config.yaml": f"db:\n  password: {YAML_PASSWORD}\n  api_token: {YAML_API_TOKEN}\n",
+    ".env": f"SMTP_URL=smtps://mailer:{SMTP_PW}@smtp.internal.example:465\n",
+    "requirements.txt": (f"--index-url https://builder:{REQ_PW}@pypi.internal.example/simple\n"
+                         "requests==2.32.3\n"),
+    "deploy.yaml": ("spec:\n  containers:\n    - name: app\n      env:\n"
+                    "        - name: LOG_LEVEL\n          value: debug-verbose\n"
+                    f"        - name: DB_PASSWORD\n          value: {K8S_PW}\n"),
+    "worker.yaml": ("env: [{name: MODE, value: production},"
+                    f" {{name: API_TOKEN, value: {K8S_FLOW_TOKEN}}}]\n"),
+    "notes.md": ("Run against http://localhost:3000 after cloning git@github.com:org/repo.git;\n"
+                 "questions to ops@internal.example or https://internal.example/help.\n"),
+}
+
+
+def test_urls_and_unquoted_config_values_are_findings(engagement: Engagement, tmp_path: Path):
+    out = _scan_pile(engagement, tmp_path, UNVAR_142_FILES)
+    by_path: dict[str, list] = {}
+    for f in out.findings:
+        by_path.setdefault(f.evidence[0].path, []).append(f)
+    for path in ("app.py", "pip.conf", ".npmrc", ".env", "requirements.txt", "deploy.yaml",
+                 "worker.yaml"):
+        assert len(by_path.get(path, [])) >= 1, (path, sorted(by_path))
+    assert len(by_path["config.yaml"]) == 2  # password and api_token
+    assert len(by_path["deploy.yaml"]) == 1  # only the secret-named entry
+    assert len(by_path["worker.yaml"]) == 1
+    assert "notes.md" not in by_path
+    for fs in by_path.values():
+        for f in fs:
+            assert f.severity == Severity.critical
+            ev = f.evidence[0]
+            assert ev.fingerprint and len(ev.fingerprint) == 12
+            assert "redacted" in (ev.excerpt or "")
+    raw_json = engagement.tool_paths("pile").scanner_findings.read_text(encoding="utf-8")
+    for value in FIXTURE_VALUES:
+        assert value not in raw_json, value
+
+
+def test_url_password_rule_and_its_negatives():
+    for text in (f'u = "https://svc:{URL_PW_CODE}@api.internal.example/v1"\n',
+                 f"amqps://u:{URL_PW_CODE}@mq.internal.example\n",
+                 f"postgresql+psycopg2://u:{URL_PW_CODE}@db.internal.example/app\n"):
+        found = scan_text("f.py", text)
+        assert [m.raw for m in found] == [URL_PW_CODE], text
+    # a database URL keeps its own rule, once
+    db = scan_text("f.py", f'db = "{LEAKED_DB_URL}"\n')
+    assert [m.rule for m in db] == ["connection_string"]
+    for text in ("http://localhost:3000\n", "git@github.com:org/repo.git\n",
+                 "mail ops@internal.example\n", "https://internal.example?e=a@b.example\n",
+                 "https://u:${PASSWORD}@h.example\n", "https://u:<password>@h.example\n",
+                 "https://u:changeme@h.example\n", "https://u:xxx@h.example\n",
+                 "https://u:@h.example\n", "https://user:password@h.example\n",
+                 'f"https://{user}:{password}@h.example"\n',
+                 "https://u:%(password)s@h.example\n"):
+        assert scan_text("f.py", text) == [], text
+
+
+def test_unquoted_config_placeholders_and_code_are_not_findings():
+    yaml = ("password: changeme\napi_token: ${API_TOKEN}\nsecret: <password>\ntoken: xxx\n"
+            "password:\nauth_token: xxxxxxxxxxxx\nclient_secret: ${{ secrets.CLIENT }}\n"
+            "password: *db_password\nsecret: /run/secrets/db\nmax_tokens: 4096000000\n"
+            "password_file: /etc/app/pw.txt\n")
+    assert scan_text("config.yaml", yaml) == []
+    assert scan_text(".env", "DB_PASSWORD=${DB_PASSWORD}\nAPI_KEY=changeme\n") == []
+    assert scan_text("app.ini", "password = <password>\n") == []
+    k8s = ("env:\n  - name: DB_PASSWORD\n    value: changeme\n"
+           "  - name: API_TOKEN\n    valueFrom:\n      secretKeyRef: {name: s, key: k}\n"
+           "  - name: JWT_SECRET\n    value: ${JWT_SECRET}\n")
+    assert scan_text("deploy.yaml", k8s) == []
+    # Ordinary code: an unquoted value is a call or a type, never a literal.
+    code = ("password = get_password()\ntoken: str\napi_key = settings.API_KEY\n"
+            "secret: Optional[str] = None\npassword = os.environ['DB_PASSWORD']\n")
+    for path in ("app.py", "app.ts", "Main.java"):
+        assert scan_text(path, code) == [], path
+
+
+def test_unquoted_config_value_rule():
+    assert [m.raw for m in scan_text("c.yml", f"  password: {YAML_PASSWORD}  # prod\n")] \
+        == [YAML_PASSWORD]
+    assert [m.raw for m in scan_text("app.ini", f"db.password = {YAML_PASSWORD}\n")] \
+        == [YAML_PASSWORD]
+    assert [m.raw for m in scan_text(".env.local", f"export API_KEY={YAML_API_TOKEN}\n")] \
+        == [YAML_API_TOKEN]
+    npm = scan_text(".npmrc", f"//registry.npmjs.org/:_authToken={NPM_TOKEN}\n")
+    assert [m.raw for m in npm] == [NPM_TOKEN]
+    assert NPM_TOKEN not in redact_line(npm[0].line_text, npm)
+    # a value another rule already matched on the line is one match, not two
+    token = "ghp_" + "Zq7Xw2Vr9Ts4Up6Ny8Mk3Lj5Hg1Fd0Sa7Pb2"
+    assert [m.rule for m in scan_text("c.yaml", f"token: {token}\n")] == ["github_token"]
+
+
+def test_kubernetes_env_literal_in_history():
+    lines = ["\x1e" + "c" * 40, "+++ b/k8s/deploy.yaml",
+             "+        - name: DB_PASSWORD", f"+          value: '{K8S_PW}'"]
+    matches = scan_history_lines(iter(lines))
+    assert [(m.rule, m.raw) for m in matches] == [("kubernetes_env", K8S_PW)]
+
+
+def test_env_file_finding_counts_a_url_with_a_password(engagement: Engagement,
+                                                       tmp_path: Path):
+    from unvarnish.scanners.client_exposure import ClientExposureScanner
+
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / ".env").write_text(
+        f"SMTP_URL=smtps://mailer:{SMTP_PW}@smtp.internal.example:465\n"
+        "HOME_URL=https://internal.example/\nCACHE_URL=redis://cache:${REDIS_PW}@cache:6379\n",
+        encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile")
+    assert InventoryPhase().run(ctx).status == PhaseStatus.ok
+    assert GitPhase().run(ctx).status == PhaseStatus.ok
+    assert ScanPhase(scanners=[ClientExposureScanner()]).run(ctx).status == PhaseStatus.ok
+    out = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+    creds = [f for f in out.findings if f.title == "Credentials in committed .env file"]
+    assert len(creds) == 1
+    assert len(creds[0].evidence) == 1 and creds[0].evidence[0].line_start == 1
+    raw_json = ctx.paths.scanner_findings.read_text(encoding="utf-8")
+    assert SMTP_PW not in raw_json
+
+
+def test_url_password_with_a_raw_at_sign_is_redacted_whole():
+    pw = "abc1@" + "Defg9"
+    text = f"u = 'https://u:{pw}@h.example/x?e=a@b.example'\n"
+    found = scan_text("f.py", text)
+    assert [m.raw for m in found] == [pw]
+    excerpt = redact_line(found[0].line_text, found)
+    assert "Defg9" not in excerpt and "h.example/x" in excerpt

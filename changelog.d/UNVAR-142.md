@@ -1,0 +1,1 @@
+- The built-in secret rules now report a password in any scheme URL (`https://user:pass@host`, a pip `--index-url`), an unquoted value after a secret-named key in YAML, INI, `.npmrc` and `.env`-style files, and a literal Kubernetes `env` value with a secret name; a committed `.env` file counts a URL with a password as a credential. Scans rerun once. (UNVAR-142)
