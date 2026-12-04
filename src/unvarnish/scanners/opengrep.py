@@ -27,9 +27,6 @@ OPENGREP_FLAGS = ["--json", "--disable-version-check", "--no-git-ignore",
 OK_CODES = (0, 1)
 NO_RULES = ("no rules directory configured; set scanners.sast.rules to a local Opengrep "
             "rules directory")
-# How resolve_rules' notes start when the folder is missing or holds no rules (doctor, UNVAR-145).
-RULES_NOT_FOUND = "rules directory not found"
-NO_RULE_FILES = "no rule files"
 
 
 def is_registry_value(value: str) -> bool:
@@ -57,9 +54,9 @@ def resolve_rules(value: object, base: Path | None) -> tuple[Path | None, str | 
             path = (base or Path.cwd()) / path
         path = path.resolve()
         if not path.is_dir():
-            return None, f"{RULES_NOT_FOUND}: {path}"
+            return None, f"rules directory not found: {path}"
         if not rule_files(path):
-            return None, f"{NO_RULE_FILES} (.yml, .yaml) in {path}"
+            return None, f"no rule files (.yml, .yaml) in {path}"
     except (OSError, RuntimeError, ValueError) as exc:
         return None, f"rules directory not usable: {text!r} ({type(exc).__name__})"
     return path, None
