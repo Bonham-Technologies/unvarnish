@@ -451,7 +451,7 @@ def redact_excerpt(line: str, raws: Iterable[str] = ()) -> str:
 
 
 def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = (),
-              start: int = 0) -> str:
+              start: int | None = None) -> str:
     """The line up to `key` and its separator, then a redaction marker: never the value.
     `raws` are the other values to redact from what comes before the key. The key is looked
     for from column `start` (where the YAML key node begins) and must stand as a whole name;
@@ -461,14 +461,14 @@ def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = (),
     value written with escapes or wrapped across lines never matches its parsed text, and
     the key must begin there (after an optional tag, anchor or quote): an escaped key
     (`"pass\\u0077ord"`) is withheld rather than cut at its name inside the value."""
-    found = re.compile(r"(?<![\w.\-])" + re.escape(key) + r"(?![\w.\-])").search(line, start)
+    found = re.compile(r"(?<![\w.\-])" + re.escape(key) + r"(?![\w.\-])").search(line, start or 0)
     if found is None:
         return "[line redacted]"
     i = found.start()
-    if start and not KEY_LEAD_RE.fullmatch(line, start, i):
+    if start is not None and not KEY_LEAD_RE.fullmatch(line, start, i):
         return "[line redacted]"
     m = re.match(r"[\"']?[ \t]*[:=\s][ \t]*[\"']?", line[i + len(key):])
-    head = line[start:i + len(key)] + (m.group(0) if m else "")
+    head = line[start or 0:i + len(key)] + (m.group(0) if m else "")
     every = [r for r in (raw, *raws) if r]
     if _splits_value(line, len(head), every):
         return "[line redacted]"
@@ -592,7 +592,7 @@ class _Hit:
     raw: str | None = None
     notes: list[str] = field(default_factory=list)
     fingerprint: str | None = None
-    start: int = 0  # the column `key` is looked for from
+    start: int | None = None  # the YAML key node's column; None outside YAML
 
     def evidence(self, raws: Iterable[str]) -> Evidence:
         """The hit's evidence, with every credential value found in its file redacted, not
@@ -731,7 +731,7 @@ class DeploymentExposureScanner:
                 for rid, hits in self._hits.items() if hits and rid not in ignored]
 
     def _hit(self, rule: str, path: str, line: int, text: str, note: str | None = None,
-             raw: str | None = None, key: str | None = None, start: int = 0) -> None:
+             raw: str | None = None, key: str | None = None, start: int | None = None) -> None:
         fp = fingerprint(raw) if raw else None
         if raw:
             self._raws.setdefault(path, set()).add(raw)

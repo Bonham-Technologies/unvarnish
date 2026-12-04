@@ -571,10 +571,12 @@ COMPOSE_HDR = "services:\n  app:\n    image: app:1\n    environment:\n"
      "token: abcdefghijk}\n", "k8s_secret_literal"),
     ("k8s/s.yaml", SECRET_HDR + f'stringData:\n  "pass\\u0077ord": "{HALF_A} password '
      f'{HALF_B}\n    more"\n', "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f'stringData: {{\n"pass\\u0077ord": "{HALF_A} password '
+     f'{HALF_B}\n  more"}}\n', "k8s_secret_literal"),
 ], ids=["space", "json-quoted", "equals", "slash", "flow", "flow-fallback", "compose-equals",
         "compose-space", "compose-flow", "dockerfile", "flow-single-quote-escape",
         "flow-double-quote-escape", "flow-unicode-escape", "flow-wrapped-quoted",
-        "flow-wrapped-plain", "escaped-key"])
+        "flow-wrapped-plain", "escaped-key", "escaped-key-column-0"])
 def test_no_fragment_of_a_value_survives_a_cut(tmp_path: Path, path: str, text: str,
                                                rule: str):
     """UNVAR-144 QC: the key's name inside a value (after a space, `=`, `/`, a quote or a
