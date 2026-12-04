@@ -342,6 +342,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   U+034F, U+115F/U+1160/U+3164 Hangul fillers, U+180E) are neither reported nor escaped, and
   a path or file name with a hidden character is escaped in documents and exports but kept
   raw in the JSON artifacts, which need it to open the file.
+- [UNVAR-142] The unquoted secret rule reads YAML, INI, `.cfg`, `.conf`, `.properties`,
+  `.env*`, `.npmrc`, `.pypirc` and `.yarnrc` files only, never source code, Dockerfiles
+  (`ENV DB_PASSWORD=...`) or shell scripts. Its key must end in a secret word (`password`,
+  `token`, `api_key`, `secret_key`, ...), so `SECRET_KEY_BASE` or a key ending in `_KEY`
+  alone is missed, and a non-secret key ending in one (`num_token: 12345678`) is reported.
+  Values shorter than 8 characters or longer than 1024 are not reported, nor are values with
+  spaces. A Kubernetes `env` entry is read in the flow form and in the block form with `name`
+  before `value` and nothing between them. A URL password is reported in any file, Markdown
+  included, unless it is a placeholder; one longer than 256 characters, with a raw `/`, `#`
+  or `?`, or in a lockfile on the working tree (lockfiles are read in history only) is not.
+  Two rules matching the same value on one line make one match, so a value repeated on one
+  line counts once in the "more occurrences" note.
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through
   the files in it: an empty directory with a hidden character in its name is not reported.
   Gitignored files and tool caches are not checked, and runs of variation selectors or

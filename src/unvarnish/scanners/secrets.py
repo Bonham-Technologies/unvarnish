@@ -115,18 +115,28 @@ def _plausible_generic_value(raw: str) -> bool:
     return shannon_entropy(v) >= 2.5 or any(ch.isdigit() or not ch.isalnum() for ch in v)
 
 
+PERCENT_ESCAPE_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
 def _plausible_url_password(raw: str) -> bool:
-    """A URL password that is not an f-string or format field (`{password}`, `%s`)."""
-    if raw.startswith(("{", "%")) or raw.endswith("}"):
+    """A URL password that is not an f-string or format field (`{password}`, `%s`); one that
+    starts with a percent escape (`%21...`) is a real, encoded password. Anonymous FTP's
+    conventional `anonymous:anonymous` is not a secret."""
+    if raw.startswith("{") or raw.endswith("}") or raw.lower() == "anonymous":
+        return False
+    if raw.startswith("%") and not PERCENT_ESCAPE_RE.match(raw):
         return False
     return _plausible_generic_value(raw)
 
 
-# An unquoted value that is a YAML alias, tag or block marker, or a file path, not a secret.
-NOT_A_LITERAL_PREFIXES = ("*", "&", "!", "|", ">", "/", "./", "../", "~/")
+# An unquoted value that is a YAML alias, tag or block marker, a file path, or a SOPS
+# ciphertext (`ENC[AES256_GCM,...]`, committed encrypted by design), not a secret.
+NOT_A_LITERAL_PREFIXES = ("*", "&", "!", "|", ">", "/", "./", "../", "~/", "ENC[")
 
 
 def _plausible_unquoted_value(raw: str) -> bool:
+    if "://" in raw and "@" in raw:  # a URL's password is the URL rules' (one finding)
+        return False
     return not raw.startswith(NOT_A_LITERAL_PREFIXES) and _plausible_generic_value(raw)
 
 
@@ -152,6 +162,8 @@ _GENERIC_KEYS = (
     r"api[_-]?key|secret|password|passwd|pwd|auth[_-]?token|access[_-]?token|token"
     r"|access[_-]?key"
 )
+# Unquoted values also take `SECRET_KEY` (Django, MinIO's `secretKey`) as secret-named.
+_CONFIG_KEYS = _GENERIC_KEYS + r"|secret[_-]?key"
 _DB_SCHEMES = r"postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|mssql"
 # Config formats whose values need no quotes (UNVAR-142): an unquoted value after a
 # secret-named key is a literal there. In code it is a call, a name or a type, so the
@@ -190,7 +202,7 @@ RULES: list[SecretRule] = [
     SecretRule(
         "connection_string",
         re.compile(
-            rf"\b(?:{_DB_SCHEMES})://[^\s:/@]+:([^\s@]+)@[^\s'\"]+"
+            rf"\b(?:{_DB_SCHEMES})://[^\s:/@]{{0,256}}:([^\s@]{{1,256}})@[^\s'\"]+"
         ),
         Severity.critical, "Database connection string with embedded password", value_group=1,
     ),
@@ -204,24 +216,29 @@ RULES: list[SecretRule] = [
     ),
     # Any other scheme with a "user:password@" authority (UNVAR-142); database schemes keep
     # the rule above. The password runs to the last "@" before the path, as USERINFO_RE
-    # reads it, so one with a raw "@" is redacted whole. Every run is bounded, and the "://"
+    # reads it, so one with a raw "@" is redacted whole. The user may be empty, here and in
+    # the rule above (`redis://:pw@host`); an image digest after a tag
+    # (`docker://nginx:1.25@sha256:...`) is not a host. Every run is bounded, and the "://"
     # hint skips lines without a URL.
     SecretRule(
         "url_password",
         re.compile(
             rf"(?<![A-Za-z0-9+.-])(?!(?:{_DB_SCHEMES})://)[A-Za-z][A-Za-z0-9+.-]{{0,31}}://"
-            r"[^\s:/?#@'\"`<>\[\]]{1,256}:([^\s/?#'\"`<>]{1,256})@[^\s/?#@'\"`<>]"
+            r"[^\s:/?#@'\"`<>\[\]]{0,256}:([^\s/?#'\"`<>]{1,256})@"
+            r"(?!sha(?:256|384|512):)[^\s/?#@'\"`<>]"
         ),
         Severity.critical, "URL with embedded password", value_group=1,
         validate=_plausible_url_password,
     ),
     # `password: s3cret`, `db.password = s3cret`, `//registry/:_authToken=npm_...` in YAML,
-    # INI, .npmrc and .env-style files (UNVAR-142). Quoted values are the rule above's.
+    # INI, .npmrc and .env-style files (UNVAR-142). Quoted values are the rule above's. A Helm
+    # `existingSecret` names a Secret object, not a value.
     SecretRule(
         "config_assignment",
         re.compile(
-            rf"(?i)(?<![\w.-])['\"]?[\w.-]{{0,64}}(?:{_GENERIC_KEYS})['\"]?[ \t]*[:=][ \t]*"
-            r"([^\s'\"`]{8,256})(?![^\s'\"`])"
+            rf"(?i)(?<![\w.-])['\"]?[\w.-]{{0,64}}(?<!existing)(?<!existing[_-])"
+            rf"(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*"
+            r"([^\s'\"`]{8,1024})(?![^\s'\"`])"
         ),
         Severity.critical, "Hardcoded credential in a configuration file", value_group=1,
         validate=_plausible_unquoted_value, applies=is_config_path,
@@ -231,8 +248,8 @@ RULES: list[SecretRule] = [
     SecretRule(
         "kubernetes_env",
         re.compile(
-            rf"(?i)\{{[ \t]*name:[ \t]*['\"]?[\w.-]{{0,64}}(?:{_GENERIC_KEYS})['\"]?[ \t]*,"
-            r"[ \t]*value:[ \t]*['\"]?([^\s,}'\"]{8,256})"
+            rf"(?i)\{{[ \t]*name:[ \t]*['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?[ \t]*,"
+            r"[ \t]*value:[ \t]*['\"]?([^\s,}'\"]{8,1024})(?![^\s,}'\"])"
         ),
         Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=1,
         validate=_plausible_unquoted_value, applies=is_yaml_path,
@@ -240,9 +257,9 @@ RULES: list[SecretRule] = [
 ]
 
 K8S_NAME_RE = re.compile(
-    r"^([ \t]*(?:-[ \t]+)?)name:[ \t]*['\"]?([\w.-]{1,128})['\"]?[ \t]*(?:#.*)?$")
-K8S_VALUE_RE = re.compile(r"^([ \t]*(?:-[ \t]+)?)value:[ \t]*(\S.{0,511})$")
-SECRET_NAME_RE = re.compile(rf"(?i)[\w.-]{{0,64}}(?:{_GENERIC_KEYS})")
+    r"^([ \t]*(?:-[ \t]+)?)name:[ \t]*['\"]?([\w.-]{1,128})['\"]?[ \t\r]*(?:#.*)?$")
+K8S_VALUE_RE = re.compile(r"^([ \t]*(?:-[ \t]+)?)value:[ \t]*(\S.{0,1023})$")
+SECRET_NAME_RE = re.compile(rf"(?i)[\w.-]{{0,64}}(?:{_CONFIG_KEYS})")
 
 
 def _yaml_scalar(text: str) -> str:

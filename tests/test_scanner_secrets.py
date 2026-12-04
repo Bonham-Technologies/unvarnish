@@ -434,9 +434,8 @@ def test_urls_and_unquoted_config_values_are_findings(engagement: Engagement, tm
         by_path.setdefault(f.evidence[0].path, []).append(f)
     for path in ("app.py", "pip.conf", ".npmrc", ".env", "requirements.txt", "deploy.yaml",
                  "worker.yaml"):
-        assert len(by_path.get(path, [])) >= 1, (path, sorted(by_path))
+        assert len(by_path.get(path, [])) == 1, (path, sorted(by_path))  # one per shape
     assert len(by_path["config.yaml"]) == 2  # password and api_token
-    assert len(by_path["deploy.yaml"]) == 1  # only the secret-named entry
     assert len(by_path["worker.yaml"]) == 1
     assert "notes.md" not in by_path
     for fs in by_path.values():
@@ -540,3 +539,60 @@ def test_url_password_with_a_raw_at_sign_is_redacted_whole():
     assert [m.raw for m in found] == [pw]
     excerpt = redact_line(found[0].line_text, found)
     assert "Defg9" not in excerpt and "h.example/x" in excerpt
+
+
+# --- UNVAR-142 review: shapes the first cut missed or misread ----------------------------------
+def test_url_password_with_an_empty_user_or_an_encoded_first_character():
+    for text, raw in ((f"redis://:{URL_PW_CODE}@cache.internal.example:6379\n", URL_PW_CODE),
+                      (f"https://:{URL_PW_CODE}@h.internal.example/x\n", URL_PW_CODE),
+                      (f"https://u:%21{URL_PW_CODE}@h.internal.example\n", "%21" + URL_PW_CODE)):
+        assert [m.raw for m in scan_text("f.py", text)] == [raw], text
+    # an image digest pinned after a tag, and anonymous FTP, hold no password
+    for text in ("docker://nginx:1.25@sha256:0123456789abcdef0123456789abcdef\n",
+                 "ftp://anonymous:anonymous@ftp.internal.example/pub\n"):
+        assert scan_text("f.py", text) == [], text
+
+
+def test_database_url_rule_stays_linear_on_a_long_line():
+    import time
+
+    line = "redis://a:" * 20_000  # 200 KB with no "@": each start scanned to the end
+    start = time.perf_counter()
+    assert scan_text("f.py", line + "\n") == []
+    assert time.perf_counter() - start < 3  # 30 s before the bound
+
+
+def test_kubernetes_env_with_crlf_line_endings():
+    text = f"env:\r\n  - name: DB_PASSWORD\r\n    value: {K8S_PW}\r\n"
+    assert [(m.rule, m.raw) for m in scan_text("deploy.yaml", text)] \
+        == [("kubernetes_env", K8S_PW)]
+
+
+def test_unquoted_values_that_are_not_literal_secrets():
+    sops = "password: ENC[AES256_GCM,data:" + "q8Zk2Lw9" + ",iv:Xy3=,tag:Ab4=,type:str]\n"
+    helm = "auth:\n  existingSecret: postgres-credentials\n  existing_secret: app-creds-v2\n"
+    assert scan_text("secrets.enc.yaml", sops) == []
+    assert scan_text("values.yaml", helm) == []
+    # a URL with a password under a secret-named key is one secret, reported by the URL rule
+    env = f"DATABASE_PASSWORD=https://u:{SMTP_PW}@h.internal.example/x\n"
+    assert [(m.rule, m.raw) for m in scan_text(".env", env)] == [("url_password", SMTP_PW)]
+
+
+def test_secret_key_names_are_secret_named():
+    value = "dj-" + "Wq8Lz3Nx7Rv2Tk"
+    assert [m.raw for m in scan_text(".env", f"SECRET_KEY={value}\n")] == [value]
+    assert [m.raw for m in scan_text("values.yaml", f"minio:\n  secretKey: {value}\n")] \
+        == [value]
+    k8s = f"env:\n  - name: SECRET_KEY\n    value: {value}\n"
+    assert [m.raw for m in scan_text("deploy.yaml", k8s)] == [value]
+
+
+def test_long_unquoted_values_are_reported_whole():
+    value = "eyJ" + "hb7Gc2Lq9Zx4" * 30  # over 256 characters, like a service JWT
+    for path, text in (("c.yaml", f"service_token: {value}\n"),
+                       (".env", f"SERVICE_ROLE_SECRET={value}\n"),
+                       ("w.yaml", f"env: [{{name: API_TOKEN, value: {value}}}]\n"),
+                       ("d.yaml", f"- name: API_TOKEN\n  value: {value}\n")):
+        found = scan_text(path, text)
+        assert [m.raw for m in found] == [value], path
+        assert value[-12:] not in redact_line(found[0].line_text, found)
