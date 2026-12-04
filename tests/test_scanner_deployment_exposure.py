@@ -529,6 +529,49 @@ def test_a_value_on_the_next_line_never_shows_in_part(tmp_path: Path):
     assert K8S_SECRET not in blob
 
 
+# Two halves of one value, upper-cased so no 4-character window looks like YAML text.
+HALF_A, HALF_B = _rand("half-a", 11).upper(), _rand("half-b", 11).upper()
+SECRET_HDR = "apiVersion: v1\nkind: Secret\nmetadata: {name: s}\n"
+COMPOSE_HDR = "services:\n  app:\n    image: app:1\n    environment:\n"
+
+
+@pytest.mark.parametrize(("path", "text", "rule"), [
+    ("k8s/s.yaml", SECRET_HDR + f"stringData:\n  token:\n    {HALF_A} token {HALF_B}\n",
+     "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + "stringData:\n  password:\n"
+     f"    '{{\"user\":\"{HALF_A}\",\"password\":\"{HALF_B}\"}}'\n", "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f"stringData:\n  dsn:\n    user={HALF_A};dsn={HALF_B}\n",
+     "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f"data:\n  key:\n    {HALF_A}/key/{HALF_B}\n",
+     "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f'stringData: {{a: "{HALF_A} token {HALF_B}", '
+     "token: abcdefghijk}\n", "k8s_secret_literal"),
+    ("k8s/s.yaml", SECRET_HDR + f'stringData: {{a: "${{PW:-{HALF_A}{HALF_B}}}", '
+     "token: abcdefghijk}\n", "k8s_secret_literal"),
+    ("docker-compose.yml", COMPOSE_HDR + f"      API_TOKEN:\n        {HALF_A},API_TOKEN="
+     f"{HALF_B}\n", "compose_literal_password"),
+    ("docker-compose.yml", COMPOSE_HDR + f"      API_TOKEN:\n        {HALF_A} API_TOKEN "
+     f"{HALF_B}\n", "compose_literal_password"),
+    ("docker-compose.yml", "services:\n  app:\n    image: app:1\n    environment: "
+     f'{{DB_PASSWORD: "{HALF_A} API_TOKEN {HALF_B}", API_TOKEN: abcdefghijk}}\n',
+     "compose_literal_password"),
+    ("Dockerfile", f'FROM alpine:3\nENV DB_PASSWORD="{HALF_A} API_TOKEN {HALF_B}" '
+     "API_TOKEN=abcdefghijk\nUSER app\n", "dockerfile_secret_literal"),
+], ids=["space", "json-quoted", "equals", "slash", "flow", "flow-fallback", "compose-equals",
+        "compose-space", "compose-flow", "dockerfile"])
+def test_no_fragment_of_a_value_survives_a_cut(tmp_path: Path, path: str, text: str,
+                                               rule: str):
+    """UNVAR-144 QC: the key's name inside a value (after a space, `=`, `/`, a quote or a
+    comma) is never where the line is cut, so no part of the value is shown."""
+    findings, notes = _scan(tmp_path, {path: text})
+    assert rule in _by_rule(findings)
+    blob = json.dumps([x.model_dump(mode="json") for x in findings]) + "\n".join(notes)
+    shown = "\n".join(f"{e.excerpt}\n{e.note}" for f in findings for e in f.evidence)
+    for half in (HALF_A, HALF_B):
+        assert half not in blob
+        assert not [half[i:i + 4] for i in range(len(half) - 3) if half[i:i + 4] in shown], shown
+
+
 def test_terraform_rules_find_open_ingress_and_public_storage(tmp_path: Path):
     findings, _ = _scan(tmp_path, {"infra/main.tf": TERRAFORM})
     rules = _by_rule(findings)

@@ -2026,8 +2026,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `hostIPC` are medium like `hostNetwork` (a shared node namespace); a `hostPath` volume, an
   added `SYS_ADMIN` or `ALL` capability and a literal Secret value are high like the Docker
   socket, a privileged container and a literal password. Every non-empty key of a Secret's
-  `stringData` and `data` counts, except a `${VAR}` or Helm `{{ }}` placeholder and a switch
-  (`"true"`). Severity is not
+  `stringData` and `data` counts, except a whole `${VAR}` placeholder (its `:-` fallback is
+  still redacted elsewhere), any value containing `{{` (a Helm template) and a switch
+  (`"true"`). The excerpt is cut on the key's own line from its column, and withheld when the
+  cut would fall inside a known value. Severity is not
   configurable; effort bands are (`scanners.deployment_exposure.effort`). Each rule has a
   category (security; public storage is data handling, missing limits reliability, floating
   images dependency). A CWE id per rule (UNVAR-95) is one more field on `Rule`. *Cost if

@@ -450,19 +450,30 @@ def redact_excerpt(line: str, raws: Iterable[str] = ()) -> str:
     return "[line redacted]" if raw_survives(out, raws) else out
 
 
-def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = ()) -> str:
+def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = (),
+              start: int = 0) -> str:
     """The line up to `key` and its separator, then a redaction marker: never the value.
-    `raws` are the other values to redact from what comes before the key. The key must stand
-    as a whole name: a value on the line after its key (`token:` then `abc-token-xyz`) would
-    otherwise be cut at the name inside it and shown up to there."""
-    found = re.search(r"(?<![\w.\-])" + re.escape(key) + r"(?![\w.\-])", line)
+    `raws` are the other values to redact from what comes before the key. The key is looked
+    for from column `start` (where the YAML key node begins) and must stand as a whole name;
+    the line is withheld when there is no such key, or when the cut would fall inside a known
+    value, so a key name inside a value (`a: "x token y", token: z`) never shows part of it."""
+    found = re.compile(r"(?<![\w.\-])" + re.escape(key) + r"(?![\w.\-])").search(line, start)
     if found is None:
         return "[line redacted]"
     i = found.start()
     m = re.match(r"[\"']?[ \t]*[:=\s][ \t]*[\"']?", line[i + len(key):])
     head = line[:i + len(key)] + (m.group(0) if m else "")
+    every = [r for r in (raw, *raws) if r]
+    if _splits_value(line, len(head), every):
+        return "[line redacted]"
     marker = f"…[redacted {len(raw)} chars]" if raw else REDACTED
-    return redact_excerpt(head + marker, [r for r in (raw, *raws) if r])
+    return redact_excerpt(head + marker, every)
+
+
+def _splits_value(line: str, cut: int, raws: Iterable[str]) -> bool:
+    """Whether column `cut` falls strictly inside an occurrence of any value on the line.
+    Only occurrences that could straddle the cut are searched, so a long line costs little."""
+    return any(line.find(r, max(0, cut - len(r) + 1), cut + len(r) - 1) >= 0 for r in raws)
 
 
 INTERP_RE = re.compile(r"\$\{([A-Za-z_]\w*)(?:(:?[-?+])([^}]*))?\}|\$([A-Za-z_]\w*)")
@@ -505,28 +516,33 @@ def _spend(n: int) -> None:
             raise YamlTooComplex
 
 
-def items(node: yaml.Node | None, depth: int = 0,
-          seen: set[int] | None = None) -> list[tuple[str, yaml.Node]]:
-    """A mapping's pairs with merge keys (`<<: *anchor`) resolved, its own keys first. Each
-    merge source is read once, however often aliases repeat it."""
+def keyed(node: yaml.Node | None, depth: int = 0,
+          seen: set[int] | None = None) -> list[tuple[yaml.ScalarNode, yaml.Node]]:
+    """A mapping's (key node, value node) pairs with merge keys (`<<: *anchor`) resolved, its
+    own keys first. Each merge source is read once, however often aliases repeat it."""
     if not isinstance(node, yaml.MappingNode) or depth > 8:
         return []
     seen = set() if seen is None else seen
     seen.add(id(node))
     _spend(len(node.value) + 1)
-    own: list[tuple[str, yaml.Node]] = []
-    merged: list[tuple[str, yaml.Node]] = []
+    own: list[tuple[yaml.ScalarNode, yaml.Node]] = []
+    merged: list[tuple[yaml.ScalarNode, yaml.Node]] = []
     for k, v in node.value:
         if not isinstance(k, yaml.ScalarNode):
             continue
         if k.value == "<<" and k.style is None:
             for src in (v.value if isinstance(v, yaml.SequenceNode) else [v]):
                 if id(src) not in seen:
-                    merged.extend(items(src, depth + 1, seen))
+                    merged.extend(keyed(src, depth + 1, seen))
         else:
-            own.append((k.value, v))
-    keys = {k for k, _ in own}
-    return own + [(k, v) for k, v in merged if k not in keys]
+            own.append((k, v))
+    keys = {k.value for k, _ in own}
+    return own + [(k, v) for k, v in merged if k.value not in keys]
+
+
+def items(node: yaml.Node | None) -> list[tuple[str, yaml.Node]]:
+    """A mapping's (key, value node) pairs, as `keyed` resolves them."""
+    return [(k.value, v) for k, v in keyed(node)]
 
 
 def get(node: yaml.Node | None, *path: str) -> yaml.Node | None:
@@ -565,12 +581,13 @@ class _Hit:
     raw: str | None = None
     notes: list[str] = field(default_factory=list)
     fingerprint: str | None = None
+    start: int = 0  # the column `key` is looked for from
 
     def evidence(self, raws: Iterable[str]) -> Evidence:
         """The hit's evidence, with every credential value found in its file redacted, not
         only its own: one line can hold several (`{DB_PASS: a, API_TOKEN: b}`)."""
         raws = list(raws)
-        excerpt = (cut_after(self.text, self.key, self.raw, raws) if self.key
+        excerpt = (cut_after(self.text, self.key, self.raw, raws, self.start) if self.key
                    else redact_excerpt(self.text, raws))
         # Notes are built from names (service, key, container, resource), never values, so
         # they are not searched for the file's values: a weak password that is also a
@@ -703,14 +720,14 @@ class DeploymentExposureScanner:
                 for rid, hits in self._hits.items() if hits and rid not in ignored]
 
     def _hit(self, rule: str, path: str, line: int, text: str, note: str | None = None,
-             raw: str | None = None, key: str | None = None) -> None:
+             raw: str | None = None, key: str | None = None, start: int = 0) -> None:
         fp = fingerprint(raw) if raw else None
         if raw:
             self._raws.setdefault(path, set()).add(raw)
         slot = (path, line, fp)
         if slot not in self._hits[rule]:
             self._hits[rule][slot] = _Hit(path=path, line=line, text=text, key=key, raw=raw,
-                                          fingerprint=fp)
+                                          fingerprint=fp, start=start)
         hit = self._hits[rule][slot]
         if note:
             hit.notes.append(note)
@@ -783,10 +800,12 @@ class DeploymentExposureScanner:
             if SOCKET_RE.search(interpolate(source).strip()):
                 self._hit("compose_docker_socket", path, *at(volume), label)
         env = get(svc, "environment")
+        # (key, value, the node whose line and column the excerpt is cut from): a mapping's
+        # key node, so a value on the next line is never the line shown.
         pairs: list[tuple[str, str, yaml.Node]] = []
         if isinstance(env, yaml.MappingNode):
-            pairs = [(k, v.value, v) for k, v in items(env) if isinstance(v, yaml.ScalarNode)
-                     and v.tag != "tag:yaml.org,2002:null"]
+            pairs = [(k.value, v.value, k) for k, v in keyed(env)
+                     if isinstance(v, yaml.ScalarNode) and v.tag != "tag:yaml.org,2002:null"]
         else:
             for item in seq(env):
                 text = scalar(item)
@@ -799,7 +818,7 @@ class DeploymentExposureScanner:
                 rid = ("compose_password_default" if kind == "default"
                        else "compose_literal_password")
                 self._hit(rid, path, n, line, f"{label}, {key}", raw=raw,
-                          key=key if kind != "url" else None)
+                          key=key if kind != "url" else None, start=node.start_mark.column)
 
     # --- Dockerfile ------------------------------------------------------------------------
 
@@ -999,15 +1018,24 @@ class DeploymentExposureScanner:
         identified by fingerprint, never shown. A placeholder (`${VAR}`, a Helm chart's quoted
         `{{ .Values.x }}`) and a switch (`"true"`) are not literals."""
         for section in ("stringData", "data"):
-            for key, node in items(get(obj, section)):
-                value = scalar(node)
-                if (value is None or node.tag == "tag:yaml.org,2002:null"
-                        or not value.strip() or INTERP_RE.fullmatch(value.strip())
-                        or "{{" in value or value.strip().lower() in SWITCH_VALUES):
+            for knode, node in keyed(get(obj, section)):
+                key, value = knode.value, scalar(node)
+                if value is None or node.tag == "tag:yaml.org,2002:null" or not value.strip():
                     continue
-                n = line_of(node)
+                placeholder = INTERP_RE.fullmatch(value.strip())
+                if placeholder:
+                    if placeholder.group(2) in (":-", "-") and placeholder.group(3):
+                        # Not reported, but redacted wherever another excerpt shows it.
+                        self._raws.setdefault(path, set()).add(placeholder.group(3))
+                    continue
+                if "{{" in value or value.strip().lower() in SWITCH_VALUES:
+                    continue
+                # Cut on the key's own line from its column: a value on the next line, or a
+                # key name inside a sibling's value, is never where the excerpt is cut.
+                n = line_of(knode)
                 self._hit("k8s_secret_literal", path, n, lines[n - 1] if n <= len(lines)
-                          else "", f"{label}, {section}.{key}", raw=value, key=key)
+                          else "", f"{label}, {section}.{key}", raw=value, key=key,
+                          start=knode.start_mark.column)
 
     # --- Terraform -------------------------------------------------------------------------
 
