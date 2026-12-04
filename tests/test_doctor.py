@@ -27,6 +27,8 @@ TODAY = datetime.now(UTC).date()
 # The rows, in order: four data sets, then six tools.
 DATA = ("tree-sitter grammars", "end-of-life data", "exploit data", "OSV databases")
 TOOLS = ("pandoc", "Graphviz (dot)", "weasyprint", "git", "gitleaks", "osv-scanner")
+# Then the sast rows, which belong to the engagement's `scanners.sast.rules` (UNVAR-145).
+SAST = ("opengrep", "sast rules")
 FAKE_TOOLS = {
     "pandoc": "echo 'pandoc 3.6.1'",
     "dot": "echo 'dot - graphviz version 12.2.1 (20241206.2353)' >&2",
@@ -34,6 +36,7 @@ FAKE_TOOLS = {
     "git": "echo 'git version 2.47.3'",
     "gitleaks": "echo '8.30.1'",
     "osv-scanner": "echo 'osv-scanner version: 2.7.1'",
+    "opengrep": "echo '1.16.0'",
 }
 
 
@@ -151,7 +154,7 @@ def test_everything_present_is_ready(env: FakeEnv):
     code, report = _doctor()
     assert code == 0
     assert report["ready"] is True
-    assert [c["name"] for c in report["checks"]] == [*DATA, *TOOLS]
+    assert [c["name"] for c in report["checks"]] == [*DATA, *TOOLS, *SAST]
     rows = _rows(report)
     for name in (*DATA, *TOOLS):
         assert rows[name]["status"] == "present", rows[name]
@@ -195,7 +198,7 @@ def test_each_data_set_absent_or_stale(env: FakeEnv, name: str, state: str):
     # Missing data a run needs fails the check; old data is still used, with a note.
     assert code == (1 if state == "absent" else 0)
     assert report["ready"] is (state == "stale")
-    others = [c for c in report["checks"] if c["name"] != name]
+    others = [c for c in report["checks"] if c["name"] != name and c["name"] not in SAST]
     assert all(c["status"] == "present" for c in others), others
     if state == "stale":
         assert row["age_days"] == 400 and row["age_days"] > row["max_age_days"]
@@ -457,3 +460,75 @@ def test_probe_backend_survives_a_malformed_http_answer(env: FakeEnv, tmp_path: 
     assert code == 1 and report["ready"] is False
     [probe] = report["backends"]
     assert probe["reachable"] is False and "BadStatusLine" in probe["detail"]
+
+
+# --- UNVAR-145: opengrep and the rules folder when the sast scanner is configured ------------
+
+def _sast_engagement(tmp_path: Path, rules: str | None = "rules") -> Path:
+    return _engagement(tmp_path, scanners={"sast": {"rules": rules}} if rules else None)
+
+
+def test_sast_rows_are_not_needed_without_rules(env: FakeEnv, tmp_path: Path):
+    env.tool("opengrep", None)
+    code, report = _doctor("-e", str(_sast_engagement(tmp_path, None)))
+    rows = _rows(report)
+    assert code == 0 and report["ready"] is True
+    for name in SAST:
+        assert rows[name]["needed"] is False and rows[name]["ready"] is True, rows[name]
+        assert rows[name]["status"] == "absent"
+    assert "sast" in rows["opengrep"]["needed_for"]
+
+
+def test_missing_opengrep_fails_when_rules_are_set(env: FakeEnv, tmp_path: Path):
+    env.tool("opengrep", None)
+    eng = _sast_engagement(tmp_path)
+    (eng / "rules").mkdir()
+    (eng / "rules" / "one.yml").write_text("rules: []\n", encoding="utf-8")
+    code, report = _doctor("-e", str(eng))
+    row = _rows(report)["opengrep"]
+    assert code == 1 and report["ready"] is False
+    assert row["status"] == "absent" and row["needed"] is True and row["ready"] is False
+    assert "releases" in row["refresh"] and "brew" not in row["refresh"]
+    assert _rows(report)["sast rules"]["ready"] is True
+
+
+def test_opengrep_present_reports_its_version(env: FakeEnv, tmp_path: Path):
+    eng = _sast_engagement(tmp_path)
+    (eng / "rules").mkdir()
+    (eng / "rules" / "one.yaml").write_text("rules: []\n", encoding="utf-8")
+    code, report = _doctor("-e", str(eng))
+    row = _rows(report)["opengrep"]
+    assert code == 0 and row["status"] == "present" and row["version"] == "1.16.0"
+    assert row["needed"] is True
+
+
+def test_the_rules_folder_is_absent_empty_or_counted(env: FakeEnv, tmp_path: Path):
+    eng = _sast_engagement(tmp_path)
+    code, report = _doctor("-e", str(eng))
+    row = _rows(report)["sast rules"]
+    assert code == 1 and row["status"] == "absent" and row["needed"] is True
+    assert "not found" in row["detail"]
+    rules = eng / "rules"
+    rules.mkdir()
+    (rules / "notes.txt").write_text("not a rule\n", encoding="utf-8")
+    code, report = _doctor("-e", str(eng))
+    row = _rows(report)["sast rules"]
+    assert code == 1 and row["status"] == "absent" and "no rule files" in row["detail"]
+    (rules / "a.yml").write_text("rules: []\n", encoding="utf-8")
+    (rules / "sub").mkdir()
+    (rules / "sub" / "b.yaml").write_text("rules: []\n", encoding="utf-8")
+    code, report = _doctor("-e", str(eng))
+    row = _rows(report)["sast rules"]
+    assert code == 0 and row["status"] == "present" and "2 rule files" in row["detail"]
+
+
+def test_a_registry_value_is_not_a_usable_rules_folder(env: FakeEnv, tmp_path: Path):
+    code, report = _doctor("-e", str(_sast_engagement(tmp_path, "p/default")))
+    row = _rows(report)["sast rules"]
+    assert code == 1 and row["status"] == "unreadable" and "never fetched" in row["detail"]
+
+
+def test_sast_rows_show_in_the_table(env: FakeEnv, tmp_path: Path):
+    out = runner.invoke(app, ["doctor", "-e", str(_sast_engagement(tmp_path))],
+                        env={"COLUMNS": "200"})
+    assert "opengrep" in out.output and "sast rules" in out.output
