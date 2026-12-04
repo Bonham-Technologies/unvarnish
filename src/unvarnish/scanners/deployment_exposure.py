@@ -17,7 +17,7 @@ import functools
 import json
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -169,6 +169,59 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "What runs changes whenever the image is pushed: deployments are not reproducible "
          "and a bad or compromised push rolls out on the next restart.",
          "Pin each image to a version tag, or better a digest (`image@sha256:...`)."),
+    Rule("k8s_database_service", "kubernetes", _S.high, _C.security,
+         "Database port exposed outside the cluster",
+         "A Kubernetes Service of type LoadBalancer or NodePort exposes a database port",
+         "A NodePort opens the port on every node's interfaces and a LoadBalancer usually "
+         "gives it a public address: anyone who can reach either can connect to the database "
+         "directly and try its credentials.",
+         "Use a ClusterIP Service so only pods in the cluster reach the database, and limit "
+         "which pods may with a NetworkPolicy."),
+    Rule("k8s_public_service", "kubernetes", _S.medium, _C.security,
+         "Service exposed outside the cluster",
+         "A Kubernetes Service of type LoadBalancer or NodePort exposes a port outside the "
+         "cluster",
+         "The service is reachable on every node's interfaces (NodePort) or on a load "
+         "balancer's address, usually public, past any ingress, TLS or authentication in "
+         "front of it.",
+         "Use a ClusterIP Service behind an Ingress or gateway, and expose directly only what "
+         "must be reachable from outside."),
+    Rule("k8s_host_pid", "kubernetes", _S.medium, _C.security,
+         "Pod shares the node's process namespace",
+         "A Kubernetes workload sets `hostPID: true`",
+         "The pod sees every process on the node, other pods' included, and a root container "
+         "can read their environment and memory, where secrets live.",
+         "Remove `hostPID`; an agent that truly needs it belongs in its own locked-down "
+         "namespace."),
+    Rule("k8s_host_ipc", "kubernetes", _S.medium, _C.security,
+         "Pod shares the node's IPC namespace",
+         "A Kubernetes workload sets `hostIPC: true`",
+         "The pod can read and write the shared memory and message queues of every process "
+         "on the node, other pods' included.",
+         "Remove `hostIPC`."),
+    Rule("k8s_host_path", "kubernetes", _S.high, _C.security,
+         "Node directory mounted into a pod",
+         "A Kubernetes workload mounts a `hostPath` volume",
+         "The container reads, and unless the mount is read-only writes, the node's files: a "
+         "path such as `/`, `/etc` or the container runtime's socket gives whoever "
+         "compromises it the node.",
+         "Replace the `hostPath` volume with a ConfigMap, Secret, emptyDir or persistent "
+         "volume; if a node agent needs one, mount the narrowest path read-only."),
+    Rule("k8s_added_capabilities", "kubernetes", _S.high, _C.security,
+         "Container granted SYS_ADMIN or all capabilities",
+         "A Kubernetes container adds the `SYS_ADMIN` or `ALL` capability",
+         "`ALL` is close to a privileged container and `SYS_ADMIN` allows mounting "
+         "filesystems and most other root operations: either makes escaping to the node "
+         "much easier.",
+         "Remove the capability, add only the specific ones the container needs, and enforce "
+         "the baseline or restricted Pod Security Standard on the namespace."),
+    Rule("k8s_secret_literal", "kubernetes", _S.high, _C.security,
+         "Secret value committed in a Kubernetes manifest",
+         "A Kubernetes Secret holds a literal value in `stringData` or `data`",
+         "Anyone who can read the repository holds the credential (`data` is base64, not "
+         "encryption), and every cluster deployed from the manifest shares it.",
+         "Rotate the credential and create the Secret outside the repository, from a secret "
+         "store, Sealed Secrets or SOPS; commit only a placeholder."),
     Rule("tf_open_ingress", "terraform", _S.high, _C.security,
          "Ingress open to the internet",
          "Terraform allows inbound traffic from any address (0.0.0.0/0 or ::/0) on ports "
@@ -540,6 +593,9 @@ WORKLOAD_POD_SPEC: dict[str, tuple[str, ...]] = {
         "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job",
         "ReplicationController")},
 }
+EXTERNAL_SERVICE_TYPES = {"LoadBalancer", "NodePort"}
+# Capabilities that come close to a privileged container (`CAP_` prefix stripped).
+DANGEROUS_CAPABILITIES = {"SYS_ADMIN", "ALL"}
 CIDR_ANY_RE = re.compile(r"[\"'](?:0\.0\.0\.0/0|::/0)[\"']")
 WEB_PORTS = {80, 443}
 
@@ -874,31 +930,79 @@ class DeploymentExposureScanner:
         kind = scalar(get(obj, "kind")) or ""
         if kind == "LimitRange":
             self._limit_range = True
-        spec_path = WORKLOAD_POD_SPEC.get(kind)
-        if spec_path is None:
-            return
-        spec = get(obj, *spec_path)
         label = f"{kind} {scalar(get(obj, 'metadata', 'name')) or '(unnamed)'}"
 
         def hit(rule: str, node: yaml.Node, note: str) -> None:
             n = line_of(node)
             self._hit(rule, path, n, lines[n - 1] if n <= len(lines) else "", note)
 
+        if kind == "Service":
+            self._k8s_service(obj, label, hit)
+        elif kind == "Secret":
+            self._k8s_secret(path, lines, obj, label)
+        spec_path = WORKLOAD_POD_SPEC.get(kind)
+        if spec_path is None:
+            return
+        spec = get(obj, *spec_path)
         host = get(spec, "hostNetwork")
         if truthy(host):
             hit("k8s_host_network", host, label)
+        for key, rule in (("hostPID", "k8s_host_pid"), ("hostIPC", "k8s_host_ipc")):
+            flag = get(spec, key)
+            if truthy(flag):
+                hit(rule, flag, label)
+        for volume in seq(get(spec, "volumes")):
+            host_path = get(volume, "hostPath")
+            if host_path is not None:
+                at = get(host_path, "path")
+                where = scalar(at) or "(no path)"
+                hit("k8s_host_path", at if at is not None else host_path,
+                    f"{label}, volume {scalar(get(volume, 'name')) or '(unnamed)'}: {where}")
         for group in ("initContainers", "containers"):
             for c in seq(get(spec, group)):
                 who = f"{label}, container {scalar(get(c, 'name')) or '(unnamed)'}"
                 privileged = get(c, "securityContext", "privileged")
                 if truthy(privileged):
                     hit("k8s_privileged", privileged, who)
+                for cap in seq(get(c, "securityContext", "capabilities", "add")):
+                    name = (scalar(cap) or "").strip().upper().removeprefix("CAP_")
+                    if name in DANGEROUS_CAPABILITIES:
+                        hit("k8s_added_capabilities", cap, f"{who} adds {name}")
                 if not items(get(c, "resources", "limits")):
                     hit("k8s_no_limits", c, who)
                 image = get(c, "image")
                 tag = _floating_tag(scalar(image) or "")
                 if image is not None and tag:
                     hit("k8s_latest_image", image, f"{who}: {tag}")
+
+    def _k8s_service(self, obj: yaml.Node, label: str,
+                     hit: Callable[[str, yaml.Node, str], None]) -> None:
+        """A LoadBalancer or NodePort Service: high for a database port (`port`, or a
+        numeric `targetPort`), medium otherwise. ClusterIP and untyped Services are internal."""
+        kind = (scalar(get(obj, "spec", "type")) or "").strip()
+        if kind not in EXTERNAL_SERVICE_TYPES:
+            return
+        for port in seq(get(obj, "spec", "ports")):
+            numbers = [n for key in ("port", "targetPort")
+                       if (n := _service_port(scalar(get(port, key)))) is not None]
+            db = next((n for n in numbers if n in DB_PORTS), None)
+            shown = db if db is not None else (numbers[0] if numbers else None)
+            what = f"port {shown}" if shown is not None else "a port"
+            hit("k8s_database_service" if db is not None else "k8s_public_service", port,
+                f"{label} ({kind}) exposes {what}")
+
+    def _k8s_secret(self, path: str, lines: list[str], obj: yaml.Node, label: str) -> None:
+        """Each literal value of a Secret's `stringData` or `data`, cut after its key and
+        identified by fingerprint, never shown. A placeholder (`${VAR}`) is not a literal."""
+        for section in ("stringData", "data"):
+            for key, node in items(get(obj, section)):
+                value = scalar(node)
+                if (value is None or node.tag == "tag:yaml.org,2002:null"
+                        or not value.strip() or INTERP_RE.fullmatch(value.strip())):
+                    continue
+                n = line_of(node)
+                self._hit("k8s_secret_literal", path, n, lines[n - 1] if n <= len(lines)
+                          else "", f"{label}, {section}.{key}", raw=value, key=key)
 
     # --- Terraform -------------------------------------------------------------------------
 
@@ -980,6 +1084,12 @@ def _secret_values(key: str, value: str, *,
         return
     if not any(url_passwords(value)):
         yield "literal", value
+
+
+def _service_port(value: str | None) -> int | None:
+    """A Service port's number; None for a named port (`targetPort: http`) or none."""
+    value = (value or "").strip()
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 6 else None
 
 
 def _floating_tag(image: str) -> str | None:

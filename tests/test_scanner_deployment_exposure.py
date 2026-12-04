@@ -2,6 +2,7 @@
 files that decide whether a tool ends up reachable from the internet, running as root, with
 a published database port and a literal password. Offline, no external binary."""
 
+import base64
 import csv
 import hashlib
 import io
@@ -43,7 +44,9 @@ PG_PASSWORD = _rand("pg")
 REDIS_DEFAULT = _rand("redis")
 API_KEY = _rand("api-key")
 LEGACY_TOKEN = _rand("legacy")
-SECRET_VALUES = [PG_PASSWORD, REDIS_DEFAULT, API_KEY, LEGACY_TOKEN]
+K8S_SECRET = _rand("k8s-secret")
+K8S_SECRET_B64 = base64.b64encode(_rand("k8s-data").encode()).decode()
+SECRET_VALUES = [PG_PASSWORD, REDIS_DEFAULT, API_KEY, LEGACY_TOKEN, K8S_SECRET, K8S_SECRET_B64]
 
 COMPOSE = f"""\
 x-common: &common
@@ -156,6 +159,93 @@ spec:
                   memory: 32Mi
 """
 
+# UNVAR-144: Services exposed outside the cluster, host namespaces and paths, added
+# capabilities and a Secret with literal values.
+K8S_EXPOSURE = f"""\
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+spec:
+  type: LoadBalancer
+  ports:
+    - port: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  type: NodePort
+  ports:
+    - port: 8080
+      targetPort: http
+      nodePort: 30080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: legacy
+spec:
+  type: NodePort
+  ports:
+    - port: 80
+      targetPort: 3306
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: internal
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3306
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: agent
+spec:
+  template:
+    spec:
+      hostPID: true
+      hostIPC: true
+      volumes:
+        - name: node-root
+          hostPath:
+            path: /
+        - name: cache
+          emptyDir: {{}}
+      initContainers:
+        - name: setup
+          image: registry.example.test/setup:1.0
+          securityContext:
+            capabilities:
+              add: ["ALL"]
+          resources: {{limits: {{memory: 32Mi}}}}
+      containers:
+        - name: agent
+          image: registry.example.test/agent:1.0
+          securityContext:
+            capabilities:
+              add:
+                - NET_BIND_SERVICE
+                - SYS_ADMIN
+          resources: {{limits: {{memory: 32Mi}}}}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db-credentials
+type: Opaque
+stringData:
+  password: {K8S_SECRET}
+  placeholder: ${{DB_PASSWORD}}
+data:
+  api-token: {K8S_SECRET_B64}
+  empty: ""
+"""
+
 TERRAFORM = """\
 resource "aws_security_group" "web" {
   name = "web"
@@ -244,6 +334,7 @@ FILES: dict[str, str] = {
     "worker/Dockerfile": DOCKERFILE_ROOT_AGAIN,
     **DOCKERFILES_NON_ROOT,
     "deploy/k8s/app.yaml": K8S,
+    "deploy/k8s/exposure.yaml": K8S_EXPOSURE,
     "infra/main.tf": TERRAFORM,
     ".github/workflows/ci.yml": "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n",
     "app.py": "print('hello')\n",
@@ -354,6 +445,56 @@ def test_kubernetes_rules_read_every_workload_document(tmp_path: Path):
     assert _where(rules["k8s_latest_image"]) == {(f, _line(K8S, "app:latest")),
                                                  (f, _line(K8S, "image: busybox"))}
     assert rules["k8s_no_limits"].category == Category.reliability
+
+
+def test_kubernetes_services_host_access_capabilities_and_secrets(tmp_path: Path):
+    """UNVAR-144: a LoadBalancer or NodePort Service, hostPID, hostIPC, hostPath, added
+    SYS_ADMIN or ALL capabilities and a Secret with literal values are each one finding."""
+    findings, notes = _scan(tmp_path, {"deploy/k8s/exposure.yaml": K8S_EXPOSURE})
+    rules = _by_rule(findings)
+    f, text = "deploy/k8s/exposure.yaml", K8S_EXPOSURE
+    assert set(rules) == {"k8s_database_service", "k8s_public_service", "k8s_host_pid",
+                          "k8s_host_ipc", "k8s_host_path", "k8s_added_capabilities",
+                          "k8s_secret_literal"}
+    assert len(findings) == len(rules)
+    # A database port by `port`, or by a numeric `targetPort`; a named targetPort is not one.
+    assert _where(rules["k8s_database_service"]) == {(f, _line(text, "- port: 5432")),
+                                                     (f, _line(text, "targetPort: 3306") - 1)}
+    assert rules["k8s_database_service"].severity == Severity.high
+    notes_db = " ".join(e.note for e in rules["k8s_database_service"].evidence)
+    assert "Service db" in notes_db and "LoadBalancer" in notes_db and "3306" in notes_db
+    assert _where(rules["k8s_public_service"]) == {(f, _line(text, "- port: 8080"))}
+    assert rules["k8s_public_service"].severity == Severity.medium
+    assert "NodePort" in rules["k8s_public_service"].evidence[0].note
+    assert _where(rules["k8s_host_pid"]) == {(f, _line(text, "hostPID"))}
+    assert _where(rules["k8s_host_ipc"]) == {(f, _line(text, "hostIPC"))}
+    assert _where(rules["k8s_host_path"]) == {(f, _line(text, "path: /"))}
+    assert "node-root" in rules["k8s_host_path"].evidence[0].note
+    assert _where(rules["k8s_added_capabilities"]) == {(f, _line(text, '["ALL"]')),
+                                                       (f, _line(text, "- SYS_ADMIN"))}
+    for rid in ("k8s_host_pid", "k8s_host_ipc"):
+        assert rules[rid].severity == RULES["k8s_host_network"].severity
+    for rid in ("k8s_host_path", "k8s_added_capabilities", "k8s_secret_literal"):
+        assert rules[rid].severity == RULES["k8s_privileged"].severity == Severity.high
+    # Each literal value is one place, redacted; a placeholder and an empty value are not.
+    secret = rules["k8s_secret_literal"]
+    assert _where(secret) == {(f, _line(text, "password:")), (f, _line(text, "api-token:"))}
+    assert all("redacted" in e.excerpt and e.fingerprint for e in secret.evidence)
+    blob = json.dumps([x.model_dump(mode="json") for x in findings]) + "\n".join(notes)
+    assert K8S_SECRET not in blob and K8S_SECRET_B64 not in blob
+
+
+def test_cluster_ip_and_untyped_services_are_not_reported(tmp_path: Path):
+    manifest = (
+        "apiVersion: v1\nkind: Service\nmetadata: {name: a}\n"
+        "spec: {type: ClusterIP, ports: [{port: 5432}]}\n"
+        "---\n"
+        "apiVersion: v1\nkind: Service\nmetadata: {name: b}\n"
+        "spec:\n  ports:\n    - port: 3306\n      targetPort: 3306\n"
+        "---\n"
+        "apiVersion: v1\nkind: Secret\nmetadata: {name: c}\ndata: {}\n")
+    findings, _ = _scan(tmp_path, {"svc.yaml": manifest})
+    assert findings == []
 
 
 def test_terraform_rules_find_open_ingress_and_public_storage(tmp_path: Path):
