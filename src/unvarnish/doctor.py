@@ -24,7 +24,7 @@ from unvarnish.analysis import advisories, eol, treesitter, vulndata
 from unvarnish.config import EngagementConfig
 from unvarnish.export import tools as export_tools
 from unvarnish.model.base import display_url
-from unvarnish.scanners import gitleaks, opengrep
+from unvarnish.scanners import gitleaks
 from unvarnish.scanners.dependencies import DEFAULT_EXPLOIT_DATA_AGE_DAYS
 from unvarnish.scanners.end_of_life import max_data_age_days
 from unvarnish.schemas.doctor import USABLE, BackendCheck, DoctorCheck, Status
@@ -41,8 +41,6 @@ INSTALL = {
            "https://git-scm.com/downloads",
     "gitleaks": "brew install gitleaks  |  https://github.com/gitleaks/gitleaks/releases",
     "osv-scanner": "brew install osv-scanner  |  https://github.com/google/osv-scanner/releases",
-    "opengrep": "install Opengrep from its releases  |  "
-                "https://github.com/opengrep/opengrep/releases",
 }
 
 
@@ -166,37 +164,8 @@ def _weasyprint() -> DoctorCheck:
     return check
 
 
-def _sast_rules(value: object, base: Path | None) -> DoctorCheck:
-    """The folder `scanners.sast.rules` names, resolved and counted as the sast scanner does."""
-    rules, note = opengrep.resolve_rules(value, base)
-    needed = note != opengrep.NO_RULES
-    needed_for = ("sast scanner (Opengrep rules)" if needed else
-                  "nothing: scanners.sast.rules is not set")
-    if rules is not None:
-        count = len(opengrep.rule_files(rules))
-        # The table prints a present row's note, not its detail, so the count goes there.
-        return _check(name="sast rules", kind="data", status="present", detail=f"in {rules}",
-                      note=f"{count} rule {'file' if count == 1 else 'files'}",
-                      needed=needed, needed_for=needed_for,
-                      refresh=f"put Opengrep rule files (.yml, .yaml) in {rules}")
-    status: Status = "unreadable"
-    refresh = ("set scanners.sast.rules to a local folder of Opengrep rule files "
-               "(.yml, .yaml)")
-    if note == opengrep.NO_RULES:
-        status = "absent"
-        note = "scanners.sast.rules is not set"
-    elif note.startswith((opengrep.RULES_NOT_FOUND, opengrep.NO_RULE_FILES)):
-        # An existing folder with no rule files is shown as absent, its detail says empty.
-        status = "absent"
-        refresh = "put Opengrep rule files (.yml, .yaml) in the scanners.sast.rules folder"
-    return _check(name="sast rules", kind="data", status=status, detail=note, needed=needed,
-                  needed_for=needed_for, refresh=refresh)
-
-
-def run_checks(config: EngagementConfig, *, today: date | None = None,
-               engagement_root: Path | None = None) -> list[DoctorCheck]:
-    """Every data set and tool, in a fixed order, judged against `config`. A relative
-    `scanners.sast.rules` is read against `engagement_root`, as the scan reads it."""
+def run_checks(config: EngagementConfig, *, today: date | None = None) -> list[DoctorCheck]:
+    """Every data set and tool, in a fixed order, judged against `config`."""
     today = today or datetime.now(UTC).date()
     docker = env_flag("UNVARNISH_IN_DOCKER")
     osv_used = not env_flag(advisories.DISABLE_ENV)
@@ -206,7 +175,6 @@ def run_checks(config: EngagementConfig, *, today: date | None = None,
     eol_limit = max_data_age_days(config.scanners.get("end_of_life", {})
                                   .get("max_data_age_days"))
     pandoc = export_tools.installed_pandoc_version
-    sast_rules = _sast_rules(config.scanners.get("sast", {}).get("rules"), engagement_root)
     return [
         _grammars(docker),
         _bundle("end-of-life data", eol.bundle_path(), eol.load_bundle,
@@ -241,12 +209,6 @@ def run_checks(config: EngagementConfig, *, today: date | None = None,
                           f"nothing: disabled by {advisories.DISABLE_ENV}"),
               install=INSTALL["osv-scanner"],
               version=lambda: tool_version(["osv-scanner", "--version"])),
-        _tool("opengrep", "opengrep", needed=sast_rules.needed,
-              needed_for=("sast scanner" if sast_rules.needed else
-                          "nothing: scanners.sast.rules is not set"),
-              install=INSTALL["opengrep"],
-              version=lambda: tool_version(["opengrep", "--version"])),
-        sast_rules,
     ]
 
 

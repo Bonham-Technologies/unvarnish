@@ -21,6 +21,7 @@ from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.secrets import (
     fingerprint,
+    has_url_password,
     is_placeholder,
     redact_text,
     shannon_entropy,
@@ -366,8 +367,10 @@ class ClientExposureScanner:
                 pairs = [(m.group(1), _dotenv_value(m.group(2)))] if m else []
             else:
                 pairs = JSON_PAIR_RE.findall(line)
+            # A URL with a password is a credential whatever its key (SMTP_URL; UNVAR-142).
             hits = [(key, value) for key, value in pairs
-                    if CREDENTIAL_KEY_RE.search(key) and plausible_value(value)
+                    if ((CREDENTIAL_KEY_RE.search(key) and plausible_value(value))
+                        or has_url_password(value))
                     and not any(p.upper() in key.upper() for p in public_names)]
             raws = [value for _, value in hits]  # minified JSON: one line, several values
             for key, value in hits:

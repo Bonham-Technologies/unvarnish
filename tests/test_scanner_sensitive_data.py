@@ -460,7 +460,7 @@ def test_scanner_is_registered_last_and_the_scan_reruns():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
     assert [s.name for s in builtin_scanners()][-1] == "sensitive_data"
-    assert SCANNER_TEXT_VERSION == "2026-12-03.1"
+    assert SCANNER_TEXT_VERSION == "2026-12-04.3"
 
 
 # --- the pipeline: the artifact and requirements.md -------------------------------------------

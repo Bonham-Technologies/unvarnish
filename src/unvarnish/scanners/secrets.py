@@ -115,6 +115,36 @@ def _plausible_generic_value(raw: str) -> bool:
     return shannon_entropy(v) >= 2.5 or any(ch.isdigit() or not ch.isalnum() for ch in v)
 
 
+PERCENT_ESCAPE_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def _plausible_url_password(raw: str) -> bool:
+    """A URL password that is not an f-string or format field (`{password}`, `%s`); one that
+    starts with a percent escape (`%21...`) is a real, encoded password. Anonymous FTP's
+    conventional `anonymous:anonymous` is not a secret."""
+    if raw.startswith("{") or raw.endswith("}") or raw.lower() == "anonymous":
+        return False
+    if raw.startswith("%") and not PERCENT_ESCAPE_RE.match(raw):
+        return False
+    return _plausible_generic_value(raw)
+
+
+# An unquoted value that is a YAML alias, tag or block marker, a file path, or a SOPS
+# ciphertext (`ENC[AES256_GCM,...]`, committed encrypted by design), not a secret.
+NOT_A_LITERAL_PREFIXES = ("*", "&", "!", "|", ">", "/", "./", "../", "~/", "ENC[")
+
+
+MIN_UNQUOTED_CHARS, MAX_UNQUOTED_CHARS = 8, 1024
+
+
+def _plausible_unquoted_value(raw: str) -> bool:
+    if not MIN_UNQUOTED_CHARS <= len(raw) <= MAX_UNQUOTED_CHARS:
+        return False
+    if "://" in raw and "@" in raw:  # a URL's password is the URL rules' (one finding)
+        return False
+    return not raw.startswith(NOT_A_LITERAL_PREFIXES) and _plausible_generic_value(raw)
+
+
 def _plausible_openai_key(raw: str) -> bool:
     body = raw[3:]
     return (any(ch.isdigit() for ch in body) and any(ch.isalpha() for ch in body)
@@ -130,12 +160,32 @@ class SecretRule:
     value_group: int = 0
     keep_prefix: bool = False  # show the first 4 chars (safe only for well-known key prefixes)
     validate: Callable[[str], bool] | None = None
+    applies: Callable[[str], bool] | None = None  # the paths the rule reads; None for all
 
 
 _GENERIC_KEYS = (
     r"api[_-]?key|secret|password|passwd|pwd|auth[_-]?token|access[_-]?token|token"
     r"|access[_-]?key"
 )
+# Unquoted values also take `SECRET_KEY` (Django, MinIO's `secretKey`) as secret-named.
+_CONFIG_KEYS = _GENERIC_KEYS + r"|secret[_-]?key"
+_DB_SCHEMES = r"postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|mssql"
+# Config formats whose values need no quotes (UNVAR-142): an unquoted value after a
+# secret-named key is a literal there. In code it is a call, a name or a type, so the
+# unquoted rule never reads source files.
+CONFIG_SUFFIXES = {".yaml", ".yml", ".ini", ".cfg", ".conf", ".properties", ".env"}
+CONFIG_NAMES = {".npmrc", ".pypirc", ".yarnrc"}
+
+
+def is_config_path(path: str) -> bool:
+    name = PurePosixPath(path).name.lower()
+    return (PurePosixPath(name).suffix in CONFIG_SUFFIXES or name in CONFIG_NAMES
+            or name.startswith(".env"))
+
+
+def is_yaml_path(path: str) -> bool:
+    return PurePosixPath(path).suffix.lower() in (".yaml", ".yml")
+
 
 RULES: list[SecretRule] = [
     SecretRule("anthropic_key", re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{20,}\b"),
@@ -157,8 +207,7 @@ RULES: list[SecretRule] = [
     SecretRule(
         "connection_string",
         re.compile(
-            r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|mssql)"
-            r"://[^\s:/@]+:([^\s@]+)@[^\s'\"]+"
+            rf"\b(?:{_DB_SCHEMES})://[^\s:/@]{{0,256}}:([^\s@]{{1,256}})@[^\s'\"]+"
         ),
         Severity.critical, "Database connection string with embedded password", value_group=1,
     ),
@@ -170,7 +219,104 @@ RULES: list[SecretRule] = [
         Severity.critical, "Hardcoded credential assignment", value_group=1,
         validate=_plausible_generic_value,
     ),
+    # Any other scheme with a "user:password@" authority (UNVAR-142); database schemes keep
+    # the rule above. The password runs to the last "@" before the path, as USERINFO_RE
+    # reads it, so one with a raw "@" is redacted whole. The user may be empty, here and in
+    # the rule above (`redis://:pw@host`); an image digest after a tag
+    # (`docker://nginx:1.25@sha256:...`) is not a host. Only the last "@" before the host
+    # ends the password, so one longer than the window with a raw "@" is not reported rather
+    # than cut short with its tail left in the excerpt. Every run is bounded or possessive,
+    # and the "://" hint skips lines without a URL.
+    SecretRule(
+        "url_password",
+        re.compile(
+            rf"(?<![A-Za-z0-9+.-])(?!(?:{_DB_SCHEMES})://)[A-Za-z][A-Za-z0-9+.-]{{0,31}}://"
+            r"[^\s:/?#@'\"`<>\[\]]{0,256}:([^\s/?#'\"`<>]{1,256})@"
+            r"(?![^\s/?#@'\"`<>]*+@)(?!sha(?:256|384|512):)[^\s/?#@'\"`<>]"
+        ),
+        Severity.critical, "URL with embedded password", value_group=1,
+        validate=_plausible_url_password,
+    ),
+    # `password: s3cret`, `db.password = s3cret`, `//registry/:_authToken=npm_...` in YAML,
+    # INI, .npmrc and .env-style files (UNVAR-142). Quoted values are the rule above's. A Helm
+    # `existingSecret` names a Secret object, not a value. The value is one token that runs to
+    # the end of the line or a " #" comment, or, after "{" or ", " (a YAML flow mapping), to
+    # the next "," or "}": a match never ends inside a value, so no tail of it is left in the
+    # excerpt, and a value with spaces is not reported. The run is possessive and bounded, so
+    # a long line of failed starts (`pwd:pwd:... x`) costs at most 1 KB each.
+    SecretRule(
+        "config_assignment",
+        re.compile(
+            rf"(?i)((?<=[{{,])|(?<=[{{,][ \t]))?(?<![\w.-])['\"]?[\w.-]{{0,64}}"
+            rf"(?<!existing)(?<!existing[_-])(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*"
+            r"((?(1)[^\s,}'\"`][^\s,}]{0,1023}+|[^\s'\"`]\S{0,1023}+))"
+            r"(?(1)(?=[ \t]*[,}])|(?=[ \t\r]*$|[ \t]+#))"
+        ),
+        Severity.critical, "Hardcoded credential in a configuration file", value_group=2,
+        validate=_plausible_unquoted_value, applies=is_config_path,
+    ),
+    # A Kubernetes `env` entry with a secret name and a literal value (UNVAR-142): this
+    # pattern reads the one-line flow form; `KubeEnvTracker` reads the usual two-line form. A
+    # quoted value runs to its closing quote (`\"` and `''` stay inside it), a plain one to the
+    # next "," or "}", and either must then end at "," or "}"; anything else is not reported,
+    # so no tail of a value is left behind.
+    SecretRule(
+        "kubernetes_env",
+        re.compile(
+            rf"(?i)\{{[ \t]*name:[ \t]*['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?[ \t]*,"
+            r"[ \t]*value:[ \t]*(?:(\")|(')|)"
+            r"((?(1)(?:[^\"\\\r\n]|\\.)*+|(?(2)(?:[^'\r\n]|'')*+|[^\s,}'\"][^\s,}]*+)))"
+            r"(?(1)\"|(?(2)'|))(?=[ \t]*[,}])"
+        ),
+        Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=3,
+        validate=_plausible_unquoted_value, applies=is_yaml_path,
+    ),
 ]
+
+K8S_NAME_RE = re.compile(
+    r"^([ \t]*(?:-[ \t]+)?)name:[ \t]*['\"]?([\w.-]{1,128})['\"]?[ \t\r]*(?:#.*)?$")
+K8S_VALUE_RE = re.compile(r"^([ \t]*(?:-[ \t]+)?)value:[ \t]*(\S.{0,1023})$")
+SECRET_NAME_RE = re.compile(rf"(?i)[\w.-]{{0,64}}(?:{_CONFIG_KEYS})")
+
+
+YAML_DOUBLE_QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*+)"')
+YAML_SINGLE_QUOTED_RE = re.compile(r"'((?:[^']|'')*+)'")
+
+
+def _yaml_scalar(text: str) -> str:
+    """The scalar a YAML value holds, as written: the text inside its quotes (an escaped `\"`
+    or a doubled `''` stays inside), or up to a comment. An unclosed quote, or text after the
+    closing one, runs to the end of the line, so the whole value is redacted, never a prefix."""
+    text = text.strip()
+    if text[:1] in ("'", '"'):
+        quoted = YAML_DOUBLE_QUOTED_RE if text[0] == '"' else YAML_SINGLE_QUOTED_RE
+        m = quoted.match(text)
+        if m and (m.end() == len(text) or re.match(r"\s+#", text[m.end():])):
+            return m.group(1)
+        return text[1:]  # unclosed, or text after the closing quote: all of it is the value
+    return text.split(" #", 1)[0].strip()
+
+
+class KubeEnvTracker:
+    """Kubernetes `env` entries span two lines, `- name: DB_PASSWORD` then `value: <literal>`
+    at the same key column; `feed` returns the value when a line completes a secret one."""
+
+    def __init__(self) -> None:
+        self.column: int | None = None
+
+    def feed(self, line: str) -> str | None:
+        column, self.column = self.column, None
+        if not line.strip() or line.lstrip().startswith("#"):
+            self.column = column  # a blank or comment line keeps the entry open
+            return None
+        if "name:" in line and (m := K8S_NAME_RE.match(line)):
+            if SECRET_NAME_RE.fullmatch(m.group(2)):
+                self.column = len(m.group(1))
+            return None
+        if column is not None and "value:" in line and (m := K8S_VALUE_RE.match(line)):
+            if len(m.group(1)) == column:
+                return _yaml_scalar(m.group(2))
+        return None
 
 
 # Credentials before the host: everything between "://" and the last "@" before the path,
@@ -229,6 +375,9 @@ RULE_HINTS: dict[str, tuple[str, ...]] = {
     "github_token": ("gh",), "slack_token": ("xox",), "private_key": ("private key",),
     "connection_string": ("://",),
     "generic_assignment": ("key", "secret", "password", "passwd", "pwd", "token"),
+    "url_password": ("://",),
+    "config_assignment": ("key", "secret", "password", "passwd", "pwd", "token"),
+    "kubernetes_env": ("value",),
 }
 
 
@@ -311,6 +460,26 @@ def _rule(name: str) -> SecretRule:
     return next(r for r in RULES if r.name == name)
 
 
+# A secret-named key, or a Kubernetes `value:` (its secret name sits in `name:`), and its
+# separator, for masking in config files (below).
+CONFIG_KEY_SEP_RE = re.compile(
+    rf"(?i)(?<![\w.-])(?:['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?|value)[ \t]*[:=][ \t]*")
+# One redaction marker (with a kept key prefix such as `sk-a`), quoted or not. A comment
+# after it is masked too: it may hold the rest of a value an INI parser reads as one.
+LONE_MARKER_RE = re.compile(r"['\"]?\S{0,4}…\[redacted \d+ chars\]['\"]?\s*")
+
+
+def _mask_after_config_key(text: str) -> str:
+    """In a config file, everything after the first secret-named key (or Kubernetes `value:`)
+    on the line: a value the rules decline to report (it has spaces, sits in an aligned flow
+    map, or ends at a bare CR) must not show beside one they do report (UNVAR-142 QC). A lone
+    redaction marker, the usual case, is kept as it is."""
+    key = CONFIG_KEY_SEP_RE.search(text)
+    if key is None or not text[key.end():] or LONE_MARKER_RE.fullmatch(text, key.end()):
+        return text
+    return text[:key.end()] + "…[redacted]"
+
+
 def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
     """Redact every matched value on a line. Never returns a line containing a raw value."""
     matches = list(matches)
@@ -319,6 +488,8 @@ def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
         rule = _rule(m.rule)
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""
         out = out.replace(m.raw, f"{keep}…[redacted {len(m.raw)} chars]")
+    if any(is_config_path(m.path) for m in matches):
+        out = _mask_after_config_key(out)
     out = out.strip()[:200]
     if any(m.raw in out for m in matches):
         return "[line redacted]"
@@ -376,29 +547,65 @@ def redact(line_text: str, raw: str, keep_prefix: bool = True) -> str:
     return out if raw not in out else "[line redacted]"
 
 
+def _accepts(rule: SecretRule, raw: str) -> bool:
+    if rule.value_group and is_placeholder(raw):
+        return False
+    if is_documented_example(raw):
+        return False
+    return rule.validate is None or rule.validate(raw)
+
+
 def _match_line(
     rule: SecretRule, path: str, lineno: int | None, text: str, commit: str | None
 ) -> list[SecretMatch]:
     out = []
+    if rule.applies is not None and not rule.applies(path):
+        return out
     if not line_may_match(rule, text):
         return out
     for m in rule.pattern.finditer(text):
         raw = m.group(rule.value_group) if rule.value_group else m.group(0)
-        if rule.value_group and is_placeholder(raw):
-            continue
-        if is_documented_example(raw):
-            continue
-        if rule.validate is not None and not rule.validate(raw):
-            continue
-        out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
-                               line_text=text, commit=commit))
+        if _accepts(rule, raw):
+            out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
+                                   line_text=text, commit=commit))
+    return out
+
+
+def has_url_password(text: str) -> bool:
+    """True when `text` holds a scheme URL with a real (non-placeholder) password (UNVAR-142)."""
+    return any(_match_line(_rule(name), "", None, text, None)
+               for name in ("connection_string", "url_password"))
+
+
+def _kube_env_match(tracker: KubeEnvTracker | None, path: str, lineno: int | None, text: str,
+                    commit: str | None) -> list[SecretMatch]:
+    if tracker is None:
+        return []
+    raw = tracker.feed(text)
+    rule = _rule("kubernetes_env")
+    if raw is None or len(raw) < 8 or not _accepts(rule, raw) or raw not in text:
+        return []
+    return [SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw, line_text=text,
+                        commit=commit)]
+
+
+def _new_values(found: list[SecretMatch], seen: set[str]) -> list[SecretMatch]:
+    """The matches whose value no earlier rule matched on the same line: a GitHub token in
+    `token: ghp_...` is one secret, not two (UNVAR-142)."""
+    out = []
+    for m in found:
+        if m.raw not in seen:
+            seen.add(m.raw)
+            out.append(m)
     return out
 
 
 def scan_text(path: str, text: str, commit: str | None = None) -> list[SecretMatch]:
     matches: list[SecretMatch] = []
     lines = text.split("\n")
+    kube = KubeEnvTracker() if is_yaml_path(path) else None
     for lineno, line in enumerate(lines, start=1):
+        seen: set[str] = set()
         for rule in RULES:
             found = _match_line(rule, path, lineno, line, commit)
             if rule.name == "private_key" and found:
@@ -408,7 +615,8 @@ def scan_text(path: str, text: str, commit: str | None = None) -> list[SecretMat
                     continue
                 for m in found:
                     m.identity = m.raw + body  # every PEM header is the same; the body is not
-            matches.extend(found)
+            matches.extend(_new_values(found, seen))
+        matches.extend(_new_values(_kube_env_match(kube, path, lineno, line, commit), seen))
     return matches
 
 
@@ -434,21 +642,27 @@ def scan_history_lines(lines: Iterable[str]) -> list[SecretMatch]:
     commit: str | None = None
     path: str | None = None
     pending_keys: list[SecretMatch] = []  # PEM headers waiting for their first body line
+    kube: KubeEnvTracker | None = None  # added lines are consecutive within a hunk
     for line in lines:
         if line.startswith("\x1e"):
             commit = line[1:].strip() or None
             path = None
             pending_keys = []
+            kube = None
         elif line.startswith("+++ "):
             path = _diff_target_path(line)
             pending_keys = []
-        elif line.startswith("+") and not line.startswith("+++") and path is not None:
+            kube = KubeEnvTracker() if path is not None and is_yaml_path(path) else None
+        elif not line.startswith("+") and kube is not None:
+            kube.column = None  # a hunk header or a removed line ends the entry
+        if line.startswith("+") and not line.startswith("+++") and path is not None:
             content = line[1:]
             for m in pending_keys:
                 m.identity = m.raw + content.strip()
             if pending_keys and pem_body_is_placeholder(content):
                 matches = [m for m in matches if all(m is not k for k in pending_keys)]
             pending_keys = []
+            seen: set[str] = set()
             for rule in RULES:
                 found = _match_line(rule, path, None, content, commit)
                 if rule.name == "private_key" and found:
@@ -460,7 +674,8 @@ def scan_history_lines(lines: Iterable[str]) -> list[SecretMatch]:
                     else:
                         for m in found:
                             m.identity = m.raw + inline
-                matches.extend(found)
+                matches.extend(_new_values(found, seen))
+            matches.extend(_new_values(_kube_env_match(kube, path, None, content, commit), seen))
     return matches
 
 
