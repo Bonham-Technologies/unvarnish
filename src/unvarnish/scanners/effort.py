@@ -120,6 +120,13 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "k8s_privileged": (M, "grant only the capabilities the container needs"),
         "k8s_no_limits": (S, "set memory and CPU limits per container"),
         "k8s_latest_image": (S, "pin each image to a version or digest"),
+        "k8s_database_service": (S, "switch the Service to ClusterIP"),
+        "k8s_public_service": (S, "switch the Service to ClusterIP behind an ingress"),
+        "k8s_host_pid": (S, "remove hostPID from the pod spec"),
+        "k8s_host_ipc": (S, "remove hostIPC from the pod spec"),
+        "k8s_host_path": (M, "replace the host path with a volume the pod owns"),
+        "k8s_added_capabilities": (M, "grant only the capabilities the container needs"),
+        "k8s_secret_literal": (S, "rotate the credential and keep it out of the repository"),
         "tf_open_ingress": (M, "restrict the source ranges to known networks"),
         "tf_public_storage": (M, "make the storage private and serve files through signed "
                                  "URLs"),

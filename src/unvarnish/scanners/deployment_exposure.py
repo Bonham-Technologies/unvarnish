@@ -17,7 +17,7 @@ import functools
 import json
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -169,6 +169,59 @@ RULES: dict[str, Rule] = {r.id: r for r in (
          "What runs changes whenever the image is pushed: deployments are not reproducible "
          "and a bad or compromised push rolls out on the next restart.",
          "Pin each image to a version tag, or better a digest (`image@sha256:...`)."),
+    Rule("k8s_database_service", "kubernetes", _S.high, _C.security,
+         "Database port exposed outside the cluster",
+         "A Kubernetes Service of type LoadBalancer or NodePort exposes a database port",
+         "A NodePort opens the port on every node's interfaces and a LoadBalancer usually "
+         "gives it a public address: anyone who can reach either can connect to the database "
+         "directly and try its credentials.",
+         "Use a ClusterIP Service so only pods in the cluster reach the database, and limit "
+         "which pods may with a NetworkPolicy."),
+    Rule("k8s_public_service", "kubernetes", _S.medium, _C.security,
+         "Service exposed outside the cluster",
+         "A Kubernetes Service of type LoadBalancer or NodePort exposes a port outside the "
+         "cluster",
+         "The service is reachable on every node's interfaces (NodePort) or on a load "
+         "balancer's address, usually public, past any ingress, TLS or authentication in "
+         "front of it.",
+         "Use a ClusterIP Service behind an Ingress or gateway, and expose directly only what "
+         "must be reachable from outside."),
+    Rule("k8s_host_pid", "kubernetes", _S.medium, _C.security,
+         "Pod shares the node's process namespace",
+         "A Kubernetes workload sets `hostPID: true`",
+         "The pod sees every process on the node, other pods' included, and a root container "
+         "can read their environment and memory, where secrets live.",
+         "Remove `hostPID`; an agent that truly needs it belongs in its own locked-down "
+         "namespace."),
+    Rule("k8s_host_ipc", "kubernetes", _S.medium, _C.security,
+         "Pod shares the node's IPC namespace",
+         "A Kubernetes workload sets `hostIPC: true`",
+         "The pod can read and write the shared memory and message queues of every process "
+         "on the node, other pods' included.",
+         "Remove `hostIPC`."),
+    Rule("k8s_host_path", "kubernetes", _S.high, _C.security,
+         "Node directory mounted into a pod",
+         "A Kubernetes workload mounts a `hostPath` volume",
+         "The container reads, and unless the mount is read-only writes, the node's files: a "
+         "path such as `/`, `/etc` or the container runtime's socket gives whoever "
+         "compromises it the node.",
+         "Replace the `hostPath` volume with a ConfigMap, Secret, emptyDir or persistent "
+         "volume; if a node agent needs one, mount the narrowest path read-only."),
+    Rule("k8s_added_capabilities", "kubernetes", _S.high, _C.security,
+         "Container granted SYS_ADMIN or all capabilities",
+         "A Kubernetes container adds the `SYS_ADMIN` or `ALL` capability",
+         "`ALL` is close to a privileged container and `SYS_ADMIN` allows mounting "
+         "filesystems and most other root operations: either makes escaping to the node "
+         "much easier.",
+         "Remove the capability, add only the specific ones the container needs, and enforce "
+         "the baseline or restricted Pod Security Standard on the namespace."),
+    Rule("k8s_secret_literal", "kubernetes", _S.high, _C.security,
+         "Secret value committed in a Kubernetes manifest",
+         "A Kubernetes Secret holds a literal value in `stringData` or `data`",
+         "Anyone who can read the repository holds the credential (`data` is base64, not "
+         "encryption), and every cluster deployed from the manifest shares it.",
+         "Rotate the credential and create the Secret outside the repository, from a secret "
+         "store, Sealed Secrets or SOPS; commit only a placeholder."),
     Rule("tf_open_ingress", "terraform", _S.high, _C.security,
          "Ingress open to the internet",
          "Terraform allows inbound traffic from any address (0.0.0.0/0 or ::/0) on ports "
@@ -397,16 +450,41 @@ def redact_excerpt(line: str, raws: Iterable[str] = ()) -> str:
     return "[line redacted]" if raw_survives(out, raws) else out
 
 
-def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = ()) -> str:
+def cut_after(line: str, key: str, raw: str | None, raws: Iterable[str] = (),
+              start: int | None = None) -> str:
     """The line up to `key` and its separator, then a redaction marker: never the value.
-    `raws` are the other values to redact from what comes before the key."""
-    i = line.find(key)
-    if i < 0:
+    `raws` are the other values to redact from what comes before the key. The key is looked
+    for from column `start` (where the YAML key node begins) and must stand as a whole name;
+    the line is withheld when there is no such key, or when the cut would fall inside a known
+    value, so a key name inside a value (`a: "x token y", token: z`) never shows part of it.
+    With a `start` column (a YAML key node), nothing left of it is shown, since a sibling
+    value written with escapes or wrapped across lines never matches its parsed text, and
+    the key must begin there (after an optional tag, anchor or quote): an escaped key
+    (`"pass\\u0077ord"`) is withheld rather than cut at its name inside the value."""
+    found = re.compile(r"(?<![\w.\-])" + re.escape(key) + r"(?![\w.\-])").search(line, start or 0)
+    if found is None:
+        return "[line redacted]"
+    i = found.start()
+    if start is not None and not KEY_LEAD_RE.fullmatch(line, start, i):
         return "[line redacted]"
     m = re.match(r"[\"']?[ \t]*[:=\s][ \t]*[\"']?", line[i + len(key):])
-    head = line[:i + len(key)] + (m.group(0) if m else "")
+    head = line[start or 0:i + len(key)] + (m.group(0) if m else "")
+    every = [r for r in (raw, *raws) if r]
+    if _splits_value(line, len(head), every):
+        return "[line redacted]"
     marker = f"…[redacted {len(raw)} chars]" if raw else REDACTED
-    return redact_excerpt(head + marker, [r for r in (raw, *raws) if r])
+    return redact_excerpt(head + marker, every)
+
+
+# What may stand between a YAML key node's first column and the key's name: tags (`!!str`),
+# anchors (`&k`) and an opening quote. Bounded so a crafted line can't make it slow.
+KEY_LEAD_RE = re.compile(r"(?:[!&][^\s]{0,200}[ \t]{1,20}){0,4}[\"']?")
+
+
+def _splits_value(line: str, cut: int, raws: Iterable[str]) -> bool:
+    """Whether column `cut` falls strictly inside an occurrence of any value on the line.
+    Only occurrences that could straddle the cut are searched, so a long line costs little."""
+    return any(line.find(r, max(0, cut - len(r) + 1), cut + len(r) - 1) >= 0 for r in raws)
 
 
 INTERP_RE = re.compile(r"\$\{([A-Za-z_]\w*)(?:(:?[-?+])([^}]*))?\}|\$([A-Za-z_]\w*)")
@@ -449,28 +527,33 @@ def _spend(n: int) -> None:
             raise YamlTooComplex
 
 
-def items(node: yaml.Node | None, depth: int = 0,
-          seen: set[int] | None = None) -> list[tuple[str, yaml.Node]]:
-    """A mapping's pairs with merge keys (`<<: *anchor`) resolved, its own keys first. Each
-    merge source is read once, however often aliases repeat it."""
+def keyed(node: yaml.Node | None, depth: int = 0,
+          seen: set[int] | None = None) -> list[tuple[yaml.ScalarNode, yaml.Node]]:
+    """A mapping's (key node, value node) pairs with merge keys (`<<: *anchor`) resolved, its
+    own keys first. Each merge source is read once, however often aliases repeat it."""
     if not isinstance(node, yaml.MappingNode) or depth > 8:
         return []
     seen = set() if seen is None else seen
     seen.add(id(node))
     _spend(len(node.value) + 1)
-    own: list[tuple[str, yaml.Node]] = []
-    merged: list[tuple[str, yaml.Node]] = []
+    own: list[tuple[yaml.ScalarNode, yaml.Node]] = []
+    merged: list[tuple[yaml.ScalarNode, yaml.Node]] = []
     for k, v in node.value:
         if not isinstance(k, yaml.ScalarNode):
             continue
         if k.value == "<<" and k.style is None:
             for src in (v.value if isinstance(v, yaml.SequenceNode) else [v]):
                 if id(src) not in seen:
-                    merged.extend(items(src, depth + 1, seen))
+                    merged.extend(keyed(src, depth + 1, seen))
         else:
-            own.append((k.value, v))
-    keys = {k for k, _ in own}
-    return own + [(k, v) for k, v in merged if k not in keys]
+            own.append((k, v))
+    keys = {k.value for k, _ in own}
+    return own + [(k, v) for k, v in merged if k.value not in keys]
+
+
+def items(node: yaml.Node | None) -> list[tuple[str, yaml.Node]]:
+    """A mapping's (key, value node) pairs, as `keyed` resolves them."""
+    return [(k.value, v) for k, v in keyed(node)]
 
 
 def get(node: yaml.Node | None, *path: str) -> yaml.Node | None:
@@ -509,12 +592,13 @@ class _Hit:
     raw: str | None = None
     notes: list[str] = field(default_factory=list)
     fingerprint: str | None = None
+    start: int | None = None  # the YAML key node's column; None outside YAML
 
     def evidence(self, raws: Iterable[str]) -> Evidence:
         """The hit's evidence, with every credential value found in its file redacted, not
         only its own: one line can hold several (`{DB_PASS: a, API_TOKEN: b}`)."""
         raws = list(raws)
-        excerpt = (cut_after(self.text, self.key, self.raw, raws) if self.key
+        excerpt = (cut_after(self.text, self.key, self.raw, raws, self.start) if self.key
                    else redact_excerpt(self.text, raws))
         # Notes are built from names (service, key, container, resource), never values, so
         # they are not searched for the file's values: a weak password that is also a
@@ -540,6 +624,9 @@ WORKLOAD_POD_SPEC: dict[str, tuple[str, ...]] = {
         "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job",
         "ReplicationController")},
 }
+EXTERNAL_SERVICE_TYPES = {"LoadBalancer", "NodePort"}
+# Capabilities that come close to a privileged container (`CAP_` prefix stripped).
+DANGEROUS_CAPABILITIES = {"SYS_ADMIN", "ALL"}
 CIDR_ANY_RE = re.compile(r"[\"'](?:0\.0\.0\.0/0|::/0)[\"']")
 WEB_PORTS = {80, 443}
 
@@ -644,14 +731,14 @@ class DeploymentExposureScanner:
                 for rid, hits in self._hits.items() if hits and rid not in ignored]
 
     def _hit(self, rule: str, path: str, line: int, text: str, note: str | None = None,
-             raw: str | None = None, key: str | None = None) -> None:
+             raw: str | None = None, key: str | None = None, start: int | None = None) -> None:
         fp = fingerprint(raw) if raw else None
         if raw:
             self._raws.setdefault(path, set()).add(raw)
         slot = (path, line, fp)
         if slot not in self._hits[rule]:
             self._hits[rule][slot] = _Hit(path=path, line=line, text=text, key=key, raw=raw,
-                                          fingerprint=fp)
+                                          fingerprint=fp, start=start)
         hit = self._hits[rule][slot]
         if note:
             hit.notes.append(note)
@@ -724,10 +811,12 @@ class DeploymentExposureScanner:
             if SOCKET_RE.search(interpolate(source).strip()):
                 self._hit("compose_docker_socket", path, *at(volume), label)
         env = get(svc, "environment")
+        # (key, value, the node whose line and column the excerpt is cut from): a mapping's
+        # key node, so a value on the next line is never the line shown.
         pairs: list[tuple[str, str, yaml.Node]] = []
         if isinstance(env, yaml.MappingNode):
-            pairs = [(k, v.value, v) for k, v in items(env) if isinstance(v, yaml.ScalarNode)
-                     and v.tag != "tag:yaml.org,2002:null"]
+            pairs = [(k.value, v.value, k) for k, v in keyed(env)
+                     if isinstance(v, yaml.ScalarNode) and v.tag != "tag:yaml.org,2002:null"]
         else:
             for item in seq(env):
                 text = scalar(item)
@@ -740,7 +829,7 @@ class DeploymentExposureScanner:
                 rid = ("compose_password_default" if kind == "default"
                        else "compose_literal_password")
                 self._hit(rid, path, n, line, f"{label}, {key}", raw=raw,
-                          key=key if kind != "url" else None)
+                          key=key if kind != "url" else None, start=node.start_mark.column)
 
     # --- Dockerfile ------------------------------------------------------------------------
 
@@ -874,31 +963,90 @@ class DeploymentExposureScanner:
         kind = scalar(get(obj, "kind")) or ""
         if kind == "LimitRange":
             self._limit_range = True
-        spec_path = WORKLOAD_POD_SPEC.get(kind)
-        if spec_path is None:
-            return
-        spec = get(obj, *spec_path)
         label = f"{kind} {scalar(get(obj, 'metadata', 'name')) or '(unnamed)'}"
 
         def hit(rule: str, node: yaml.Node, note: str) -> None:
             n = line_of(node)
             self._hit(rule, path, n, lines[n - 1] if n <= len(lines) else "", note)
 
+        if kind == "Service":
+            self._k8s_service(obj, label, hit)
+        elif kind == "Secret":
+            self._k8s_secret(path, lines, obj, label)
+        spec_path = WORKLOAD_POD_SPEC.get(kind)
+        if spec_path is None:
+            return
+        spec = get(obj, *spec_path)
         host = get(spec, "hostNetwork")
         if truthy(host):
             hit("k8s_host_network", host, label)
+        for key, rule in (("hostPID", "k8s_host_pid"), ("hostIPC", "k8s_host_ipc")):
+            flag = get(spec, key)
+            if truthy(flag):
+                hit(rule, flag, label)
+        for volume in seq(get(spec, "volumes")):
+            host_path = get(volume, "hostPath")
+            if host_path is not None:
+                at = get(host_path, "path")
+                where = scalar(at) or "(no path)"
+                hit("k8s_host_path", at if at is not None else host_path,
+                    f"{label}, volume {scalar(get(volume, 'name')) or '(unnamed)'}: {where}")
         for group in ("initContainers", "containers"):
             for c in seq(get(spec, group)):
                 who = f"{label}, container {scalar(get(c, 'name')) or '(unnamed)'}"
                 privileged = get(c, "securityContext", "privileged")
                 if truthy(privileged):
                     hit("k8s_privileged", privileged, who)
+                for cap in seq(get(c, "securityContext", "capabilities", "add")):
+                    name = (scalar(cap) or "").strip().upper().removeprefix("CAP_")
+                    if name in DANGEROUS_CAPABILITIES:
+                        hit("k8s_added_capabilities", cap, f"{who} adds {name}")
                 if not items(get(c, "resources", "limits")):
                     hit("k8s_no_limits", c, who)
                 image = get(c, "image")
                 tag = _floating_tag(scalar(image) or "")
                 if image is not None and tag:
                     hit("k8s_latest_image", image, f"{who}: {tag}")
+
+    def _k8s_service(self, obj: yaml.Node, label: str,
+                     hit: Callable[[str, yaml.Node, str], None]) -> None:
+        """A LoadBalancer or NodePort Service: high for a database port (`port`, or a
+        numeric `targetPort`), medium otherwise. ClusterIP and untyped Services are internal."""
+        kind = (scalar(get(obj, "spec", "type")) or "").strip()
+        if kind not in EXTERNAL_SERVICE_TYPES:
+            return
+        for port in seq(get(obj, "spec", "ports")):
+            numbers = [n for key in ("port", "targetPort")
+                       if (n := _service_port(scalar(get(port, key)))) is not None]
+            db = next((n for n in numbers if n in DB_PORTS), None)
+            shown = db if db is not None else (numbers[0] if numbers else None)
+            what = f"port {shown}" if shown is not None else "a port"
+            hit("k8s_database_service" if db is not None else "k8s_public_service", port,
+                f"{label} ({kind}) exposes {what}")
+
+    def _k8s_secret(self, path: str, lines: list[str], obj: yaml.Node, label: str) -> None:
+        """Each literal value of a Secret's `stringData` or `data`, cut after its key and
+        identified by fingerprint, never shown. A placeholder (`${VAR}`, a Helm chart's quoted
+        `{{ .Values.x }}`) and a switch (`"true"`) are not literals."""
+        for section in ("stringData", "data"):
+            for knode, node in keyed(get(obj, section)):
+                key, value = knode.value, scalar(node)
+                if value is None or node.tag == "tag:yaml.org,2002:null" or not value.strip():
+                    continue
+                placeholder = INTERP_RE.fullmatch(value.strip())
+                if placeholder:
+                    if placeholder.group(2) in (":-", "-") and placeholder.group(3):
+                        # Not reported, but redacted wherever another excerpt shows it.
+                        self._raws.setdefault(path, set()).add(placeholder.group(3))
+                    continue
+                if "{{" in value or value.strip().lower() in SWITCH_VALUES:
+                    continue
+                # Cut on the key's own line from its column: a value on the next line, or a
+                # key name inside a sibling's value, is never where the excerpt is cut.
+                n = line_of(knode)
+                self._hit("k8s_secret_literal", path, n, lines[n - 1] if n <= len(lines)
+                          else "", f"{label}, {section}.{key}", raw=value, key=key,
+                          start=knode.start_mark.column)
 
     # --- Terraform -------------------------------------------------------------------------
 
@@ -980,6 +1128,12 @@ def _secret_values(key: str, value: str, *,
         return
     if not any(url_passwords(value)):
         yield "literal", value
+
+
+def _service_port(value: str | None) -> int | None:
+    """A Service port's number; None for a named port (`targetPort: http`) or none."""
+    value = (value or "").strip()
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 6 else None
 
 
 def _floating_tag(image: str) -> str | None:

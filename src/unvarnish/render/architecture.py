@@ -140,8 +140,10 @@ def deployment_exposure(inp: RenderInputs) -> str:
     checked = f"The deployment files ({_join(files)}) were checked offline"
     findings = [f for f in scan.findings if f.scanner == DEPLOYMENT]
     if not findings:
-        return (f"{checked}: no port published on all interfaces, privileged or root "
-                "container, literal password, open ingress or public storage was found.")
+        return (f"{checked}: no port published on all interfaces or exposed by a "
+                "LoadBalancer or NodePort Service, privileged or root container, host PID, "
+                "IPC or path, added SYS_ADMIN or ALL capability, literal password or Secret "
+                "value, open ingress or public storage was found.")
     by_severity = ", ".join(f"{n} {sev}" for sev in dict.fromkeys(f.severity for f in findings)
                             if (n := sum(1 for f in findings if f.severity == sev)))
     shown = [f.title for f in findings[:EXPOSURE_TITLES]]
