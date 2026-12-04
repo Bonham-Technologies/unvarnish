@@ -21,7 +21,8 @@ FRAMEWORK_HINTS: dict[str, str] = {
 
 PY_OPTION_RE = re.compile(r"\s--[A-Za-z]")  # pip's per-requirement options: --hash=sha256:...
 PY_COMMENT_RE = re.compile(r"(^|\s)#")  # pip's comment start; a "#" inside a URL is not one
-PY_SPLIT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-\[\]]+)\s*(.*)$")
+# name, an optional PEP 508 extras list (commas and spaces allowed, UNVAR-143), then the rest
+PY_SPLIT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(?:\[[^\]]*\])?\s*(.*)$")
 GO_REQ_RE = re.compile(r"^\s*([\w./\-~]+)\s+(v[\w.+\-]+)")
 POM_BLOCK_RE = re.compile(r"<dependency>(.*?)</dependency>", re.DOTALL)
 POM_EXCLUSIONS_RE = re.compile(r"<exclusions>.*?</exclusions>", re.DOTALL)
@@ -68,13 +69,16 @@ def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
     m = PY_SPLIT_RE.match(line)
     if not m:
         return None
-    name = re.split(r"\[", m.group(1), maxsplit=1)[0].lower()
+    name = m.group(1).lower()
     # An environment marker (`; python_version >= "3.8"`) and pip options (`--hash=...`) are not
     # part of the version constraint (UNVAR-112).
     # A URL requirement's marker needs whitespace before the ";" (PEP 508): the URL may hold one.
     rest = m.group(2)
     rest = re.split(r"\s;" if rest.startswith("@") else ";", rest, maxsplit=1)[0]
-    constraint = PY_OPTION_RE.split(" " + rest)[0].strip() or None
+    constraint = PY_OPTION_RE.split(" " + rest)[0].strip()
+    if constraint.startswith("(") and constraint.endswith(")"):
+        constraint = constraint[1:-1].strip()  # PEP 508 parenthesised version spec
+    constraint = constraint or None
     return DependencyRecord(ecosystem="pypi", name=name, constraint=constraint, manifest=manifest)
 
 
