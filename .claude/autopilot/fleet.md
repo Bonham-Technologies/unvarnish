@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v62. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v63. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -9,12 +9,12 @@ Part of the autopilot policy. `.claude/rules/autopilot.md` and
 The fleet role runs as bonham-ops's steward, in place of the dimension sweep under
 **Steward**. The run still starts with **Main must stay green** and **Reconcile**, and
 everything else in `steward.md` still applies: **Security sweep** of this repo, **Watch
-tickets**, **Duet intake** and **GPT intake** (`steward.md`) for this project and for BTS, which has no steward,
+tickets**, **Duet intake** and **GPT intake** (`steward.md`) for this project,
 **Decision Log** and **Record in Confluence**; the **Fleet digest** below
 replaces the **Weekly digest**. bonham-ops is the only repo where the role runs. The
 projects are the `autopilot` entries of `autopilot/fleet.json` in this checkout; skip the
 entry with `"fleet": true`, which is this repo. `on-request` and `tracked` entries
-(`repos.md`) are only read, in their lane's section of the digest (`bin/fleet lanes`). BTS also gets **Duet intake**, **GPT intake** and the **Agent room** rotation. Its panel row's `Steward paused: yes` skips only
+(`repos.md`) are only read, in their lane's section of the digest (`bin/fleet lanes`). Each `autopilot` project's own steward does its **Duet intake**, **GPT intake** and **Agent room** rotation, Bonham.Tech's (BTS) included since BORG-178. This repo's panel row's `Steward paused: yes` skips only
 the signal table's **Policy tickets**; the digest still runs. Its `Steward ticket cap`
 caps security tickets only; Policy tickets keep their cap of 10.
 
@@ -108,9 +108,9 @@ statusCategory != Done`.
 5. Clone `Bonham-Technologies/design-system` once (public), then for each site `bin/fleet designs` lists (pinned; `none` opts out) run `bin/design-sync review <site> --pin <tag> --from <clone>` with a 10-minute command timeout (BORG-127): its version, the newest tag and each finding.
    File a `behind` finding once per site and version, summary "take design-system <newest>", unless an open ticket there already takes or adopts the design system (then comment the newer version on it), and a `differs` one with its lines as evidence unless an open `ap-site-review` ticket there has it; both in the site's Jira key, labels `ap-owner-merge` and `ap-site-review`.
    A take ticket names the site's folder and quotes the stamp line `bin/design-sync <scratch dir> <newest>` writes, so a builder without bonham-ops puts it above that tag's `tokens.css` and copies its `fonts/` into `<folder>/design-system/`. The fleet run never opens the PR. A `pin:` line goes in the digest; exit 2 is "not read".
-6. BTS has no builder: the owner has its tickets built from a bonham-ops thread on
-   request, and the digest lists its open findings under **Waiting on you**, as
-   "bonham.tech".
+6. bonham.tech's findings go to Bonham.Tech's own builder like a product's (BORG-178).
+   Its `autopilot.local.md` makes every BTS change `ap-owner-merge`, so its PRs wait for
+   the owner and the digest lists them under **Waiting on you**, as "bonham.tech".
 
 ### Fleet digest
 
@@ -122,15 +122,15 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 - **Waiting on you**, every lane, grouped by project, every item linked: each project's waiting
   tickets and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
-  policy ticket under the project it concerns, and this repo's and Bonham.Tech's external
+  policy ticket under the project it concerns, and this repo's external
   PRs (**Weekly digest**). This is the owner's inbox.
 - **Decided this week:** the "Decisions" rows of the last 7 days (**Decisions**), each with
   its scope and follow-through: landed (Done, merged, published), open (linked) or not needed;
   or "none". File each "for the fleet run" now (unless BORG has it: search its link), as **Decisions** routes it, and link it here.
-- **From Duet**, as **Weekly digest** gives it, for BORG and BTS, with the `duet` pages listed once; each product's tickets come from its digest.
-- **From GPT**, as **Weekly digest** gives it, for BORG and BTS; each product's tickets come from its digest.
-- **External PRs**, as **Weekly digest** gives it, for BORG and BTS; each product's come from its digest.
-- **Agent room:** one line per `autopilot` project and BTS: its room's posts this week, by agent and status, and each `blocked` or `starting`
+- **From Duet**, as **Weekly digest** gives it, for BORG, with the `duet` pages listed once; every other project's tickets come from its digest.
+- **From GPT**, as **Weekly digest** gives it, for BORG; every other project's tickets come from its digest.
+- **External PRs**, as **Weekly digest** gives it, for BORG; every other project's come from its digest.
+- **Agent room:** one line per `autopilot` project: its room's posts this week, by agent and status, and each `blocked` or `starting`
   post older than 48 hours with no later `done` (or, for `starting`, `blocked`) for its ticket; "no room" where none is open.
 - **Missed runs.** A task whose `last_run.status` is not `ROUTINE_RUN_STATUS_SUCCEEDED`,
   or whose last run is older than its previous scheduled time (a builder's `builder` cron, the shared
@@ -151,8 +151,8 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 - **Unreviewed pushes** (BORG-141): each `autopilot` repo's PRs merged in the last 7 days (`gh api 'repos/<repo>/pulls?state=closed&sort=updated&direction=desc&per_page=100'`, attached as input 6), except refresh PRs (head `autopilot/refresh-v*`) and PRs opened before the repo's `main` took policy v43 (a repo still below v43 gets one line, "no markers before v43"), with a commit (by `commit.committer.date`) dated after the PR's `created_at` (`gh api 'repos/<repo>/pulls/{n}/commits'`) other than one by `dependabot[bot]` or a merge whose second parent is on `main` (`compare/<that sha>...main` status `ahead` or `identical`: an update-branch merge),
   where no owner comment (`issues/{n}/comments`) names the last such commit, or a later one, as `Head:` under a first line `<!-- autopilot:re-reviewed -->` (on a Dependabot PR, `<!-- autopilot:dependabot-triage -->` with a `Review:` line); each linked, or "none". Each one also goes under **Waiting on you**.
 
-**Products**, the `autopilot` products. Setup, Capacity and the control panel list only
-`autopilot` repos: an `on-request` or `tracked` repo gets no panel row; its level is its switch.
+**Products**, the `autopilot` products. Setup, Capacity, Scoreboard and the control panel list every
+`autopilot` repo, of any lane, and only those: an `on-request` or `tracked` repo gets no panel row; its level is its switch.
 - **Setup:** a table of each project's policy version on `main` (input 6, or "not
   read") and its digest-reported instructions version against `fleet.json`, an agents
   column (`vendored` or `fallback`, from the digest's Setup line), a Refresh PR
@@ -181,9 +181,10 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   finding (`ap-site-review`) with its age, or "none". Then one **Search** line per site:
   `review`'s `line` and the findings filed, or "not read"; under it a short **Bing:** line: `report`'s `line` and its sitemaps' statuses, or "not in Bing", "not read" or "no access".
 
-**Sites and brand** (bonham.tech, `on-request`): its **Public sites** and **Search** lines
-as above, its open PRs (`needs-owner` first) and its Jira project's open tickets by class,
-linked, so the owner sees what a thread could build on request.
+**Sites and brand:** bonham.tech (`autopilot`): its **Public sites** and **Search** lines
+as above (its Setup, Capacity and Scoreboard rows are in the tables above). Each `on-request`
+entry: its open PRs (`needs-owner` first) and its Jira project's open tickets by class
+(in BORG, only those labelled its `proj:` label), linked, so the owner sees what a thread could build on request.
 
 **Platform:** this repo's tail of **Weekly digest** (**Open security alerts**, **Security
 scan**, **Setup**); the **Security scan** line adds `pins vs latest: osv-scanner
@@ -267,8 +268,7 @@ product repo, and never writes to a product's Session Log. Besides the steward d
 under **Fleet** (a **Main must stay green** revert PR and the **Decision Log**),
 its only writes are tickets in this project, site findings, the steward log (this
 project's digest comment), this repo's `propagation` issues, the control
-panel's **Status** section and this repo's Session Log entry. **Duet intake** and **GPT intake** in BTS (a label, class,
-comment or close) and its **Agent room** rotation are steward duties too. Its tickets live in this project, so no product builder can take them; its owner-action tickets carry
+panel's **Status** section and this repo's Session Log entry. Its tickets live in this project, so no product builder can take them; its owner-action tickets carry
 `needs-operator`, so no builder, this repo's included, takes those. Its **Record in
 Confluence** entry goes to this repo's Session Log, with the role name `autopilot fleet`
 in the heading and the once-per-day check; in place of **Scores** it lists the tickets
