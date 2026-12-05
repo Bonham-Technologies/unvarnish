@@ -170,6 +170,16 @@ _GENERIC_KEYS = (
 # Unquoted values also take `SECRET_KEY` (Django, MinIO's `secretKey`) as secret-named.
 _CONFIG_KEYS = _GENERIC_KEYS + r"|secret[_-]?key"
 _DB_SCHEMES = r"postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|mssql"
+# One character of a quoted value with no whitespace, by its opening quote (UNVAR-155): any
+# character but that quote, whitespace or a backslash; a backslash and the character it
+# escapes, or a lone backslash before a final quote at the end of the line; a doubled quote
+# with more of the value after it.
+_DQ_UNIT = r'[^"\s\\]|\\(?:(?="[ \t\r]*+$)|\S)|""(?=[^\s"])'
+_SQ_UNIT = r"[^'\s\\]|\\(?:(?='[ \t\r]*+$)|\S)|''(?=[^\s'])"
+# The rest of a quoted string, spaces and all, to its closing quote or the end of the line
+# (a final CR is left out).
+_DQ_REST = r'(?:[^"\\\r]|\\[^\r]?|\r(?!$))*+'
+_SQ_REST = r"(?:[^'\\\r]|\\[^\r]?|''|\r(?!$))*+"
 # Config formats whose values need no quotes (UNVAR-142): an unquoted value after a
 # secret-named key is a literal there. In code it is a call, a name or a type, so the
 # unquoted rule never reads source files.
@@ -211,12 +221,27 @@ RULES: list[SecretRule] = [
         ),
         Severity.critical, "Database connection string with embedded password", value_group=1,
     ),
+    # `password = "..."`, `"api_key": '...'`. The key may end a longer name (`db_password`):
+    # nothing before it changes what matches, so the pattern starts at the key, with no run
+    # before it to backtrack over (UNVAR-155: an unbounded `[\w.-]*` there took minutes on a
+    # 200 KB line). A quoted value runs to its real closing quote, as JSON, YAML and most
+    # languages read it: a backslash escapes the next character, a doubled opening quote
+    # (`'it''s'`) stays inside, and so does the other kind of quote, so no tail of a value
+    # with an escaped quote is left in the excerpt. A backslash before a final quote at the
+    # end of the line is literal (`'C:\dir\'` in YAML). A value with no whitespace of 8 or
+    # more characters is reported; one the old rule matched only in part (an escaped quote,
+    # then a space or the end of the line) is reported whole, to its closing quote or the end
+    # of the line. Every run is possessive, so each character is read a bounded number of
+    # times.
     SecretRule(
         "generic_assignment",
         re.compile(
-            rf"(?i)['\"]?\b[\w.-]*(?:{_GENERIC_KEYS})\b['\"]?\s*[:=]\s*['\"]([^'\"\s]{{8,}})['\"]"
+            rf"(?i)(?:{_GENERIC_KEYS})\b['\"]?+\s*+[:=]\s*+(?:(\")|')"
+            rf"((?=[^'\"\s]{{8}}|(?(1)(?:{_DQ_UNIT})|(?:{_SQ_UNIT})){{8}})"
+            rf"(?(1)(?:{_DQ_UNIT})*+(?=\")|(?:{_SQ_UNIT})*+(?='))"
+            rf"|(?=[^'\"\s]{{8,}}+['\"])(?(1){_DQ_REST}|{_SQ_REST}))"
         ),
-        Severity.critical, "Hardcoded credential assignment", value_group=1,
+        Severity.critical, "Hardcoded credential assignment", value_group=2,
         validate=_plausible_generic_value,
     ),
     # Any other scheme with a "user:password@" authority (UNVAR-142); database schemes keep
