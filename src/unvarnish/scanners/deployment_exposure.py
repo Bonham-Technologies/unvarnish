@@ -604,9 +604,22 @@ class _Hit:
         # Notes are built from names (service, key, container, resource), never values, so
         # they are not searched for the file's values: a weak password that is also a
         # service's name (`postgres`) would blank it. They still pass the pattern redactor.
-        note = "; ".join(dict.fromkeys(redact_excerpt(n) for n in self.notes)) or None
+        note = "; ".join(dict.fromkeys(_redact_note(n) for n in self.notes)) or None
         return Evidence(path=self.path, line_start=self.line, line_end=self.line,
                         excerpt=excerpt or None, note=note, fingerprint=self.fingerprint)
+
+
+def _redact_note(note: str) -> str:
+    """A note with each code span's content redacted on its own (UNVAR-146). Every name read
+    from the file sits in a code span (`code_span`, which leaves no backtick inside); the text
+    between spans is the scanner's own. Redacting the whole note could cut a comment, the
+    length cap or a masked value through a closing backtick and leave a name's link live."""
+    parts = note.split("`")
+    if len(parts) % 2 == 0:  # not built by code_span: redact it whole, as before
+        return redact_excerpt(note)
+    for i in range(1, len(parts), 2):
+        parts[i] = redact_excerpt(parts[i]) or "…"
+    return "`".join(parts)
 
 
 DB_PORTS = {1433, 1521, 2379, 3306, 5432, 5984, 6379, 7474, 7687, 8086, 8123, 8529, 9042,

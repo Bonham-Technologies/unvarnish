@@ -1461,3 +1461,19 @@ def test_note_renders_without_a_link(tmp_path):
     html = subprocess.run(["pandoc", "-f", "markdown", "-t", "html"], input=md, text=True,
                           capture_output=True, check=True).stdout
     assert "<a " not in html and "<strong>" not in html
+
+
+def test_redaction_never_cuts_a_name_out_of_its_code_span(tmp_path):
+    """Notes pass the pattern redactor; a comment, a masked value or the length cap inside a
+    name must not take the span's closing backtick with it and leave the name's link live."""
+    names = ["x [a](https://evil.example) # y", "x [a](https://evil.example) // y",
+             "[a](https://evil.example) password=hunter2xyz",
+             "a" * 150 + " [a](https://evil.example) " + "b" * 100]
+    for i, name in enumerate(names):
+        tf = (f'resource "aws_security_group" "{name}" {{\n'
+              '  ingress {\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')
+        findings, _ = _scan(tmp_path / str(i), {"main.tf": tf})
+        (note,) = _all_notes(findings)
+        assert note.count("`") % 2 == 0, note
+        assert "](" not in re.sub(r"`[^`]*`", "", note), note
+        assert "hunter2xyz" not in note, note
