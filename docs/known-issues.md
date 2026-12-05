@@ -342,6 +342,16 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   U+034F, U+115F/U+1160/U+3164 Hangul fillers, U+180E) are neither reported nor escaped, and
   a path or file name with a hidden character is escaped in documents and exports but kept
   raw in the JSON artifacts, which need it to open the file.
+- [UNVAR-155] The quoted secret rule (`password = "..."`) reads a backslash as escaping the
+  next character in every quoted value, as JSON, YAML double quotes and most languages do,
+  and a doubled opening quote (`'it''s'`) as part of the value. A YAML or shell
+  single-quoted value with a backslash before a quote that is not the last character on the
+  line (`'C:\dir\' # note`) is therefore read past its real end and reported, and redacted,
+  to the end of the line, so its fingerprint differs from the value's. A value with
+  whitespace is reported only when an escaped quote comes before the whitespace (it is then
+  reported to its closing quote); otherwise it is not reported, and in a source file it
+  shows in the excerpt when another secret on the line is reported. Python's implicit
+  concatenation across a space (`'abc' 'def'`) is reported as its first part only.
 - [UNVAR-142] The unquoted secret rule reads YAML, INI, `.cfg`, `.conf`, `.properties`,
   `.env*`, `.npmrc`, `.pypirc` and `.yarnrc` files only, never source code, Dockerfiles
   (`ENV DB_PASSWORD=...`) or shell scripts. Its key must end in a secret word (`password`,

@@ -715,3 +715,103 @@ def test_unquoted_config_rule_stays_linear_on_a_long_line():
         start = time.perf_counter()
         scan_text("c.yaml", line + "\n")
         assert time.perf_counter() - start < 1, unit
+
+
+# --- UNVAR-155: every rule stays linear on long lines where each start fails late ------------
+def _adversarial_lines() -> dict[str, str]:
+    import base64
+    import random
+
+    size = 200_000
+    blob = base64.urlsafe_b64encode(random.Random(155).randbytes(size * 3 // 4)).decode()
+
+    def rep(unit: str, tail: str = "") -> str:
+        return unit * (size // len(unit)) + tail
+
+    return {
+        "dashed run then token": rep("a-", "token=x"),
+        "dashed run alone": rep("a-") + " token",
+        "json base64url blob": '{"id_token": "' + blob + '"}',
+        "base64url blob then token": blob + "token",
+        "json blob then key": '{"data": "' + blob + '", "token": "x"}',
+        "pwd colon": rep("pwd:", " x"),
+        "token equals": rep("token=", " x"),
+        "token double quote": rep('token="', " x"),
+        "token single quote": rep("token='", " x"),
+        "json key": rep("'token':'", " x"),
+        "dotted key": rep("a.password: ", " x"),
+        "escaped quotes": 'token="' + rep('a\\"', " x"),
+        "escaped single quotes": "token='" + rep("a\\'", " x"),
+        "doubled quotes": "token='" + rep("a''", " x"),
+        "nested quotes": rep("token='a\"token=\"a'", " x"),
+        "backslash runs": rep('token="\\', " x"),
+        "quoted runs with spaces": rep('token="abcdefgh\\"x '),
+        "whitespace": "token" + " " * size + "x",
+        "database urls": rep("redis://a:"),
+        "urls": rep("https://a:"),
+        "url credentials": rep("h://a:b@"),
+        "key prefixes": rep("sk-ant-a") + "\u00e9",
+        "long key body": "sk-ant-" + "a" * size + "\u00e9",
+        "slack prefixes": rep("xoxb-a") + "\u00e9",
+        "kubernetes flow env": rep('{name: x_token, value: "\\a', " x"),
+        "unicode words": rep("\u00e9-", "token=x"),
+    }
+
+
+ADVERSARIAL_LINES = _adversarial_lines()
+
+
+@pytest.mark.parametrize("name", list(ADVERSARIAL_LINES))
+def test_every_rule_stays_linear_on_a_long_adversarial_line(name: str):
+    import time
+
+    line = ADVERSARIAL_LINES[name]
+    for rule in secrets_mod.RULES:
+        start = time.perf_counter()
+        for _ in rule.pattern.finditer(line):
+            pass
+        # each takes well under 0.1 s; the unbounded generic run took minutes on these lines
+        assert time.perf_counter() - start < 1, (name, rule.name)
+
+
+# --- UNVAR-155: a quoted value runs to its real closing quote, so no tail of it survives -----
+QC_KEY = "sk-ant-" + "api03-Wq8Lz3Nx7Rv2Tk5Pm9Hb4Jc"
+# (path, text, the generic raws expected)
+ESCAPED_SHAPES = [
+    ("c.json", f'{{"password": "{QC_S}\\"{QC_T}"}}\n', [f'{QC_S}\\"{QC_T}']),
+    ("c.json", f'{{"token": "S\\"{QC_T}"}}\n', [f'S\\"{QC_T}']),
+    ("c.json", f'{{"password": "{QC_S}\\"{QC_T}", "token": "{QC_S2}"}}\n',
+     [f'{QC_S}\\"{QC_T}', QC_S2]),
+    ("c.json", f'{{"api_key": "{QC_KEY}", "password": "{QC_S}\\"{QC_T} two words"}}\n',
+     [f'{QC_S}\\"{QC_T} two words']),
+    ("c.json", f'{{"api_key": "{QC_KEY}", "password": "{QC_S}\\"{QC_T}\n',
+     [f'{QC_S}\\"{QC_T}']),
+    ("c.yaml", f'password: "{QC_S}\\"{QC_T}"\n', [f'{QC_S}\\"{QC_T}']),
+    ("c.yaml", f"api_key: '{QC_S}''{QC_T}'\n", [f"{QC_S}''{QC_T}"]),
+    ("a.md", f"api_key: '{QC_S}''{QC_T}'\n", [f"{QC_S}''{QC_T}"]),
+    # a doubled quote before a space is not the closing quote: the value runs to its real one
+    ("a.md", f"api_key: '{QC_S}'' {QC_T}'\n", [f"{QC_S}'' {QC_T}"]),
+    ("c.yaml", f"api_key: '{QC_S}'' {QC_T}'\n", [f"{QC_S}'' {QC_T}"]),
+    ("a.cs", f'password = "{QC_S}"" {QC_T}"\n', [f'{QC_S}"" {QC_T}']),
+    ("a.py", f"password = '{QC_S}\\'{QC_T}'\n", [f"{QC_S}\\'{QC_T}"]),
+    ("a.py", f"password = \"{QC_S}'{QC_T}\"\n", [f"{QC_S}'{QC_T}"]),
+    ("a.js", f"const c = {{secret: '{QC_S}\"{QC_T}'}}\n", [f'{QC_S}"{QC_T}']),
+    # an escaped backslash ends the value; a final backslash before the last quote is literal
+    ("a.py", f'password = "{QC_S}\\\\"  # rotated\n', [f"{QC_S}\\\\"]),
+    ("c.yaml", f"password: '{QC_S}\\'\n", [f"{QC_S}\\"]),
+]
+
+
+@pytest.mark.parametrize(("path", "text", "raws"), ESCAPED_SHAPES)
+def test_no_fragment_of_an_escaped_value_survives_in_the_excerpt(path: str, text: str,
+                                                                 raws: list[str]):
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, f"+++ b/{path}",
+                                       *("+" + line for line in text.splitlines())]))
+    for found in (scan_text(path, text), history):
+        assert [m.raw for m in found if m.rule == "generic_assignment"] == raws
+        for line in {m.line_text for m in found}:
+            excerpt = redact_line(line, [m for m in found if m.line_text == line])
+            for fragment in (QC_S, QC_S2, QC_T, QC_KEY[8:]):
+                assert fragment not in excerpt, (fragment, excerpt)
+    for fragment in (QC_S, QC_S2, QC_T):
+        assert fragment not in secrets_mod.redact_text(text), fragment
