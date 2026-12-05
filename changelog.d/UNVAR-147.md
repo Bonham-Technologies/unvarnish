@@ -1,0 +1,1 @@
+- `unvarnish doctor` repeats each missing item's refresh or install command whole on its own line below the table, so it can be copied at 80 columns, and the gitleaks and osv-scanner hints name the release page first and mention brew only on macOS. (UNVAR-147)
