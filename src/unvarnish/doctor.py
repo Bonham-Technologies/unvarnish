@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -39,11 +40,19 @@ SITE_KIT = "on a connected machine, rebuild the image: scripts/site-kit.sh"
 INSTALL = {
     "git": f"install git {'.'.join(map(str, MIN_GIT))} or later  |  "
            "https://git-scm.com/downloads",
-    "gitleaks": "brew install gitleaks  |  https://github.com/gitleaks/gitleaks/releases",
-    "osv-scanner": "brew install osv-scanner  |  https://github.com/google/osv-scanner/releases",
     "opengrep": f"install Opengrep from its releases  |  {opengrep.RELEASES}",
 }
+RELEASE_PAGES = {
+    "gitleaks": "https://github.com/gitleaks/gitleaks/releases",
+    "osv-scanner": "https://github.com/google/osv-scanner/releases",
+}
 RULE_FILES = f"Opengrep rule files ({', '.join(opengrep.RULE_SUFFIXES)})"
+
+
+def install_hint(tool: str) -> str:
+    """The release page first; Homebrew only where it is the usual route, on macOS."""
+    page = RELEASE_PAGES[tool]
+    return f"{page}  |  brew install {tool}" if sys.platform == "darwin" else page
 
 
 def _dotted(version: Sequence[int]) -> str:
@@ -238,11 +247,12 @@ def run_checks(config: EngagementConfig, *, today: date | None = None,
               needed_for=("secrets scanner" if gitleaks_used else
                           "nothing: disabled (use_gitleaks or "
                           f"{gitleaks.DISABLE_ENV})"),
-              install=INSTALL["gitleaks"], version=lambda: tool_version(["gitleaks", "version"])),
+              install=install_hint("gitleaks"),
+              version=lambda: tool_version(["gitleaks", "version"])),
         _tool("osv-scanner", "osv-scanner", needed=osv_used,
               needed_for=("dependency advisories" if osv_used else
                           f"nothing: disabled by {advisories.DISABLE_ENV}"),
-              install=INSTALL["osv-scanner"],
+              install=install_hint("osv-scanner"),
               version=lambda: tool_version(["osv-scanner", "--version"])),
         *_sast(config.scanners.get("sast", {}).get("rules"), engagement_root),
     ]

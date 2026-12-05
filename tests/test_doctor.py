@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
+import sys
 import urllib.error
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
@@ -574,3 +576,50 @@ def test_the_sast_rows_show_in_the_table(env: FakeEnv, tmp_path: Path):
     assert "opengrep" in out.output and "opengrep/opengrep/releases" in out.output
     # The table prints a present row's note, not its detail: the count must be in the note.
     assert "sast rules: 1 rule file" in out.output and "1 rule files" not in out.output
+
+
+# --- UNVAR-147: commands print whole, and the install hint fits the platform ---------------
+
+OSV_COMMAND = ("osv-scanner scan source --offline-vulnerabilities "
+               "--download-offline-databases <a folder with the tool's lockfiles>")
+
+
+def _no_ansi(text: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
+def test_a_command_prints_unwrapped_at_80_columns(env: FakeEnv):
+    env.data("OSV databases", "absent")
+    env.tool("gitleaks", None)
+    out = runner.invoke(app, ["doctor"], env={"COLUMNS": "80"})
+    text = _no_ansi(out.output)
+    assert out.exit_code == 1
+    assert f"OSV databases: {OSV_COMMAND}" in text
+    assert "https://github.com/gitleaks/gitleaks/releases" in text
+
+
+def test_a_ready_row_prints_no_command_line(env: FakeEnv):
+    env.data("exploit data", "absent")
+    out = runner.invoke(app, ["doctor"], env={"COLUMNS": "80"})
+    text = _no_ansi(out.output)
+    assert "exploit data: unvarnish vulndata refresh" in text
+    assert "end-of-life data: unvarnish eol refresh" not in text
+    assert "OSV databases: osv-scanner" not in text
+    env.data("exploit data", "present")
+    ok = runner.invoke(app, ["doctor"], env={"COLUMNS": "80"})
+    assert ok.exit_code == 0 and "refresh:" not in ok.output and ": unvarnish " not in ok.output
+
+
+@pytest.mark.parametrize("platform,brew", [("linux", False), ("darwin", True)])
+def test_the_install_hint_names_brew_only_on_macos(env: FakeEnv, monkeypatch, platform: str,
+                                                   brew: bool):
+    monkeypatch.setattr(sys, "platform", platform)
+    env.tool("gitleaks", None)
+    env.tool("osv-scanner", None)
+    _, report = _doctor()
+    for name, repo in (("gitleaks", "gitleaks/gitleaks"), ("osv-scanner", "google/osv-scanner")):
+        hint = _rows(report)[name]["refresh"]
+        assert hint.startswith(f"https://github.com/{repo}/releases")
+        assert ("brew install" in hint) is brew
+        if brew:
+            assert hint.endswith(f"brew install {name}")

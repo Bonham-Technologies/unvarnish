@@ -1205,6 +1205,12 @@ def doctor(
                       escape(when), needed,
                       escape(r.refresh) if show_refresh else "")
     console.print(table)
+    # The table folds a long command across lines; each one that is not ready is repeated
+    # here whole, on one line, so it can be copied (UNVAR-147).
+    for r in rows:
+        if not r.ready and r.refresh:
+            console.print(f"{escape(r.name)}: {escape(r.refresh)}", soft_wrap=True,
+                          highlight=False)
     for r in rows:
         for line in (r.detail if r.status != "present" else None, r.note):
             if line:
