@@ -24,7 +24,7 @@ from unvarnish.analysis import advisories, eol, treesitter, vulndata
 from unvarnish.config import EngagementConfig
 from unvarnish.export import tools as export_tools
 from unvarnish.model.base import display_url
-from unvarnish.scanners import gitleaks
+from unvarnish.scanners import gitleaks, opengrep
 from unvarnish.scanners.dependencies import DEFAULT_EXPLOIT_DATA_AGE_DAYS
 from unvarnish.scanners.end_of_life import max_data_age_days
 from unvarnish.schemas.doctor import USABLE, BackendCheck, DoctorCheck, Status
@@ -41,7 +41,9 @@ INSTALL = {
            "https://git-scm.com/downloads",
     "gitleaks": "brew install gitleaks  |  https://github.com/gitleaks/gitleaks/releases",
     "osv-scanner": "brew install osv-scanner  |  https://github.com/google/osv-scanner/releases",
+    "opengrep": f"install Opengrep from its releases  |  {opengrep.RELEASES}",
 }
+RULE_FILES = f"Opengrep rule files ({', '.join(opengrep.RULE_SUFFIXES)})"
 
 
 def _dotted(version: Sequence[int]) -> str:
@@ -164,8 +166,41 @@ def _weasyprint() -> DoctorCheck:
     return check
 
 
-def run_checks(config: EngagementConfig, *, today: date | None = None) -> list[DoctorCheck]:
-    """Every data set and tool, in a fixed order, judged against `config`."""
+def _sast(value: object, base: Path | None) -> list[DoctorCheck]:
+    """Opengrep and the folder `scanners.sast.rules` names, resolved and counted as the sast
+    scanner does. Nothing without `scanners.sast.rules`: the default config, and the image CI
+    checks, show only rows that are present (UNVAR-145)."""
+    rules, note = opengrep.resolve_rules(value, base)
+    if note == opengrep.NO_RULES:
+        return []
+    tool = _tool("opengrep", "opengrep", needed=True, needed_for="sast scanner",
+                 install=INSTALL["opengrep"],
+                 version=lambda: tool_version(["opengrep", "--version"]))
+    fields = {"name": "sast rules", "kind": "data", "needed": True,
+              "needed_for": "sast scanner (scanners.sast.rules)"}
+    if rules is not None:
+        count = len(opengrep.rule_files(rules))
+        # The table prints a present row's note, not its detail, so the count goes there.
+        return [tool, _check(status="present", detail=f"in {rules}",
+                             note=f"{count} rule {'file' if count == 1 else 'files'}",
+                             refresh=f"add or update {RULE_FILES} in {rules}", **fields)]
+    note = note or ""
+    if note.startswith(opengrep.RULES_NOT_FOUND):
+        status: Status = "absent"
+        refresh = f"create the scanners.sast.rules folder and put {RULE_FILES} in it"
+    elif note.startswith(opengrep.NO_RULE_FILES):
+        status = "absent"  # the folder is there but empty; the detail says so
+        refresh = f"put {RULE_FILES} in the scanners.sast.rules folder"
+    else:  # a registry name or URL, or a value that is not a usable path
+        status = "unreadable"
+        refresh = f"set scanners.sast.rules to a local folder of {RULE_FILES}"
+    return [tool, _check(status=status, detail=note, refresh=refresh, **fields)]
+
+
+def run_checks(config: EngagementConfig, *, today: date | None = None,
+               engagement_root: Path | None = None) -> list[DoctorCheck]:
+    """Every data set and tool, in a fixed order, judged against `config`. A relative
+    `scanners.sast.rules` is read against `engagement_root`, as the scan reads it."""
     today = today or datetime.now(UTC).date()
     docker = env_flag("UNVARNISH_IN_DOCKER")
     osv_used = not env_flag(advisories.DISABLE_ENV)
@@ -209,6 +244,7 @@ def run_checks(config: EngagementConfig, *, today: date | None = None) -> list[D
                           f"nothing: disabled by {advisories.DISABLE_ENV}"),
               install=INSTALL["osv-scanner"],
               version=lambda: tool_version(["osv-scanner", "--version"])),
+        *_sast(config.scanners.get("sast", {}).get("rules"), engagement_root),
     ]
 
 
