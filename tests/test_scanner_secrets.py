@@ -789,6 +789,10 @@ ESCAPED_SHAPES = [
     ("c.yaml", f'password: "{QC_S}\\"{QC_T}"\n', [f'{QC_S}\\"{QC_T}']),
     ("c.yaml", f"api_key: '{QC_S}''{QC_T}'\n", [f"{QC_S}''{QC_T}"]),
     ("a.md", f"api_key: '{QC_S}''{QC_T}'\n", [f"{QC_S}''{QC_T}"]),
+    # a doubled quote before a space is not the closing quote: the value runs to its real one
+    ("a.md", f"api_key: '{QC_S}'' {QC_T}'\n", [f"{QC_S}'' {QC_T}"]),
+    ("c.yaml", f"api_key: '{QC_S}'' {QC_T}'\n", [f"{QC_S}'' {QC_T}"]),
+    ("a.cs", f'password = "{QC_S}"" {QC_T}"\n', [f'{QC_S}"" {QC_T}']),
     ("a.py", f"password = '{QC_S}\\'{QC_T}'\n", [f"{QC_S}\\'{QC_T}"]),
     ("a.py", f"password = \"{QC_S}'{QC_T}\"\n", [f"{QC_S}'{QC_T}"]),
     ("a.js", f"const c = {{secret: '{QC_S}\"{QC_T}'}}\n", [f'{QC_S}"{QC_T}']),

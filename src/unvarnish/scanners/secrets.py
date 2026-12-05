@@ -177,8 +177,8 @@ _DB_SCHEMES = r"postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amq
 _DQ_UNIT = r'[^"\s\\]|\\(?:(?="[ \t\r]*+$)|\S)|""(?=[^\s"])'
 _SQ_UNIT = r"[^'\s\\]|\\(?:(?='[ \t\r]*+$)|\S)|''(?=[^\s'])"
 # The rest of a quoted string, spaces and all, to its closing quote or the end of the line
-# (a final CR is left out).
-_DQ_REST = r'(?:[^"\\\r]|\\[^\r]?|\r(?!$))*+'
+# (a final CR is left out); a doubled quote stays inside, as in the units above.
+_DQ_REST = r'(?:[^"\\\r]|\\[^\r]?|""|\r(?!$))*+'
 _SQ_REST = r"(?:[^'\\\r]|\\[^\r]?|''|\r(?!$))*+"
 # Config formats whose values need no quotes (UNVAR-142): an unquoted value after a
 # secret-named key is a literal there. In code it is a call, a name or a type, so the
@@ -227,18 +227,19 @@ RULES: list[SecretRule] = [
     # 200 KB line). A quoted value runs to its real closing quote, as JSON, YAML and most
     # languages read it: a backslash escapes the next character, a doubled opening quote
     # (`'it''s'`) stays inside, and so does the other kind of quote, so no tail of a value
-    # with an escaped quote is left in the excerpt. A backslash before a final quote at the
-    # end of the line is literal (`'C:\dir\'` in YAML). A value with no whitespace of 8 or
-    # more characters is reported; one the old rule matched only in part (an escaped quote,
-    # then a space or the end of the line) is reported whole, to its closing quote or the end
-    # of the line. Every run is possessive, so each character is read a bounded number of
-    # times.
+    # with an escaped quote is left in the excerpt. A doubled quote before a space
+    # (`'it'' s'`) is not a closing quote either: the value then runs to its real one. A
+    # backslash before a final quote at the end of the line is literal (`'C:\dir\'` in
+    # YAML). A value with no whitespace of 8 or more characters is reported; one the old
+    # rule matched only in part (an escaped or doubled quote, then a space or the end of the
+    # line) is reported whole, to its closing quote or the end of the line. Every run is
+    # possessive, so each character is read a bounded number of times.
     SecretRule(
         "generic_assignment",
         re.compile(
             rf"(?i)(?:{_GENERIC_KEYS})\b['\"]?+\s*+[:=]\s*+(?:(\")|')"
             rf"((?=[^'\"\s]{{8}}|(?(1)(?:{_DQ_UNIT})|(?:{_SQ_UNIT})){{8}})"
-            rf"(?(1)(?:{_DQ_UNIT})*+(?=\")|(?:{_SQ_UNIT})*+(?='))"
+            rf"(?(1)(?:{_DQ_UNIT})*+(?=\"(?!\"))|(?:{_SQ_UNIT})*+(?='(?!')))"
             rf"|(?=[^'\"\s]{{8,}}+['\"])(?(1){_DQ_REST}|{_SQ_REST}))"
         ),
         Severity.critical, "Hardcoded credential assignment", value_group=2,
