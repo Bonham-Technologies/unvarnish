@@ -1178,7 +1178,8 @@ def doctor(
             raise typer.Exit(code=2) from exc
     cfg = eng.config if eng is not None else EngagementConfig()
     today = datetime.now(UTC).date()
-    rows = checks.run_checks(cfg, today=today)
+    rows = checks.run_checks(cfg, today=today,
+                             engagement_root=eng.root if eng is not None else None)
     backends = checks.probe_backends(cfg) if probe_backend else None
     ready = all(r.ready for r in rows) and all(b.reachable for b in backends or [])
     report = DoctorReport(engagement=str(eng.root) if eng is not None else None,

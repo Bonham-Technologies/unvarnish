@@ -1,0 +1,1 @@
+- The quoted-credential secret rule no longer slows to minutes on long lines (a 200 KB minified or base64 line), and a quoted value with an escaped or doubled quote (`"S\"T"`, `'it''s'`) is reported and redacted whole instead of leaving its tail in the excerpt. Cached scans rerun once. (UNVAR-155)
