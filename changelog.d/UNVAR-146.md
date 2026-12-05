@@ -1,0 +1,1 @@
+- `deployment_exposure` now shows Compose service names, Kubernetes names and kinds, Terraform resource names and secret keys read from deployment files as code, so a name written as a Markdown link no longer becomes a live link in findings. Cached scans rerun once. (UNVAR-146)

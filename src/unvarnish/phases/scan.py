@@ -21,7 +21,7 @@ from unvarnish.util.plural import plural
 # earlier version reruns once (deterministic, no model calls) instead of rendering the old
 # text or findings (UNVAR-57, UNVAR-67, UNVAR-81, UNVAR-82, UNVAR-90, UNVAR-91, UNVAR-92,
 # UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-127, UNVAR-142, UNVAR-144).
-SCANNER_TEXT_VERSION = "2026-12-05.1"
+SCANNER_TEXT_VERSION = "2026-12-05.2"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100): scanner name -> ToolPaths attribute.

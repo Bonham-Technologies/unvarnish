@@ -7,6 +7,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -1276,10 +1277,10 @@ def test_short_values_do_not_blank_names_or_whole_lines(tmp_path: Path):
     findings, notes = _scan(tmp_path, {"compose.yaml": compose})
     rules = _by_rule(findings)
     assert rules["compose_database_port"].evidence[0].note == (
-        "service postgres publishes port 5432 on all interfaces")
+        "service `postgres` publishes port 5432 on all interfaces")
     (secret,) = rules["compose_literal_password"].evidence
     assert secret.excerpt.startswith("POSTGRES_PASSWORD: …[redacted")
-    assert "service postgres, POSTGRES_PASSWORD" in secret.note
+    assert "service `postgres`, `POSTGRES_PASSWORD`" in secret.note
     (fallback,) = rules["compose_password_default"].evidence
     assert fallback.excerpt.startswith("REDIS_PASSWORD: ") and "redacted" in fallback.excerpt
     assert "[line redacted]" not in _blob(findings, notes)
@@ -1351,3 +1352,128 @@ def test_many_secrets_on_one_line_stay_linear(tmp_path: Path):
     assert "count:40000" in rules["compose_literal_password"].tags
     blob = _blob(findings, notes)
     assert not any(v in blob for v in values[:50])
+
+
+# --- UNVAR-146: names read from file content are inert in notes ---------------------------
+
+EVIL = "open [x](https://evil.example) **bold**"
+TICKED = "tick`ed [y](https://evil.example)"
+
+
+def _all_notes(findings) -> list[str]:
+    return [e.note for f in findings for e in f.evidence if e.note]
+
+
+def _assert_inert(findings, *names: str) -> None:
+    from unvarnish.render.markdown import code_span
+
+    notes = _all_notes(findings)
+    assert notes
+    for note in notes:
+        stripped = re.sub(r"`[^`]*`", "", note)  # what is left outside every code span
+        assert "](" not in stripped and "**" not in stripped, note
+    joined = "\n".join(notes)
+    for name in names:
+        assert code_span(name) in joined, (name, joined)
+
+
+def test_terraform_resource_names_are_code_spans(tmp_path):
+    tf = (f'resource "aws_security_group" "{EVIL}" {{\n'
+          '  ingress {\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')
+    findings, _ = _scan(tmp_path, {"main.tf": tf})
+    assert findings
+    _assert_inert(findings, f"aws_security_group {EVIL}")
+    ticked = tf.replace(EVIL, TICKED)
+    findings, _ = _scan(tmp_path / "b", {"main.tf": ticked})
+    _assert_inert(findings, f"aws_security_group {TICKED}")
+    assert "`aws_security_group tick'ed [y](https://evil.example)`" in _all_notes(findings)[0]
+
+
+def test_compose_service_and_env_names_are_code_spans(tmp_path):
+    compose = (f'services:\n  "{EVIL}":\n    image: nginx\n    privileged: true\n'
+               '    ports:\n      - "8080:80"\n    environment:\n'
+               '      "DB_PASSWORD[z](https://evil.example)": hunter2hunter2xyz\n')
+    findings, _ = _scan(tmp_path, {"docker-compose.yml": compose})
+    assert {"compose_privileged", "compose_public_port"} <= set(_by_rule(findings))
+    _assert_inert(findings, EVIL)
+
+
+def test_kubernetes_names_are_code_spans(tmp_path):
+    manifest = f"""apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "{EVIL}"
+spec:
+  template:
+    spec:
+      hostNetwork: true
+      volumes:
+        - name: "vol [v](https://evil.example)"
+          hostPath:
+            path: "/etc/[p](https://evil.example)"
+      containers:
+        - name: "c [c](https://evil.example)"
+          image: nginx
+          securityContext:
+            privileged: true
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: "{TICKED}"
+stringData:
+  "key[k](https://evil.example)": {_rand("k8s")}
+"""
+    findings, _ = _scan(tmp_path, {"k8s/app.yaml": manifest})
+    rules = set(_by_rule(findings))
+    assert {"k8s_host_network", "k8s_host_path", "k8s_privileged",
+            "k8s_secret_literal"} <= rules
+    _assert_inert(findings, f"Deployment {EVIL}", "vol [v](https://evil.example)",
+                  "c [c](https://evil.example)", "/etc/[p](https://evil.example)")
+
+
+def test_dockerfile_arg_names_are_code_spans(tmp_path):
+    findings, _ = _scan(tmp_path, {"Dockerfile": "FROM alpine\nUSER app\n"
+                                   "ARG API_TOKEN=${X}\n"})
+    assert any("ARG `API_TOKEN`" in n for n in _all_notes(findings))
+
+
+def test_names_do_not_change_finding_ids(tmp_path):
+    """The id hashes tool, category, title, path, line and fingerprint, never the note."""
+    tf = ('resource "aws_security_group" "web" {\n  ingress {\n'
+          '    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')
+    plain, _ = _scan(tmp_path / "a", {"main.tf": tf})
+    evil, _ = _scan(tmp_path / "b", {"main.tf": tf.replace("web", EVIL)})
+    assert [f.id for f in plain] == [f.id for f in evil] and plain[0].id
+
+
+def test_note_renders_without_a_link(tmp_path):
+    from unvarnish.render.markdown import one_line
+
+    tf = (f'resource "aws_security_group" "{EVIL}" {{\n'
+          '  ingress {\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')
+    findings, _ = _scan(tmp_path, {"main.tf": tf})
+    note = findings[0].evidence[0].note
+    md = f"- `main.tf:3` ({one_line(note)})\n"
+    assert "](" not in re.sub(r"`[^`]*`", "", md)
+    if shutil.which("pandoc") is None:
+        pytest.skip("pandoc needed for the HTML check")
+    html = subprocess.run(["pandoc", "-f", "markdown", "-t", "html"], input=md, text=True,
+                          capture_output=True, check=True).stdout
+    assert "<a " not in html and "<strong>" not in html
+
+
+def test_redaction_never_cuts_a_name_out_of_its_code_span(tmp_path):
+    """Notes pass the pattern redactor; a comment, a masked value or the length cap inside a
+    name must not take the span's closing backtick with it and leave the name's link live."""
+    names = ["x [a](https://evil.example) # y", "x [a](https://evil.example) // y",
+             "[a](https://evil.example) password=hunter2xyz",
+             "a" * 150 + " [a](https://evil.example) " + "b" * 100]
+    for i, name in enumerate(names):
+        tf = (f'resource "aws_security_group" "{name}" {{\n'
+              '  ingress {\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')
+        findings, _ = _scan(tmp_path / str(i), {"main.tf": tf})
+        (note,) = _all_notes(findings)
+        assert note.count("`") % 2 == 0, note
+        assert "](" not in re.sub(r"`[^`]*`", "", note), note
+        assert "hunter2xyz" not in note, note
