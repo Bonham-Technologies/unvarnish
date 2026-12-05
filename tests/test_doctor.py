@@ -18,6 +18,8 @@ from typer.testing import CliRunner
 
 from unvarnish.analysis import advisories, eol, treesitter, vulndata
 from unvarnish.cli import app
+from unvarnish.config import EngagementConfig
+from unvarnish.doctor import run_checks
 from unvarnish.engagement import Engagement
 from unvarnish.schemas.vulndata import VulnBundle
 
@@ -457,3 +459,118 @@ def test_probe_backend_survives_a_malformed_http_answer(env: FakeEnv, tmp_path: 
     assert code == 1 and report["ready"] is False
     [probe] = report["backends"]
     assert probe["reachable"] is False and "BadStatusLine" in probe["detail"]
+
+
+# --- UNVAR-145: opengrep and the sast rules folder, only when scanners.sast.rules is set ----
+
+SAST = ("opengrep", "sast rules")
+OPENGREP = "echo 'Opengrep 1.16.0'"
+
+
+def _ci_image_check(report: dict) -> list[dict]:
+    """The rows `.github/workflows/ci.yml` rejects in the image ("Check the image's data
+    bundles"): `[.checks[] | select(.name != "OSV databases" and .status != "present")]`.
+    It ignores `needed`, so any row the image's default config shows as not present fails main."""
+    return [c for c in report["checks"]
+            if c["name"] != "OSV databases" and c["status"] != "present"]
+
+
+def test_the_image_default_config_passes_the_ci_doctor_check(env: FakeEnv,
+                                                             monkeypatch: pytest.MonkeyPatch):
+    # As in the image: no engagement, no offline OSV databases, no opengrep, no rules folder.
+    # A new row that is absent by default fails here instead of on main (PR 93, reverted).
+    monkeypatch.setenv("UNVARNISH_IN_DOCKER", "1")
+    env.data("OSV databases", "absent")
+    env.tool("opengrep", None)
+    code, report = _doctor()
+    assert code == 1  # only the OSV databases are missing
+    assert _ci_image_check(report) == []
+    rows = [c.model_dump() for c in run_checks(EngagementConfig())]
+    assert _ci_image_check({"checks": rows}) == []
+
+
+@pytest.mark.parametrize("rules", [None, "", "   "])
+def test_no_sast_rows_without_rules(env: FakeEnv, tmp_path: Path, rules: str | None):
+    env.tool("opengrep", None)
+    args = ("-e", str(_engagement(tmp_path, scanners={"sast": {"rules": rules}}))) \
+        if rules is not None else ()
+    code, report = _doctor(*args)
+    assert code == 0 and report["ready"] is True
+    assert not set(SAST) & set(_rows(report)), report["checks"]
+    out = runner.invoke(app, ["doctor", *args], env={"COLUMNS": "200"})
+    assert out.exit_code == 0 and "opengrep" not in out.output.lower()
+
+
+def _sast_engagement(tmp_path: Path, rules: str = "rules", files: tuple[str, ...] = ()
+                     ) -> Path:
+    eng = _engagement(tmp_path, scanners={"sast": {"rules": rules}})
+    for name in files:
+        path = eng / rules / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("rules: []\n", encoding="utf-8")
+    return eng
+
+
+def test_missing_opengrep_is_not_ready_when_rules_are_set(env: FakeEnv, tmp_path: Path):
+    env.tool("opengrep", None)  # `which("opengrep")` returns None
+    code, report = _doctor("-e", str(_sast_engagement(tmp_path, files=("one.yml",))))
+    rows = _rows(report)
+    assert code == 1 and report["ready"] is False
+    assert [c["name"] for c in report["checks"]] == [*DATA, *TOOLS, *SAST]
+    row = rows["opengrep"]
+    assert row["kind"] == "tool" and row["status"] == "absent"
+    assert row["needed"] is True and row["ready"] is False
+    assert "https://github.com/opengrep/opengrep/releases" in row["refresh"]
+    assert rows["sast rules"]["status"] == "present" and rows["sast rules"]["ready"] is True
+
+
+def test_opengrep_present_reports_its_version(env: FakeEnv, tmp_path: Path):
+    env.tool("opengrep", OPENGREP)
+    code, report = _doctor("-e", str(_sast_engagement(tmp_path, files=("one.yaml",))))
+    row = _rows(report)["opengrep"]
+    assert code == 0 and report["ready"] is True
+    assert row["status"] == "present" and row["version"] == "1.16.0" and row["needed"] is True
+    assert "sast" in row["needed_for"]
+
+
+def test_the_rules_folder_is_absent_empty_or_counted(env: FakeEnv, tmp_path: Path):
+    env.tool("opengrep", OPENGREP)
+    eng = _sast_engagement(tmp_path)
+    rules = (eng / "rules").resolve()
+    code, report = _doctor("-e", str(eng))
+    absent = _rows(report)["sast rules"]
+    assert code == 1 and absent["status"] == "absent" and absent["needed"] is True
+    assert absent["detail"] == f"rules directory not found: {rules}"
+    rules.mkdir()
+    (rules / "notes.txt").write_text("not a rule\n", encoding="utf-8")
+    code, report = _doctor("-e", str(eng))
+    empty = _rows(report)["sast rules"]
+    assert code == 1 and empty["status"] == "absent"
+    assert empty["detail"] == f"no rule files (.yml, .yaml) in {rules}"
+    assert empty["refresh"] != absent["refresh"]
+    (rules / "a.yml").write_text("rules: []\n", encoding="utf-8")
+    (rules / "sub").mkdir()
+    (rules / "sub" / "b.yaml").write_text("rules: []\n", encoding="utf-8")
+    code, report = _doctor("-e", str(eng))
+    present = _rows(report)["sast rules"]
+    assert code == 0 and present["status"] == "present" and present["ready"] is True
+    assert present["note"] == "2 rule files" and str(rules) in present["detail"]
+    assert str(rules) in present["refresh"]
+
+
+def test_a_registry_value_is_not_a_usable_rules_folder(env: FakeEnv, tmp_path: Path):
+    env.tool("opengrep", OPENGREP)
+    code, report = _doctor("-e", str(_sast_engagement(tmp_path, "p/default")))
+    row = _rows(report)["sast rules"]
+    assert code == 1 and row["status"] == "unreadable" and "never fetched" in row["detail"]
+    assert "set scanners.sast.rules" in row["refresh"]
+
+
+def test_the_sast_rows_show_in_the_table(env: FakeEnv, tmp_path: Path):
+    env.tool("opengrep", None)
+    eng = _sast_engagement(tmp_path, files=("one.yml",))
+    out = runner.invoke(app, ["doctor", "-e", str(eng)], env={"COLUMNS": "250"})
+    assert out.exit_code == 1
+    assert "opengrep" in out.output and "opengrep/opengrep/releases" in out.output
+    # The table prints a present row's note, not its detail: the count must be in the note.
+    assert "sast rules: 1 rule file" in out.output and "1 rule files" not in out.output

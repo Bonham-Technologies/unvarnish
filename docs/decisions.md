@@ -1965,6 +1965,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   once more with both skip arguments. *Cost if wrong:* about 3 MB per image and two more
   downloads per build; a CISA or FIRST outage fails the image build, as an endoflife.date
   outage already does (build with `EXPLOIT_DATA=skip` meanwhile).
+- **Opengrep and the sast rules folder are rows only when `scanners.sast.rules` is set
+  (UNVAR-145)**, rather than rows marked "not needed" otherwise. CI's image check rejects any
+  row but the OSV databases that is not `present`, whether or not it is needed, and the image
+  carries no Opengrep and no rules, so a not-needed absent row would fail it (PR 93 did,
+  and was reverted). A test mirrors that check against the defaults, so the next row that is
+  absent by default fails a unit test first. *Cost if wrong:* a consultant who has not set
+  `rules` is not told Opengrep exists; the run's "Not analysed" note still says
+  `sast: not checked`, and README's scanner table names it.
 
 ## Leadership brief (UNVAR-99)
 

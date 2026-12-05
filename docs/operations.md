@@ -39,7 +39,10 @@ engagement folder you will take (or the image you will carry):
    `docker run --rm --network none -v "$E:/engagement" unvarnish doctor`). It reads only local
    files and `<tool> --version`, never the network, and prints one row each for the tree-sitter
    grammars, the end-of-life bundle, the exploit data bundle, the offline OSV databases, pandoc,
-   Graphviz, weasyprint, git, gitleaks and osv-scanner: present, stale, partial, absent,
+   Graphviz, weasyprint, git, gitleaks and osv-scanner, and, only when `scanners.sast.rules` is
+   set, Opengrep and the sast rules folder (read against the engagement folder, as the scan
+   reads it: absent, empty or its rule-file count; a registry name or URL shows as
+   unreadable, since the scan never fetches rules): present, stale, partial, absent,
    unreadable or too old, each data set's date and age against its `max_data_age_days`
    (end-of-life 90 days; exploit data and OSV databases 30, from
    `scanners.dependencies.max_data_age_days`), and the exact command that refreshes or
