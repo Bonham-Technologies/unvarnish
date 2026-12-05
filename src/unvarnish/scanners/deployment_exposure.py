@@ -27,6 +27,7 @@ import yaml
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.secrets import fingerprint, redact_text, tree_skip_reason
@@ -780,7 +781,7 @@ class DeploymentExposureScanner:
             n = line_of(node)
             return n, lines[n - 1] if n <= len(lines) else ""
 
-        label = f"service {name}"
+        label = f"service {code_span(name)}"
         image = scalar(get(svc, "image")) or ""
         db_image = bool(DB_IMAGE_RE.search(_image_name(image).lower()))
         for port in seq(get(svc, "ports")):
@@ -828,7 +829,7 @@ class DeploymentExposureScanner:
             for kind, raw in _secret_values(key, value):
                 rid = ("compose_password_default" if kind == "default"
                        else "compose_literal_password")
-                self._hit(rid, path, n, line, f"{label}, {key}", raw=raw,
+                self._hit(rid, path, n, line, f"{label}, {code_span(key)}", raw=raw,
                           key=key if kind != "url" else None, start=node.start_mark.column)
 
     # --- Dockerfile ------------------------------------------------------------------------
@@ -915,11 +916,12 @@ class DeploymentExposureScanner:
                     n = line_of_key(key)
                     # The value (`Pa$$word`, `${X:-fallback}`) may hold a literal: cut it.
                     self._hit("dockerfile_secret_build_arg", path, n, lines[n - 1],
-                              f"{word} {key}", key=key if value else None)
+                              f"{word} {code_span(key)}", key=key if value else None)
                 continue
             for kind, raw in _secret_values(key, value, defaults=False):
                 n = line_of_key(key)
-                self._hit("dockerfile_secret_literal", path, n, lines[n - 1], f"{word} {key}",
+                self._hit("dockerfile_secret_literal", path, n, lines[n - 1],
+                          f"{word} {code_span(key)}",
                           raw=raw, key=key if kind == "literal" else None)
 
     def _final_user(self, path: str, lines: list[str], stage: dict[str, Any]) -> None:
@@ -963,7 +965,8 @@ class DeploymentExposureScanner:
         kind = scalar(get(obj, "kind")) or ""
         if kind == "LimitRange":
             self._limit_range = True
-        label = f"{kind} {scalar(get(obj, 'metadata', 'name')) or '(unnamed)'}"
+        name = scalar(get(obj, "metadata", "name"))
+        label = code_span(f"{kind} {name or '(unnamed)'}")
 
         def hit(rule: str, node: yaml.Node, note: str) -> None:
             n = line_of(node)
@@ -988,12 +991,14 @@ class DeploymentExposureScanner:
             host_path = get(volume, "hostPath")
             if host_path is not None:
                 at = get(host_path, "path")
-                where = scalar(at) or "(no path)"
+                where = code_span(scalar(at)) or "(no path)"
                 hit("k8s_host_path", at if at is not None else host_path,
-                    f"{label}, volume {scalar(get(volume, 'name')) or '(unnamed)'}: {where}")
+                    f"{label}, volume {code_span(scalar(get(volume, 'name'))) or '(unnamed)'}: "
+                    f"{where}")
         for group in ("initContainers", "containers"):
             for c in seq(get(spec, group)):
-                who = f"{label}, container {scalar(get(c, 'name')) or '(unnamed)'}"
+                who = (f"{label}, container "
+                       f"{code_span(scalar(get(c, 'name'))) or '(unnamed)'}")
                 privileged = get(c, "securityContext", "privileged")
                 if truthy(privileged):
                     hit("k8s_privileged", privileged, who)
@@ -1045,7 +1050,7 @@ class DeploymentExposureScanner:
                 # key name inside a sibling's value, is never where the excerpt is cut.
                 n = line_of(knode)
                 self._hit("k8s_secret_literal", path, n, lines[n - 1] if n <= len(lines)
-                          else "", f"{label}, {section}.{key}", raw=value, key=key,
+                          else "", f"{label}, {code_span(f'{section}.{key}')}", raw=value, key=key,
                           start=knode.start_mark.column)
 
     # --- Terraform -------------------------------------------------------------------------
@@ -1206,7 +1211,8 @@ class _Block:
                 or self.words[:1] == ["security_rule"])
 
     def label(self) -> str:
-        return " ".join(self.words[1:3]) if self.words[:1] == ["resource"] else self.words[0]
+        return code_span(" ".join(self.words[1:3]) if self.words[:1] == ["resource"]
+                         else self.words[0])
 
 
 @dataclass
