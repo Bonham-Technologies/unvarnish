@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v62. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v64. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -180,9 +180,8 @@ The digest covers:
 - **Setup:** one line, for example `policy v12 (bonham-ops@1a2b3c4) · instructions v4 ·
   model: Fable 5.2 · agents: vendored`. The policy version is in the first line of
   `.claude/rules/autopilot.md` and the commit on the `source-commit:` line of
-  `.claude/.vendored-manifest`; the instructions version is the `Instructions v<M>.` at
-  the end of this run's task prompt, or the Project instructions' first line when the
-  two differ (then show both); the model is the one this run can tell it is on, or
+  `.claude/.vendored-manifest`; the instructions version is the `Instructions v<M>.` that
+  opens the Project instructions (task prompts carry none since BORG-188), or `unknown`; the model is the one this run can tell it is on, or
   `unknown`; `agents: vendored` or `agents: fallback` says which path the run's
   subagents took (**Models**);
 - scores and their trend;
