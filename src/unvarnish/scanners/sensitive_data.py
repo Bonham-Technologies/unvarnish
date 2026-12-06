@@ -692,7 +692,7 @@ class SensitiveDataScanner:
         if not include_tests:
             skipped.add(Classification.test)
         evidence: list[Evidence] = []
-        outputs = size = flagged = 0
+        outputs = size = widgets = flagged = 0
         for rec in ctx.census.files:
             if rec.excluded or rec.classification in skipped or not is_notebook(rec.path):
                 continue
@@ -717,12 +717,14 @@ class SensitiveDataScanner:
                     for n, cols in matched.items())
             evidence.append(Evidence(path=rec.path, note=note))
             outputs += len(stored)
-            size += here + nb.widget_state_bytes
+            size += here
+            widgets += nb.widget_state_bytes
         if not evidence:
             return []
         n = len(evidence)
         summary = (f"{plural(n, 'notebook')} {is_are(n)} committed with stored cell outputs: "
-                   f"{plural(outputs, 'output')}, {_size(size)} in all with any widget state.")
+                   f"{plural(outputs, 'output')}, {_size(size)} in all"
+                   + (f"; widget state, {_size(widgets)}." if widgets else "."))
         if flagged:
             summary += (f" In {plural(flagged, 'table output')}, column names match the "
                         "sensitive-data patterns; the evidence names those columns.")

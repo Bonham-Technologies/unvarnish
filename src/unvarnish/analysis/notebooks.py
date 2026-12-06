@@ -32,6 +32,9 @@ SUFFIX = ".ipynb"
 # JSON parse holds the whole document in memory.
 MAX_NOTEBOOK_BYTES = 64_000_000
 DEFAULT_LANGUAGE = "python"
+# A kernel's language name is the notebook author's text, and it reaches units.json and the
+# extract prompt's header: only a short identifier is taken, anything else reads as python.
+LANGUAGE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9+#._-]{0,31}")
 # Kernel language names that differ from the census's language ids.
 KERNEL_LANGUAGES = {"python3": "python", "python2": "python", "ipython": "python",
                     "c#": "c_sharp", "csharp": "c_sharp", "c++": "cpp", "c++11": "cpp",
@@ -147,12 +150,12 @@ def _text(value: object) -> str:
 
 def kernel_language(metadata: object) -> str:
     """The kernel's language (kernelspec.language, then language_info.name), as a census
-    language id; python when the notebook names none."""
+    language id; python when the notebook names none that is a short identifier."""
     meta = metadata if isinstance(metadata, dict) else {}
     for holder, key in (("kernelspec", "language"), ("language_info", "name")):
         part = meta.get(holder)
         name = part.get(key) if isinstance(part, dict) else None
-        if isinstance(name, str) and name.strip():
+        if isinstance(name, str) and LANGUAGE_NAME.fullmatch(name.strip()):
             low = name.strip().lower()
             return KERNEL_LANGUAGES.get(low, low)
     return DEFAULT_LANGUAGE

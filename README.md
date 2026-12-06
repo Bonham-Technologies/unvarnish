@@ -21,8 +21,10 @@ The pipeline runs nine phases per tool: `inventory`, `git`, `scan`, `split`, `ex
 
 Jupyter notebooks (`.ipynb`, nbformat 4) are read cell by cell: each code cell is a unit in
 the kernel's language, evidence reads `notebook.ipynb, cell 3, line 2`, and stored outputs,
-images and widget state never reach a model. A notebook that cannot be read that way is
-analysed as text and listed under "Not analysed".
+images and widget state are never sent to the extract, rollup, verify or prose prompts; values
+that `secrets` and `hardcoded_infra` report from outputs appear in the findings (secrets
+redacted), which `ask` can read. A notebook that cannot be read that way is analysed as text
+and listed under "Not analysed".
 
 ## Install
 

@@ -498,8 +498,11 @@ configuration error.
 - A `.ipynb` file (nbformat 4) is read cell by cell: each code cell is a unit in the
   kernel's language, and evidence reads `notebook.ipynb, cell 3, line 2` (cell numbers count
   every cell, markdown included, from the top, as Jupyter shows them). Stored outputs,
-  images and widget state are never sent to a model, so `run --dry-run` prices a notebook by
-  its code alone.
+  images and widget state are never sent to the extract, rollup, verify or prose prompts, so
+  `run --dry-run` prices a notebook by its code alone; values that `secrets` and
+  `hardcoded_infra` report from outputs appear in the findings (secrets redacted), which
+  `ask` can read. A base64 image written inline in a markdown cell's source is source, not
+  output, and is in the view.
 - `secrets` and `hardcoded_infra` also scan outputs as text; such evidence names the cell,
   says "in cell output" and shows no excerpt (the rest of an output's line is the notebook's
   data). Email addresses in outputs are data, not hardcoded addresses, and are not listed.

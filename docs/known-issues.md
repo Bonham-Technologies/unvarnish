@@ -10,7 +10,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   none of their extract notes; gitleaks results too. A secret or hardcoded value in a stored
   output is cited by cell, without a line or excerpt; a hardcoded URL, host, IP or path
   found only in an output is still named in its finding, which `ask` can read. Git-history
-  secret excerpts of a notebook are lines of its JSON (redacted), as before. SARIF gives a
+  secret excerpts of a notebook are dropped while the notebook still parses in the tree;
+  for a deleted or unparseable notebook they are lines of its JSON (redacted), as before,
+  and may be an output's. SARIF gives a
   cell location no region. nbformat 3 notebooks, and notebooks over 64 MB, are read as text
   (listed under "Not analysed"). Column headers are read from HTML table outputs only, not
   from plain-text tables. Inline installs from URLs, wheels or requirement files, and

@@ -16,6 +16,7 @@ from unvarnish.util.plural import plural
 
 KINDS = ("url", "host", "ip", "path", "email")
 MAX_FILE_BYTES = 5_000_000
+OUTPUT_NOTE = "; in cell output"  # ends the note of a value found in a notebook's output
 MAX_LINE_CHARS = 4000
 URL_RE = re.compile(
     r"\b(?:https?|ftps?|wss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|"
@@ -489,7 +490,7 @@ class HardcodedInfraScanner:
             evidence = [Evidence(path=p, cell=cell, line_start=n, line_end=n,
                                  excerpt=None if output else scrub_text(t.strip())[:200] or None,
                                  note=f"value: {redact_text(v)}"
-                                      + ("; in cell output" if output else ""))
+                                      + (OUTPUT_NOTE if output else ""))
                         for v, p, cell, n, t, output in located[:max_evidence]]
             sample = redact_text(", ".join(list(values)[:5]))
             # Evidence rows are occurrences (a line with two values has two); the cap counts them.

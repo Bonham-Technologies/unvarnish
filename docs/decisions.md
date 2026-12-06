@@ -2379,8 +2379,11 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   the sources of code, markdown and raw cells, each ending in a newline. Split, metrics,
   extract, verify, `ask`'s `grep_source`, the dry-run estimate and the `secrets`,
   `hardcoded_infra` and `hygiene` scanners read the view instead of the file, so stored
-  outputs, base64 images and widget state (notebook metadata) never reach a model prompt.
-  Markdown cells are in the view so the scanners still see them, but only code cells
+  outputs, base64 images and widget state (notebook metadata) never reach the extract,
+  rollup, verify or prose prompts. Values that `secrets` and `hardcoded_infra` report from
+  outputs are in the findings (secrets redacted) and the architecture table, which `ask`'s
+  model can read; a base64 image inline in a markdown cell's source is source and in the
+  view. Markdown cells are in the view so the scanners still see them, but only code cells
   become units. *Cost if wrong:* a markdown cell's text that explained a code cell is not
   shown to the model with it; adding it as neighbourhood is a prompt change.
 - **Locations: a cell and a line within it, recorded on the evidence.** `Evidence.cell` (the
@@ -2409,8 +2412,11 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **The kernel's language: `metadata.kernelspec.language`, then `language_info.name`, else
   Python.** Units and metrics use it (tree-sitter per code cell, merged as HTML script blocks
   are); the census keeps the file's language `jupyter`, and its line count is the view's.
-  *Cost if wrong:* a kernel name with no grammar (Julia) is windowed and measured by lines,
-  as an unknown language always was.
+  The name is the author's text and reaches `units.json` and the extract prompt's header,
+  so only a short identifier (`[A-Za-z][A-Za-z0-9+#._-]{0,31}`) is taken; any other name
+  is skipped. *Cost if wrong:* a kernel name with no grammar (Julia) is windowed and
+  measured by lines, as an unknown language always was; a language with a longer or
+  stranger name is read as Python.
 - **A notebook that cannot be read that way degrades to text and is listed.** Invalid JSON,
   nbformat other than 4, a cell or output of the wrong shape, or over 64 MB: every reader
   falls back to the file's text as before, and the census adds a note under "Not analysed"
