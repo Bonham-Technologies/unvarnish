@@ -104,7 +104,7 @@ Sources: <https://www.qodo.ai/pricing/>, <https://docs.qodo.ai/pricing-and-usage
 | | CodeRabbit | Greptile | Qodo | Unvarnish |
 |---|---|---|---|---|
 | What it is | PR review service | PR review service | PR review service | One-off audit CLI run by a consultant |
-| Billing unit | user / month | credit ($1) per review | credit ($0.015), pooled | none for the software; model tokens or own hardware |
+| Billing unit | user / month | credits ($1 each), 1 to 10 per review | credit ($0.015), pooled | none for the software; model tokens or own hardware |
 | Price published | yes, below Enterprise | yes, below Enterprise | Pro Team only | software is free (Apache-2.0) |
 | Usage included | hourly reviews per developer | credits bought | ~2,000 credits / $30, expire monthly | n/a |
 | Overage | $0.25 per reviewed file, capped by admin | not stated | same rate, capped by admin | run stops at `budget.max_tokens` |
@@ -161,16 +161,16 @@ For each option, the published price is not the whole cost.
   hourly allowance; Enterprise and self-hosting at unpublished prices with a 500-seat floor; in
   self-hosted mode, the customer's own LLM provider bill on top.
 - **Greptile:** number and depth of reviews (Base, Plus, Apex differ tenfold); for self-hosting,
-  an unpublished licence, servers of the published sizes, PostgreSQL with pgvector, and the
-  customer's own three model types.
+  an unpublished licence, servers of the published sizes, PostgreSQL with pgvector (listed for
+  the Kubernetes install), and the customer's own three model types.
 - **Qodo:** review volume and size (credits per review vary); unused credits expire monthly; for
   on-prem, unpublished Enterprise pricing, a Kubernetes cluster and a model endpoint that
   implements the Responses API.
 - **Unvarnish:** the number of units analysed (roughly, the size of the code), the models chosen
   per phase and their effort, and the provider's token prices; or, air-gapped, the customer's
   own model server: hardware (GPU or CPU), power, and wall-clock time (hours on CPU), plus the
-  risk that a small model scores "weak" or "unfit" on the self-test. The consultant's time
-  dominates in most engagements and is outside this note.
+  risk that a small model scores "weak" or "unfit" on the self-test. The consultant's time is a
+  further cost, not measured here and outside this note.
 
 ### An illustration, with stated assumptions
 
