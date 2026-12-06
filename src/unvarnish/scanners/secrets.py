@@ -827,6 +827,9 @@ class SecretsScanner:
         for entry, in_history in [(e, False) for e in tree] + [(e, True) for e in history]:
             path = str(entry.get("File") or "")
             line = int(entry.get("StartLine") or 0) or None
+            # a multi-line match (a key split over lines) spans to EndLine: prompts mask
+            # every line of it (UNVAR-109)
+            end = max(line, int(entry.get("EndLine") or 0)) if line else None
             rule = str(entry.get("RuleID") or "unknown")
             sha = str(entry.get("Commit") or "")[:12]
             if not path or path.startswith(("/", "../")):
@@ -856,7 +859,7 @@ class SecretsScanner:
                 remediation=("Rotate the credential now. Move it to a secret manager or "
                              "environment variable. Purge it from git history (git filter-repo) "
                              "before the repository moves anywhere."),
-                evidence=[Evidence(path=path, line_start=line, line_end=line,
+                evidence=[Evidence(path=path, line_start=line, line_end=end,
                                    excerpt="[redacted by gitleaks]", fingerprint=fp,
                                    note=f"gitleaks {rule}{where}")],
                 source=Source.scanner, scanner=self.name,

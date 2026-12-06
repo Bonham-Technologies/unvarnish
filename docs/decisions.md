@@ -2299,10 +2299,11 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   one place source enters a prompt: it re-runs the built-in rules on the file, hides each
   value and a private key's body under its header, hides every other occurrence of a value
   of 8 or more characters found anywhere in the tool, and hides a working-tree line gitleaks
-  reported whole after its indentation. Rollups, prose and compare read model output, which
-  can no longer hold a value the model was never shown. *Cost if wrong:* a credential no rule
-  recognises still goes to the model, as before; a gitleaks line loses its code context for
-  the model.
+  reported whole after its indentation, every line from its StartLine to its EndLine (the
+  evidence now keeps EndLine; `SCANNER_TEXT_VERSION` 2026-12-06.2 rescans once). Rollups,
+  prose and compare read model output, which can no longer hold a value the model was never
+  shown. *Cost if wrong:* a credential no rule recognises still goes to the model, as
+  before; a gitleaks line loses its code context for the model.
 - **Masking keeps lengths and lines, and hides a value whole.** A value becomes
   `[masked****]` of its own length (`[***]` under 8 characters, `*` or `**` under 3), in
   characters for prompt text and in bytes for extract, so line numbers, columns and unit
