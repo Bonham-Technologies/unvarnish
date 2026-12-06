@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from unvarnish.analysis.comparison import normalise_name
-from unvarnish.analysis.triage import live_findings, without_dismissed
+from unvarnish.analysis.triage import dismissed_kev, live_findings, without_dismissed
 from unvarnish.config import ConsolidationConstraints, TriageConfig
 from unvarnish.scanners.end_of_life import eol_counts
 from unvarnish.schemas.comparison import MatrixRow, RiskRow, ToolVerdict
@@ -55,11 +55,11 @@ class VerdictInputs:
 def exposure_checks(scan: ScannerFindings, deps: Dependencies,
                     triage: TriageConfig | None = None) -> tuple[dict | None, int | None]:
     """(end-of-life counts, known-exploited advisories), each None when not checked; the
-    same tests as the brief's portfolio rows. A dismissed end-of-life finding is not
-    counted (UNVAR-132)."""
+    same tests as the brief's portfolio rows. A dismissed end-of-life or advisory finding is
+    not counted (UNVAR-132)."""
     eol = (eol_counts(without_dismissed(scan.findings, triage))
            if "end_of_life" in scan.scanners_run and deps.eol_data_date else None)
-    kev = (sum(1 for a in deps.advisories if a.get("kev"))
+    kev = (sum(1 for a in deps.advisories if a.get("kev")) - dismissed_kev(scan.findings, triage)
            if deps.exploit_data_date and deps.advisories_checked else None)
     return eol, kev
 

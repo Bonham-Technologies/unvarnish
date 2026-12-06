@@ -4,6 +4,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-132] `unvarnish ask` reads the findings artifacts, not `triage` in
+  `engagement.yaml`: it can describe a finding the reviewer dismissed as open, at its
+  original severity, and does not know the reviewer's added findings. The architecture
+  document's hardcoded-configuration table and deployment-exposure paragraph also list what
+  the scanners matched, dismissed or not. Unknown triage ids are warned about by `run` and
+  `compare`, not by `export`. A reviewer finding with only a note is located at `.`, the tool
+  as a whole, which SARIF consumers show against the repository root.
 - [UNVAR-100] The `sensitive_data` scanner reads field names only, so a column whose name
   says nothing (`notes`, `payload`, `data`) is not classified, and a short or common word is
   not in the bundled set (`name`, `token`, `children`, `location`, `age`). It reads SQL

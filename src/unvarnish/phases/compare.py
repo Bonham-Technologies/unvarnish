@@ -243,9 +243,17 @@ class ComparePhase:
                 for i in inputs]
 
         if len(models) >= 2 and backend is not None and not stopped:
+            # The proposal's cost-to-fix input is the analysis's own counts, before the
+            # reviewer's triage: a dismissal or override changes no model request, so the
+            # response cache answers it and the proposal stays as it was (UNVAR-132).
+            model_risk = (risk if all(i.triage is None for i in inputs) else
+                          [risk_row(i.tool, i.census, i.metrics, i.git, i.scan,
+                                    i.model_findings, i.deps,
+                                    model_analysed=i.tool_model is not None,
+                                    ai_usage=i.ai_usage) for i in inputs])
             consolidation = call(
                 build_consolidate_request(summaries, matrix, integration, effort,
-                                          constraints=eng.config.consolidation, risk=risk,
+                                          constraints=eng.config.consolidation, risk=model_risk,
                                           effort_days=eng.config.report.effort_days),
                 Consolidation, "consolidation")
             if consolidation is None and not stopped:

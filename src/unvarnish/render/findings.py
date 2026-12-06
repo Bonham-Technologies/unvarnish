@@ -285,6 +285,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     languages = sorted(census.languages.items(), key=lambda kv: -kv[1])[:5]
 
     from unvarnish.analysis.triage import (  # import cycle
+        dismissed_kev,
         triage_findings,
         without_dismissed,
     )
@@ -351,7 +352,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
                         if "end_of_life" in scan.scanners_run else None),
         "dependencies": dependency_counts(deps),
         "known_exploited": ({
-            "count": sum(1 for a in deps.advisories if a.get("kev")),
+            "count": (sum(1 for a in deps.advisories if a.get("kev"))
+                      - dismissed_kev(scan.findings, inp.triage)),
             "advisories": len(deps.advisories), "date": deps.exploit_data_date,
             "stale": exploit_data_age_warning(scan.notes)}
             if deps.exploit_data_date else None),

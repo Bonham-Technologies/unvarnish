@@ -2384,12 +2384,20 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   cannot lose the triage, and removing an entry restores the finding. Triage joins only the
   `render`, `compare` and `render_brief` inputs hashes (`render_comparison` follows from
   `comparison.json`), and only when it does something, so an engagement without it hashes,
-  renders and exports byte for byte as before. *Cost if wrong:* the prose blocks are rewritten
-  (one prose call each) and `compare` asks for the consolidation proposal again when a
-  dismissal moves a tool's effort counts; extract and verify never rerun.
+  renders and exports byte for byte as before. Extract, rollup and verify never rerun.
+  *Cost if wrong:* the prose blocks of a document whose counts moved are rewritten (one prose
+  call each; prose describes the counts the document shows, so it cannot be kept).
+- **Triage changes no model request in `compare`.** The consolidation request's "Cost to fix"
+  is built from the analysis's own effort counts, before triage, so a rerun after a triage
+  edit is answered from the response cache and the proposal does not change; the risk table,
+  verdicts and brief still count the triage. A triage edit re-asking for the proposal would
+  cost a model call and could rewrite the whole recommendation over one false positive.
+  *Cost if wrong:* the proposal's cost reasoning includes a dismissed finding's effort band and
+  misses a reviewer-added one; the risk table beside it has the triaged counts.
 - **A dismissed finding leaves every count the documents derive from findings**: severity
-  counts, effort outlook, the secrets, client-exposure, hardcoded and end-of-life rows of
-  `findings.md`, the risk table, the candidate verdicts and the brief. It is listed with its
+  counts, effort outlook, the secrets, client-exposure, hardcoded, end-of-life and
+  known-exploited rows of `findings.md` (a dismissed advisory finding takes its CISA KEV
+  advisories with it), the risk table, the candidate verdicts and the brief. It is listed with its
   reason and reviewer under "Dismissed by the reviewer", never dropped. The architecture
   document's deployment-exposure paragraph still counts the rules that matched. *Cost if
   wrong:* that paragraph names a rule the reviewer dismissed; it points at `findings.md`,

@@ -432,3 +432,78 @@ def test_triage_change_rerenders_documents_comparison_and_brief_without_model_ph
     assert engagement.brief_doc.read_text(encoding="utf-8") != brief_before
     # Fresh again: nothing reruns.
     assert all(r.status == PhaseStatus.skipped for r in run_comparison(engagement, backend=stub))
+
+
+# --- known-exploited advisories ----------------------------------------------------------------
+
+def test_dismissed_advisory_leaves_the_known_exploited_count():
+    """A dismissed advisory finding's CISA KEV entries leave the verdict facts and the brief's
+    known-exploited count, as a dismissed end-of-life finding leaves its count."""
+    from unvarnish.analysis.verdict import exposure_checks
+    from unvarnish.schemas.finding import AdvisoryExploit
+    from unvarnish.schemas.inventory import Dependencies
+
+    def adv(pkg: str, ids: list[tuple[str, bool]]) -> Finding:
+        f = _f(f"Known vulnerabilities in {pkg} 1.0", "package.json", None)
+        return f.model_copy(update={"scanner": "dependencies", "exploits": [
+            AdvisoryExploit(advisory=i, kev=k) for i, k in ids]})
+
+    lodash = adv("lodash", [("GHSA-1", True), ("GHSA-2", True), ("GHSA-3", False)])
+    left = adv("leftpad", [("GHSA-4", True)])
+    deps = Dependencies(tool="t", dependencies=[], advisories_checked=True,
+                        exploit_data_date="2026-12-01",
+                        advisories=[{"id": "GHSA-1", "kev": True}, {"id": "GHSA-2", "kev": True},
+                                    {"id": "GHSA-3", "kev": False},
+                                    {"id": "GHSA-4", "kev": True}])
+    scan = ScannerFindings(tool="t", findings=[lodash, left], scanners_run=["dependencies"])
+    assert exposure_checks(scan, deps)[1] == 3
+    t = _triage(reviewer="R", findings={lodash.id: {"status": "false_positive",
+                                                    "reason": "Not reachable."}})
+    assert exposure_checks(scan, deps, t)[1] == 1
+
+
+def test_dismissed_advisory_leaves_the_findings_documents_known_exploited_row(
+        engagement, monkeypatch, tmp_path):
+    from tests.test_vulndata import FETCHED, _bundle, _engagement_run
+    from unvarnish.analysis import vulndata
+
+    _bundle(tmp_path / "vulndata")
+    monkeypatch.setenv(vulndata.DIR_ENV, str(tmp_path / "vulndata"))
+    ctx = _engagement_run(engagement, monkeypatch, tmp_path)
+    scan = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data.findings
+    log4j = next(f for f in scan if "log4j-core" in f.title)
+    engagement.config.triage = _triage(reviewer="R", findings={
+        log4j.id: {"status": "false_positive", "reason": "JNDI lookups are disabled."}})
+    assert all(r.status in (PhaseStatus.ok, PhaseStatus.skipped)
+               for r in PhaseRunner([RenderPhase()]).run(ctx))
+    doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert ("| Known exploited | 0 of 4 advisories in the CISA KEV catalog; exploit data "
+            f"dated {FETCHED.isoformat()} |") in doc
+
+
+def test_triage_change_sends_compare_no_new_model_request(engagement, synthetic_repo):
+    """Criterion 7: compare reruns for the risk table and verdicts, but every model request it
+    makes is one it made before, so the response cache answers it: a dismissal never asks for
+    a new consolidation proposal."""
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub)
+    assert all(r.status == PhaseStatus.ok for r in run_comparison(engagement, backend=stub))
+    compare_schemas = ("CapabilityNormalisation", "IntegrationGrouping", "Consolidation")
+    sent = {r.model_dump_json() for r in stub.requests if r.schema_name in compare_schemas}
+    assert any('"Consolidation"' in s for s in sent)
+    inputs = load_tool_inputs(engagement, "alpha")
+    assert inputs is not None
+    with_effort = [f for f in inputs.scan.findings if f.effort is not None]
+    assert with_effort  # so the effort counts move
+    engagement.config.triage = _triage(reviewer="R", findings={
+        f.id: {"status": "false_positive", "reason": "x"} for f in with_effort},
+        added=[{"tool": "alpha", "title": "No backups", "severity": "critical",
+                "summary": "S", "effort": "XL", "note": "interview"}])
+    stub.requests.clear()
+    results = run_comparison(engagement, backend=stub)
+    assert results[0].phase == "compare" and results[0].status == PhaseStatus.ok
+    again = [r.model_dump_json() for r in stub.requests if r.schema_name in compare_schemas]
+    assert again and all(r in sent for r in again)
+    risk = next(r for r in read_artifact(engagement.comparison_file, Comparison).data.risk_table
+                if r.tool == "alpha")
+    assert risk.findings_by_effort.get("XL") == 1  # the documents still count the triage

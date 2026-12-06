@@ -59,6 +59,14 @@ def without_dismissed(findings: list[Finding], triage: TriageConfig | None) -> l
     return [f for f in findings if f.id not in gone] if gone else findings
 
 
+def dismissed_kev(findings: list[Finding], triage: TriageConfig | None) -> int:
+    """The CISA KEV advisories on the dismissed advisory findings in `findings`: each
+    advisory finding lists every advisory of its package, so this is what to subtract from
+    the dependency inventory's known-exploited count."""
+    gone = dismissed_ids(triage)
+    return sum(1 for f in findings if f.id in gone for e in (f.exploits or []) if e.kev)
+
+
 def rerated(findings: list[Finding], triage: TriageConfig | None) -> list[Finding]:
     """`findings` with each severity override applied, in the same order."""
     t = active(triage)

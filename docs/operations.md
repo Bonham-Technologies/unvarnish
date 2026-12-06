@@ -674,8 +674,10 @@ rewrites:
    under `triage.added`.
 2. `unvarnish run` and `unvarnish compare`. Only `render`, `compare`, `render_comparison` and
    `render_brief` rerun; extract and verify do not. The prose blocks are rewritten from the
-   new counts (one prose call per changed document; unchanged ones come from the cache), and
-   `compare` asks for the consolidation proposal again only if a tool's effort counts moved.
+   new counts (one prose call per changed document; unchanged ones come from the cache).
+   `compare` makes no new model call: the consolidation proposal is built from the analysis's
+   own effort counts, so it stays as it was, while the risk table and verdicts count the
+   triage.
 3. Read the warnings: an id no tool has means the finding moved (its id holds its first line)
    or was fixed; update the entry or delete it.
 
