@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
-from unvarnish.analysis.notebooks import read_source_bytes
+from unvarnish.analysis.notebooks import NotebookError, load_notebook, read_source_bytes
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, BackendError, BackendUnavailable, ModelRefusal
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, record_cost
@@ -173,6 +173,12 @@ class ExtractPhase:
             try:
                 # a notebook's view: its cells' sources, never its outputs (UNVAR-133)
                 source_bytes = read_source_bytes(ctx.source_root / module_id)
+                if (any(by_id[u].cell is not None for u in unit_ids)
+                        and load_notebook(ctx.source_root / module_id) is None):
+                    # Its units' offsets are into the view: never slice the JSON, whose
+                    # outputs they would send. Split reruns once the source changes.
+                    raise NotebookError(f"{module_id} is no longer read cell by cell; "
+                                        "rerun split")
                 credentials = has_url_credentials(source_bytes)
                 for uid in unit_ids:
                     unit = by_id[uid]

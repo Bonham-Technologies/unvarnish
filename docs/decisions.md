@@ -2416,13 +2416,33 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   falls back to the file's text as before, and the census adds a note under "Not analysed"
   naming the file and why. *Cost if wrong:* an nbformat 3 notebook's outputs still reach
   the model, as before this change; converting v3 is a later step.
-- **Outputs are scanned for secrets and hardcoded infrastructure, as text.** Stream text,
-  `text/*`, JSON data and error tracebacks are read; images and widget views are not. A
-  match in an output cites the cell without a line and its note says "in cell output";
-  excerpts are redacted as everywhere else. gitleaks still reads the notebook's JSON, so its
-  results in a notebook where the built-in rules matched are dropped as duplicates. *Cost if
-  wrong:* a secret only gitleaks recognises, in a notebook where the built-in rules found
-  another, is not reported.
+- **Outputs are scanned for secrets and hardcoded infrastructure, as text; what they show
+  is whole or hidden.** Stream text, `text/*`, JSON data and error tracebacks are read;
+  images and widget views are not. A match in an output cites the cell without a line, its
+  note says "in cell output", and it has no excerpt: the rest of an output's line is the
+  notebook's data (a printed row), so only the value is shown, redacted as everywhere else.
+  An email address in an output is data, not an address written into the code, and is not
+  listed (the "Notebook committed with outputs" finding covers data in outputs). *Cost if
+  wrong:* a reader opens the notebook to see an output match in context; a team address
+  printed by the code is missed.
+- **gitleaks in a notebook: duplicates by JSON line, as before.** gitleaks reads the JSON, so
+  a working-tree result on a JSON line that holds a value the built-in rules matched (as
+  stored or JSON-escaped) is dropped, as `main` dropped one on a line they matched; any
+  other gitleaks result in the notebook is kept. *Cost if wrong:* a gitleaks result on a
+  line that holds a built-in match and a second, different secret is dropped, as before.
+- **Excerpts of a notebook's JSON lines are dropped.** The scanners that still read a
+  notebook as text (gitleaks, `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
+  `end_of_life`, `deployment_exposure`) cite lines of the `.ipynb` file, which may be an
+  output's; the scan phase drops their excerpts in a notebook read cell by cell, keeping the
+  line and note, so no stored output reaches a document or `ask`'s model through them. A
+  notebook read as text keeps them, as before. *Cost if wrong:* such a finding in a
+  notebook shows no snippet until those scanners read the view.
+- **Extract never slices a notebook's JSON with view offsets.** A notebook unit whose file no
+  longer parses when extract runs (edited since split) fails its module instead; the next
+  run splits it again. *Cost if wrong:* none beyond a retry.
+- **A lone surrogate escape (`"\ud800"`) degrades to text.** JSON allows it and UTF-8 cannot
+  encode it, so such a notebook is read as text and listed under "Not analysed" instead of
+  crashing every reader. *Cost if wrong:* that notebook's outputs are read as text, as before.
 - **"Notebook committed with outputs" belongs to `sensitive_data`.** It gives each notebook's
   output count and size (and widget state), and the table outputs whose column headers match
   the same pattern set (`scanners.sensitive_data.patterns`), so an override applies to both.

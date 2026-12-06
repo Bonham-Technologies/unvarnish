@@ -47,9 +47,11 @@ TS_SUFFIXES = {".ts", ".tsx", ".mts", ".cts"}
 JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs"}
 # Source languages that declare data structures this pass does not read: reported as
 # "not analysed" with their file counts.
-MAX_EVIDENCE = 25
 UNREAD_LANGUAGES = {"go", "rust", "java", "kotlin", "ruby", "php", "c_sharp", "swift",
                     "scala", "dart", "elixir", "graphql", "proto", "vue", "svelte"}
+
+
+MAX_EVIDENCE = 25  # notebooks listed in the notebook-outputs finding (UNVAR-133)
 
 
 # Languages whose files are never opened for declarations: configuration, documents and

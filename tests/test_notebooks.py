@@ -385,3 +385,101 @@ def test_unknown_kernel_without_grammar_is_still_one_unit_per_cell():
     units = notebook_units_of(nb)
     assert {u.language for u in units} == {"nosuchlang"}
     assert sorted(u.cell for u in units) == [2, 3, 4, 5, 6]
+
+
+# --- review fixes -------------------------------------------------------------------------------
+
+def test_a_lone_surrogate_degrades_to_text_instead_of_crashing(tmp_path):
+    doc = churn_notebook()
+    doc["cells"][2]["source"] = ["x = '\ud800'\n"]
+    data = json.dumps(doc).encode()  # ASCII: the surrogate is a JSON escape
+    with pytest.raises(NotebookError):
+        parse_notebook(data)
+    path = tmp_path / "s.ipynb"
+    path.write_bytes(data)
+    assert load_notebook(path) is None and notebook_problem(path)
+
+
+OUTPUT_CONTEXT = "OUTPUT-CONTEXT-MARKER-5150"
+OUTPUT_EMAIL = "jane.doe@clientcorp.co.uk"
+
+
+def test_output_matches_show_no_output_text(engagement, tmp_path):
+    """Whole or hidden: a match in a stored output is cited by cell with no excerpt, so no
+    other text of the output (a printed table row) reaches a document or `ask`; an email in
+    an output is data, not a hardcoded address, and is not listed."""
+    doc = churn_notebook()
+    doc["cells"][5]["outputs"][0]["text"] = [
+        f"AWS_ACCESS_KEY_ID={LEAKED_KEY} {OUTPUT_CONTEXT}\n",
+        f"host=http://{OUTPUT_HOST}:8080/api {OUTPUT_CONTEXT}\n",
+        f"17  {OUTPUT_EMAIL}  {TABLE_VALUE}  {OUTPUT_CONTEXT}\n"]
+    write_notebook(tmp_path / "src" / NB, doc)
+    ingest_tool(engagement, "t", str(tmp_path / "src"), "files")
+    ctx = _scan(engagement, "t")
+    found = [f for f in _findings(ctx) if f.scanner in ("secrets", "hardcoded_infra")]
+    output = [e for f in found for e in f.evidence if "in cell output" in (e.note or "")]
+    assert {f.scanner for f in found if any(e in output for e in f.evidence)} == \
+        {"secrets", "hardcoded_infra"}
+    assert all(e.excerpt is None and e.cell == 6 for e in output)
+    text = json.dumps([f.model_dump(mode="json") for f in _findings(ctx)])
+    for marker in (OUTPUT_CONTEXT, OUTPUT_EMAIL, TABLE_VALUE, LEAKED_KEY):
+        assert marker not in text, marker
+
+
+def test_raw_json_excerpts_in_a_notebook_are_hidden(engagement, tmp_path):
+    """A scanner that still reads a notebook's JSON cites a JSON line, which may be a stored
+    output's: its excerpt is dropped, so `ask` never shows a model output text."""
+    from unvarnish.phases.scan import hide_notebook_json_excerpts
+    from unvarnish.schemas.finding import Category, Finding, Severity, Source
+
+    write_notebook(tmp_path / "src" / NB)
+    (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    def finding(path: str, cell: int | None) -> Finding:
+        return Finding(tool="t", category=Category.security, severity=Severity.low,
+                       title="t", summary="s", impact="i", remediation="r",
+                       evidence=[Evidence(path=path, cell=cell, line_start=3, line_end=3,
+                                          excerpt=f"{STREAM_MARKER} row 1")],
+                       source=Source.scanner, scanner="hidden_text")
+
+    raw, cited, other = finding(NB, None), finding(NB, 3), finding("a.py", None)
+    hide_notebook_json_excerpts([raw, cited, other], tmp_path / "src")
+    assert raw.evidence[0].excerpt is None and raw.evidence[0].line_start == 3
+    assert cited.evidence[0].excerpt and other.evidence[0].excerpt
+
+
+def test_gitleaks_keeps_a_secret_only_it_found_in_a_notebook(engagement, tmp_path,
+                                                             monkeypatch):
+    """As before notebooks were read by cell: gitleaks results on a JSON line where the
+    built-in rules matched are duplicates, any other gitleaks result in the notebook stays."""
+    import unvarnish.scanners.secrets as secrets
+
+    path = write_notebook(tmp_path / "src" / NB)
+    lines = path.read_text(encoding="utf-8").split("\n")
+    dup = next(n for n, t in enumerate(lines, 1) if LEAKED_KEY in t)
+    only = next(n for n, t in enumerate(lines, 1) if "def load(path)" in t)
+    tree = [{"File": NB, "StartLine": n, "RuleID": "generic-api-key",
+             "Fingerprint": f"{NB}:generic-api-key:{n}", "Description": "key"}
+            for n in (dup, only)]
+    monkeypatch.setattr(secrets, "run_gitleaks", lambda *a, **k: (tree, [], None))
+    ingest_tool(engagement, "t", str(tmp_path / "src"), "files")
+    ctx = build_context(engagement, "t")
+    ctx.config.scanners.setdefault("secrets", {})["use_gitleaks"] = True
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase()]).run(ctx)
+    gl = [e.line_start for f in _findings(ctx) if "gitleaks" in f.tags for e in f.evidence]
+    assert gl == [only]
+
+
+def test_extract_never_slices_a_notebook_json_with_view_offsets(nb_tool):
+    """Units carry offsets into the view: if the notebook no longer parses when extract runs
+    (edited since split), its units fail instead of sending slices of the JSON, outputs and
+    all, to the model."""
+    eng, tool = nb_tool
+    ctx = _scan(eng, tool)
+    path = ctx.source_root / NB
+    raw = path.read_text(encoding="utf-8")
+    path.write_text(raw.replace('"nbformat": 4', '"nbformat": 3'), encoding="utf-8")
+    stub = StubBackend({"UnitExtraction": _unit_reply})
+    ExtractPhase(backend=stub).run(build_context(eng, tool, budget=BudgetTracker(None)))
+    sent = [m.content for r in stub.requests for m in r.messages]
+    assert not any(STREAM_MARKER in p or f"File: {NB}" in p for p in sent)

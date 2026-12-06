@@ -6,13 +6,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
-  evidence cites lines of the `.ipynb` file and a notebook unit gets none of their extract
-  notes; gitleaks results too. A secret or hardcoded value in a stored output is cited by
-  cell, without a line. SARIF gives a cell location no region. nbformat 3 notebooks, and
-  notebooks over 64 MB, are read as text (listed under "Not analysed"). Column headers are
-  read from HTML table outputs only, not from plain-text tables. Inline installs from URLs,
-  wheels or requirement files, and `%conda install`, are not listed. Markdown cells are
-  scanned but not shown to the model.
+  evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets
+  none of their extract notes; gitleaks results too. A secret or hardcoded value in a stored
+  output is cited by cell, without a line or excerpt; a hardcoded URL, host, IP or path
+  found only in an output is still named in its finding, which `ask` can read. Git-history
+  secret excerpts of a notebook are lines of its JSON (redacted), as before. SARIF gives a
+  cell location no region. nbformat 3 notebooks, and notebooks over 64 MB, are read as text
+  (listed under "Not analysed"). Column headers are read from HTML table outputs only, not
+  from plain-text tables. Inline installs from URLs, wheels or requirement files, and
+  `%conda install`, are not listed. Markdown cells are scanned but not shown to the model.
 - [UNVAR-100] The `sensitive_data` scanner reads field names only, so a column whose name
   says nothing (`notes`, `payload`, `data`) is not classified, and a short or common word is
   not in the bundled set (`name`, `token`, `children`, `location`, `age`). It reads SQL

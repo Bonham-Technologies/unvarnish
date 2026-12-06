@@ -4,6 +4,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.scanners import load_scanners
@@ -34,6 +35,26 @@ def sort_findings(findings: list[Finding]) -> list[Finding]:
         key=lambda f: (SEVERITY_ORDER[f.severity], f.evidence[0].path,
                        f.evidence[0].line_start or 0, f.title),
     )
+
+
+def hide_notebook_json_excerpts(findings: list[Finding], source_root: Path) -> None:
+    """Drop the excerpt of evidence that cites a line of a notebook's JSON (UNVAR-133).
+
+    The scanners that still read a notebook as text (gitleaks, `ai_usage`, `client_exposure`,
+    `hidden_text`, `sast`, `end_of_life`, `deployment_exposure`) cite lines of the `.ipynb`
+    file, and such a line may be a stored output's: a printed row of data. Whole or hidden,
+    as for the scanners that read outputs: the line number and note stay, the text goes, so
+    no output reaches a document or `ask`'s model. Evidence in a cell, in any other file,
+    or in a notebook read as text (listed under "Not analysed") is untouched."""
+    parsed: dict[str, bool] = {}
+    for f in findings:
+        for e in f.evidence:
+            if e.excerpt is None or e.cell is not None or not is_notebook(e.path):
+                continue
+            if e.path not in parsed:
+                parsed[e.path] = load_notebook(source_root / e.path) is not None
+            if parsed[e.path]:
+                e.excerpt = None
 
 
 class ScanPhase:
@@ -109,6 +130,7 @@ class ScanPhase:
                                inputs_hash=self.inputs_hash(ctx))
             else:
                 path.unlink(missing_ok=True)
+        hide_notebook_json_excerpts(findings, ctx.source_root)
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,
                               scanners_run=run_names, notes=notes, coverage=coverage)
         write_artifact(ctx.paths.scanner_findings, out, produced_by=self.name,

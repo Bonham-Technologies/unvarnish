@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import bisect
 import codecs
 import hashlib
+import json
 import logging
 import math
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis.languages import Classification, tool_cache_dir
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
@@ -731,6 +733,30 @@ def notebook_matches(path: str, nb: Notebook) -> list[SecretMatch]:
     return out
 
 
+NEWLINE_RE = re.compile("\n")
+
+
+def json_lines_holding(file: Path, path: str,
+                       matches: Iterable[SecretMatch]) -> set[tuple[str, int]]:
+    """(path, line) of each line of a notebook's JSON that holds a value the built-in rules
+    matched in its cells or outputs (UNVAR-133). gitleaks reads the JSON, so a gitleaks
+    result on such a line is the same secret, already reported by cell; one on any other
+    line is kept, as it was before notebooks were read by cell."""
+    try:
+        text = file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
+    out: set[tuple[str, int]] = set()
+    for raw in {m.raw for m in matches if m.raw}:
+        for needle in {raw, json.dumps(raw)[1:-1]}:  # as stored, or JSON-escaped
+            pos = text.find(needle)
+            while pos >= 0:
+                out.add((path, bisect.bisect_left(newlines, pos) + 1))
+                pos = text.find(needle, pos + 1)
+    return out
+
+
 HISTORY_LOG_ARGS = [
     "log", "-p", "--all", "--no-color", "--unified=0", "--no-ext-diff", "--no-textconv",
     "--src-prefix=a/", "--dst-prefix=b/", "--format=%x1e%H",
@@ -743,7 +769,6 @@ class SecretsScanner:
 
     def __init__(self) -> None:
         self.notes: list[str] = []
-        self._notebook_hits: set[str] = set()  # notebooks the built-in rules matched in
 
     def run(self, ctx: ScanContext) -> list[Finding]:
         self.notes = []
@@ -751,7 +776,6 @@ class SecretsScanner:
         line_groups: dict[tuple, list[SecretMatch]] = {}
         tree_seen: set[tuple[str, int | None]] = set()
         history_seen: set[tuple[str, str]] = set()
-        self._notebook_hits = set()
         for rec in ctx.census.files:
             reason = tree_skip_reason(rec)
             # A notebook is read cell by cell up to its own limit: most of a large one is
@@ -762,8 +786,9 @@ class SecretsScanner:
                 continue
             if nb is not None:
                 matches = notebook_matches(rec.path, nb)
-                if matches:
-                    self._notebook_hits.add(rec.path)
+                if matches:  # gitleaks counts JSON lines: the ones holding these values
+                    tree_seen.update(json_lines_holding(ctx.source_root / rec.path, rec.path,
+                                                        matches))
             else:
                 text = (ctx.source_root / rec.path).read_text(errors="replace",
                                                               encoding="utf-8")
@@ -865,10 +890,6 @@ class SecretsScanner:
                 continue
             if not in_history and (path in skipped or (path, line) in tree_seen):
                 continue
-            # gitleaks counts a notebook's JSON lines: where the built-in rules found a
-            # secret in its cells or outputs, it is reported by cell already (UNVAR-133).
-            if not in_history and path in self._notebook_hits:
-                continue
             if in_history and ((sha, path) in history_seen or (rule, path) in tree_rules):
                 continue
             fp = hashlib.sha256(str(entry.get("Fingerprint") or f"{sha}:{path}:{rule}:{line}")
@@ -903,7 +924,7 @@ class SecretsScanner:
         return out
 
     def _finding(self, ctx: ScanContext, rule: SecretRule, m: SecretMatch, fp: str,
-                 severity: Severity, title: str, note: str, excerpt: str,
+                 severity: Severity, title: str, note: str, excerpt: str | None,
                  extra: int = 0, history: bool = False) -> Finding:
         more = (f" ({plural(extra, 'more occurrence', 'more occurrences')} with the same value)"
                 if extra else "")
@@ -911,6 +932,9 @@ class SecretsScanner:
                  else f"cell {m.cell} of {m.path}" if m.cell is not None else m.path)
         if m.output:
             note = note.replace(f"fingerprint {fp}", f"fingerprint {fp}; in cell output", 1)
+            # Whole or hidden: the rest of an output's line is the notebook's data (a printed
+            # row), so an output match shows no excerpt, only the cell and the note.
+            excerpt = None
         line = None if m.output else m.line
         return Finding(
             tool=ctx.tool, category=self.category, severity=severity, title=title,

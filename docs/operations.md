@@ -476,20 +476,6 @@ configuration error.
   finding it reports, "Notebook committed with outputs" (count, size, and the outputs whose
   column names match the pattern set). Clear outputs with
   `jupyter nbconvert --clear-output --inplace` or nbstripout.
-
-## Notebooks
-
-- A `.ipynb` file (nbformat 4) is read cell by cell: each code cell is a unit in the
-  kernel's language, and evidence reads `notebook.ipynb, cell 3, line 2` (cell numbers count
-  every cell, markdown included, from the top, as Jupyter shows them). Stored outputs,
-  images and widget state are never sent to a model, so `run --dry-run` prices a notebook by
-  its code alone.
-- `secrets` and `hardcoded_infra` also scan outputs as text; such evidence names the cell
-  and says "in cell output". `dependencies` lists packages installed by `%pip install` or
-  `!pip install` lines that no manifest declares.
-- An nbformat 3, malformed or over-64 MB notebook is analysed as plain text, as before, and
-  listed under "Not analysed" with the reason; convert it with `jupyter nbconvert --to
-  notebook` to have it read cell by cell.
 - The pattern set is `src/unvarnish/scanners/sensitive_data.yaml`; `unvarnish scanners list`
   shows the set in effect. Change it in engagement.yaml:
 
@@ -506,6 +492,23 @@ configuration error.
   A list replaces the bundled list it names, so restate the bundled entries you keep;
   `terms: []` turns a class off. `unvarnish config check` reports a malformed set.
 - Test code is skipped; set `scanners.sensitive_data.include_tests: true` to include it.
+
+## Notebooks
+
+- A `.ipynb` file (nbformat 4) is read cell by cell: each code cell is a unit in the
+  kernel's language, and evidence reads `notebook.ipynb, cell 3, line 2` (cell numbers count
+  every cell, markdown included, from the top, as Jupyter shows them). Stored outputs,
+  images and widget state are never sent to a model, so `run --dry-run` prices a notebook by
+  its code alone.
+- `secrets` and `hardcoded_infra` also scan outputs as text; such evidence names the cell,
+  says "in cell output" and shows no excerpt (the rest of an output's line is the notebook's
+  data). Email addresses in outputs are data, not hardcoded addresses, and are not listed.
+  Scanners that still read a notebook's JSON keep their line numbers but lose their
+  excerpts, since a JSON line may be an output's. `dependencies` lists packages installed by
+  `%pip install` or `!pip install` lines that no manifest declares.
+- An nbformat 3, malformed or over-64 MB notebook is analysed as plain text, as before, and
+  listed under "Not analysed" with the reason; convert it with `jupyter nbconvert --to
+  notebook` to have it read cell by cell.
 
 ## Private repositories over SSH
 

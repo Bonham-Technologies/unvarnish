@@ -216,6 +216,15 @@ def _output(raw: object) -> Output:
 def parse_notebook(data: bytes) -> Notebook:
     """The notebook in `data`. Raises NotebookError when it is not JSON or not nbformat 4."""
     try:
+        return _parse_notebook(data)
+    except (UnicodeEncodeError, RecursionError) as exc:
+        # JSON allows a lone surrogate escape ("\ud800"), which has no UTF-8 encoding: such a
+        # notebook is read as text, as before, never a crash in every reader.
+        raise NotebookError(f"text that is not valid Unicode ({type(exc).__name__})") from exc
+
+
+def _parse_notebook(data: bytes) -> Notebook:
+    try:
         doc = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise NotebookError(f"not valid JSON ({type(exc).__name__})") from exc

@@ -464,6 +464,10 @@ class HardcodedInfraScanner:
                 lines = text.split("\n")
                 for kind, value, n in find_infra(text, rec.path,
                                                  None if output else rec.language):
+                    # An address printed in an output is the notebook's data (a customer
+                    # table), not one written into the code: never listed (UNVAR-133).
+                    if output and kind == "email":
+                        continue
                     where, line = cell, n
                     if nb is not None and not output:
                         where, line = nb.locate(n) or (None, n)
@@ -480,8 +484,10 @@ class HardcodedInfraScanner:
             if not values:
                 continue
             located = [(v, *place) for v, occ in sorted(values.items()) for place in occ]
+            # Whole or hidden: an output's line is the notebook's data, so a value found
+            # in an output shows no excerpt, only the value and "in cell output".
             evidence = [Evidence(path=p, cell=cell, line_start=n, line_end=n,
-                                 excerpt=scrub_text(t.strip())[:200] or None,
+                                 excerpt=None if output else scrub_text(t.strip())[:200] or None,
                                  note=f"value: {redact_text(v)}"
                                       + ("; in cell output" if output else ""))
                         for v, p, cell, n, t, output in located[:max_evidence]]
