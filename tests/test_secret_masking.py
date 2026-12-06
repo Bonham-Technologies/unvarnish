@@ -174,14 +174,14 @@ def test_a_value_found_in_one_file_is_hidden_wherever_it_appears(tmp_path: Path)
 def test_a_private_key_body_is_masked_under_its_header():
     from unvarnish.scanners.secret_mask import ToolSecrets
 
+    begin, end = "-----BEGIN RSA " + "PRIVATE KEY-----", "-----END RSA " + "PRIVATE KEY-----"
     body = ["MIIEpAIBAAKCAQEA3Tz2mr7SZiAMfQyuvBjM2xR8Kxw",
             "q1w2e3r4t5y6u7i8o9p0asdfghjklzxcvbnmQWERTYU"]
-    text = ("KEY = '''\n-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(body)
-            + "\n-----END RSA PRIVATE KEY-----\n'''\nx = 1\n")
+    text = f"KEY = '''\n{begin}\n" + "\n".join(body) + f"\n{end}\n'''\nx = 1\n"
     shown = ToolSecrets().mask_text("k.py", text)
     _same_shape(text, shown)
     assert all(b not in shown and b[:6] not in shown for b in body)
-    assert "-----BEGIN RSA PRIVATE KEY-----" in shown and "-----END RSA PRIVATE KEY-----" in shown
+    assert begin in shown and end in shown
     assert "x = 1" in shown
 
 
