@@ -52,13 +52,16 @@ def exploit_rank(f: Finding) -> tuple[int, float]:
             -max((e.epss or 0.0 for e in ex), default=0.0))
 
 
+def finding_order(f: Finding) -> tuple:
+    """By severity, then known exploited and EPSS; scanner first at equal severity."""
+    return (SEVERITY_ORDER[f.severity], exploit_rank(f), 0 if f.source == Source.scanner else 1,
+            f.evidence[0].path, f.evidence[0].line_start or 0)
+
+
 def merged_findings(scan: list[Finding], model: list[Finding]) -> list[Finding]:
-    """Scanner and live model findings, by severity, then known exploited and EPSS; scanner
-    first at equal severity."""
+    """Scanner and live model findings, in finding_order."""
     live = [f for f in model if f.verification != Verification.rejected]
-    return sorted([*scan, *live], key=lambda f: (
-        SEVERITY_ORDER[f.severity], exploit_rank(f), 0 if f.source == Source.scanner else 1,
-        f.evidence[0].path, f.evidence[0].line_start or 0))
+    return sorted([*scan, *live], key=finding_order)
 
 
 def ai_indicators(git: GitStats) -> list[str]:
@@ -281,10 +284,19 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
                   key=lambda m: m.max_function_lines or 0, default=None)
     languages = sorted(census.languages.items(), key=lambda kv: -kv[1])[:5]
 
-    secrets = [f for f in scan.findings if f.scanner == "secrets"]
-    secrets_history = [f for f in secrets if is_history(f)]
+    from unvarnish.analysis.triage import (  # import cycle
+        dismissed_kev,
+        triage_findings,
+        without_dismissed,
+    )
+
     mf = inp.model_findings
-    all_findings = merged_findings(scan.findings, mf.findings if mf else [])
+    triaged = triage_findings(ctx.tool, scan.findings, mf.findings if mf else [], inp.triage)
+    all_findings = triaged.findings
+    # Scanner findings in the artifact's order, less those the reviewer dismissed (UNVAR-132).
+    scan_live = without_dismissed(scan.findings, inp.triage)
+    secrets = [f for f in scan_live if f.scanner == "secrets"]
+    secrets_history = [f for f in secrets if is_history(f)]
     model_live = [f for f in all_findings if f.source == Source.model]
     by_sev = [(sev.value, n) for sev in Severity
               if (n := sum(1 for f in all_findings if f.severity == sev))]
@@ -316,7 +328,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "by_severity": by_sev,
         "critical_or_high": sum(1 for f in all_findings
                                 if f.severity in (Severity.critical, Severity.high)),
-        "scanner_findings": len(scan.findings),
+        "scanner_findings": len(scan_live),
         "model_findings": None if mf is None else len(model_live),
         "verification": None if mf is None else {
             "confirmed": mf.confirmed, "downgraded": mf.downgraded,
@@ -332,15 +344,16 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "secrets_current": len(secrets) - len(secrets_history),
         "secrets_history": len(secrets_history),
         "ai_indicators": indicators,
-        "hardcoded": hardcoded_counts(scan.findings),
-        "client_exposure": (exposure_counts(scan.findings)
+        "hardcoded": hardcoded_counts(scan_live),
+        "client_exposure": (exposure_counts(scan_live)
                             if "client_exposure" in scan.scanners_run else None),
-        "end_of_life": ({**eol_counts(scan.findings), "date": deps.eol_data_date,
+        "end_of_life": ({**eol_counts(scan_live), "date": deps.eol_data_date,
                          "stale": data_age_warning(scan.notes)}
                         if "end_of_life" in scan.scanners_run else None),
         "dependencies": dependency_counts(deps),
         "known_exploited": ({
-            "count": sum(1 for a in deps.advisories if a.get("kev")),
+            "count": (sum(1 for a in deps.advisories if a.get("kev"))
+                      - dismissed_kev(scan.findings, inp.triage)),
             "advisories": len(deps.advisories), "date": deps.exploit_data_date,
             "stale": exploit_data_age_warning(scan.notes)}
             if deps.exploit_data_date else None),
@@ -357,7 +370,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
                  "largest_file": {"path": largest[0].path, "lines": largest[0].lines}
                  if largest else None},
         "findings": {"total": len(all_findings), "by_severity": dict(by_sev),
-                     "scanner": len(scan.findings),
+                     "scanner": len(scan_live),
                      "model": numbers["model_findings"],
                      "verification": numbers["verification"]},
         "headline_findings": [{
@@ -388,4 +401,19 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "model_selftest": selftest,
         "prose_facts": prose_facts, "diagrams": {}, "delta": delta_context(inp.delta),
         "outlook": remediation_outlook(all_findings, ctx.config.report.effort_days),
+        "triage": triage_context(all_findings, triaged.dismissed),
     }
+
+
+def triage_context(findings: list[Finding], dismissed: list[Finding]) -> dict | None:
+    """The reviewer's triage in findings.md (UNVAR-132); None without any, so the document is
+    unchanged."""
+    added = sum(1 for f in findings if f.source == Source.reviewer)
+    rerated = sum(1 for f in findings if f.triage and f.triage.status == "re_rated")
+    if not (added or rerated or dismissed):
+        return None
+    rows = [{"title": f.title, "severity": f.severity.value, "source": f.source.value,
+             "location": _location(f.evidence[0].path, f.evidence[0].line_start), "id": f.id,
+             "reason": f.triage.reason if f.triage else "", "by": f.triage.by if f.triage else ""}
+            for f in dismissed]
+    return {"added": added, "rerated": rerated, "dismissed": rows}

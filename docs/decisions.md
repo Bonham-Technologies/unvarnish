@@ -2431,3 +2431,54 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   at `max_evidence`, with file-level evidence (no line) whose path is the escaped name.
   *Cost if wrong:* a mark planted in a Hebrew or Arabic name is missed; the escaped
   evidence path cannot be opened, which no phase needs for a name.
+
+## Reviewer triage (UNVAR-132)
+
+- **One `triage` block in `engagement.yaml`, keyed by finding id; no per-tool file.** Ids
+  already include the tool, so one mapping serves every tool, and the consultant has one
+  file to keep with the engagement (the same place as `baseline.accepted`). Added findings
+  name their tool. *Cost if wrong:* a large engagement's file grows long; a per-tool
+  `triage.yaml` could be read into the same model later.
+- **Applied at render and export time, never written into the findings artifacts.** The
+  artifacts stay what the scanners and model said, so a rerun, `--force` or a new model
+  cannot lose the triage, and removing an entry restores the finding. Triage joins only the
+  `render`, `compare` and `render_brief` inputs hashes (`render_comparison` follows from
+  `comparison.json`), and only when it does something, so an engagement without it hashes,
+  renders and exports byte for byte as before. Extract, rollup and verify never rerun.
+  *Cost if wrong:* the prose blocks of a document whose counts moved are rewritten (one prose
+  call each; prose describes the counts the document shows, so it cannot be kept).
+- **Triage changes no model request in `compare`.** The consolidation request's "Cost to fix"
+  is built from the analysis's own effort counts, before triage, so a rerun after a triage
+  edit is answered from the response cache and the proposal does not change; the risk table,
+  verdicts and brief still count the triage. A triage edit re-asking for the proposal would
+  cost a model call and could rewrite the whole recommendation over one false positive.
+  *Cost if wrong:* the proposal's cost reasoning includes a dismissed finding's effort band and
+  misses a reviewer-added one; the risk table beside it has the triaged counts.
+- **A dismissed finding leaves every count the documents derive from findings**: severity
+  counts, effort outlook, the secrets, client-exposure, hardcoded, end-of-life and
+  known-exploited rows of `findings.md` (a dismissed advisory finding takes its CISA KEV
+  advisories with it), the risk table, the candidate verdicts and the brief. It is listed with its
+  reason and reviewer under "Dismissed by the reviewer", never dropped. The architecture
+  document's deployment-exposure paragraph still counts the rules that matched. *Cost if
+  wrong:* that paragraph names a rule the reviewer dismissed; it points at `findings.md`,
+  which shows the dismissal.
+- **A dismissal or override needs a reason and a reviewer name; an unknown id is only a
+  warning.** The reason is what the client reads; an id goes stale whenever its finding moves
+  (the id holds the first line), and refusing the configuration then would stop a re-audit
+  over an entry that changes nothing. *Cost if wrong:* a stale entry is silently inert if the
+  warning on `run` and `compare` is ignored.
+- **Reviewer findings without a file point at `.`, the tool as a whole**, as the bus-factor
+  finding does, with the note as its evidence. SARIF consumers such as GitHub need a location
+  on every result. *Cost if wrong:* GitHub shows an interview finding against the repository
+  root.
+- **SARIF keeps a dismissed finding as a result with a `suppressions` entry** (kind
+  `external`, status `accepted`, the reason as justification), so code scanning shows it as
+  dismissed instead of reopening it on the next upload; **CSV lists it last with a `Triage`
+  cell saying so**, and `Triage` is the last column so existing column mappings still hold.
+  *Cost if wrong:* a CSV import that files every row also files the dismissed ones; the
+  operations guide says to filter them.
+- **With `--baseline`, a pair with a dismissed id on either side leaves the delta**, after
+  matching, so a false positive that moved (new id) is neither resolved nor new; severity
+  overrides re-rate the baseline's finding too. Reviewer findings are not compared: no run
+  finds them. *Cost if wrong:* a finding fixed after the reviewer dismissed it does not show
+  as resolved.

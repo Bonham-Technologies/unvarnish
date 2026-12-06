@@ -13,7 +13,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+from unvarnish.analysis.triage import dismissed_ids, rerated
 from unvarnish.artifacts import ArtifactMeta
+from unvarnish.config import TriageConfig
 from unvarnish.engagement import CONFIG_NAME, ToolPaths
 from unvarnish.phases.ingest import load_tool_meta
 from unvarnish.render.findings import merged_findings
@@ -288,9 +290,14 @@ def match_findings(base: list[Finding], cur: list[Finding], drift: int) -> list[
 
 def compute_delta(tool: str, snapshot: BaselineSnapshot, scan: ScannerFindings,
                   model: ModelFindings | None, *, accepted: list[str],
-                  drift: int) -> Delta:
+                  drift: int, triage: TriageConfig | None = None) -> Delta:
     """Only sources both reviews hold completely are compared: a model analysis present on one
-    side only would otherwise show every model finding as new or resolved."""
+    side only would otherwise show every model finding as new or resolved.
+
+    The reviewer's triage (UNVAR-132) applies to both sides: severity overrides re-rate the
+    baseline's finding too, and a pair with a dismissed id on either side leaves the delta,
+    so a false positive is never counted as resolved or new, even after it moved."""
+
     current_model = model is not None and not model.stopped_for_budget
     sources = [s for s, ok in (("scanner", snapshot.info.scanner),
                                ("model", snapshot.info.model and current_model)) if ok]
@@ -303,10 +310,14 @@ def compute_delta(tool: str, snapshot: BaselineSnapshot, scan: ScannerFindings,
         notes.append("Scanner findings were not compared: the baseline holds model findings "
                      "only.")
     wanted = {Source(s) for s in sources}
-    base = [f for f in snapshot.findings if f.source in wanted]
-    cur = [f for f in merged_findings(scan.findings, model.findings if model else [])
-           if f.source in wanted]
+    base = rerated([f for f in snapshot.findings if f.source in wanted], triage)
+    cur = rerated([f for f in merged_findings(scan.findings, model.findings if model else [])
+                   if f.source in wanted], triage)
     entries = match_findings(base, cur, drift)
+    gone = dismissed_ids(triage)
+    if gone:
+        entries = [e for e in entries
+                   if e.finding.id not in gone and (e.previous_id or "") not in gone]
     ids = set(accepted)
     for e in entries:
         if e.finding.id in ids or (e.previous_id and e.previous_id in ids):
