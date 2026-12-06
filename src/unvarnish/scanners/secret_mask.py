@@ -21,7 +21,6 @@ for the run only and are never written anywhere.
 from __future__ import annotations
 
 import bisect
-import hashlib
 import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
@@ -403,13 +402,14 @@ class ToolSecrets:
     def mask_text(self, path: str, text: str,
                   measure: Callable[[str], int] = len) -> str:
         """`text` (a file's whole content) with every value hidden, lines and lengths kept."""
-        key = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+        # Keyed on the text itself: comparing is as cheap as hashing, and no digest of
+        # credential-bearing text is computed.
         cached = self._cache.get(path)
-        if cached is not None and cached[0] == key:
+        if cached is not None and cached[0] == text:
             spans = cached[1]
         else:
             spans = self.spans(path, text)
-            self._cache[path] = (key, spans)
+            self._cache[path] = (text, spans)
         if not spans:
             return text
         lines = text.split("\n")
