@@ -346,6 +346,23 @@ configuration error.
   `scripts/site-kit.sh` prints every bundle's date and runs `unvarnish doctor`, and
   `docker build --no-cache` fetches anew.
 
+## Credentials in model prompts
+
+- Before source text reaches a model (extract units, the lines verify shows, `ask`'s
+  `grep_source`), every value the secrets scanner's built-in rules find is masked, with the
+  body of a private key under its header, and so is every other occurrence of a value of 8 or
+  more characters they found anywhere in the tool. A working-tree line gitleaks reported is
+  masked whole after its indentation, since gitleaks never gives Unvarnish the value
+  (UNVAR-109).
+- A masked value keeps its length and line: it reads `[masked****]` (`[***]` when shorter
+  than 8 characters), so line numbers, columns and unit offsets still match the file. The
+  model is told what the marker means and reports it as a hardcoded credential; verify reads
+  the marker as a redaction, so the finding grounds and is never taken for a placeholder.
+- `ask`'s grep runs on the masked text: a pattern that guesses a value finds nothing.
+- Units in a file with masked values are extracted again once after upgrading, from the model
+  cache when the request was seen before; other units keep their extraction. To see a value,
+  open the cited line in the source.
+
 ## gitleaks
 
 - Used automatically when `gitleaks` is on PATH (it is in the image). It always runs with
