@@ -20,6 +20,7 @@ for the run only and are never written anywhere.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import logging
 import re
@@ -191,20 +192,92 @@ def _long_hits(line: str, value: str, period: Callable[[str], int]) -> Iterator[
         pos = last + n - p + 1
 
 
+class _LongValues:
+    """The values longer than `MAX_TRIE_VALUE` that share one head, its first
+    `MAX_TRIE_VALUE` characters, laid out to be found per stretch of the head's period `d`.
+
+    Where the head appears at `p`, the line keeps period `d` up to some `e`, and the head
+    appears again only every `d` characters up to `e - MAX_TRIE_VALUE` (anywhere else, a
+    shift smaller than `d` would be a period of the head). A value keeps period `d` from its
+    head on up to some `r`. If that is its end (`periodic`), it occurs at every one of those
+    places it fits before `e`, as one run. If not (`broken`), it can occur only where its
+    break meets the line's, at `e - r`: one comparison, however many places the head has."""
+
+    def __init__(self, head: str, values: list[str]) -> None:
+        self.period = _period(head)
+        periodic: set[int] = set()
+        self.broken: dict[int, dict[int, set[str]]] = {}  # r -> length -> values
+        for v in values:
+            r = _periodic_end(v, self.period, MAX_TRIE_VALUE)
+            if r == len(v):
+                periodic.add(r)
+            else:
+                self.broken.setdefault(r, {}).setdefault(len(v), set()).add(v)
+        self.periodic = sorted(periodic)
+        self.breaks = sorted(self.broken)
+        # Steps a stretch of length `room` costs: a Python step per value shape it can hold,
+        # one per kilobyte compared; `steps[j]` for the shapes that break before breaks[j].
+        self.steps = [0]
+        for r in self.breaks:
+            by = self.broken[r]
+            self.steps.append(self.steps[-1] + len(by) + sum(by) // 1024)
+        self.by_length = sorted(values, key=lambda v: (len(v), v))  # for the search instead
+        self.lengths = [len(v) for v in self.by_length]
+
+    def stretches(self, line: str, at: list[int]) -> list[Span]:
+        """The stretches of period `d` that hold the places `at` (sorted) of the head."""
+        out: list[Span] = []
+        i = 0
+        while i < len(at):
+            p = at[i]
+            e = _periodic_end(line, self.period, p + MAX_TRIE_VALUE)
+            out.append((p, e))
+            i = bisect.bisect_right(at, e - MAX_TRIE_VALUE, i)
+        return out
+
+    def cost(self, stretches: list[Span]) -> int:
+        """The steps `hits` takes on these stretches."""
+        return sum(1 + bisect.bisect_right(self.periodic, e - p)
+                   + self.steps[bisect.bisect_right(self.breaks, e - p)] for p, e in stretches)
+
+    def hits(self, line: str, stretches: list[Span]) -> Iterator[Span]:
+        n, d = len(line), self.period
+        for p, e in stretches:
+            room = e - p
+            for length in self.periodic[:bisect.bisect_right(self.periodic, room)]:
+                yield p, p + (room - length) // d * d + length
+            if e == n:  # no break in the line: a value that breaks its period is not here
+                continue
+            for r in self.breaks[:bisect.bisect_right(self.breaks, room)]:
+                q = e - r
+                if (q - p) % d:
+                    continue  # the head is not there
+                for length, values in self.broken[r].items():
+                    if q + length <= n and line[q:q + length] in values:
+                        yield q, q + length
+
+
 class _Matcher:
     """Finds every occurrence of a set of literal values in a line, overlaps included. Values
     of up to `MAX_TRIE_VALUE` characters go through one regex trie. A longer value (a quoted
-    value runs to its closing quote) is searched with `str.find`, and only on a line where
-    its first `MAX_TRIE_VALUE` characters, found by a second trie, appear: so no position is
-    walked for more than `MAX_TRIE_VALUE` characters however long the values are, and
-    thousands of long keys cost one pass, not one per key."""
+    value runs to its closing quote) is looked for only where its first `MAX_TRIE_VALUE`
+    characters, its head, found by a second trie, appear: so no position is walked for more
+    than `MAX_TRIE_VALUE` characters however long the values are.
+
+    On a line, the values under one head are resolved the cheaper of two ways: per stretch of
+    the head's period (`_LongValues`), at a cost of the stretches times the values' distinct
+    shapes, whatever the number of values (thousands of same-issuer tokens, one per line);
+    or each value with `str.find` and its own period (`_long_hits`), at a cost of the values
+    that fit the line times its length (a few values, a line full of different stretches)."""
 
     def __init__(self, values: Iterable[str]) -> None:
         values = set(values)
         self._short = _alternation(v for v in values if len(v) <= MAX_TRIE_VALUE)
-        self._long: dict[str, list[str]] = {}  # head -> the long values that start with it
-        for v in sorted(v for v in values if len(v) > MAX_TRIE_VALUE):
-            self._long.setdefault(v[:MAX_TRIE_VALUE], []).append(v)
+        heads: dict[str, list[str]] = {}
+        for v in values:
+            if len(v) > MAX_TRIE_VALUE:
+                heads.setdefault(v[:MAX_TRIE_VALUE], []).append(v)
+        self._long = {head: _LongValues(head, vs) for head, vs in heads.items()}
         self._heads = _alternation(self._long)
         self._periods: dict[str, int] = {}  # computed for a long value once it is found
 
@@ -220,9 +293,23 @@ class _Matcher:
         if self._short is not None:
             for hit in self._short.finditer(line):
                 yield hit.start(), hit.end(1)
-        if self._heads is not None and len(line) > MAX_TRIE_VALUE:
-            for head in sorted({hit.group(1) for hit in self._heads.finditer(line)}):
-                for value in self._long[head]:
+        if self._heads is None or len(line) <= MAX_TRIE_VALUE:
+            return
+        at: dict[str, list[int]] = {}  # head -> where it appears, in order
+        for hit in self._heads.finditer(line):
+            at.setdefault(hit.group(1), []).append(hit.start())
+        n = len(line)
+        for head in sorted(at):
+            group = self._long[head]
+            stretches = group.stretches(line, at[head])
+            # Each in steps of a Python call and about a kilobyte of C-speed comparison.
+            fit = bisect.bisect_right(group.lengths, n - at[head][0])
+            per_stretch = group.cost(stretches)
+            per_value = fit * (1 + n // 1024)
+            if per_stretch <= per_value:
+                yield from group.hits(line, stretches)
+            else:
+                for value in group.by_length[:fit]:
                     yield from _long_hits(line, value, self._period_of)
 
 

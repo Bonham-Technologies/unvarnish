@@ -2312,18 +2312,25 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   overlap: values of up to 64 characters are searched as one regex trie tried at every
   position, so a position costs at most 64 characters, not the number of values. A longer
   value (a quoted value runs to its closing quote, so a rule can find one of a megabyte) is
-  searched with `str.find`, only on lines where a second trie finds its first 64
-  characters, and two of its occurrences that overlap by its period or more lie on one
-  periodic stretch, found in a few slice compares, so a long periodic value in a long
+  looked for only where a second trie finds its first 64 characters, its head. The values
+  under one head are found per stretch of the head's period: a value that keeps that period
+  to its end fills the stretch as one run, and one that breaks it can start only where its
+  break meets the line's, so a stretch costs one slice compare per value shape (break
+  point and length), not per value or per place the head appears. Where that would cost
+  more, each value is searched with `str.find` and its own period: two occurrences that
+  overlap by the period or more lie on one periodic stretch, found in a few slice compares.
+  The cheaper of the two is picked per line and head, so a long periodic value in a long
   periodic line costs the line's length, not the line's times the value's (the QC repro: a
-  1.2 MB value took 53 s, now 0.2 s). A file with lone CR line ends is
+  1.2 MB value took 53 s, now 0.2 s), and thousands of same-issuer tokens, one per line
+  under one shared head, cost the lines, not the lines times the tokens (8,000 lines:
+  14.8 s at the first fix, now 0.3 s). A file with lone CR line ends is
   also scanned as the scanner reads it (universal newlines). Values are re-derived at
   prompt time, never stored: the scanner keeps no raw value, and gitleaks runs with
   `--redact`, so its lines are the only thing to go on. *Cost if wrong:* a model sees no
   key type in the value itself; the line around it, and the note below, say what it is.
-  Many long values sharing one 64-character head, on a line where that head appears, are
-  each searched over that line: a cost in the number of such values, which only a tool
-  holding thousands of near-identical long keys would pay.
+  A line with many short periodic stretches of one head, against thousands of values under
+  that head that each break the period at a different point, pays the cheaper of stretches
+  times break points or values times the line: only contrived input reaches seconds.
 - **Hardcoded-credential findings still verify.** A unit with masked values carries a
   scanner note telling the model a marker is a real credential to report, and the verify
   excerpt says the same. `is_placeholder` reads a marker as no credential, so the redactor

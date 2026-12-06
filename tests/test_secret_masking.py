@@ -329,6 +329,44 @@ def test_masking_many_long_keys_that_share_a_prefix_is_fast():
     assert "002109" not in shown and tail[:8] not in shown
 
 
+SHARED_HEAD = ("Q7mX2pL9vR4tW8yZ" + "3bN6cK1dF5gH0jS") * 5  # past the trie's length
+
+
+def test_masking_many_long_values_that_share_a_head_line_by_line_is_fast():
+    """Fixtures of same-issuer tokens: thousands of lines, each holding its own long value,
+    all starting with the same long head. A search per value on every line where the head
+    appears costs lines times values (6000 lines took 7 s)."""
+    import time
+
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    text = "".join(f'password = "{SHARED_HEAD}{i:06d}"\n' for i in range(6000))
+    start = time.monotonic()
+    shown = ToolSecrets().mask_text("fixtures.py", text)
+    assert time.monotonic() - start < 2
+    _same_shape(text, shown)
+    assert SHARED_HEAD[:8] not in shown and "004321" not in shown
+
+
+def test_masking_many_long_values_that_share_a_head_found_in_another_file_is_fast():
+    import time
+
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    values = frozenset(f"{SHARED_HEAD}{i:06d}" for i in range(6000))
+    # Lines of values, of the head alone, and of the head with digits that are no value.
+    text = "".join(f"use('{SHARED_HEAD}{i:06d}')\nnear('{SHARED_HEAD}')\n"
+                   f"other('{SHARED_HEAD}{i + 6000:06d}')\n" for i in range(6000))
+    start = time.monotonic()
+    shown = ToolSecrets(values=values).mask_text("b.py", text)
+    assert time.monotonic() - start < 2
+    _same_shape(text, shown)
+    lines, plain = shown.split("\n"), text.split("\n")
+    assert all(SHARED_HEAD[:8] not in ln for ln in lines[0:18000:3])  # the values, hidden
+    assert lines[1:18000:3] == plain[1:18000:3]  # the head alone holds no value
+    assert lines[2:18000:3] == plain[2:18000:3]
+
+
 def test_long_values_are_hidden_wherever_they_occur_overlaps_included():
     """Values past the trie's length go through a period-aware search: every character any
     occurrence covers is hidden, as a search at every position would find, on lines built to
@@ -351,6 +389,44 @@ def test_long_values_are_hidden_wherever_they_occur_overlaps_included():
         expected = _merge((i, i + len(v)) for v in values for i in range(len(line))
                           if line.startswith(v, i))
         assert _merge(_Matcher(values).hits(line)) == expected, (unit, sorted(values), line)
+
+
+def test_many_long_values_under_one_head_are_found_both_ways():
+    """Values that share a head are found per stretch of the head's period, or each by its
+    own search: both find every character a search at every position would."""
+    import random
+
+    from unvarnish.scanners.secret_mask import (
+        MAX_TRIE_VALUE,
+        _long_hits,
+        _LongValues,
+        _merge,
+        _period,
+    )
+
+    rng = random.Random(1090)
+    for _ in range(400):
+        alpha = rng.choice(["ab", "abc", "a"])
+        unit = "".join(rng.choice(alpha) for _ in range(rng.randint(1, 70)))
+        head = (unit * (MAX_TRIE_VALUE // len(unit) + 2))[:MAX_TRIE_VALUE]
+        values = set()
+        for _ in range(rng.randint(1, 30)):  # the head's period kept to the end, or broken
+            v = (unit * 400)[:rng.randint(MAX_TRIE_VALUE + 1, 300)]
+            if rng.random() < 0.6:
+                v += "".join(rng.choice(alpha + "z") for _ in range(rng.randint(1, 6)))
+            values.add(v)
+        vs = sorted(values)
+        line = "".join(rng.choice([unit * rng.randint(1, 30), rng.choice(vs),
+                                   (v := rng.choice(vs))[:rng.randint(0, len(v))],
+                                   (v := rng.choice(vs))[rng.randint(0, len(v)):],
+                                   rng.choice(alpha + "z")]) for _ in range(rng.randint(1, 15)))
+        expected = _merge((i, i + len(v)) for v in vs for i in range(len(line))
+                          if line.startswith(v, i))
+        at = [i for i in range(len(line)) if line.startswith(head, i)]
+        group = _LongValues(head, vs)
+        assert _merge(group.hits(line, group.stretches(line, at))) == expected, (vs, line)
+        searched = (s for v in vs for s in _long_hits(line, v, _period))
+        assert _merge(searched) == expected, (vs, line)
 
 
 def mask_marker_of(n: int) -> str:
