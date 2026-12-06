@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from unvarnish.analysis.languages import Classification, tool_cache_dir
+from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.gitleaks import DISABLE_ENV as GITLEAKS_DISABLE_ENV
@@ -389,6 +390,10 @@ class SecretMatch:
     line_text: str
     commit: str | None = None
     identity: str | None = None  # what tells two values apart when raw does not (PEM keys)
+    # In a notebook (UNVAR-133): the cell, with `line` then a line within it, and whether
+    # the match is in the cell's stored output (`line` then counts in that output's text).
+    cell: int | None = None
+    output: bool = False
 
 
 def fingerprint_of(m: SecretMatch) -> str:
@@ -705,6 +710,27 @@ def scan_history_lines(lines: Iterable[str]) -> list[SecretMatch]:
     return matches
 
 
+def _line_key(m: SecretMatch) -> tuple:
+    """The working-tree line a match is on, for redacting every value on it at once."""
+    return (None, m.path, m.cell, m.output, m.line)
+
+
+def notebook_matches(path: str, nb: Notebook) -> list[SecretMatch]:
+    """Matches in a notebook's cells, by cell and line within it, then in each stored
+    output's text (UNVAR-133)."""
+    out: list[SecretMatch] = []
+    for m in scan_text(path, nb.view):
+        where = nb.locate(m.line or 0)
+        if where is not None:
+            m.cell, m.line = where
+        out.append(m)
+    for cell, output in nb.outputs():
+        for m in scan_text(path, output.text):
+            m.cell, m.output = cell.number, True
+            out.append(m)
+    return out
+
+
 HISTORY_LOG_ARGS = [
     "log", "-p", "--all", "--no-color", "--unified=0", "--no-ext-diff", "--no-textconv",
     "--src-prefix=a/", "--dst-prefix=b/", "--format=%x1e%H",
@@ -717,6 +743,7 @@ class SecretsScanner:
 
     def __init__(self) -> None:
         self.notes: list[str] = []
+        self._notebook_hits: set[str] = set()  # notebooks the built-in rules matched in
 
     def run(self, ctx: ScanContext) -> list[Finding]:
         self.notes = []
@@ -724,14 +751,27 @@ class SecretsScanner:
         line_groups: dict[tuple, list[SecretMatch]] = {}
         tree_seen: set[tuple[str, int | None]] = set()
         history_seen: set[tuple[str, str]] = set()
+        self._notebook_hits = set()
         for rec in ctx.census.files:
-            if tree_skip_reason(rec):
+            reason = tree_skip_reason(rec)
+            # A notebook is read cell by cell up to its own limit: most of a large one is
+            # stored outputs, which are scanned as text, never images (UNVAR-133).
+            nb = (load_notebook(ctx.source_root / rec.path)
+                  if reason in (None, "over 5 MB") and is_notebook(rec.path) else None)
+            if reason and nb is None:
                 continue
-            text = (ctx.source_root / rec.path).read_text(errors="replace", encoding="utf-8")
-            for m in scan_text(rec.path, text):
+            if nb is not None:
+                matches = notebook_matches(rec.path, nb)
+                if matches:
+                    self._notebook_hits.add(rec.path)
+            else:
+                text = (ctx.source_root / rec.path).read_text(errors="replace",
+                                                              encoding="utf-8")
+                matches = scan_text(rec.path, text)
+                tree_seen.update((m.path, m.line) for m in matches)
+            for m in matches:
                 current.setdefault(fingerprint_of(m), []).append(m)
-                tree_seen.add((m.path, m.line))
-                line_groups.setdefault((None, m.path, m.line), []).append(m)
+                line_groups.setdefault(_line_key(m), []).append(m)
 
         history: dict[str, SecretMatch] = {}
         history_counts: dict[str, int] = {}
@@ -758,7 +798,7 @@ class SecretsScanner:
                 note += f"; {extra_note}"
             if fp in history_counts:
                 note += f"; also appears in {plural(history_counts[fp], 'commit')} in git history"
-            excerpt = redact_line(m.line_text, line_groups[(None, m.path, m.line)])
+            excerpt = redact_line(m.line_text, line_groups[_line_key(m)])
             findings.append(self._finding(ctx, rule, m, fp, rule.severity, rule.title,
                                           note, excerpt, extra=len(ms) - 1))
 
@@ -825,6 +865,10 @@ class SecretsScanner:
                 continue
             if not in_history and (path in skipped or (path, line) in tree_seen):
                 continue
+            # gitleaks counts a notebook's JSON lines: where the built-in rules found a
+            # secret in its cells or outputs, it is reported by cell already (UNVAR-133).
+            if not in_history and path in self._notebook_hits:
+                continue
             if in_history and ((sha, path) in history_seen or (rule, path) in tree_rules):
                 continue
             fp = hashlib.sha256(str(entry.get("Fingerprint") or f"{sha}:{path}:{rule}:{line}")
@@ -863,18 +907,24 @@ class SecretsScanner:
                  extra: int = 0, history: bool = False) -> Finding:
         more = (f" ({plural(extra, 'more occurrence', 'more occurrences')} with the same value)"
                 if extra else "")
+        where = (f"the stored output of cell {m.cell} of {m.path}" if m.output
+                 else f"cell {m.cell} of {m.path}" if m.cell is not None else m.path)
+        if m.output:
+            note = note.replace(f"fingerprint {fp}", f"fingerprint {fp}; in cell output", 1)
+        line = None if m.output else m.line
         return Finding(
             tool=ctx.tool, category=self.category, severity=severity, title=title,
-            summary=(f"{rule.title} found in {m.path}{more}. The value is redacted here and "
+            summary=(f"{rule.title} found in {where}{more}. The value is redacted here and "
                      f"identified by fingerprint."),
             impact=("Anyone who can read this code or its history holds a working credential. "
                     "Rotation is required regardless of whether the file is still present."),
             remediation=("Rotate the credential now. Move it to a secret manager or environment "
                          "variable. Purge it from git history (git filter-repo) before the "
                          "repository moves anywhere."),
-            evidence=[Evidence(path=m.path, line_start=m.line, line_end=m.line,
+            evidence=[Evidence(path=m.path, cell=m.cell, line_start=line, line_end=line,
                                excerpt=excerpt, fingerprint=fp, note=note)],
             source=Source.scanner, scanner=self.name,
-            tags=[rule.name, *(["history"] if history else [])],
+            tags=[rule.name, *(["history"] if history else []),
+                  *(["notebook-output"] if m.output else [])],
             **rule_effort(ctx, self.name, "credential_history" if history else "credential"),
         )

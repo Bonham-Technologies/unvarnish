@@ -387,7 +387,8 @@ def test_pattern_set_is_bundled_data_and_the_default_option():
     assert DEFAULT_SCANNER_OPTIONS["sensitive_data"]["patterns"] == bundled
     assert DEFAULT_SCANNER_OPTIONS["sensitive_data"]["include_tests"] is False
     assert EngagementConfig().scanners["sensitive_data"]["patterns"] == bundled
-    assert EFFORT_RULES["sensitive_data"] == {}  # no findings, so no effort bands
+    # one finding only, for notebooks committed with outputs (UNVAR-133)
+    assert set(EFFORT_RULES["sensitive_data"]) == {"notebook_outputs"}
 
 
 def test_engagement_yaml_overrides_the_patterns(tmp_path, monkeypatch):
@@ -460,7 +461,7 @@ def test_scanner_is_registered_last_and_the_scan_reruns():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
     assert [s.name for s in builtin_scanners()][-1] == "sensitive_data"
-    assert SCANNER_TEXT_VERSION == "2026-12-05.2"
+    assert SCANNER_TEXT_VERSION == "2026-12-06.1"
 
 
 # --- the pipeline: the artifact and requirements.md -------------------------------------------

@@ -25,7 +25,7 @@ from unvarnish.phases.modelrun import (
     run_parallel,
 )
 from unvarnish.scanners.secrets import redact_model_text, redact_text
-from unvarnish.schemas.analysis import CandidateFinding, UnitResult, UnitsIndex
+from unvarnish.schemas.analysis import CandidateFinding, Unit, UnitResult, UnitsIndex
 from unvarnish.schemas.cost import CostEntry, Usage
 from unvarnish.schemas.finding import Evidence, Finding, Source
 from unvarnish.schemas.inventory import Census
@@ -44,19 +44,49 @@ DIGEST_LIST_CAP = 20
 WorkItem = tuple[str, list[UnitResult], list[str]]  # path, unit results, unit artifact hashes
 
 
+def cell_spans(units: Sequence[Unit]) -> list[tuple[int, int, int]]:
+    """(first view line, last view line, cell) of each notebook cell the units cover, in
+    order (UNVAR-133); empty for any other file."""
+    spans: dict[int, tuple[int, int]] = {}
+    for u in units:
+        if u.cell is None:
+            continue
+        first = u.line_start - (u.cell_line or 1) + 1
+        lo, hi = spans.get(u.cell, (first, u.line_end))
+        spans[u.cell] = (min(lo, first), max(hi, u.line_end))
+    return sorted((lo, hi, cell) for cell, (lo, hi) in spans.items())
+
+
+def _in_cell(spans: list[tuple[int, int, int]], start: int,
+             end: int) -> tuple[int, int, int] | None:
+    """(cell, first, last line within it) of view lines in a code cell, cut at its end."""
+    for lo, hi, cell in spans:
+        if lo <= start <= hi:
+            return cell, start - lo + 1, min(end, hi) - lo + 1
+    return None
+
+
 def to_module_findings(cands: list[CandidateFinding], path: str, file_lines: int, tool: str,
-                       model: str) -> tuple[list[Finding], int]:
+                       model: str, units: Sequence[Unit] = ()) -> tuple[list[Finding], int]:
     findings: list[Finding] = []
     dropped = 0
+    cells = cell_spans(units)
     for c in cands:
         upper = file_lines if file_lines > 0 else c.line_end
         if not (1 <= c.line_start <= c.line_end <= upper):
             dropped += 1
             continue
+        cell, start, end = None, c.line_start, c.line_end
+        if cells:  # a notebook: view lines become a cell and lines within it
+            where = _in_cell(cells, c.line_start, c.line_end)
+            if where is None:  # a markdown cell, or between units: not code it can cite
+                dropped += 1
+                continue
+            cell, start, end = where
         findings.append(Finding(
             tool=tool, category=c.category, severity=c.severity, title=c.title,
             summary=c.summary, impact=c.impact, remediation=c.remediation,
-            evidence=[Evidence(path=path, line_start=c.line_start, line_end=c.line_end,
+            evidence=[Evidence(path=path, cell=cell, line_start=start, line_end=end,
                                excerpt=redact_text((c.excerpt or "")[:200]) or None)],
             source=Source.model, model=model, confidence=c.confidence,
             effort=c.effort, effort_note=c.effort_note,
@@ -206,7 +236,8 @@ class RollupModulesPhase:
                 if c.excerpt:
                     c.excerpt = redact_text(c.excerpt)
             findings, dropped = to_module_findings(res.parsed.candidate_findings, path, lines,
-                                                   ctx.tool, backend.model)
+                                                   ctx.tool, backend.model,
+                                                   [r.unit for r in results])
             module = Module(
                 id=module_file_id(path), tool=ctx.tool, path=path,
                 unit_ids=[r.unit.id for r in results], rollup=res.parsed, findings=findings,

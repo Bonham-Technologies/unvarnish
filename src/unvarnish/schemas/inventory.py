@@ -27,6 +27,10 @@ class FileMetrics(BaseModel):
     max_function_name: str | None = None
     max_function_start: int | None = None
     max_function_end: int | None = None
+    # In a notebook (UNVAR-133): the cell that holds the longest function, whose start and
+    # end are then lines within that cell; the code cells measured. Left out when None.
+    max_function_cell: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    cells: int | None = Field(default=None, exclude_if=lambda v: v is None)
     max_nesting: int | None = None
     comment_lines: int | None = None
     html: HtmlBreakdown | None = None

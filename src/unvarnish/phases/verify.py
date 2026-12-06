@@ -6,6 +6,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from unvarnish.analysis.notebooks import load_notebook, read_source_text
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, CompletionRequest
 from unvarnish.model.batch import find_batcher
@@ -112,9 +113,9 @@ def dedupe_findings(findings: list[Finding]) -> list[Finding]:
         if kept is None:
             by_key[key] = f.model_copy(deep=True)
             continue
-        seen = {(e.path, e.line_start, e.line_end) for e in kept.evidence}
+        seen = {(e.path, e.cell, e.line_start, e.line_end) for e in kept.evidence}
         kept.evidence.extend(e for e in f.evidence
-                             if (e.path, e.line_start, e.line_end) not in seen)
+                             if (e.path, e.cell, e.line_start, e.line_end) not in seen)
         known = [c for c in (kept.confidence, f.confidence) if c is not None]
         kept.confidence = max(known) if known else None
         n = next((int(t.split(":", 1)[1]) for t in kept.tags if t.startswith("occurrences:")), 1)
@@ -126,17 +127,31 @@ def dedupe_findings(findings: list[Finding]) -> list[Finding]:
 def evidence_excerpt(source_root: Path, ev: Evidence, context: int = CONTEXT_LINES,
                      max_lines: int = MAX_EXCERPT_LINES) -> str:
     recorded = f"\nrecorded excerpt: {ev.excerpt}" if ev.excerpt else ""
-    try:
-        lines = (source_root / ev.path).read_text(encoding="utf-8",
-                                                  errors="replace").splitlines()
-    except OSError:
+    lines = cited_lines(source_root, ev)
+    if lines is None:
         return f"{ev.path}: (file not readable){recorded}"
+    where = ev.path if ev.cell is None else f"{ev.path}, cell {ev.cell}"
     if ev.line_start is None:
-        return f"{ev.path}: (whole file cited){recorded}"
+        return f"{where}: (whole {'file' if ev.cell is None else 'cell'} cited){recorded}"
     lo = max(1, ev.line_start - context)
     hi = min(len(lines), (ev.line_end or ev.line_start) + context, lo + max_lines - 1)
     body = "\n".join(f"{n:>6}: {lines[n - 1]}" for n in range(lo, hi + 1))
-    return f"{ev.path} lines {lo}-{hi}:\n{body}"
+    return f"{where} lines {lo}-{hi}:\n{body}"
+
+
+def cited_lines(source_root: Path, ev: Evidence) -> list[str] | None:
+    """The lines evidence counts in: a notebook cell's own lines for evidence in a cell, else
+    the file's, a notebook's being its view, never its outputs (UNVAR-133). None when the
+    file, or the cell, cannot be read."""
+    path = source_root / ev.path
+    try:
+        if ev.cell is not None:
+            nb = load_notebook(path)
+            cell = nb.cell(ev.cell) if nb is not None else None
+            return cell.source.splitlines() if cell is not None else None
+        return read_source_text(path).splitlines()
+    except OSError:
+        return None
 
 
 WINDOW_CONTEXT = 12          # lines either side of a matching line
@@ -192,8 +207,7 @@ def whole_file_evidence(source_root: Path, f: Finding) -> list[str] | None:
     total = 0
     for path in dict.fromkeys(e.path for e in f.evidence[:MAX_EVIDENCE]):
         try:
-            lines = (source_root / path).read_text(encoding="utf-8",
-                                                   errors="replace").splitlines()
+            lines = read_source_text(source_root / path).splitlines()
         except OSError:
             return None
         if len(lines) <= WHOLE_FILE_MAX_LINES:
@@ -250,8 +264,8 @@ def ground_evidence(findings: list[Finding], source_root: Path) -> None:
             if e.path not in texts:
                 try:
                     # escaped as the model saw it, so a quote of hidden text still matches
-                    texts[e.path] = escape_hidden((source_root / e.path).read_text(
-                        encoding="utf-8", errors="replace"), at_start=False)
+                    texts[e.path] = escape_hidden(read_source_text(source_root / e.path),
+                                                  at_start=False)
                 except OSError:
                     texts[e.path] = None
             text = texts[e.path]
@@ -334,10 +348,8 @@ def placeholder_credential(f: Finding, source_root: Path) -> str | None:
             if e.line_start is None or (e.line_end or e.line_start) - e.line_start >= \
                     PLACEHOLDER_MAX_LINES:
                 return None
-            try:
-                lines = (source_root / e.path).read_text(encoding="utf-8",
-                                                         errors="replace").splitlines()
-            except OSError:
+            lines = cited_lines(source_root, e)
+            if lines is None:
                 return None
             cited = "\n".join(lines[e.line_start - 1:(e.line_end or e.line_start)])
         values = _cited_values(cited)

@@ -6,6 +6,7 @@ from unvarnish.render.findings import ai_indicators, analysis_mode, generated_at
 from unvarnish.render.inputs import RenderInputs
 from unvarnish.scanners.deployment_exposure import FAMILIES, FAMILY_NOUNS
 from unvarnish.scanners.deployment_exposure import NAME as DEPLOYMENT
+from unvarnish.schemas.finding import evidence_location
 from unvarnish.util.plural import plural
 
 TOP_AUTHORS = 5
@@ -54,7 +55,7 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
             if len(hardcoded) >= HARDCODED_ROWS:
                 break
             hardcoded.append({"kind": kind, "value": (e.note or "").removeprefix("value: "),
-                              "location": f"{e.path}:{e.line_start}"})
+                              "location": evidence_location(e, end=False)})
     ai_services = _ai_services(inp)
     git = inp.git
     languages = sorted(inp.census.languages.items(), key=lambda kv: -kv[1])[:8]

@@ -19,7 +19,14 @@ from unvarnish.scanners.dependencies import exploit_data_age_warning
 from unvarnish.scanners.end_of_life import data_age_warning, eol_counts
 from unvarnish.schemas.analysis import ExtractState
 from unvarnish.schemas.delta import Delta, DeltaEntry, DeltaStatus
-from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, Severity, Source, Verification
+from unvarnish.schemas.finding import (
+    SEVERITY_ORDER,
+    Finding,
+    Severity,
+    Source,
+    Verification,
+    evidence_location,
+)
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Dependencies
 from unvarnish.schemas.selftest import ModelSelftest, SelftestDimension
@@ -221,7 +228,7 @@ def _delta_row(e: DeltaEntry) -> dict:
         change.append("not found in this review" if e.matched_by is None and
                       e.previous_id == f.id else "still present")
     return {"title": f.title, "severity": f.severity.value, "source": f.source.value,
-            "location": _location(ev.path, ev.line_start), "id": f.id,
+            "location": evidence_location(ev, end=False), "id": f.id,
             "change": "; ".join(change)}
 
 

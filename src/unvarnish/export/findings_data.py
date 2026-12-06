@@ -19,7 +19,13 @@ from unvarnish.render.findings import merged_findings
 from unvarnish.render.inputs import _optional
 from unvarnish.render.markdown import one_line
 from unvarnish.scanners.secrets import redact_model_text
-from unvarnish.schemas.finding import Category, Evidence, Finding, Severity
+from unvarnish.schemas.finding import (
+    Category,
+    Evidence,
+    Finding,
+    Severity,
+    evidence_location,
+)
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.verify import ModelFindings
 
@@ -55,6 +61,8 @@ def _verification(f: Finding) -> str:
 
 
 def _lines(e: Evidence) -> str:
+    if e.cell is not None:  # "cell 3", "cell 3, line 2", "cell 3, lines 2-4" (UNVAR-133)
+        return evidence_location(e).removeprefix(f"{e.path}, ")
     if e.line_start is None:
         return ""
     if e.line_end is not None and e.line_end > e.line_start:
@@ -73,6 +81,15 @@ def rule_id(f: Finding) -> str:
 
 def _location(e: Evidence) -> dict:
     physical: dict = {"artifactLocation": {"uri": quote(e.path)}}
+    if e.cell is not None:
+        # A notebook cell (UNVAR-133): its lines are not lines of the .ipynb file, so there
+        # is no region; the location's message and properties say where it is instead.
+        props: dict = {"cell": e.cell}
+        if e.line_start is not None:
+            props["cellLineStart"] = e.line_start
+            props["cellLineEnd"] = e.line_end or e.line_start
+        return {"physicalLocation": physical, "message": {"text": evidence_location(e)},
+                "properties": props}
     if e.line_start is not None and e.line_start >= 1:
         region: dict = {"startLine": e.line_start}
         if e.line_end is not None and e.line_end >= e.line_start:
@@ -81,6 +98,11 @@ def _location(e: Evidence) -> dict:
             region["snippet"] = {"text": e.excerpt}
         physical["region"] = region
     return {"physicalLocation": physical}
+
+
+def _related_text(e: Evidence) -> str:
+    """A related location's message: its note, after the cell it is in for a notebook."""
+    return f"{evidence_location(e)}: {e.note}" if e.cell is not None else str(e.note)
 
 
 def _rule(rid: str, f: Finding) -> dict:
@@ -115,7 +137,8 @@ def _result(f: Finding, rid: str, index: int) -> dict:
     }
     if len(f.evidence) > 1:
         result["relatedLocations"] = [
-            {"id": n, **_location(e), **({"message": {"text": e.note}} if e.note else {})}
+            {"id": n, **_location(e), **({"message": {"text": _related_text(e)}}
+                                         if e.note else {})}
             for n, e in enumerate(f.evidence[1:], start=1)]
     return result
 
@@ -156,7 +179,7 @@ def _description(f: Finding) -> str:
     if len(f.evidence) > 1:
         further = []
         for e in f.evidence[1:]:
-            where = f"{e.path}:{_lines(e)}" if _lines(e) else e.path
+            where = evidence_location(e)
             further.append(f"- {where} ({one_line(e.note)})" if e.note else f"- {where}")
         parts.append("Further evidence:\n" + "\n".join(further))
     return "\n\n".join(p for p in parts if p)

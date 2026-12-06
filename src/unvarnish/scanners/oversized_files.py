@@ -67,8 +67,11 @@ class OversizedFilesScanner:
                 impact=("Files this large are not readable in one sitting, hide duplicated "
                         "logic, and make ownership and review impractical."),
                 remediation="Split by responsibility into modules of a few hundred lines each.",
-                evidence=lambda fm: Evidence(path=fm.path, line_start=1, line_end=fm.lines,
-                                             note=f"{fm.lines:,} lines")))
+                evidence=lambda fm: Evidence(
+                    path=fm.path, line_start=None if fm.cells is not None else 1,
+                    line_end=None if fm.cells is not None else fm.lines,
+                    note=f"{fm.lines:,} lines"
+                         + (f" in {plural(fm.cells, 'code cell')}" if fm.cells else ""))))
         for group, rule, severity, titles in (
                 (huge, "very_large_function", Severity.high,
                  ("Very large function", "Very large functions")),
@@ -83,7 +86,8 @@ class OversizedFilesScanner:
                             "defects hide in it."),
                     remediation="Extract cohesive steps into named functions with their own tests.",
                     evidence=lambda fm: Evidence(
-                        path=fm.path, line_start=fm.max_function_start,
+                        path=fm.path, cell=fm.max_function_cell,
+                        line_start=fm.max_function_start,
                         line_end=fm.max_function_end,
                         note=f"{fm.max_function_name or 'a function'}: "
                              f"{fm.max_function_lines:,} lines"),

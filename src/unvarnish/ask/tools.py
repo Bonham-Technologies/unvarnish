@@ -8,6 +8,7 @@ from typing import Any
 
 import regex
 
+from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.artifacts import read_artifact
 from unvarnish.ask.index import AskIndex
 from unvarnish.engagement import Engagement
@@ -149,7 +150,10 @@ class AskTools:
                 r = read_artifact(path, UnitResult).data
                 return _clip({
                     "id": r.unit.id, "tool": tool, "path": r.unit.path,
-                    "lines": [r.unit.line_start, r.unit.line_end], "kind": r.unit.kind.value,
+                    **({"cell": r.unit.cell, "lines": list(r.unit.cell_lines())}
+                       if r.unit.cell is not None
+                       else {"lines": [r.unit.line_start, r.unit.line_end]}),
+                    "kind": r.unit.kind.value,
                     "name": r.unit.name, "extraction": r.extraction.model_dump(mode="json"),
                     "findings": [_finding_view(tool, f) for f in r.findings],
                 })
@@ -238,7 +242,10 @@ class AskTools:
                 continue
             searched += 1
             try:
-                text = (root / rec.path).read_text(encoding="utf-8", errors="replace")
+                # a notebook's cells, never its stored outputs (UNVAR-133)
+                nb = load_notebook(root / rec.path) if is_notebook(rec.path) else None
+                text = nb.view if nb is not None else \
+                    (root / rec.path).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             for n, line in enumerate(text.split("\n"), start=1):
@@ -255,7 +262,10 @@ class AskTools:
                     if len(matches) >= max_results:
                         truncated = True
                         break
-                    matches.append({"path": rec.path, "line": n,
+                    where: dict = {"line": n}
+                    if nb is not None and (cell := nb.locate(n)) is not None:
+                        where = {"cell": cell[0], "line": cell[1]}
+                    matches.append({"path": rec.path, **where,
                                     "text": redact_text(clip_masked(line.strip(), MAX_LINE_CHARS))})
             if truncated:
                 break

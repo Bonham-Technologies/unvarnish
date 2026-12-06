@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.secrets import mask_userinfo, redact_text, shannon_entropy
@@ -424,6 +425,17 @@ def find_infra(text: str, path: str = "",
     return out
 
 
+_Place = tuple[str, int | None, int | None, str, bool]
+
+
+def _notebook_texts(nb: Notebook) -> list[tuple[int | None, bool, str]]:
+    """(cell, in a stored output, text) to scan in a notebook: its cells' sources as one
+    view, then each output's text (UNVAR-133)."""
+    return [(None, False, nb.view),
+            *((cell.number, True, o.text) for cell, o in nb.outputs()
+              if o.text and len(o.text) <= MAX_FILE_BYTES)]
+
+
 class HardcodedInfraScanner:
     name = "hardcoded_infra"
     category = Category.operability
@@ -433,38 +445,51 @@ class HardcodedInfraScanner:
         classes = {Classification.source, Classification.config}
         if ctx.options.get("include_tests", False):
             classes.add(Classification.test)
-        hits: dict[str, dict[str, list[tuple[str, int, str]]]] = defaultdict(
-            lambda: defaultdict(list))
+        # value -> occurrences: (path, cell, line, line text, in a stored output)
+        hits: dict[str, dict[str, list[_Place]]] = defaultdict(lambda: defaultdict(list))
         for rec in ctx.census.files:
-            if rec.excluded or rec.classification not in classes or rec.bytes > MAX_FILE_BYTES:
+            if rec.excluded or rec.classification not in classes:
+                continue
+            # A notebook is read cell by cell, its stored outputs as text (UNVAR-133).
+            nb = load_notebook(ctx.source_root / rec.path) if is_notebook(rec.path) else None
+            if nb is None and rec.bytes > MAX_FILE_BYTES:
                 continue
             try:
-                text = (ctx.source_root / rec.path).read_text(encoding="utf-8",
-                                                              errors="replace")
+                texts = (_notebook_texts(nb) if nb is not None else
+                         [(None, False, (ctx.source_root / rec.path).read_text(
+                             encoding="utf-8", errors="replace"))])
             except OSError:
                 continue
-            lines = text.split("\n")
-            for kind, value, n in find_infra(text, rec.path, rec.language):
-                occurrences = hits[kind][value]
-                # One row per (path, line, value): a value repeated on a line, such as an
-                # href and its link text, is one piece of evidence (UNVAR-82).
-                if not occurrences or occurrences[-1][:2] != (rec.path, n):
-                    occurrences.append((rec.path, n, lines[n - 1]))
+            for cell, output, text in texts:
+                lines = text.split("\n")
+                for kind, value, n in find_infra(text, rec.path,
+                                                 None if output else rec.language):
+                    where, line = cell, n
+                    if nb is not None and not output:
+                        where, line = nb.locate(n) or (None, n)
+                    place = (rec.path, where, None if output else line, lines[n - 1], output)
+                    occurrences = hits[kind][value]
+                    # One row per (path, line, value): a value repeated on a line, such as an
+                    # href and its link text, is one piece of evidence (UNVAR-82).
+                    # In an output, one row per cell and value.
+                    if not occurrences or occurrences[-1][:3] != place[:3]:
+                        occurrences.append(place)
         findings: list[Finding] = []
         for kind in KINDS:
             values = hits.get(kind)
             if not values:
                 continue
-            located = [(v, p, n, t) for v, occ in sorted(values.items()) for p, n, t in occ]
-            evidence = [Evidence(path=p, line_start=n, line_end=n,
+            located = [(v, *place) for v, occ in sorted(values.items()) for place in occ]
+            evidence = [Evidence(path=p, cell=cell, line_start=n, line_end=n,
                                  excerpt=scrub_text(t.strip())[:200] or None,
-                                 note=f"value: {redact_text(v)}")
-                        for v, p, n, t in located[:max_evidence]]
+                                 note=f"value: {redact_text(v)}"
+                                      + ("; in cell output" if output else ""))
+                        for v, p, cell, n, t, output in located[:max_evidence]]
             sample = redact_text(", ".join(list(values)[:5]))
             # Evidence rows are occurrences (a line with two values has two); the cap counts them.
             shown = (f" Showing the first {max_evidence} of {len(located)} occurrences."
                      if len(located) > max_evidence else "")
-            places = len({(p, n) for _, p, n, _ in located})  # two values on a line: one place
+            places = len({p[1:4] for p in located})  # two values on a line: one place
             findings.append(Finding(
                 tool=ctx.tool,
                 category=Category.data_handling if kind == "email" else self.category,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
@@ -118,21 +119,28 @@ class HygieneScanner:
         handler_evidence: list[Evidence] = []
         todo_count = 0
         for f in source_files:
-            text = (root / f.path).read_text(errors="replace", encoding="utf-8")
+            # A notebook is read cell by cell, in its kernel's language (UNVAR-133).
+            nb = load_notebook(root / f.path) if is_notebook(f.path) else None
+            text = nb.view if nb is not None else \
+                (root / f.path).read_text(errors="replace", encoding="utf-8")
+
+            def place(lineno: int, excerpt: str, path: str = f.path,
+                      nb: Notebook | None = nb) -> Evidence:
+                if nb is not None:
+                    return nb.evidence(path, lineno, excerpt=excerpt)
+                return Evidence(path=path, line_start=lineno, excerpt=excerpt)
+
             for lineno, line in todo_lines(text):
-                if True:
-                    todo_count += 1
-                    if len(todo_evidence) < MAX_EVIDENCE:
-                        todo_evidence.append(Evidence(path=f.path, line_start=lineno,
-                                                      excerpt=line.strip()[:120]))
-            pattern = EMPTY_HANDLER_PATTERNS.get(f.language or "")
+                todo_count += 1
+                if len(todo_evidence) < MAX_EVIDENCE:
+                    todo_evidence.append(place(lineno, line.strip()[:120]))
+            pattern = EMPTY_HANDLER_PATTERNS.get((nb.language if nb else f.language) or "")
             if pattern:
                 for m in pattern.finditer(text):
                     if len(handler_evidence) >= MAX_EVIDENCE:
                         break
                     lineno = text.count("\n", 0, m.start()) + 1
-                    handler_evidence.append(Evidence(path=f.path, line_start=lineno,
-                                                     excerpt=m.group(0).strip()[:120]))
+                    handler_evidence.append(place(lineno, m.group(0).strip()[:120]))
 
         if todo_evidence and (todo_count * 1000 / total_lines) > TODO_PER_KLOC_THRESHOLD:
             findings.append(Finding(

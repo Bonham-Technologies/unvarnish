@@ -16,6 +16,7 @@ from jinja2 import (
 from jinja2.ext import Extension
 
 from unvarnish.artifacts import hash_inputs
+from unvarnish.schemas.finding import evidence_location
 from unvarnish.util.hidden_text import escape_hidden
 from unvarnish.util.plural import is_are, plural, pluralize
 
@@ -208,6 +209,7 @@ def make_env(override_dirs: Sequence[Path] = ()) -> Environment:
     env.globals["more"] = more
     env.globals["LIST_CAP"] = LIST_CAP
     env.filters["code_span"] = code_span
+    env.filters["location"] = evidence_location
     env.filters["plural"] = plural
     env.filters["pluralize"] = pluralize
     env.filters["is_are"] = is_are

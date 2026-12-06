@@ -46,6 +46,7 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "advisories": (S, "upgrade the package; more across a major version"),
         "unpinned": (S, "commit a lockfile or pin versions"),
         "licences": (M, "clear the licence with legal, or replace the package"),
+        "notebook_installs": (S, "declare the packages in the manifest"),
     },
     "hardcoded_infra": {
         "url": (M, "move the values into configuration per environment"),
@@ -83,8 +84,10 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "unbounded_calls": (S, "set a token limit and a timeout on each call"),
         "agent_tools": (M, "narrow each tool's permissions and confirm destructive actions"),
     },
-    # An inventory of field names that suggest sensitive data, never findings (UNVAR-100).
-    "sensitive_data": {},
+    # Otherwise an inventory of field names that suggest sensitive data (UNVAR-100).
+    "sensitive_data": {
+        "notebook_outputs": (S, "clear the outputs and keep them out of commits"),
+    },
     "end_of_life": {
         "past": (L, "move to a supported release, retest and update every place it is pinned"),
         "near": (L, "plan the move to a supported release before support ends"),

@@ -48,9 +48,14 @@ def build_system_prompt(categories: tuple[str, ...] | None = None) -> str:
 def build_unit_message(unit: Unit, source: str, *, frameworks: Sequence[str],
                        neighbourhood: Sequence[str], scanner_notes: Sequence[str] = ()) -> str:
     label = unit.kind.value + (f" {unit.name}" if unit.name else "")
+    if unit.cell is not None:  # a notebook's code cell: lines counted within it (UNVAR-133)
+        first, last = unit.cell_lines()
+        where = f"cell {unit.cell}, lines {first}-{last} of the cell"
+    else:
+        where = f"lines {unit.line_start}-{unit.line_end}"
     parts = [
         f"File: {unit.path}",
-        f"Unit: {label}, lines {unit.line_start}-{unit.line_end}",
+        f"Unit: {label}, {where}",
         f"Language: {unit.language or 'unknown'}",
         f"Frameworks: {', '.join(frameworks) if frameworks else 'none detected'}",
     ]

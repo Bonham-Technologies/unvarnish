@@ -2371,3 +2371,72 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   at `max_evidence`, with file-level evidence (no line) whose path is the escaped name.
   *Cost if wrong:* a mark planted in a Hebrew or Arabic name is missed; the escaped
   evidence path cannot be opened, which no phase needs for a name.
+
+## Jupyter notebooks cell by cell (UNVAR-133)
+
+- **A notebook is read through its view: every non-blank cell's source, in order, no
+  outputs.** `analysis/notebooks.py` parses nbformat 4 with the standard library and joins
+  the sources of code, markdown and raw cells, each ending in a newline. Split, metrics,
+  extract, verify, `ask`'s `grep_source`, the dry-run estimate and the `secrets`,
+  `hardcoded_infra` and `hygiene` scanners read the view instead of the file, so stored
+  outputs, base64 images and widget state (notebook metadata) never reach a model prompt.
+  Markdown cells are in the view so the scanners still see them, but only code cells
+  become units. *Cost if wrong:* a markdown cell's text that explained a code cell is not
+  shown to the model with it; adding it as neighbourhood is a prompt change.
+- **Locations: a cell and a line within it, recorded on the evidence.** `Evidence.cell` (the
+  cell's 1-based position among all cells, as Jupyter shows it) is optional and left out of
+  the artifact when None, so every other finding, its id and every existing artifact are
+  unchanged; with a cell, `line_start`/`line_end` count within that cell, and no line cites
+  the cell or its stored output. One function, `evidence_location`, writes
+  `notebook.ipynb, cell 3, line 2` for the findings document, architecture and brief, and
+  the CSV's Lines column reads `cell 3, line 2`. SARIF has no region for a cell (its lines
+  are not lines of the `.ipynb` file); the location's message holds the same text and its
+  properties `cell`, `cellLineStart` and `cellLineEnd`. The finding id adds the cell only
+  when set. *Cost if wrong:* a code-scanning dashboard shows a notebook finding at file
+  level, without the snippet; mapping a cell line to the JSON line would need a parser that
+  keeps positions.
+- **Units carry view offsets plus `cell` and `cell_line`.** A unit's bytes and lines are
+  offsets into the view, so extract slices it as it slices any file and unit ids stay
+  stable; `cell` and `cell_line` (the line within the cell where the unit starts) place it.
+  A unit never crosses a cell: a cell is one unit, or more when it is larger than a unit
+  (structural, then windowed). The extract prompt shows a notebook unit as
+  `cell 3, lines 1-6 of the cell`, so the model cites lines within the cell; the module
+  prompt keeps view lines (plus the cell) because a module finding has no cell field, and
+  `to_module_findings` maps them back, dropping a line in a markdown cell. Neither prompt
+  version is bumped: only notebook units read the new wording, and their ids are new, so no
+  cached extraction or rollup is invalidated for anyone else. *Cost if wrong:* a module
+  finding that spans cells is cut at its first cell's end.
+- **The kernel's language: `metadata.kernelspec.language`, then `language_info.name`, else
+  Python.** Units and metrics use it (tree-sitter per code cell, merged as HTML script blocks
+  are); the census keeps the file's language `jupyter`, and its line count is the view's.
+  *Cost if wrong:* a kernel name with no grammar (Julia) is windowed and measured by lines,
+  as an unknown language always was.
+- **A notebook that cannot be read that way degrades to text and is listed.** Invalid JSON,
+  nbformat other than 4, a cell or output of the wrong shape, or over 64 MB: every reader
+  falls back to the file's text as before, and the census adds a note under "Not analysed"
+  naming the file and why. *Cost if wrong:* an nbformat 3 notebook's outputs still reach
+  the model, as before this change; converting v3 is a later step.
+- **Outputs are scanned for secrets and hardcoded infrastructure, as text.** Stream text,
+  `text/*`, JSON data and error tracebacks are read; images and widget views are not. A
+  match in an output cites the cell without a line and its note says "in cell output";
+  excerpts are redacted as everywhere else. gitleaks still reads the notebook's JSON, so its
+  results in a notebook where the built-in rules matched are dropped as duplicates. *Cost if
+  wrong:* a secret only gitleaks recognises, in a notebook where the built-in rules found
+  another, is not reported.
+- **"Notebook committed with outputs" belongs to `sensitive_data`.** It gives each notebook's
+  output count and size (and widget state), and the table outputs whose column headers match
+  the same pattern set (`scanners.sensitive_data.patterns`), so an override applies to both.
+  Only the `<th>` cells inside an HTML table's `<thead>` are read (pandas writes row labels
+  as body `<th>`, which are values); a plain-text table is not read. Medium when a column
+  matched, low otherwise; effort S. The text states what is stored and where it goes, with
+  no legal or regulatory wording. *Cost if wrong:* a table printed as plain text with a
+  sensitive column is counted but not named.
+- **Inline installs are undeclared dependencies.** `%pip install`, `!pip install`, `pip3`,
+  `python -m pip`, `{sys.executable} -m pip` and `uv pip install` lines in code cells name
+  packages; options, requirement files, URLs, local paths and arguments built from variables
+  name none. A package no PyPI manifest declares (PEP 503 names) is listed in one low
+  `dependencies` finding, one evidence row per line (effort S). The packages do not join the
+  dependency records, so the SBOM and advisories do not cover them, which the finding says.
+  *Cost if wrong:* a package installed from a URL or a wheel is not listed.
+- **Reruns.** The scan text version moved to 2026-12-06.1; the inventory hash adds a marker
+  only when the tree holds a notebook, so other tools keep every artifact fresh.

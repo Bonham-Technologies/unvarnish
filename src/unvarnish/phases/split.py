@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 
 from unvarnish.analysis.languages import Classification
-from unvarnish.analysis.split import split_file
+from unvarnish.analysis.notebooks import is_notebook, load_notebook
+from unvarnish.analysis.split import notebook_units, split_file
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.config import EngagementConfig
 from unvarnish.model.registry import resolve_model_ref
@@ -56,16 +57,23 @@ def split_records(ctx: ToolContext, records: list[FileRecord]) -> tuple[UnitsInd
         if (rec.excluded or rec.classification not in SPLIT_CLASSES
                 or describes_no_behaviour(rec.path)):
             continue
-        if rec.bytes > MAX_SPLIT_BYTES:
+        generated = rec.classification == Classification.generated
+        # A notebook is split from its cells (UNVAR-133): its stored outputs, which make up
+        # most of a large notebook's bytes, are never part of a unit, nor of the size limit.
+        nb = load_notebook(ctx.source_root / rec.path) if is_notebook(rec.path) else None
+        size = len(nb.view_bytes) if nb is not None else rec.bytes
+        if size > MAX_SPLIT_BYTES:
             skipped.append(SkippedFile(path=rec.path,
                                        reason=f"larger than {MAX_SPLIT_BYTES:,} bytes"))
             continue
         try:
-            source = (ctx.source_root / rec.path).read_bytes()
-            file_units = split_file(
-                source, rec.path, rec.language, unit_tokens, tool=ctx.tool,
-                generated=rec.classification == Classification.generated,
-            )
+            if nb is not None:
+                file_units = notebook_units(nb, rec.path, unit_tokens, tool=ctx.tool,
+                                            generated=generated)
+            else:
+                source = (ctx.source_root / rec.path).read_bytes()
+                file_units = split_file(source, rec.path, rec.language, unit_tokens,
+                                        tool=ctx.tool, generated=generated)
         except Exception as exc:  # one bad file never kills a run
             failures.append(f"{rec.path}: split failed: {exc!r}")
             skipped.append(SkippedFile(path=rec.path, reason=f"split failed: {exc!r}"))
