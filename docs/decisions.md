@@ -2289,6 +2289,46 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   (`VERIFY_LOGIC_VERSION` bumped). *Cost if wrong:* with a cleared model cache, the tool rollup and verify calls are
   repeated once after upgrading.
 
+## Credentials in model prompts (UNVAR-109)
+
+- **Every prompt that carries source masks what the secrets scanner found (owner's option
+  A).** A steward sweep found a full `client = OpenAI(api_key="sk-proj-…")` line in 2 of 39
+  extract requests: the scan ran first and stored outputs were redacted, but extract,
+  verify and `ask`'s grep sent the source verbatim, so a hosted backend (and a batch's
+  retention window) received the client's working keys. `scanners/secret_mask.py` is the
+  one place source enters a prompt: it re-runs the built-in rules on the file, hides each
+  value and a private key's body under its header, hides every other occurrence of a value
+  of 8 or more characters found anywhere in the tool, and hides a working-tree line gitleaks
+  reported whole after its indentation. Rollups, prose and compare read model output, which
+  can no longer hold a value the model was never shown. *Cost if wrong:* a credential no rule
+  recognises still goes to the model, as before; a gitleaks line loses its code context for
+  the model.
+- **Masking keeps lengths and lines, and hides a value whole.** A value becomes
+  `[masked****]` of its own length (`[***]` under 8 characters, `*` or `**` under 3), in
+  characters for prompt text and in bytes for extract, so line numbers, columns and unit
+  byte offsets still hold; characters `splitlines` breaks on stay in place. No prefix or
+  suffix of a value is kept, unlike the stored excerpts' `sk-p…`. Values are re-derived at
+  prompt time, never stored: the scanner keeps no raw value, and gitleaks runs with
+  `--redact`, so its lines are the only thing to go on. *Cost if wrong:* a model sees no
+  key type in the value itself; the line around it, and the note below, say what it is.
+- **Hardcoded-credential findings still verify.** A unit with masked values carries a
+  scanner note telling the model a marker is a real credential to report, and the verify
+  excerpt says the same. `is_placeholder` reads a marker as no credential, so the redactor
+  leaves a quoted masked line as it is; verify reads it as a redaction (`REDACTION_RE`,
+  `ELISION_RE`), so the excerpt grounds against the raw source and is never rejected as a
+  placeholder. *Cost if wrong:* a literal `[masked**]` in client code is not reported as a
+  credential, which it is not.
+- **`ask`'s grep matches the masked text.** A pattern guessing at a value would otherwise
+  confirm it character by character, though the line shown was redacted. *Cost if wrong:*
+  the consultant cannot grep for a known value through `ask`; the source is on disk.
+- **Only units whose file had values masked are asked again.** `SECRETS_MASKED` and the
+  masked unit's digest join a unit's hash only then, so other units keep their extraction;
+  the constant and gitleaks's lines join the extract phase's hash, and the constant joins
+  verify's. The tool is scanned once more per extract, verify and `ask` session to collect
+  the values. *Cost if wrong:* a large tool spends a few seconds more per phase; with a
+  cleared model cache those units, and the rollups and verify above them, cost one more
+  call each after upgrading.
+
 ## Model self-test (UNVAR-103)
 
 - **One request per case, the real prompts and schemas, at most four calls.** `unvarnish

@@ -1,0 +1,339 @@
+"""Values the secrets scanner found never reach a model prompt (UNVAR-109).
+
+A FakeLLM run on a tool with a planted key: every recorded request (extract, rollups,
+verify, prose) is free of the key, and the model's hardcoded-credential finding, quoting the
+masked line, still verifies. Fixtures that look like real credentials are built from
+fragments so no tracked file holds a whole one.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from tests.conftest import model_config
+from tests.fake_llm import FakeLLM, fill_schema, request_schema
+from unvarnish.artifacts import read_artifact
+from unvarnish.ask.index import build_index
+from unvarnish.ask.tools import AskTools
+from unvarnish.cli import app
+from unvarnish.config import EngagementConfig
+from unvarnish.engagement import Engagement
+from unvarnish.schemas.verify import ModelFindings
+
+runner = CliRunner()
+
+OPENAI_KEY = "sk-" + "proj-" + "Q7mX2pL9vR4tW8yZ3bN6cK1dF5gH0jS"
+PASSWORD = "Tr0ub4dor" + "&3xQz"
+APP = (
+    "from openai import OpenAI\n"
+    "\n"
+    f'DB_PASSWORD = "{PASSWORD}"\n'
+    f'client = OpenAI(api_key="{OPENAI_KEY}")\n'
+    "\n"
+    "\n"
+    "def login():\n"
+    f'    return connect("admin", "{PASSWORD}")\n'
+)
+TITLE = "Hardcoded OpenAI API key"
+UNIT_RE = re.compile(r"^Unit: .*, lines (\d+)-(\d+)$", re.MULTILINE)
+
+
+def _user_text(body: dict) -> str:
+    content = body["messages"][-1]["content"]
+    if isinstance(content, list):
+        return "".join(part.get("text", "") for part in content)
+    return content
+
+
+def _reply(body: dict) -> str:
+    """Extract reports the key line it was shown, as a model would; verify confirms."""
+    schema = request_schema(body)
+    if not schema:
+        return "Model-written paragraph."
+    props = schema.get("properties", {})
+    out = fill_schema(schema)
+    text = _user_text(body)
+    if "verdict" in props:
+        return json.dumps({"verdict": "confirmed", "reason": "The key is written in the code.",
+                           "effort": None})
+    if "candidate_findings" in props and (m := UNIT_RE.search(text)):
+        source = text.split("\nSource:\n", 1)[1].split("\n")
+        for i, line in enumerate(source):
+            if "api_key=" in line:
+                n = int(m.group(1)) + i
+                out["candidate_findings"] = [{
+                    "category": "security", "severity": "critical", "title": TITLE,
+                    "summary": "An OpenAI API key is hardcoded in the source.",
+                    "impact": "Anyone with the code can use the account.",
+                    "remediation": "Rotate it and read it from the environment.",
+                    "line_start": n, "line_end": n, "excerpt": line.strip(),
+                    "confidence": 0.9, "effort": "S", "effort_note": None}]
+    return json.dumps(out)
+
+
+@pytest.fixture
+def masked_run(tmp_path: Path, fake_llm: FakeLLM) -> tuple[Engagement, str]:
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "app.py").write_text(APP, encoding="utf-8")
+    eng = Engagement.create(tmp_path / "acme", client="Acme")
+    eng.config = EngagementConfig.model_validate({**eng.config.model_dump(),
+                                                  **model_config(fake_llm)})
+    eng.save_config()
+    fake_llm.script(*([_reply] * 400))
+    r = runner.invoke(app, ["add", "bot", "--files", str(pile), "-e", str(eng.root)])
+    assert r.exit_code == 0, r.output
+    r = runner.invoke(app, ["run", "-e", str(eng.root)])
+    assert r.exit_code == 0, r.output
+    shutil.rmtree(pile)  # the copy under tools/bot/source is what the phases read
+    return Engagement.load(eng.root), "bot"
+
+
+def test_no_recorded_request_holds_a_value_the_scanner_found(masked_run, fake_llm: FakeLLM):
+    sent = json.dumps(fake_llm.requests)
+    assert fake_llm.requests
+    assert OPENAI_KEY not in sent
+    assert PASSWORD not in sent
+    extract = [q for q in fake_llm.requests if "File: app.py" in _user_text(q)]
+    assert extract and "[masked" in _user_text(extract[0])
+
+
+def test_the_hardcoded_credential_finding_still_verifies(masked_run, fake_llm: FakeLLM):
+    eng, tool = masked_run
+    found = read_artifact(eng.tool_paths(tool).model_findings, ModelFindings).data.findings
+    key = [f for f in found if f.title == TITLE]
+    assert key, [f.title for f in found]
+    assert key[0].verification == "confirmed", key[0].verification_note
+    assert key[0].evidence[0].line_start == 4
+    assert key[0].evidence[0].excerpt and "[masked" in key[0].evidence[0].excerpt
+    verify = [q for q in fake_llm.requests if f"Claim: {TITLE}" in _user_text(q)]
+    assert verify and "[masked" in _user_text(verify[0])
+
+
+def test_ask_grep_neither_shows_nor_confirms_a_masked_value(masked_run):
+    eng, tool = masked_run
+    tools = AskTools(eng, build_index(eng))
+    assert tools.grep_source(re.escape(PASSWORD), tool)["matches"] == []
+    assert tools.grep_source("sk-proj", tool)["matches"] == []
+    hits = tools.grep_source("api_key", tool)["matches"]
+    assert hits and "[masked" in hits[0]["text"]
+    assert OPENAI_KEY not in json.dumps(hits)
+
+
+# --- the masking helper -------------------------------------------------------------------
+def _same_shape(raw: str, shown: str) -> None:
+    raw_lines, shown_lines = raw.split("\n"), shown.split("\n")
+    assert len(raw_lines) == len(shown_lines)
+    assert [len(x) for x in raw_lines] == [len(x) for x in shown_lines]
+    assert raw.splitlines() and len(raw.splitlines()) == len(shown.splitlines())
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 7, 8, 9, 40, 300])
+def test_a_marker_is_exactly_as_long_as_the_value(n):
+    from unvarnish.scanners.secret_mask import MASK_MARKER_RE, mask_marker
+
+    m = mask_marker(n)
+    assert len(m) == n
+    assert (re.fullmatch(MASK_MARKER_RE, m) is not None) == (n >= 3)
+
+
+def test_lines_and_lengths_are_kept_and_no_part_of_a_value_shows():
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    shown = ToolSecrets().mask_text("app.py", APP)
+    _same_shape(APP, shown)
+    assert OPENAI_KEY not in shown and PASSWORD not in shown
+    for piece in (OPENAI_KEY[:4], OPENAI_KEY[-4:], PASSWORD[:4], PASSWORD[-4:]):
+        assert piece not in shown
+    assert 'client = OpenAI(api_key="[masked' in shown
+    assert "from openai import OpenAI" in shown  # what no rule matched is left as it was
+
+
+def test_a_value_found_in_one_file_is_hidden_wherever_it_appears(tmp_path: Path):
+    from unvarnish.analysis.languages import Classification
+    from unvarnish.scanners.secret_mask import load_tool_secrets
+    from unvarnish.schemas.inventory import Census, FileRecord
+
+    (tmp_path / "settings.py").write_text(f'DB_PASSWORD = "{PASSWORD}"\n', encoding="utf-8")
+    other = f'connect("admin", "{PASSWORD}")\nprint("p4")\n'
+    rec = FileRecord(path="settings.py", language="python", classification=Classification.source,
+                     lines=1, bytes=40, excluded=False, exclusion_reason=None)
+    census = Census.model_construct(files=[rec])
+    secrets = load_tool_secrets(tmp_path, census, tmp_path / "missing.json")
+    shown = secrets.mask_text("db.py", other)
+    _same_shape(other, shown)
+    assert PASSWORD not in shown and 'print("p4")' in shown
+
+
+def test_a_private_key_body_is_masked_under_its_header():
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    body = ["MIIEpAIBAAKCAQEA3Tz2mr7SZiAMfQyuvBjM2xR8Kxw",
+            "q1w2e3r4t5y6u7i8o9p0asdfghjklzxcvbnmQWERTYU"]
+    text = ("KEY = '''\n-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(body)
+            + "\n-----END RSA PRIVATE KEY-----\n'''\nx = 1\n")
+    shown = ToolSecrets().mask_text("k.py", text)
+    _same_shape(text, shown)
+    assert all(b not in shown and b[:6] not in shown for b in body)
+    assert "-----BEGIN RSA PRIVATE KEY-----" in shown and "-----END RSA PRIVATE KEY-----" in shown
+    assert "x = 1" in shown
+
+
+def test_a_kubernetes_env_value_on_its_own_line_is_masked():
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    value = "Zq8" + "mN2vX5pL7rT"
+    text = f"env:\n  - name: DB_PASSWORD\n    value: {value}\n"
+    shown = ToolSecrets().mask_text("deploy.yaml", text)
+    _same_shape(text, shown)
+    assert value not in shown and "name: DB_PASSWORD" in shown
+
+
+def test_a_line_gitleaks_reported_is_masked_whole(tmp_path: Path):
+    from unvarnish.artifacts import write_artifact
+    from unvarnish.scanners.secret_mask import gitleaks_lines, load_tool_secrets
+    from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
+    from unvarnish.schemas.scan import ScannerFindings
+
+    stripe = "rk_" + "live_51HxQ2vKq8ZrT9mPw3LbN7cYd"
+    text = f"import stripe\n    STRIPE = '{stripe}'  # billing\nx = 1\n"
+
+    def finding(line: int, tags: list[str]) -> Finding:
+        return Finding(tool="t", category=Category.security, severity=Severity.critical,
+                       title="Stripe access token (gitleaks)", summary="s", impact="i",
+                       remediation="r", source=Source.scanner, scanner="secrets", tags=tags,
+                       evidence=[Evidence(path="pay.py", line_start=line, line_end=line,
+                                          excerpt="[redacted by gitleaks]")])
+
+    path = tmp_path / "scanner-findings.json"
+    write_artifact(path, ScannerFindings(tool="t", findings=[
+        finding(2, ["gitleaks", "stripe-access-token"]),
+        finding(3, ["gitleaks", "stripe-access-token", "history"])]),
+        produced_by="scan", inputs_hash="h")
+    assert gitleaks_lines(path) == {"pay.py": [(2, 2)]}
+    shown = load_tool_secrets(tmp_path, None, path).mask_text("pay.py", text)
+    _same_shape(text, shown)
+    lines = shown.split("\n")
+    assert stripe not in shown and lines[1].startswith("    [masked") and lines[1].endswith("]")
+    assert lines[0] == "import stripe" and lines[2] == "x = 1"  # a history line is not here
+
+
+def test_masking_bytes_keeps_every_byte_offset():
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    secret = "pässwörd" + "Zq8mN2vX"
+    data = (f"# naïve café\npassword = \"{secret}\"\n".encode()
+            + b"blob = b'\xff\xfe'\n" + f'token = "{OPENAI_KEY}" \xff\n'.encode("latin-1"))
+    shown = ToolSecrets().mask_bytes("a.py", data)
+    assert len(shown) == len(data)
+    assert [len(x) for x in shown.split(b"\n")] == [len(x) for x in data.split(b"\n")]
+    assert secret.encode() not in shown and OPENAI_KEY.encode() not in shown
+    assert shown.startswith("# naïve café\n".encode()) and b"\xff\xfe" in shown
+
+
+def test_an_unmasked_file_is_returned_unchanged():
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    data = b"def f():\n    return 1\n"
+    assert ToolSecrets().mask_bytes("a.py", data) == data
+    assert ToolSecrets().mask_text("a.py", data.decode()) == data.decode()
+
+
+def test_masking_a_long_line_of_many_values_is_fast():
+    import time
+
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    values = frozenset(f"value{i:05d}Xq9" for i in range(300))
+    line = " ".join(sorted(values)) * 20
+    start = time.monotonic()
+    shown = ToolSecrets(values=values).mask_text("a.txt", line)
+    assert time.monotonic() - start < 5
+    assert "value" not in shown and len(shown) == len(line)
+
+
+# --- the phases that build prompts ----------------------------------------------------------
+def test_only_a_unit_whose_file_had_values_masked_is_asked_again():
+    from unvarnish.phases import extract
+    from unvarnish.schemas.analysis import Unit, UnitKind
+
+    unit = Unit(id="u1", tool="t", module_id="a.py", path="a.py", language="python",
+                kind=UnitKind.function, line_start=1, line_end=1, byte_start=0, byte_end=1,
+                token_estimate=1, split_method="structural")
+    raw = b"x = 1\n"
+    plain = extract.unit_inputs_hash(unit, raw, "b", "m", None)
+    assert plain == extract.unit_inputs_hash(unit, raw, "b", "m", None, masked=None)
+    one = extract.unit_inputs_hash(unit, raw, "b", "m", None, masked=b"[masked]")
+    two = extract.unit_inputs_hash(unit, raw, "b", "m", None, masked=b"[masked*]")
+    assert len({plain, one, two}) == 3
+
+
+def test_verify_reads_a_masked_value_as_a_redaction():
+    from unvarnish.phases.verify import _cited_values, is_verbatim
+    from unvarnish.scanners.secret_mask import ToolSecrets
+    from unvarnish.scanners.secrets import redact_text
+
+    source = APP
+    line = ToolSecrets().mask_text("app.py", source).split("\n")[3]
+    assert redact_text(line) == line  # the marker is no credential to redact again
+    assert is_verbatim(line, source)
+    assert _cited_values(line) is None  # never read as a placeholder value
+
+
+def test_verify_shows_masked_lines_and_says_why(tmp_path: Path):
+    from unvarnish.phases.verify import evidence_excerpt, whole_file_evidence
+    from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
+
+    (tmp_path / "app.py").write_text(APP, encoding="utf-8")
+    ev = Evidence(path="app.py", line_start=4, line_end=4)
+    shown = evidence_excerpt(tmp_path, ev)
+    assert OPENAI_KEY not in shown and "[masked" in shown and "secrets scanner" in shown
+    f = Finding(tool="t", category=Category.security, severity=Severity.high, title=TITLE,
+                summary="s", impact="i", remediation="r", source=Source.model,
+                evidence=[Evidence(path="app.py")])
+    whole = whole_file_evidence(tmp_path, f)
+    assert whole and PASSWORD not in whole[0] and "secrets scanner" in whole[0]
+    clean = Evidence(path="app.py", line_start=1, line_end=1)
+    assert "secrets scanner" not in evidence_excerpt(tmp_path, clean, context=0)
+
+
+def test_extract_masks_a_value_only_gitleaks_found(ingested, fake_llm: FakeLLM, monkeypatch):
+    """gitleaks runs with --redact: its line is masked whole, and the extract phase's hash
+    follows the lines it reported."""
+    from unvarnish.phases.base import PhaseRunner, build_context
+    from unvarnish.phases.extract import ExtractPhase
+    from unvarnish.phases.git import GitPhase
+    from unvarnish.phases.inventory import InventoryPhase
+    from unvarnish.phases.scan import ScanPhase
+    from unvarnish.phases.split import SplitPhase
+    from unvarnish.scanners import secrets
+
+    stripe = "rk_" + "live_51HxQ2vKq8ZrT9mPw3LbN7cYd"
+    eng, tool = ingested
+    eng.config = EngagementConfig.model_validate({**eng.config.model_dump(),
+                                                  **model_config(fake_llm)})
+    eng.save_config()
+    ctx = build_context(eng, tool)
+    (ctx.paths.source / "pay.py").write_text(
+        f"import stripe\nSTRIPE = '{stripe}'\n\n\ndef charge():\n    return stripe\n",
+        encoding="utf-8")
+    item = {"RuleID": "stripe-access-token", "Description": "Stripe", "File": "pay.py",
+            "StartLine": 2, "EndLine": 2, "Secret": "REDACTED", "Match": "REDACTED",
+            "Fingerprint": "pay.py:stripe-access-token:2"}
+    monkeypatch.setattr(secrets, "run_gitleaks", lambda root, history: ([item], [], None))
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), SplitPhase()]).run(ctx)
+    fake_llm.autofill = True
+    assert ExtractPhase().run(ctx).status == "ok"
+    pay = [q for q in fake_llm.requests if "File: pay.py" in _user_text(q)]
+    assert pay and stripe not in json.dumps(fake_llm.requests)
+    assert "STRIPE" not in _user_text(pay[0]) and "[masked" in _user_text(pay[0])
+    before = ExtractPhase().inputs_hash(ctx)
+    monkeypatch.setattr(secrets, "run_gitleaks", lambda root, history: ([], [], None))
+    PhaseRunner([ScanPhase()]).run(ctx, force=True)
+    assert ExtractPhase().inputs_hash(ctx) != before

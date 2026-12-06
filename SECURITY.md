@@ -15,4 +15,4 @@ public disclosure.
 
 ## Scope notes
 
-In scope: the unvarnish CLI and Python package, its Docker image and site kit, and how it handles client source code, credentials, and model API keys (secret redaction, offline operation, prompt-injection resistance). Out of scope: vulnerabilities in the code Unvarnish reviews (report those to the code's owner), third-party tools bundled in the image (gitleaks, osv-scanner, pandoc) unless Unvarnish uses them unsafely, and model providers' services.
+In scope: the unvarnish CLI and Python package, its Docker image and site kit, and how it handles client source code, credentials, and model API keys (secret redaction, credentials masked before any model call, offline operation, prompt-injection resistance). Out of scope: vulnerabilities in the code Unvarnish reviews (report those to the code's owner), third-party tools bundled in the image (gitleaks, osv-scanner, pandoc) unless Unvarnish uses them unsafely, and model providers' services.

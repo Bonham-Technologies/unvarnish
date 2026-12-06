@@ -226,6 +226,10 @@ the session file under `ask-sessions/`. The search index is built on first use u
 `cache/index/` and rebuilt when any tool's analysis changes. Tool results and answers pass
 through the secrets redactor before they reach the console or disk.
 
+No prompt carries a credential the secrets scanner found: extract, verify and `ask`'s grep
+show the source with each such value masked as `[masked****]`, at the same length and line
+(see "Credentials in model prompts" in [docs/operations.md](docs/operations.md)).
+
 ## Exporting
 
     unvarnish export                         # every rendered document, docx + html + pdf

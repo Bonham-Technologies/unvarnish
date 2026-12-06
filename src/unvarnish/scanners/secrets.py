@@ -62,7 +62,15 @@ def shannon_entropy(s: str) -> float:
     return -sum(c / n * math.log2(c / n) for c in Counter(s).values())
 
 
+# The marker a value masked before a model call becomes (UNVAR-109, `secret_mask`): a model
+# quoting a masked line repeats it, and it is no credential to redact again.
+MASK_MARKER_RE = r"\[masked\**\]|\[\*+\]"
+_MASK_MARKER = re.compile(MASK_MARKER_RE)
+
+
 def is_placeholder(value: str) -> bool:
+    if _MASK_MARKER.fullmatch(value.strip()):
+        return True
     v = value.strip().lower()
     if v in PLACEHOLDER_WORDS or v in LITERAL_VALUES:
         return True
