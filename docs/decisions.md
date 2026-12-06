@@ -2307,7 +2307,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `[masked****]` of its own length (`[***]` under 8 characters, `*` or `**` under 3), in
   characters for prompt text and in bytes for extract, so line numbers, columns and unit
   byte offsets still hold; characters `splitlines` breaks on stay in place. No prefix or
-  suffix of a value is kept, unlike the stored excerpts' `sk-p…`. Values are re-derived at
+  suffix of a value is kept, unlike the stored excerpts' `sk-p…`, also where two values
+  overlap: the values are searched as one regex trie tried at every position, so the cost
+  follows the source's length, not the number of values. A file with lone CR line ends is
+  also scanned as the scanner reads it (universal newlines). Values are re-derived at
   prompt time, never stored: the scanner keeps no raw value, and gitleaks runs with
   `--redact`, so its lines are the only thing to go on. *Cost if wrong:* a model sees no
   key type in the value itself; the line around it, and the note below, say what it is.

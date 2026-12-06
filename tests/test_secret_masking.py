@@ -258,6 +258,22 @@ def test_masking_a_long_line_of_many_values_is_fast():
     assert "value" not in shown and len(shown) == len(line)
 
 
+def test_masking_many_values_that_share_a_prefix_is_fast():
+    """Keys of one kind share a prefix ("sk-proj-"): a flat alternation tries every value at
+    every position where the prefix appears, thousands of values times a megabyte."""
+    import time
+
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    prefix = "sk-" + "proj-"
+    values = frozenset(f"{prefix}{i:06d}Xq9Lp3wQ" for i in range(6000))
+    line = (prefix + "0000") * 100_000 + f" {prefix}004321Xq9Lp3wQ"
+    start = time.monotonic()
+    shown = ToolSecrets(values=values).mask_text("bundle.min.js", line)
+    assert time.monotonic() - start < 2
+    assert "004321Xq9" not in shown and len(shown) == len(line)
+
+
 # --- the phases that build prompts ----------------------------------------------------------
 def test_only_a_unit_whose_file_had_values_masked_is_asked_again():
     from unvarnish.phases import extract
@@ -337,3 +353,39 @@ def test_extract_masks_a_value_only_gitleaks_found(ingested, fake_llm: FakeLLM, 
     monkeypatch.setattr(secrets, "run_gitleaks", lambda root, history: ([], [], None))
     PhaseRunner([ScanPhase()]).run(ctx, force=True)
     assert ExtractPhase().inputs_hash(ctx) != before
+
+
+def test_overlapping_values_are_each_hidden_whole():
+    """Two values where one's tail is the other's head: a non-overlapping search would hide
+    the first and leave the rest of the second in plain sight."""
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    first, second = "Kq8mN2vX" + "7rTz", "7rTz" + "Lp3wQ9yB"
+    text = f'x = "{first}Lp3wQ9yB"\ny = "abab" + "{second}"\n'
+    shown = ToolSecrets(values=frozenset({first, second})).mask_text("a.py", text)
+    _same_shape(text, shown)
+    for piece in (first, second, "Lp3wQ9yB", "Lp3w", "Q9yB"):
+        assert piece not in shown
+
+
+def test_a_value_repeating_inside_itself_is_hidden_whole():
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    value = "Zq8m" + "Zq8mZq8m"
+    text = f'check("{value}Zq8m")\n'
+    shown = ToolSecrets(values=frozenset({value})).mask_text("a.py", text)
+    _same_shape(text, shown)
+    assert "Zq8m" not in shown
+
+
+def test_a_file_with_classic_mac_line_ends_is_masked_as_the_scanner_reads_it():
+    """The scanner reads text with universal newlines, so a lone CR ends a line there; extract
+    reads bytes, where the same file is one line and a per-line rule (a Kubernetes env value)
+    would not match, and nothing outside the file hides the value."""
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    value = "Zq8" + "mN2vX5pL"
+    data = f"env:\r  - name: DB_PASSWORD\r    value: {value}\r".encode()
+    shown = ToolSecrets().mask_bytes("deploy.yaml", data)
+    assert len(shown) == len(data) and shown.count(b"\r") == data.count(b"\r")
+    assert value.encode() not in shown and b"name: DB_PASSWORD" in shown
