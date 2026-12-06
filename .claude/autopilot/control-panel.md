@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v64. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v67. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: control panel
 
 ## Control panel
@@ -25,9 +25,16 @@ column name still counts (`Paused` is `Builder paused`).
   or blank or doesn't parse. Never guess. The summary (a steward's digest) names each
   fallback, its column and the value read. `bin/fleet check-panel` applies these rules.
 - **Catch-up** (steward and scout, BORG-99): on a day outside its days, the run goes ahead
-  when its most recent due day (in its days and not paused) is at most 3 days back and left
+  when its most recent due day (in its days and not paused) is at most 7 days back and left
   no trace dated that day or later (America/Denver): the steward's digest comment; the
   scout's `· autopilot scout` Session Log entry, live or archived, or an `ap-scout` ticket.
   That trace says "caught up <due date>". Never while paused or with no Session Log page; a
   catch-up leaves a trace, so one per due day. A days fallback isn't a days cell: the
   steward's needs no catch-up, the scout's is `1,15`. `bin/fleet due` decides the same way.
+- **Resumed runs** (BORG-162): a thread stopped at a usage limit continues by itself when
+  the limit resets, with its old plan. So a scheduled run records `date -u` first and re-checks it before each write phase
+  (filing, commenting, pushing, merging, page edits). At 6 hours or more: re-read this panel and the trace
+  (**Catch-up**'s; a builder passes none), run `bin/fleet stale <start> <now> [<last trace>]` (`--due <date>`
+  on a catch-up), and stop with the line it prints, such as `stale: started <t0>, resumed <t1>, superseded by <trace>`, when a newer trace the run didn't write itself exists or the due day is out of the window; otherwise go on as that due day's run.
+  **Claim:** just before a repo's sweep, research or fleet run, and again on resuming, a steward or scout comments `<!-- autopilot:claim <role> <repo> <due date> <UTC time> -->` on that repo's steward log ticket (the fleet run claims bonham-ops),
+  where `<UTC time>` is its own start, then re-reads, now and again before each write phase, that ticket's claims for the same role and repo posted in the last 24 hours (by comment time); each start time stands for one run, dated by its oldest such claim. It stops with "claimed by another run" when another run's claim names a later due day, or the same due day with an older claim than its own. The summary names either stop.

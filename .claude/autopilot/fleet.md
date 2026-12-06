@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v64. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v67. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -146,7 +146,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   invisible from here: write only "no trace of the <role> run since <date>". A steward
   or scout whose later run says "caught up <date>" for that due day is listed as "caught
   up <date>", not missed, and doesn't count toward "a missed run in two consecutive weeks"
-  (**Policy tickets**) unless it caught up two weeks running.
+  (**Policy tickets**) unless it caught up two weeks running. A run that stopped as superseded or "claimed by another run" (**Resumed runs**) left the other run's trace, so it isn't missed; a stale stop outside the window is.
 
 - **Unreviewed pushes** (BORG-141): each `autopilot` repo's PRs merged in the last 7 days (`gh api 'repos/<repo>/pulls?state=closed&sort=updated&direction=desc&per_page=100'`, attached as input 6), except refresh PRs (head `autopilot/refresh-v*`) and PRs opened before the repo's `main` took policy v43 (a repo still below v43 gets one line, "no markers before v43"), with a commit (by `commit.committer.date`) dated after the PR's `created_at` (`gh api 'repos/<repo>/pulls/{n}/commits'`) other than one by `dependabot[bot]` or a merge whose second parent is on `main` (`compare/<that sha>...main` status `ahead` or `identical`: an update-branch merge),
   where no owner comment (`issues/{n}/comments`) names the last such commit, or a later one, as `Head:` under a first line `<!-- autopilot:re-reviewed -->` (on a Dependabot PR, `<!-- autopilot:dependabot-triage -->` with a `Review:` line); each linked, or "none". Each one also goes under **Waiting on you**.
@@ -168,6 +168,9 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   capacity, one decimal. Then rewrite the panel's **Status** section with "Last updated
   <date>", the `Settings check` line, then the same table, leaving **Settings** untouched: the update sends the
   whole page, so copy **Settings** back exactly as read, then re-read it to confirm.
+- **Usage** (BORG-163, the steward-on-Opus trial from 2026-12-06): one line: steward runs cut off in the 14 days before the trial began (the steward task's first run on Opus, else 2026-12-06) and in the days since (a digest posted 6 or more hours after its task fired, a "caught up", `stale` or "claimed by another run" note, a due day with no trace (input 3), or the steward task's `last_run.status` not SUCCEEDED),
+  and the plan's usage if this run can read it, else "Usage: not read". The first run reads each project's steward-log comments and Session Log entries since 2026-11-22; later runs carry the before count forward from the previous digest's Usage line.
+  On or after 2026-12-20 the line also says whether the trial cut fewer runs; the owner then keeps or reverts it.
 - **Scoreboard:** one line per project, linking its digest: the ten dimension scores
   ("paused" when the digest says so; that counts as present, not missing),
   each with its trend (this digest's score minus the previous digest's); reverts this

@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v64. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v67. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: scout role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -14,6 +14,7 @@ The scout finds what the product should do next. It builds nothing and changes n
 (`control-panel.md`) applies. While `Scout paused`,
 skip the reading, research and filing; the run still writes its **Record** entry, whose
 section says "none: paused by control panel". `Scout proposals` replaces the 5 below.
+Post the claim (**Resumed runs**, `control-panel.md`) before the research.
 
 **Read first:**
 - the project's **Charter & Scope** page and its child pages:
