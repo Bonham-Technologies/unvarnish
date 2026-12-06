@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,6 +41,7 @@ SECRETS_MASKED = "secrets-masked-1"
 MIN_SHARED_VALUE = 8  # shorter values are hidden only where a rule found them
 MAX_FLAGGED_LINES = 200  # lines one gitleaks finding may span
 MAX_PEM_LINES = 200  # lines a private key body may span under its header
+MAX_TRIE_VALUE = 64  # longer values are searched with str.find, not the trie
 PEM_END = "-----END"
 # Characters str.splitlines() breaks on: kept where they are, so a masked text splits into
 # the same lines as the source did (verify numbers lines with splitlines).
@@ -131,7 +132,8 @@ def _alternation(values: Iterable[str]) -> re.Pattern[str] | None:
     """One pattern for many literal values, longest first, so a value inside a longer one is
     hidden with it. It is a lookahead, so it is tried at every position and finds values that
     overlap: a plain search resumes after a match and would leave the tail of a value that
-    starts inside it in plain sight. The value is group 1."""
+    starts inside it in plain sight. The value is group 1. Each position costs up to the
+    longest value's length, so `_Matcher` gives it only values of `MAX_TRIE_VALUE` or less."""
     ordered = sorted(set(values), key=lambda v: (-len(v), v))
     if not ordered:
         return None
@@ -141,8 +143,87 @@ def _alternation(values: Iterable[str]) -> re.Pattern[str] | None:
         return re.compile("(?=(" + "|".join(re.escape(v) for v in ordered) + "))")
 
 
-def _shared_hits(pattern: re.Pattern[str], line: str) -> Iterable[Span]:
-    return ((hit.start(), hit.end(1)) for hit in pattern.finditer(line))
+def _period(value: str) -> int:
+    """The smallest p > 0 with value[i] == value[i + p] throughout (KMP's failure function)."""
+    fail, k = [0] * len(value), 0
+    for i in range(1, len(value)):
+        while k and value[i] != value[k]:
+            k = fail[k - 1]
+        if value[i] == value[k]:
+            k += 1
+        fail[i] = k
+    return len(value) - fail[-1]
+
+
+def _periodic_end(line: str, p: int, r: int) -> int:
+    """How far `line` keeps period `p` from `r` on, given it holds before `r`: the first x
+    at or past `r` with line[x] != line[x - p], or the line's length. Doubling steps, then
+    halving ones, so the cost is linear in the stretch, in a few dozen slice compares."""
+    n, h = len(line), p
+    while r < n:
+        h = min(h, n - r)
+        if line[r:r + h] != line[r - p:r - p + h]:
+            break
+        r, h = r + h, h * 2
+    else:
+        return n
+    lo, hi = r, r + h  # the first break lies in [lo, hi)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if line[lo:mid] == line[lo - p:mid - p]:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _long_hits(line: str, value: str, period: Callable[[str], int]) -> Iterator[Span]:
+    """Where `value` (longer than `MAX_TRIE_VALUE`) occurs in `line`, overlaps included, as
+    merged spans, in time linear in the line. Two occurrences that overlap by `p` (the
+    value's period) or more lie on a stretch of period `p`, every `p` characters along it,
+    so one occurrence's stretch gives every occurrence on it at once; the next search starts
+    where an occurrence would overlap the stretch's last one by less than `p`."""
+    n, pos = len(value), 0
+    while (i := line.find(value, pos)) >= 0:
+        p = period(value)
+        last = i + (_periodic_end(line, p, i + n) - i - n) // p * p
+        yield i, last + n
+        pos = last + n - p + 1
+
+
+class _Matcher:
+    """Finds every occurrence of a set of literal values in a line, overlaps included. Values
+    of up to `MAX_TRIE_VALUE` characters go through one regex trie. A longer value (a quoted
+    value runs to its closing quote) is searched with `str.find`, and only on a line where
+    its first `MAX_TRIE_VALUE` characters, found by a second trie, appear: so no position is
+    walked for more than `MAX_TRIE_VALUE` characters however long the values are, and
+    thousands of long keys cost one pass, not one per key."""
+
+    def __init__(self, values: Iterable[str]) -> None:
+        values = set(values)
+        self._short = _alternation(v for v in values if len(v) <= MAX_TRIE_VALUE)
+        self._long: dict[str, list[str]] = {}  # head -> the long values that start with it
+        for v in sorted(v for v in values if len(v) > MAX_TRIE_VALUE):
+            self._long.setdefault(v[:MAX_TRIE_VALUE], []).append(v)
+        self._heads = _alternation(self._long)
+        self._periods: dict[str, int] = {}  # computed for a long value once it is found
+
+    def __bool__(self) -> bool:
+        return self._short is not None or self._heads is not None
+
+    def _period_of(self, value: str) -> int:
+        if value not in self._periods:
+            self._periods[value] = _period(value)
+        return self._periods[value]
+
+    def hits(self, line: str) -> Iterator[Span]:
+        if self._short is not None:
+            for hit in self._short.finditer(line):
+                yield hit.start(), hit.end(1)
+        if self._heads is not None and len(line) > MAX_TRIE_VALUE:
+            for head in sorted({hit.group(1) for hit in self._heads.finditer(line)}):
+                for value in self._long[head]:
+                    yield from _long_hits(line, value, self._period_of)
 
 
 @dataclass
@@ -151,14 +232,14 @@ class ToolSecrets:
 
     values: frozenset[str] = frozenset()  # found by the rules, hidden wherever they appear
     flagged: dict[str, list[tuple[int, int]]] = field(default_factory=dict)  # gitleaks lines
-    _shared: re.Pattern[str] | None = field(default=None, init=False, repr=False,
+    _shared: _Matcher | None = field(default=None, init=False, repr=False,
                                             compare=False)
     # path -> (digest of the text, its spans): verify and `ask` read a file more than once
     _cache: dict[str, tuple[str, dict[int, list[Span]]]] = field(
         default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        self._shared = _alternation(self.values)
+        self._shared = _Matcher(self.values)
 
     def spans(self, path: str, text: str) -> dict[int, list[Span]]:
         """Character spans to hide in `text` (a file's whole content), by 0-based line."""
@@ -182,14 +263,12 @@ class ToolSecrets:
                 local.add(m.raw)
         # One pass per line, not one per value: a minified line can hold thousands.
         for i, found in short.items():
-            pattern = _alternation(found)
-            if pattern is not None:
-                for span in _shared_hits(pattern, lines[i]):
-                    add(i, span)
-        shared = _alternation(self.values | local) if local else self._shared
-        if shared is not None:
+            for span in _Matcher(found).hits(lines[i]):
+                add(i, span)
+        shared = _Matcher(self.values | local) if local else self._shared
+        if shared:
             for i, line in enumerate(lines):
-                for span in _shared_hits(shared, line):
+                for span in shared.hits(line):
                     add(i, span)
         if LONE_CR_RE.search(text):
             self._as_scanner_reads(path, text, lines, add)
@@ -206,14 +285,13 @@ class ToolSecrets:
         rules find in the file read the scanner's way, wherever it is in the file."""
         found = scan_text(path, text.replace("\r\n", "\n").replace("\r", "\n"))
         headers = {m.raw for m in found if m.rule == "private_key"}
-        values = _alternation({m.raw for m in found if m.rule != "private_key"})
+        values = _Matcher({m.raw for m in found if m.rule != "private_key"})
         for i, line in enumerate(lines):
             for header in headers:
                 if header in line:
                     self._pem_body(lines, i, header, add)
-            if values is not None:
-                for span in _shared_hits(values, line):
-                    add(i, span)
+            for span in values.hits(line):
+                add(i, span)
 
     @staticmethod
     def _pem_body(lines: list[str], i: int, header: str, add: Callable[[int, Span], None]

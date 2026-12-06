@@ -2308,12 +2308,21 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   characters for prompt text and in bytes for extract, so line numbers, columns and unit
   byte offsets still hold; characters `splitlines` breaks on stay in place. No prefix or
   suffix of a value is kept, unlike the stored excerpts' `sk-p…`, also where two values
-  overlap: the values are searched as one regex trie tried at every position, so the cost
-  follows the source's length, not the number of values. A file with lone CR line ends is
+  overlap: values of up to 64 characters are searched as one regex trie tried at every
+  position, so a position costs at most 64 characters, not the number of values. A longer
+  value (a quoted value runs to its closing quote, so a rule can find one of a megabyte) is
+  searched with `str.find`, only on lines where a second trie finds its first 64
+  characters, and two of its occurrences that overlap by its period or more lie on one
+  periodic stretch, found in a few slice compares, so a long periodic value in a long
+  periodic line costs the line's length, not the line's times the value's (the QC repro: a
+  1.2 MB value took 53 s, now 0.2 s). A file with lone CR line ends is
   also scanned as the scanner reads it (universal newlines). Values are re-derived at
   prompt time, never stored: the scanner keeps no raw value, and gitleaks runs with
   `--redact`, so its lines are the only thing to go on. *Cost if wrong:* a model sees no
   key type in the value itself; the line around it, and the note below, say what it is.
+  Many long values sharing one 64-character head, on a line where that head appears, are
+  each searched over that line: a cost in the number of such values, which only a tool
+  holding thousands of near-identical long keys would pay.
 - **Hardcoded-credential findings still verify.** A unit with masked values carries a
   scanner note telling the model a marker is a real credential to report, and the verify
   excerpt says the same. `is_placeholder` reads a marker as no credential, so the redactor

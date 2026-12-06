@@ -274,6 +274,91 @@ def test_masking_many_values_that_share_a_prefix_is_fast():
     assert "004321Xq9" not in shown and len(shown) == len(line)
 
 
+LONG_PERIOD = "Kq8mN2vX" + "7rTzLp3wQ9yB"  # 20 characters
+
+
+def test_masking_a_long_periodic_value_in_its_own_file_is_fast():
+    """A quoted value runs to its closing quote, so a rule can find a value of hundreds of
+    kilobytes; a search that walks the value at every position where it starts costs the
+    source's length times the value's."""
+    import time
+
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    value = LONG_PERIOD * 25_000  # 500 KB
+    text = f'password = "{value}"\nx = 1\n'
+    start = time.monotonic()
+    shown = ToolSecrets().mask_text("a.py", text)
+    assert time.monotonic() - start < 2
+    _same_shape(text, shown)
+    assert LONG_PERIOD[:4] not in shown and "x = 1" in shown
+
+
+def test_masking_a_long_periodic_value_found_in_another_file_is_fast():
+    import time
+
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    value = LONG_PERIOD * 2_500  # 50 KB, in the tool-wide set
+    line = LONG_PERIOD * 50_000  # 1 MB of the same period
+    text = f"blob = '{line}'\ntail = '{LONG_PERIOD * 3}'\n"
+    start = time.monotonic()
+    shown = ToolSecrets(values=frozenset({value})).mask_text("b.js", text)
+    assert time.monotonic() - start < 2
+    _same_shape(text, shown)
+    lines = shown.split("\n")
+    assert lines[0] == "blob = '" + mask_marker_of(len(line)) + "'"
+    assert lines[1] == f"tail = '{LONG_PERIOD * 3}'"  # too short to hold the value
+
+
+def test_masking_many_long_keys_that_share_a_prefix_is_fast():
+    """Project keys run past the trie's length: each is searched only on a line where its
+    head appears, not once per key over every line."""
+    import time
+
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    prefix, tail = "sk-" + "proj-", "Q7mX2pL9vR4tW8yZ3bN6cK1dF5gH0jS" * 5
+    values = frozenset(f"{prefix}{i:06d}{tail}" for i in range(3000))
+    key = f"{prefix}002109{tail}"
+    text = (prefix + "0000") * 50_000 + f" {key}\n" + ("y" * 150 + "\n") * 10_000
+    start = time.monotonic()
+    shown = ToolSecrets(values=values).mask_text("bundle.min.js", text)
+    assert time.monotonic() - start < 2
+    _same_shape(text, shown)
+    assert "002109" not in shown and tail[:8] not in shown
+
+
+def test_long_values_are_hidden_wherever_they_occur_overlaps_included():
+    """Values past the trie's length go through a period-aware search: every character any
+    occurrence covers is hidden, as a search at every position would find, on lines built to
+    hold overlapping, self-overlapping and near-miss copies."""
+    import random
+
+    from unvarnish.scanners.secret_mask import MAX_TRIE_VALUE, _Matcher, _merge
+
+    rng = random.Random(109)
+    for _ in range(300):
+        unit = "".join(rng.choice("ab") for _ in range(rng.randint(1, 12)))
+        values = set()
+        for _ in range(rng.randint(1, 3)):
+            v = unit * (MAX_TRIE_VALUE // len(unit) + rng.randint(1, 30))
+            v = v[rng.randint(0, len(unit)):] + "".join(rng.choice("ab")
+                                                        for _ in range(rng.randint(0, 3)))
+            values.add(v)
+        line = "".join(rng.choice([unit * rng.randint(1, 60), rng.choice(sorted(values)),
+                                   rng.choice("abc")]) for _ in range(rng.randint(1, 25)))
+        expected = _merge((i, i + len(v)) for v in values for i in range(len(line))
+                          if line.startswith(v, i))
+        assert _merge(_Matcher(values).hits(line)) == expected, (unit, sorted(values), line)
+
+
+def mask_marker_of(n: int) -> str:
+    from unvarnish.scanners.secret_mask import mask_marker
+
+    return mask_marker(n)
+
+
 # --- the phases that build prompts ----------------------------------------------------------
 def test_only_a_unit_whose_file_had_values_masked_is_asked_again():
     from unvarnish.phases import extract

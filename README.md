@@ -226,9 +226,11 @@ the session file under `ask-sessions/`. The search index is built on first use u
 `cache/index/` and rebuilt when any tool's analysis changes. Tool results and answers pass
 through the secrets redactor before they reach the console or disk.
 
-No prompt carries a credential the secrets scanner found: extract, verify and `ask`'s grep
-show the source with each such value masked as `[masked****]`, at the same length and line
-(see "Credentials in model prompts" in [docs/operations.md](docs/operations.md)).
+Values the secrets scanner's built-in rules or gitleaks found are masked before a prompt is
+sent: extract, verify and `ask`'s grep show the source with each such value masked as
+`[masked****]`, at the same length and line (see "Credentials in model prompts" in
+[docs/operations.md](docs/operations.md)). A credential neither recognises still reaches the
+model; [docs/known-issues.md](docs/known-issues.md) lists the limits.
 
 ## Exporting
 
