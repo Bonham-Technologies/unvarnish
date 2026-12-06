@@ -4,7 +4,9 @@ import re
 
 from unvarnish.analysis.effort import effort_counts
 from unvarnish.analysis.languages import Classification
-from unvarnish.render.findings import ai_indicators, is_history, merged_findings
+from unvarnish.analysis.triage import live_findings, without_dismissed
+from unvarnish.config import TriageConfig
+from unvarnish.render.findings import ai_indicators, is_history
 from unvarnish.scanners.client_exposure import exposure_counts
 from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.comparison import (
@@ -134,16 +136,19 @@ def integration_map(models: dict[str, ToolModel],
 
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
              model_findings: ModelFindings | None, deps: Dependencies, *,
-             model_analysed: bool | None = None, ai_usage: AIUsage | None = None) -> RiskRow:
+             model_analysed: bool | None = None, ai_usage: AIUsage | None = None,
+             triage: TriageConfig | None = None) -> RiskRow:
     """One tool's "by the numbers" row. `model_analysed` means a tool model exists (the same
     gate the matrix and proposal use); it defaults to whether model findings exist."""
     live = [f for f in census.files if not f.excluded]
-    findings = merged_findings(scan.findings, model_findings.findings if model_findings else [])
+    findings = live_findings(tool, scan.findings,
+                             model_findings.findings if model_findings else [], triage)
     by_sev = {sev.value: n for sev in Severity
               if (n := sum(1 for f in findings if f.severity == sev))}
-    secrets = [f for f in scan.findings if f.scanner == "secrets"]
+    scan_live = without_dismissed(scan.findings, triage)  # the reviewer's dismissals (UNVAR-132)
+    secrets = [f for f in scan_live if f.scanner == "secrets"]
     history = [f for f in secrets if is_history(f)]
-    exposure = (exposure_counts(scan.findings) if "client_exposure" in scan.scanners_run
+    exposure = (exposure_counts(scan_live) if "client_exposure" in scan.scanners_run
                 else {"credentials": None, "open_tables": None})
     return RiskRow(
         tool=tool,

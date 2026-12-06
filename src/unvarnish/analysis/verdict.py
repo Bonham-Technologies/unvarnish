@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from unvarnish.analysis.comparison import normalise_name
-from unvarnish.config import ConsolidationConstraints
-from unvarnish.render.findings import merged_findings
+from unvarnish.analysis.triage import live_findings, without_dismissed
+from unvarnish.config import ConsolidationConstraints, TriageConfig
 from unvarnish.scanners.end_of_life import eol_counts
 from unvarnish.schemas.comparison import MatrixRow, RiskRow, ToolVerdict
 from unvarnish.schemas.finding import Effort, Severity
@@ -52,10 +52,12 @@ class VerdictInputs:
     bus_factor: int | None
 
 
-def exposure_checks(scan: ScannerFindings, deps: Dependencies) -> tuple[dict | None, int | None]:
+def exposure_checks(scan: ScannerFindings, deps: Dependencies,
+                    triage: TriageConfig | None = None) -> tuple[dict | None, int | None]:
     """(end-of-life counts, known-exploited advisories), each None when not checked; the
-    same tests as the brief's portfolio rows."""
-    eol = (eol_counts(scan.findings)
+    same tests as the brief's portfolio rows. A dismissed end-of-life finding is not
+    counted (UNVAR-132)."""
+    eol = (eol_counts(without_dismissed(scan.findings, triage))
            if "end_of_life" in scan.scanners_run and deps.eol_data_date else None)
     kev = (sum(1 for a in deps.advisories if a.get("kev"))
            if deps.exploit_data_date and deps.advisories_checked else None)
@@ -63,9 +65,9 @@ def exposure_checks(scan: ScannerFindings, deps: Dependencies) -> tuple[dict | N
 
 
 def verdict_inputs(i: ToolInputs, risk: RiskRow) -> VerdictInputs:
-    findings = merged_findings(i.scan.findings,
-                               i.model_findings.findings if i.model_findings else [])
-    eol, kev = exposure_checks(i.scan, i.deps)
+    findings = live_findings(i.tool, i.scan.findings,
+                             i.model_findings.findings if i.model_findings else [], i.triage)
+    eol, kev = exposure_checks(i.scan, i.deps, i.triage)
     return VerdictInputs(
         tool=i.tool, model_analysed=risk.model_analysed,
         model_findings=i.model_findings is not None, by_severity=risk.findings_by_severity,

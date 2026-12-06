@@ -17,7 +17,7 @@ from unvarnish.analysis.comparison import (
 from unvarnish.analysis.effort import effort_days_part
 from unvarnish.analysis.verdict import VERDICT_RULES_VERSION, tool_verdicts, verdict_inputs
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
-from unvarnish.config import EngagementConfig
+from unvarnish.config import EngagementConfig, TriageConfig, active_triage
 from unvarnish.engagement import Engagement
 from unvarnish.model.base import Backend
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, record_cost
@@ -30,7 +30,7 @@ from unvarnish.model.prompts.compare import (
 from unvarnish.model.registry import NoModelConfigured, resolve_backend, resolve_model_ref
 from unvarnish.phases.base import PhaseResult, PhaseRunner, PhaseStatus, is_fresh
 from unvarnish.phases.modelrun import call_structured
-from unvarnish.phases.render import override_dirs
+from unvarnish.phases.render import override_dirs, triage_part
 from unvarnish.render.brief import build_brief_context
 from unvarnish.render.comparison import build_comparison_context
 from unvarnish.render.markdown import (
@@ -84,6 +84,7 @@ class ToolInputs:
     model_findings: ModelFindings | None
     errors: list[str]  # optional artifacts that exist but could not be read
     ai_usage: AIUsage | None = None  # None when the ai_usage scanner did not run (UNVAR-91)
+    triage: TriageConfig | None = None  # the reviewer's triage (UNVAR-132)
 
 
 def _optional[T](path: Path, cls: type[T], errors: list[str]) -> T | None:
@@ -114,6 +115,7 @@ def load_tool_inputs(eng: Engagement, tool: str) -> ToolInputs | None:
         model_findings=_optional(p.model_findings, ModelFindings, errors),
         errors=errors,
         ai_usage=_optional(p.ai_usage, AIUsage, errors),
+        triage=active_triage(eng.config),
     )
 
 
@@ -158,7 +160,8 @@ class ComparePhase:
         return hash_inputs([hash_files(self._inputs(eng)), ",".join(eng.tool_names()),
                             model_part, COMPARE_PROMPT_VERSION,
                             eng.config.consolidation.model_dump_json(),
-                            *effort_days_part(eng.config), VERDICT_RULES_VERSION])
+                            *effort_days_part(eng.config), VERDICT_RULES_VERSION,
+                            *triage_part(eng.config)])
 
     def outputs(self, ectx: EngagementContext) -> list[Path]:
         return [ectx.engagement.comparison_file]
@@ -235,7 +238,8 @@ class ComparePhase:
         integration = integration_map(models, grouping)
         summaries = [tool_summary(i.tool, i.tool_model, i.census) for i in inputs]
         risk = [risk_row(i.tool, i.census, i.metrics, i.git, i.scan, i.model_findings, i.deps,
-                         model_analysed=i.tool_model is not None, ai_usage=i.ai_usage)
+                         model_analysed=i.tool_model is not None, ai_usage=i.ai_usage,
+                         triage=i.triage)
                 for i in inputs]
 
         if len(models) >= 2 and backend is not None and not stopped:
@@ -394,7 +398,7 @@ class RenderBriefPhase(RenderComparisonPhase):
                             template_source_hash(self._env(eng), self.TEMPLATE),
                             eng.config.client or "", eng.config.consultant or "",
                             eng.config.report.tone, PROSE_PROMPT_VERSION, model_part,
-                            *effort_days_part(eng.config)])
+                            *effort_days_part(eng.config), *triage_part(eng.config)])
 
     def outputs(self, ectx: EngagementContext) -> list[Path]:
         return [ectx.engagement.brief_render_state, ectx.engagement.brief_doc]

@@ -191,6 +191,47 @@ baseline:
   line_drift: 50
 ```
 
+## Reviewer triage
+
+Dismiss a false positive, change a severity, or add a finding from an interview in
+`engagement.yaml`; every run and export applies it, with no model call, so it survives `run
+--force`:
+
+```yaml
+triage:
+  reviewer: A. Consultant            # default name for every entry; else `consultant`
+  findings:                          # keyed by the finding id that findings.md shows
+    3f9c0a1b2c3d4e5f:
+      status: false_positive
+      reason: A published test key; the account has no permissions.
+    a1b2c3d4e5f60718:
+      severity: low                  # critical, high, medium, low or info
+      reason: The endpoint is reachable from the office network only.
+      by: B. Lead                    # this entry's reviewer
+  added:
+    - tool: expense-bot
+      title: Shared administrator password
+      severity: high
+      summary: Every user signs in as `admin` with one password.
+      category: security             # default process
+      evidence: [app/auth.py:12]     # file:line, file:start-end or a file; or only a note
+      note: Interview with the operations lead, 2026-11-30
+```
+
+A dismissed finding leaves the severity counts, the comparison's risk table and candidate
+verdicts and the brief, and is listed with its reason and reviewer under "Dismissed by the
+reviewer" in `findings.md`. A re-rated finding moves to its new severity and shows both. An
+added finding has source "reviewer" (impact, remediation and effort are optional). Every
+dismissal and override needs a `reason`, and a name must resolve (`by`, `triage.reviewer` or
+`consultant`): otherwise the configuration is refused, naming the id. An id no tool has, or
+an added finding for a tool the engagement lacks, is a warning from `run` and `compare`: an
+id changes when its finding moves, so recheck the ids after a code change. SARIF marks a
+dismissed finding with a `suppressions` entry (kind `external`, status `accepted`, the reason
+as justification); CSV lists it last, and its last column, `Triage`, says what the reviewer
+did to each finding. With `--baseline`, a finding dismissed now is neither resolved nor new.
+Changing `triage` reruns only `render`, `compare`, `render_comparison` and `render_brief`.
+Triage lives in `engagement.yaml` only, one block for every tool.
+
 ## Comparing tools
 
     unvarnish compare           # after `run` on the tools you want compared
@@ -242,8 +283,8 @@ untagged and the command warns. Files land in `exports/<doc>-<tool>-<timestamp>.
 with Graphviz from the same model that produced the Mermaid in the Markdown. Branding: set
 `report.branding.reference_docx` (a Word reference document) and `report.branding.html_css` in
 `engagement.yaml`, or pass `--template`; the bundled neutral reference and stylesheet are the
-fallback. Export always starts from the latest render; hand edits to the Markdown survive
-until the next `run`.
+fallback. Export always starts from the latest render, so hand edits to the Markdown are lost
+on the next `run`; put judgements on findings in `triage` instead ("Reviewer triage").
 
 ### Findings for GitHub code scanning and issue trackers
 

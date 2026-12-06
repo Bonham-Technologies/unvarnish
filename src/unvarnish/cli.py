@@ -16,6 +16,7 @@ from rich.markup import escape
 from rich.table import Column, Table
 
 from unvarnish.analysis.delta import BaselineError, load_baseline
+from unvarnish.analysis.triage import triage_warnings
 from unvarnish.artifacts import read_artifact, write_artifact
 from unvarnish.ask.index import load_or_build_index
 from unvarnish.ask.loop import run_question, session_name, write_session
@@ -550,6 +551,7 @@ def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase:
             table.add_row(name, r.phase, f"[{colour}]{r.status}[/{colour}]", detail)
     console.print(table)
     console.print(f"Log: {escape(str(log_path))}")
+    _warn_triage(eng)
     try:  # the comparison and brief lag a changed tool until `compare` reruns (UNVAR-111)
         stale_docs = stale_comparison_docs(eng)
     except Exception:  # noqa: BLE001 - a hint must never fail the run
@@ -573,6 +575,16 @@ def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase:
             "Run completed with recorded failures; see [cyan]unvarnish status[/cyan]."
         )
         raise typer.Exit(code=1)
+
+
+def _warn_triage(eng: Engagement) -> None:
+    """Triage entries that match nothing (UNVAR-132): a warning each, never a failure."""
+    try:
+        warnings = triage_warnings(eng)
+    except Exception:  # noqa: BLE001 - a hint must never fail the command
+        warnings = []
+    for w in warnings:
+        err_console.print(f"[yellow]warning:[/yellow] {escape(w)}", soft_wrap=True)
 
 
 def _report_missing_summary(missing: list[str], *, ran: bool) -> None:
@@ -603,6 +615,7 @@ def _compare(eng: Engagement, *, force: bool, verbose: bool) -> None:
     except (BackendConfigError, BackendUnavailable) as exc:
         err_console.print(f"[red]error:[/red] {escape(str(exc))}", soft_wrap=True)
         raise typer.Exit(code=2) from exc
+    _warn_triage(eng)
     table = Table("phase", "status", "detail", title="compare")
     any_failed = any_stopped = False
     for r in results:
