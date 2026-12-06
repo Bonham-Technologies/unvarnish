@@ -1,0 +1,1 @@
+- Added a dated research note, `docs/research/2026-12-06-cost-positioning.md`, comparing how three AI code-review services price and deploy their service with Unvarnish's own-model cost controls, for customer discovery (docs only). (UNVAR-126)
