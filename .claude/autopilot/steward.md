@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v64. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v66. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -13,7 +13,7 @@ daily; on a day outside `Steward days`, stop at once and say "not a steward day"
 `Steward paused`, skip the dimension sweep and its tickets; the **Security sweep** and
 its tickets and every other step still run, and the digest keeps its Security scan line
 and gives the scores as "paused by control panel". `Steward ticket cap` replaces the cap
-of 25.
+of 25. Post the claim (**Resumed runs**, `control-panel.md`) before the sweep, the **Security sweep** or the fleet run.
 
 Sweep these dimensions:
 - correctness and bugs;

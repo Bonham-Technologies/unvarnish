@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v64. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v66. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: builder role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -22,7 +22,7 @@ project = UNVAR AND statusCategory != Done AND labels in (ap-auto, ap-owner-merg
 (`.claude/autopilot/control-panel.md`) says. While `Builder paused`, take no tickets and
 say "paused by control panel"; on a day outside `Build days`, the same with "not a build
 day". The Dependabot sweep and **Reconcile** run every day regardless. `Builder budget`
-replaces the prompt's budget, and `Feature cap` caps feature tickets.
+replaces the prompt's budget, and `Feature cap` caps feature tickets. A resumed builder (**Resumed runs**, `control-panel.md`) re-runs **Main must stay green**, **Reconcile**, the room's claims and its ticket check before any push, and drops a ticket that has since gained a PR or a `starting` post it didn't make itself.
 
 **Feature batches.** A feature is the open tickets sharing one Jira label
 `ap-feature-<slug>`, ordered by their "Blocks" links; each ticket keeps its own class
