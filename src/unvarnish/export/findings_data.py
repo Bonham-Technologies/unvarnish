@@ -1,8 +1,10 @@
 """Findings as data: SARIF 2.1.0 for code-scanning dashboards, CSV for tracker imports.
 
-Both carry exactly the findings the findings document shows (scanner findings and the model
-findings verification did not reject) and pass every string through the secrets redactor.
-Neither needs pandoc."""
+Both carry exactly the findings the findings document shows (scanner findings, the model
+findings verification did not reject and the reviewer's own, re-rated as the reviewer said)
+and pass every string through the secrets redactor. Findings the reviewer dismissed follow,
+as SARIF suppressions and as CSV rows whose Triage column says so (UNVAR-132). Neither needs
+pandoc."""
 
 from __future__ import annotations
 
@@ -13,9 +15,10 @@ import re
 from urllib.parse import quote
 
 from unvarnish import __version__
+from unvarnish.analysis.triage import triage_findings
 from unvarnish.artifacts import read_artifact
+from unvarnish.config import TriageConfig
 from unvarnish.engagement import ToolPaths
-from unvarnish.render.findings import merged_findings
 from unvarnish.render.inputs import _optional
 from unvarnish.render.markdown import one_line
 from unvarnish.scanners.secrets import redact_model_text
@@ -36,18 +39,36 @@ LEVELS: dict[Severity, str] = {
 SECURITY_SEVERITY: dict[Severity, str] = {
     Severity.critical: "9.5", Severity.high: "8.0", Severity.medium: "5.5", Severity.low: "3.0",
 }
+# Triage is last (UNVAR-132): an import mapping columns by position keeps working.
 CSV_COLUMNS = ("Summary", "Description", "Severity", "Tool", "Category", "Source", "Path",
-               "Lines", "FindingId", "Verification")
+               "Lines", "FindingId", "Verification", "Triage")
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet would evaluate these
 
 
-def load_findings(paths: ToolPaths) -> list[Finding]:
-    """The tool's findings as the findings document lists them, by severity, redacted. The id
-    is kept from the unredacted finding, so it still matches findings.json."""
+def load_findings(paths: ToolPaths, triage: TriageConfig | None = None) -> list[Finding]:
+    """The tool's findings as the findings document lists them, by severity, then those the
+    reviewer dismissed, redacted. The id is kept from the unredacted finding, so it still
+    matches findings.json."""
     scan = read_artifact(paths.scanner_findings, ScannerFindings).data
     model = _optional(paths.model_findings, ModelFindings)
-    return [redact_model_text(f) for f in
-            merged_findings(scan.findings, model.findings if model else [])]
+    t = triage_findings(scan.tool, scan.findings, model.findings if model else [], triage)
+    return [redact_model_text(f) for f in (*t.findings, *t.dismissed)]
+
+
+def _dismissed(f: Finding) -> bool:
+    return f.triage is not None and f.triage.status == "false_positive"
+
+
+def triage_text(f: Finding) -> str:
+    """The CSV Triage cell: empty for a finding the reviewer did not touch."""
+    t = f.triage
+    if t is None:
+        return ""
+    if t.status == "false_positive":
+        return f"dismissed as a false positive by {t.by}: {t.reason}"
+    if t.status == "re_rated":
+        return f"re-rated from {t.original_severity} by {t.by}: {t.reason}"
+    return f"added by {t.by}"
 
 
 def _verification(f: Finding) -> str:
@@ -106,6 +127,9 @@ def _result(f: Finding, rid: str, index: int) -> dict:
         props["confidence"] = f.confidence
     if f.exploits is not None:  # per advisory: CISA KEV and EPSS (UNVAR-90)
         props["exploits"] = [e.model_dump(mode="json") for e in f.exploits]
+    if f.triage is not None and f.triage.original_severity is not None:  # (UNVAR-132)
+        props["originalSeverity"] = f.triage.original_severity.value
+        props["triage"] = triage_text(f)
     result: dict = {
         "ruleId": rid, "ruleIndex": index, "level": LEVELS[f.severity],
         "message": {"text": message or f.title},
@@ -113,6 +137,11 @@ def _result(f: Finding, rid: str, index: int) -> dict:
         "partialFingerprints": {"unvarnishFindingId": f.id},
         "properties": props,
     }
+    if _dismissed(f):  # SARIF 2.1.0 §3.35: kept in the log, hidden by code-scanning tools
+        assert f.triage is not None
+        result["suppressions"] = [{"kind": "external", "status": "accepted",
+                                   "justification": f.triage.reason or "",
+                                   "properties": {"reviewer": f.triage.by}}]
     if len(f.evidence) > 1:
         result["relatedLocations"] = [
             {"id": n, **_location(e), **({"message": {"text": e.note}} if e.note else {})}
@@ -175,5 +204,5 @@ def csv_text(findings: list[Finding]) -> str:
         e = f.evidence[0]
         writer.writerow([_cell(v) for v in (
             f.title, _description(f), f.severity.value, f.tool, f.category.value,
-            f.source.value, e.path, _lines(e), f.id, _verification(f))])
+            f.source.value, e.path, _lines(e), f.id, _verification(f), triage_text(f))])
     return buf.getvalue()

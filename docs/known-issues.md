@@ -4,6 +4,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-132] `unvarnish ask` reads the findings artifacts, not `triage` in
+  `engagement.yaml`: it can describe a finding the reviewer dismissed as open, at its
+  original severity, and does not know the reviewer's added findings. The architecture
+  document's hardcoded-configuration table and deployment-exposure paragraph also list what
+  the scanners matched, dismissed or not. Unknown triage ids are warned about by `run` and
+  `compare`, not by `export`. A reviewer finding with only a note is located at `.`, the tool
+  as a whole, which SARIF consumers show against the repository root.
 - [UNVAR-100] The `sensitive_data` scanner reads field names only, so a column whose name
   says nothing (`notes`, `payload`, `data`) is not classified, and a short or common word is
   not in the bundled set (`name`, `token`, `children`, `location`, `age`). It reads SQL
@@ -44,6 +51,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `kind` costs seconds per file.
 
 
+- [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no
+  built-in rule or gitleaks recognises (a password passed to a function with no
+  secret-named key, a value split across string fragments) still reaches the model, and so
+  does a value of under 8 characters where no rule matched it. A multi-line gitleaks match
+  is masked from its StartLine to its EndLine, at most 200 lines; a private key
+  is masked from its header to its END line (at most 200 lines below it) only when the
+  built-in rule reports it. Scanner findings in prompts (prose facts, `ask` results) keep
+  the four-character key prefix their stored excerpts already show (`sk-p…`).
 - [UNVAR-127] Model text masks a URL's user and password only in a scheme URL (`://`) whose
   password has no whitespace or quote; a credential written another way, such as
   `user:password@host` with no scheme, passes through the redactor unless a secrets rule

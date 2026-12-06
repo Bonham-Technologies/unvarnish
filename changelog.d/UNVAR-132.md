@@ -1,0 +1,1 @@
+- `triage` in `engagement.yaml` keeps the reviewer's judgement on findings across reruns: dismiss a false positive or change a severity with a reason, or add a finding from an interview; dismissed findings leave the counts, verdicts and brief and are listed under "Dismissed by the reviewer", SARIF marks them as suppressions, and CSV gains a trailing `Triage` column. (UNVAR-132)

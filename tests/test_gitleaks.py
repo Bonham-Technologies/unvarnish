@@ -120,6 +120,25 @@ def test_gitleaks_adds_what_the_built_in_rules_missed(engagement, synthetic_repo
     assert all("--redact" in line for line in (tmp_path / "gl-args.txt").read_text().splitlines())
 
 
+def test_a_multi_line_gitleaks_match_records_and_masks_every_line(engagement, synthetic_repo,
+                                                                   monkeypatch, tmp_path):
+    """Evidence keeps gitleaks' EndLine, so prompts mask the whole match, not its first line
+    (UNVAR-109)."""
+    from unvarnish.scanners.secret_mask import gitleaks_lines, load_tool_secrets
+
+    body = f'CHARGE = (\n    "{STRIPE[:12]}"\n    "{STRIPE[12:]}"\n)\nx = 1\n'
+    ctx, _ = _scan(engagement, synthetic_repo, monkeypatch, None, {})
+    tree = [{**item(str(ctx.source_root.resolve() / "pay.py"), 2), "EndLine": 3}]
+    ctx, after = _scan(engagement, synthetic_repo, monkeypatch,
+                       fake_gitleaks(tmp_path, tree=tree, history=[]), {"pay.py": body})
+    found = next(f for f in after if "gitleaks" in f.tags)
+    assert (found.evidence[0].line_start, found.evidence[0].line_end) == (2, 3)
+    assert gitleaks_lines(ctx.paths.scanner_findings)["pay.py"] == [(2, 3)]
+    shown = load_tool_secrets(ctx.source_root, None, ctx.paths.scanner_findings).mask_text(
+        "pay.py", body)
+    assert STRIPE[:12] not in shown and STRIPE[12:] not in shown and "x = 1" in shown
+
+
 def test_gitleaks_duplicates_are_dropped(engagement, synthetic_repo, monkeypatch, tmp_path):
     ctx, before = _scan(engagement, synthetic_repo, monkeypatch, None,
                         {"keys.py": f'AWS_ACCESS_KEY_ID = "{LEAKED_KEY}"\n'})

@@ -143,6 +143,8 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
     from unvarnish.phases.extract import has_url_credentials, unit_inputs_hash, unit_notes
     from unvarnish.scanners.ai_usage import ai_hints
     from unvarnish.scanners.client_exposure import route_hints
+    from unvarnish.scanners.secret_mask import SECRET_NOTE, load_tool_secrets
+    from unvarnish.schemas.inventory import Census
 
     if not ctx.paths.unit_dir.exists():
         return set()
@@ -150,6 +152,7 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
     by_id = {u.id: u for u in index.units}
     hints = route_hints(ctx.paths.scanner_findings)
     ai = ai_hints(ctx.paths.ai_usage)
+    secrets = None  # loaded on the first unit that has an artifact: it reads every file
     done: set[str] = set()
     for path, ids in index.modules.items():
         try:
@@ -157,6 +160,7 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
         except OSError:
             continue
         credentials = has_url_credentials(source)
+        shown_source: bytes | None = None
         for uid in ids:
             art = ctx.paths.unit_dir / f"{uid}.json"
             if not art.exists() or uid not in by_id:
@@ -165,9 +169,18 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
                 done.add(uid)
                 continue
             unit = by_id[uid]
-            h = unit_inputs_hash(unit, source[unit.byte_start:unit.byte_end], ref.backend,
-                                 ref.model, ref.effort, unit_notes(unit, hints, ai),
-                                 url_credentials=credentials)
+            if secrets is None:
+                census = (read_artifact(ctx.paths.census, Census).data
+                          if ctx.paths.census.exists() else None)
+                secrets = load_tool_secrets(ctx.source_root, census, ctx.paths.scanner_findings)
+            if shown_source is None:
+                shown_source = secrets.mask_bytes(path, source)
+            chunk = source[unit.byte_start:unit.byte_end]
+            shown = shown_source[unit.byte_start:unit.byte_end]
+            notes = unit_notes(unit, hints, ai) + ([SECRET_NOTE] if shown != chunk else [])
+            h = unit_inputs_hash(unit, chunk, ref.backend, ref.model, ref.effort, notes,
+                                 url_credentials=credentials,
+                                 masked=shown if shown_source != source else None)
             if _recorded_hash(art) == h:
                 done.add(uid)
     return done

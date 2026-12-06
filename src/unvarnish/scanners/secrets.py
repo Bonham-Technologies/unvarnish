@@ -62,7 +62,15 @@ def shannon_entropy(s: str) -> float:
     return -sum(c / n * math.log2(c / n) for c in Counter(s).values())
 
 
+# The marker a value masked before a model call becomes (UNVAR-109, `secret_mask`): a model
+# quoting a masked line repeats it, and it is no credential to redact again.
+MASK_MARKER_RE = r"\[masked\**\]|\[\*+\]"
+_MASK_MARKER = re.compile(MASK_MARKER_RE)
+
+
 def is_placeholder(value: str) -> bool:
+    if _MASK_MARKER.fullmatch(value.strip()):
+        return True
     v = value.strip().lower()
     if v in PLACEHOLDER_WORDS or v in LITERAL_VALUES:
         return True
@@ -819,6 +827,9 @@ class SecretsScanner:
         for entry, in_history in [(e, False) for e in tree] + [(e, True) for e in history]:
             path = str(entry.get("File") or "")
             line = int(entry.get("StartLine") or 0) or None
+            # a multi-line match (a key split over lines) spans to EndLine: prompts mask
+            # every line of it (UNVAR-109)
+            end = max(line, int(entry.get("EndLine") or 0)) if line else None
             rule = str(entry.get("RuleID") or "unknown")
             sha = str(entry.get("Commit") or "")[:12]
             if not path or path.startswith(("/", "../")):
@@ -848,7 +859,7 @@ class SecretsScanner:
                 remediation=("Rotate the credential now. Move it to a secret manager or "
                              "environment variable. Purge it from git history (git filter-repo) "
                              "before the repository moves anywhere."),
-                evidence=[Evidence(path=path, line_start=line, line_end=line,
+                evidence=[Evidence(path=path, line_start=line, line_end=end,
                                    excerpt="[redacted by gitleaks]", fingerprint=fp,
                                    note=f"gitleaks {rule}{where}")],
                 source=Source.scanner, scanner=self.name,

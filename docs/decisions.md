@@ -2289,6 +2289,66 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   (`VERIFY_LOGIC_VERSION` bumped). *Cost if wrong:* with a cleared model cache, the tool rollup and verify calls are
   repeated once after upgrading.
 
+## Credentials in model prompts (UNVAR-109)
+
+- **Every prompt that carries source masks what the secrets scanner found (owner's option
+  A).** A steward sweep found a full `client = OpenAI(api_key="sk-proj-…")` line in 2 of 39
+  extract requests: the scan ran first and stored outputs were redacted, but extract,
+  verify and `ask`'s grep sent the source verbatim, so a hosted backend (and a batch's
+  retention window) received the client's working keys. `scanners/secret_mask.py` is the
+  one place source enters a prompt: it re-runs the built-in rules on the file, hides each
+  value and a private key's body under its header, hides every other occurrence of a value
+  of 8 or more characters found anywhere in the tool, and hides a working-tree line gitleaks
+  reported whole after its indentation, every line from its StartLine to its EndLine (the
+  evidence now keeps EndLine; `SCANNER_TEXT_VERSION` 2026-12-06.2 rescans once). Rollups,
+  prose and compare read model output, which can no longer hold a value the model was never
+  shown. *Cost if wrong:* a credential no rule recognises still goes to the model, as
+  before; a gitleaks line loses its code context for the model.
+- **Masking keeps lengths and lines, and hides a value whole.** A value becomes
+  `[masked****]` of its own length (`[***]` under 8 characters, `*` or `**` under 3), in
+  characters for prompt text and in bytes for extract, so line numbers, columns and unit
+  byte offsets still hold; characters `splitlines` breaks on stay in place. No prefix or
+  suffix of a value is kept, unlike the stored excerpts' `sk-p…`, also where two values
+  overlap: values of up to 64 characters are searched as one regex trie tried at every
+  position, so a position costs at most 64 characters, not the number of values. A longer
+  value (a quoted value runs to its closing quote, so a rule can find one of a megabyte) is
+  looked for only where a second trie finds its first 64 characters, its head. The values
+  under one head are found per stretch of the head's period: a value that keeps that period
+  to its end fills the stretch as one run, and one that breaks it can start only where its
+  break meets the line's, so a stretch costs one slice compare per value shape (break
+  point and length), not per value or per place the head appears. Where that would cost
+  more, each value is searched with `str.find` and its own period: two occurrences that
+  overlap by the period or more lie on one periodic stretch, found in a few slice compares.
+  The cheaper of the two is picked per line and head, so a long periodic value in a long
+  periodic line costs the line's length, not the line's times the value's (the QC repro: a
+  1.2 MB value took 53 s, now 0.2 s), and thousands of same-issuer tokens, one per line
+  under one shared head, cost the lines, not the lines times the tokens (8,000 lines:
+  14.8 s at the first fix, now 0.3 s). A file with lone CR line ends is
+  also scanned as the scanner reads it (universal newlines). Values are re-derived at
+  prompt time, never stored: the scanner keeps no raw value, and gitleaks runs with
+  `--redact`, so its lines are the only thing to go on. *Cost if wrong:* a model sees no
+  key type in the value itself; the line around it, and the note below, say what it is.
+  A line with many short periodic stretches of one head, against thousands of values under
+  that head that each break the period at a different point, pays the cheaper of stretches
+  times break points or values times the line: only contrived input reaches seconds.
+- **Hardcoded-credential findings still verify.** A unit with masked values carries a
+  scanner note telling the model a marker is a real credential to report, and the verify
+  excerpt says the same. `is_placeholder` reads a marker as no credential, so the redactor
+  leaves a quoted masked line as it is; verify reads it as a redaction (`REDACTION_RE`,
+  `ELISION_RE`), so the excerpt grounds against the raw source and is never rejected as a
+  placeholder. *Cost if wrong:* a literal `[masked**]` in client code is not reported as a
+  credential, which it is not.
+- **`ask`'s grep matches the masked text.** A pattern guessing at a value would otherwise
+  confirm it character by character, though the line shown was redacted. *Cost if wrong:*
+  the consultant cannot grep for a known value through `ask`; the source is on disk.
+- **Only units whose file had values masked are asked again.** `SECRETS_MASKED` and the
+  masked unit's digest join a unit's hash only then, so other units keep their extraction;
+  the constant and gitleaks's lines join the extract phase's hash, and the constant joins
+  verify's. The tool is scanned once more per extract, verify and `ask` session to collect
+  the values. *Cost if wrong:* a large tool spends a few seconds more per phase; with a
+  cleared model cache those units, and the rollups and verify above them, cost one more
+  call each after upgrading.
+
 ## Model self-test (UNVAR-103)
 
 - **One request per case, the real prompts and schemas, at most four calls.** `unvarnish
@@ -2371,3 +2431,54 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   at `max_evidence`, with file-level evidence (no line) whose path is the escaped name.
   *Cost if wrong:* a mark planted in a Hebrew or Arabic name is missed; the escaped
   evidence path cannot be opened, which no phase needs for a name.
+
+## Reviewer triage (UNVAR-132)
+
+- **One `triage` block in `engagement.yaml`, keyed by finding id; no per-tool file.** Ids
+  already include the tool, so one mapping serves every tool, and the consultant has one
+  file to keep with the engagement (the same place as `baseline.accepted`). Added findings
+  name their tool. *Cost if wrong:* a large engagement's file grows long; a per-tool
+  `triage.yaml` could be read into the same model later.
+- **Applied at render and export time, never written into the findings artifacts.** The
+  artifacts stay what the scanners and model said, so a rerun, `--force` or a new model
+  cannot lose the triage, and removing an entry restores the finding. Triage joins only the
+  `render`, `compare` and `render_brief` inputs hashes (`render_comparison` follows from
+  `comparison.json`), and only when it does something, so an engagement without it hashes,
+  renders and exports byte for byte as before. Extract, rollup and verify never rerun.
+  *Cost if wrong:* the prose blocks of a document whose counts moved are rewritten (one prose
+  call each; prose describes the counts the document shows, so it cannot be kept).
+- **Triage changes no model request in `compare`.** The consolidation request's "Cost to fix"
+  is built from the analysis's own effort counts, before triage, so a rerun after a triage
+  edit is answered from the response cache and the proposal does not change; the risk table,
+  verdicts and brief still count the triage. A triage edit re-asking for the proposal would
+  cost a model call and could rewrite the whole recommendation over one false positive.
+  *Cost if wrong:* the proposal's cost reasoning includes a dismissed finding's effort band and
+  misses a reviewer-added one; the risk table beside it has the triaged counts.
+- **A dismissed finding leaves every count the documents derive from findings**: severity
+  counts, effort outlook, the secrets, client-exposure, hardcoded, end-of-life and
+  known-exploited rows of `findings.md` (a dismissed advisory finding takes its CISA KEV
+  advisories with it), the risk table, the candidate verdicts and the brief. It is listed with its
+  reason and reviewer under "Dismissed by the reviewer", never dropped. The architecture
+  document's deployment-exposure paragraph still counts the rules that matched. *Cost if
+  wrong:* that paragraph names a rule the reviewer dismissed; it points at `findings.md`,
+  which shows the dismissal.
+- **A dismissal or override needs a reason and a reviewer name; an unknown id is only a
+  warning.** The reason is what the client reads; an id goes stale whenever its finding moves
+  (the id holds the first line), and refusing the configuration then would stop a re-audit
+  over an entry that changes nothing. *Cost if wrong:* a stale entry is silently inert if the
+  warning on `run` and `compare` is ignored.
+- **Reviewer findings without a file point at `.`, the tool as a whole**, as the bus-factor
+  finding does, with the note as its evidence. SARIF consumers such as GitHub need a location
+  on every result. *Cost if wrong:* GitHub shows an interview finding against the repository
+  root.
+- **SARIF keeps a dismissed finding as a result with a `suppressions` entry** (kind
+  `external`, status `accepted`, the reason as justification), so code scanning shows it as
+  dismissed instead of reopening it on the next upload; **CSV lists it last with a `Triage`
+  cell saying so**, and `Triage` is the last column so existing column mappings still hold.
+  *Cost if wrong:* a CSV import that files every row also files the dismissed ones; the
+  operations guide says to filter them.
+- **With `--baseline`, a pair with a dismissed id on either side leaves the delta**, after
+  matching, so a false positive that moved (new id) is neither resolved nor new; severity
+  overrides re-rate the baseline's finding too. Reviewer findings are not compared: no run
+  finds them. *Cost if wrong:* a finding fixed after the reviewer dismissed it does not show
+  as resolved.
