@@ -20,12 +20,13 @@ from unvarnish.analysis.effort import (
     effort_text,
     fmt_days,
 )
+from unvarnish.analysis.triage import live_findings
 from unvarnish.analysis.verdict import exposure_checks
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import EffortDays
 from unvarnish.engagement import Engagement
 from unvarnish.render.comparison import tool_trends
-from unvarnish.render.findings import exploit_rank, generated_at, merged_findings
+from unvarnish.render.findings import exploit_rank, generated_at
 from unvarnish.schemas.comparison import Comparison, ToolVerdict
 from unvarnish.schemas.finding import SEVERITY_ORDER, Effort, Finding, Severity, Source
 
@@ -98,13 +99,13 @@ def _checked_total(values: list[int | None], tools: int) -> dict | None:
 
 
 def _tool_row(i: ToolInputs, days: EffortDays | None) -> tuple[dict, list[Finding]]:
-    findings = merged_findings(i.scan.findings,
-                               i.model_findings.findings if i.model_findings else [])
+    findings = live_findings(i.tool, i.scan.findings,
+                             i.model_findings.findings if i.model_findings else [], i.triage)
     risk = risk_row(i.tool, i.census, i.metrics, i.git, i.scan, i.model_findings, i.deps,
-                    model_analysed=i.model_findings is not None)
+                    model_analysed=i.model_findings is not None, triage=i.triage)
     by_sev = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITIES}
     effort = effort_counts(findings)
-    eol, kev = exposure_checks(i.scan, i.deps)
+    eol, kev = exposure_checks(i.scan, i.deps, i.triage)
     buckets = {b.key: 0 for b in ACTION_BUCKETS}
     bucket_effort: dict[str, list[Finding]] = {b.key: [] for b in ACTION_BUCKETS}
     for f in findings:

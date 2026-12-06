@@ -662,6 +662,28 @@ severity or band, or (for a "not enough evidence" tool) run the model phases. A 
 change reruns `compare` and the two documents, not the per-tool phases; the consolidation
 model call is repeated because the constraints are in its prompt.
 
+## Reviewer triage
+
+Before handing findings over, record judgements in `triage` in `engagement.yaml` (the README's
+"Reviewer triage" has the fields), never by editing the Markdown, which the next `run`
+rewrites:
+
+1. Read the ids in `findings.md` (each detailed finding's header, and the compact tables'
+   JSON files). Dismiss a false positive with `status: false_positive` and a `reason`; change
+   a severity with `severity:` and a `reason`; add what an interview or walkthrough showed
+   under `triage.added`.
+2. `unvarnish run` and `unvarnish compare`. Only `render`, `compare`, `render_comparison` and
+   `render_brief` rerun; extract and verify do not. The prose blocks are rewritten from the
+   new counts (one prose call per changed document; unchanged ones come from the cache).
+   `compare` makes no new model call: the consolidation proposal is built from the analysis's
+   own effort counts, so it stays as it was, while the risk table and verdicts count the
+   triage.
+3. Read the warnings: an id no tool has means the finding moved (its id holds its first line)
+   or was fixed; update the entry or delete it.
+
+A missing reason, or no reviewer name (`by`, `triage.reviewer` or `consultant`), refuses the
+configuration with the id in the message. Ids are per tool, so one block serves every tool.
+
 ## Follow-up reviews (re-audit delta)
 
 1. Keep the previous engagement folder (or at least each tool's `inventory/` and `analysis/`
@@ -687,6 +709,11 @@ model call is repeated because the constraints are in its prompt.
    tables) under `baseline.accepted` in `engagement.yaml` and run again; only `render`
    reruns. A finding that moved further than 50 lines shows as resolved plus new: raise
    `baseline.line_drift`.
+
+6. False positives the reviewer dismissed under `triage.findings` (README, "Reviewer triage")
+   are left out of both sides: a finding dismissed now is neither resolved nor new, even if
+   it moved. A severity override applies to the baseline's finding too, so a finding
+   re-rated in both reviews is persistent, not "re-rated".
 
 Compare like with like: a scanner-only baseline against a model-analysed run compares scanner
 findings only, and the section says so. Model findings vary between runs, so a reworded one
@@ -920,11 +947,18 @@ up with its files (see `docs/known-issues.md`). A tool with more than 25,000 fin
 Levels: critical and high are `error`, medium `warning`, low and info `note`. Security rules
 also carry `security-severity` (critical 9.5, high 8.0, medium 5.5, low 3.0), so GitHub ranks
 them Critical, High, Medium and Low as the documents do. Each result's `properties` carry
-Unvarnish's severity, category, source, verification and confidence.
+Unvarnish's severity, category, source, verification and confidence. A finding the reviewer
+dismissed (`triage` in `engagement.yaml`) is still a result, with a `suppressions` entry
+(kind `external`, status `accepted`, the reason as `justification`, the reviewer under
+`properties`), which code scanning shows as a dismissed alert; a re-rated one carries its
+new level and `originalSeverity`.
 
 **Jira.** The CSV has the columns `Summary`, `Description` (summary, impact and remediation,
 plus any further evidence), `Severity`, `Tool`, `Category`, `Source`, `Path`, `Lines`,
-`FindingId` and `Verification`, UTF-8 with multi-line cells quoted. Import it with Jira's CSV
+`FindingId`, `Verification` and `Triage` (last, so a mapping by position still holds; empty
+unless the reviewer dismissed, re-rated or added the finding), UTF-8 with multi-line cells
+quoted. Findings the reviewer dismissed are the last rows, their `Triage` starting
+"dismissed as a false positive": filter them out before an import that files tickets. Import it with Jira's CSV
 importer (Import issues from CSV, or System > External System Import > CSV as an
 administrator): map `Summary` and `Description` to the fields of the same name, `Severity` to
 Priority (critical to Highest, high to High, and so on, in the importer's value mapping),

@@ -10,7 +10,7 @@ from pathlib import Path
 from unvarnish.analysis.delta import MATCH_VERSION, compute_delta
 from unvarnish.analysis.effort import effort_days_part
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
-from unvarnish.config import EngagementConfig, user_config_path
+from unvarnish.config import EngagementConfig, active_triage, user_config_path
 from unvarnish.model.base import Backend, BackendUnavailable
 from unvarnish.model.batch import find_batcher
 from unvarnish.model.budget import BudgetTracker, record_cost
@@ -66,6 +66,14 @@ def override_dirs(root: Path, config: EngagementConfig) -> list[Path]:
     return dirs
 
 
+def triage_part(config: EngagementConfig) -> list[str]:
+    """The reviewer's triage in a render phase's inputs hash (UNVAR-132): only when there is
+    one, so an engagement without it hashes as before. It joins the render, compare and brief
+    hashes alone, so a triage change re-renders without rerunning extract or verify."""
+    t = active_triage(config)
+    return [t.model_dump_json()] if t is not None else []
+
+
 def template_override_dirs(ctx: ToolContext) -> list[Path]:
     return override_dirs(ctx.engagement.root, ctx.config)
 
@@ -118,7 +126,7 @@ class RenderPhase:
             ctx.config.client or "", ctx.config.consultant or "", ctx.config.report.tone,
             ctx.config.report.detail_from,  # the findings template compacts below it (UNVAR-51)
             PROSE_PROMPT_VERSION, model_part, *baseline_part, *selftest_part,
-            *effort_days_part(ctx.config),
+            *effort_days_part(ctx.config), *triage_part(ctx.config),
         ])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
@@ -159,7 +167,7 @@ class RenderPhase:
             return None
         b = ctx.config.baseline
         return compute_delta(ctx.tool, snap, inp.scan, inp.model_findings,
-                             accepted=b.accepted, drift=b.line_drift)
+                             accepted=b.accepted, drift=b.line_drift, triage=inp.triage)
 
     def run(self, ctx: ToolContext) -> PhaseResult:
         inp = load_render_inputs(ctx)

@@ -7,6 +7,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from unvarnish.artifacts import read_artifact
+from unvarnish.config import TriageConfig, active_triage
 from unvarnish.phases.base import ToolContext
 from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.analysis import ExtractState, Failures, UnitsIndex
@@ -42,6 +43,7 @@ class RenderInputs:
     sensitive_data: SensitiveData | None = None
     delta: Delta | None = None  # set by the render phase when there is a baseline (UNVAR-40)
     model_selftest: ModelSelftest | None = None  # the engagement's latest (UNVAR-103)
+    triage: TriageConfig | None = None  # the reviewer's triage; None without any (UNVAR-132)
 
 
 def _optional[T: BaseModel](path: Path, cls: type[T]) -> T | None:
@@ -72,4 +74,5 @@ def load_render_inputs(ctx: ToolContext) -> RenderInputs:
         ai_usage=_optional(p.ai_usage, AIUsage),
         sensitive_data=_optional(p.sensitive_data, SensitiveData),
         model_selftest=_optional(ctx.engagement.model_selftest_file, ModelSelftest),
+        triage=active_triage(ctx.config),
     )
