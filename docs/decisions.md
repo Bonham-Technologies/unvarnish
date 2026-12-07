@@ -2634,9 +2634,12 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   the severity moved. *Cost if wrong:* a clone that grew without a new group is not called
   out in the delta; the finding's summary shows the current share.
 - **Winnowing window `min(32, min_tokens // 3)`, grams of `min_tokens - window + 1`.** Every
-  run of `min_tokens` identical tokens then shares a fingerprint, so within a tool every
-  clone of at least `min_tokens` is found (each fingerprint pair is extended to the maximal
-  identical run and checked); about one position in 16 is kept, so the hash set is small (a
+  run of `min_tokens` identical tokens then shares a fingerprint, and each fingerprint is
+  paired with its first occurrence and extended to the maximal identical run, so within a
+  tool nearly every clone of at least `min_tokens` is found: a clone of up to about 160
+  tokens whose fingerprints all sit in a shorter core that also appears earlier elsewhere can
+  be missed (large clones are unaffected, and the share is slightly understated); about one
+  position in 16 is kept, so the hash set is small (a
   1 MB artifact for 120,000 lines). Across tools only fingerprints are compared, so shared
   code counts runs from the gram length (69 tokens at the default). *Cost if wrong:* the
   shared-code count includes runs of 69 to 99 tokens that the within-tool finding would not
