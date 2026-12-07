@@ -255,6 +255,56 @@ configuration error.
   licences and advisories were checked. A tool not yet inventoried is skipped. Rerun `export`
   after `run`: the file is a snapshot.
 
+## Dependency trust
+
+- Offline, the `dependencies` scanner reads where each dependency comes from (UNVAR-134):
+  - "Dependencies from outside the package registry" (medium) lists, with its `file:line`,
+    each git or URL dependency and each non-default registry in requirements files
+    (`--index-url`, `--extra-index-url`, `--find-links`, `-e`, bare URLs, `name @ url`),
+    `pyproject.toml` (PEP 621, Poetry `git`, `url` and `source`, `[[tool.poetry.source]]`,
+    `[tool.uv.sources]`, `[[tool.uv.index]]`), `package.json` (git, GitHub shorthand and
+    tarball URLs), `Cargo.toml` (`git`, `registry`), `.npmrc`, `.yarnrc.yml` and
+    `pip.conf`/`pip.ini`; and one row per lockfile and origin for packages a lockfile
+    resolved elsewhere (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, uv.lock,
+    Cargo.lock). URLs of every scheme (`git+ssh://`, `svn://` and `git://` included) show
+    with the user and password masked (`https://***@host/...`) and without query strings,
+    fragments or token-like path segments; a lockfile row shows only the scheme and host, and
+    a lockfile version that is a URL is shown the same way. `.npmrc` `_authToken` lines are
+    never read.
+  - "npm packages that run install scripts" (low) lists the packages package-lock.json marks
+    `hasInstallScript` and pnpm-lock.yaml marks `requiresBuild`, the ones the tool declares
+    first, up to `max_evidence` (default 25).
+  - "Lockfile entries without an integrity hash" (low) counts, per lockfile, the entries
+    with no `integrity`, `checksum` or file hash (local and workspace packages are not
+    counted), and names the first ten.
+- Online (`offline: false`), the inventory looks each declared dependency up on deps.dev
+  (`https://api.deps.dev/v3/systems/<ecosystem>/packages/<name>`, the only request this
+  adds). A name deps.dev does not know is a high finding, "Declared package not found on the
+  registry", per manifest and ecosystem, with the line that declares it. Git, URL and local
+  dependencies, packages a manifest sends to another source, and packages of a scope an
+  `.npmrc` sends to another registry (`@acme:registry=...`) are not looked up. A failed
+  request (no network, a proxy refusal, HTTP 429 or 5xx), or lookups that together take over
+  300 seconds, make the whole check "not checked" with the reason, never a finding; rerun `unvarnish run --phase inventory --force`
+  once the network is back. Offline, the findings document lists "registry check: not
+  checked (offline mode)" under "Not analysed". Composer (packagist) is not indexed by
+  deps.dev and is named in a note.
+- List the client's private package names so they are neither sent to deps.dev nor flagged:
+
+      scanners:
+        dependencies:
+          offline: false
+          internal_packages: [acme-billing, "@acme/*", "acme_*"]
+
+  A name matches exactly, or by prefix when it ends in `*`, compared as the registry
+  compares names (PyPI's `-`, `_` and `.` are equal; case is ignored). Changing the list
+  reruns the inventory.
+- Switch rules off with `ignore_rules` (`advisories`, `unpinned`, `licences`,
+  `notebook_installs`, `sources`, `install_scripts`, `integrity`, `registry`); an unknown
+  name fails the scanner, which the run reports. With `registry` listed, the inventory sends
+  no package name to deps.dev at all (changing that reruns the inventory). `unvarnish scanners list` prints the rule
+  table with severities and effort bands.
+- `UNVARNISH_DISABLE_REGISTRY_CHECK=1` turns the online lookup off (the test suite sets it).
+
 ## Exploit data (CISA KEV and EPSS)
 
 - The inventory marks each dependency advisory from one file, `vulndata.gz`, and never touches

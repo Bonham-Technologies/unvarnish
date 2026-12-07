@@ -109,6 +109,13 @@ class PackageLicences(BaseModel):
     licences: list[str] = Field(default_factory=list)
 
 
+class MissingPackage(BaseModel):
+    """A declared package deps.dev does not know (UNVAR-134): online only."""
+    ecosystem: str  # the manifest parser's name: pypi, npm, cargo, go, maven, rubygems
+    name: str
+    manifest: str
+
+
 class Dependencies(BaseModel):
     tool: str
     dependencies: list[DependencyRecord]
@@ -130,3 +137,10 @@ class Dependencies(BaseModel):
     # The lockfiles the inventory read versions from (UNVAR-104); one it could not read is a
     # census note instead. Left out when empty.
     lockfiles: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Whether each declared package exists on its registry (UNVAR-134): looked up on deps.dev
+    # in online mode only. Each is left out at its default, so an offline inventory's
+    # dependencies.json is what it was before.
+    registry_checked: bool = Field(default=False, exclude_if=lambda v: not v)
+    registry_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    registry_missing: list[MissingPackage] = Field(default_factory=list,
+                                                   exclude_if=lambda v: not v)

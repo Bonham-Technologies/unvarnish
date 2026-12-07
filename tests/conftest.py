@@ -15,6 +15,8 @@ os.environ.setdefault("UNVARNISH_TEST_KEY", "test-key")
 # depend on whether gitleaks or osv-scanner happens to be installed on the machine.
 os.environ.setdefault("UNVARNISH_DISABLE_OSV", "1")
 os.environ.setdefault("UNVARNISH_DISABLE_GITLEAKS", "1")
+# Nor on deps.dev: the registry check (UNVAR-134) is exercised with a stub by its own tests.
+os.environ.setdefault("UNVARNISH_DISABLE_REGISTRY_CHECK", "1")
 # Nor on an end-of-life bundle in the developer's data directory: tests that need one point
 # UNVARNISH_EOL_DIR at tests/data/eol themselves.
 os.environ.setdefault("UNVARNISH_EOL_DIR", str(Path(__file__).parent / "data" / "no-eol-bundle"))

@@ -1067,6 +1067,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | bus_factor | `low_bus_factor` | M |
   | dependencies | `advisories`, `unpinned` | S |
   | dependencies | `licences` (UNVAR-93) | M |
+  | dependencies | `sources` (UNVAR-134) | M |
+  | dependencies | `install_scripts`, `integrity`, `registry` (UNVAR-134) | S |
   | hardcoded_infra | `url`, `host`, `ip`, `path` | M |
   | hardcoded_infra | `email` | S |
   | vendored_bulk | `vendored_directories` | M |
@@ -2692,3 +2694,100 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   overrides re-rate the baseline's finding too. Reviewer findings are not compared: no run
   finds them. *Cost if wrong:* a finding fixed after the reviewer dismissed it does not show
   as resolved.
+
+## Dependency trust (UNVAR-134)
+
+- **Trust is part of the `dependencies` scanner, not a scanner of its own.** It reads the
+  same manifests and lockfiles, its options sit beside `offline` and `licences`, and a new
+  registered scanner would need a README row and a site change for one family of findings.
+  The scanner gains a rule table (`RULES`) so `scanners list` shows its rules and
+  `ignore_rules` can switch any of them off, as `deployment_exposure`'s can. *Cost if
+  wrong:* a consultant who wants trust findings without advisories lists the other rules in
+  `ignore_rules`.
+- **The offline checks read the source in the scanner; only the registry lookup runs in the
+  inventory.** Sources, install scripts and integrity hashes need line numbers and nothing
+  from outside the tree, so `analysis/provenance.py` reads them when the scan runs and
+  nothing is added to `dependencies.json` (no resolved URL is stored, as since UNVAR-104).
+  The deps.dev lookup is a network call, so it sits with osv-scanner's online lookup in the
+  inventory, whose result is cached and whose inputs hash includes the online switch and the
+  internal names. *Cost if wrong:* the lockfiles are parsed a second time per scan;
+  milliseconds against the scan's other work.
+- **deps.dev's GetPackage, called directly, decides whether a package exists.** osv-scanner
+  reaches deps.dev only for licences and reports an unknown package the same way as one
+  without a licence, and a range without a lockfile is not resolved at all, so its output
+  cannot tell a made-up name from an unlicensed one. deps.dev is the service the online mode
+  already depends on, and the request carries only the ecosystem and the package name.
+  *Cost if wrong:* a package published moments ago is not yet indexed and is flagged high;
+  the reviewer dismisses it with a reason (`triage.findings`).
+- **A failed request makes the whole check "not checked", never a partial one.** The first
+  network error, refusal or status other than 200 or 404 stops the lookups, and nothing
+  found before it is reported: a high finding must not depend on how far a flaky network
+  got, and the note says what failed. *Cost if wrong:* one transient error hides real
+  missing packages until `run --phase inventory --force`.
+- **Only declared dependencies resolved from their registry are looked up.** A transitive
+  package came from a lockfile the registry already served, and git, URL, local and
+  manifest-sourced packages (Poetry `source`, uv `index`, Cargo `registry`) are not the
+  public registry's. An npm alias (`"x": "npm:real@^1"`) is looked up, and reported, by the
+  package it names, since `x` is only the local name; any other npm protocol (`jsr:`,
+  `workspace:`, `patch:`, `catalog:` and the rest) is not looked up, as its package does
+  not come from the registry by that name (`registry_name`). A requirements file's `--index-url` is not treated as a source for each
+  package: it may mirror the public index. *Cost if wrong:* a private package installed
+  through `--index-url` is flagged high until it is listed in `internal_packages`.
+- **`internal_packages` exempts names from the registry check only.** A private package
+  resolved from git or a private registry is still listed under sources, and its install
+  script and hash are still checked: those risks do not depend on who owns the name.
+  Matching is exact or by a trailing `*` prefix, never a glob, so no pattern can backtrack.
+  *Cost if wrong:* a client with many private packages sees each private registry once in
+  the sources finding.
+- **Severities: missing from the registry high, other sources medium, install scripts and
+  missing hashes low.** A missing name is a package anyone can publish and the tool will
+  install; a git or URL source is code outside every advisory database; an install script or
+  a missing hash is a weakness that needs another failure to be exploited. Install scripts
+  are common (esbuild, sharp), so the finding lists them for review, direct ones first.
+  *Cost if wrong:* a `severity` entry under `triage.findings` re-rates a finding per
+  engagement.
+- **Ignoring the `registry` rule stops the lookups, not only the finding.** A consultant who
+  switches it off may be keeping the client's package names from leaving the machine, so the
+  inventory sends nothing then, and the switch joins its inputs hash online. *Cost if
+  wrong:* toggling the rule reruns the inventory's online lookups.
+- **An `.npmrc` scope routed to another registry is never looked up.** `@acme:registry=`
+  sends every `@acme/*` package to the company's registry, as a Poetry `source` does for
+  one package, so a lookup would send private names and flag them high. *Cost if wrong:* a
+  scope that the private registry only mirrors is not checked for invented names.
+- **The lookups stop after 300 seconds in all.** Each request times out after 10 seconds, but
+  500 slow ones would hold the inventory for over an hour; past the budget the check is
+  "not checked", as for any failure. *Cost if wrong:* a slow network shows no registry
+  findings until the inventory is rerun.
+- **A URL is shown through `shown` (`safe_url` on every `scheme://` token, then
+  `scrub_text`), a lockfile's resolved URL by scheme and host only.** `scrub_text` alone
+  leaves the query of a `git+ssh://` or `svn://` URL, which `scrub_text`'s URL pattern does
+  not know. Manifest lines are what the consultant edits, so the masked URL is useful there;
+  lockfile URLs repeat per package and can carry a token in the path, so only the origin is
+  kept. Evidence has a note, never an excerpt of the raw line. *Cost if wrong:* a token in a
+  manifest URL's path that does not look token-like is shown.
+- **A credential is hidden whole or not at all, by the shared last-"@" rule.** A scheme-less
+  git spec (`github:user:password@org/repo`, `bitbucket:`, `gitlab:`, `gist:`, `git:`) has
+  everything between its prefix and its last "@" replaced by `***` (`mask_spec`), so a
+  password holding "/", "?", "#" or "@" is never cut into a shown part; `git@host:path`
+  keeps its fixed user. `mask_spec` sits beside `mask_userinfo` in `scanners/secrets.py`, and
+  the manifest parser and lockfile reader apply both to every constraint, so
+  `dependencies.json` and the `unpinned` finding hold the masked spec too
+  (`DEPENDENCY_RECORDS` gains `git-spec-masked.2`, so a stored inventory is rebuilt once).
+  An scp-style spec with no prefix and a password (`user:password@host:path`) is masked from
+  its start to its last "@"; a token starting with a package manager's own protocol
+  (`patch:pkg@npm:1.0.0`) is not one. A pnpm `packages` key (`blob@https://user:password@
+  host/x.tgz`) is split at the first "@" after a leading scope "@", never the last, so the
+  name is `blob` and the URL or git spec after it stays whole for the masks, which run
+  before its peer suffix is cut at "(" (never at "_", which a password may hold). A
+  URL's origin is read after `mask_userinfo`, the rule every URL mask
+  shares (UNVAR-127), so a raw "/" in a password is not taken for the end of the host. A
+  yarn key that is a bare URL or git spec is kept whole for the mask, and the inventory
+  drops it, since no package name it reads holds a ":". *Cost if wrong:* a git ref holding
+  an "@" is shown as `***@` and the rest of the ref.
+- **The registry check matches names by set lookups, built once before any request.** Exact
+  internal names go in one set per ecosystem, and `*` prefixes (internal ones and `.npmrc`
+  scopes) in another, looked up once per distinct prefix length: an npm scope is one such
+  lookup on the name's `@scope/` part. A long manifest with a long `.npmrc` then costs
+  records times lengths, not records times patterns (8000 x 8000 took 9.7 s before, outside
+  the 300-second budget). *Cost if wrong:* none known; a prefix still matches as
+  `startswith` did.
