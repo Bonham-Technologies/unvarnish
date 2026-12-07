@@ -14,12 +14,14 @@ from typer.testing import CliRunner
 
 from tests.test_scanner_deployment_exposure import (
     _by_rule,
+    _ctx,
     _engagement_run,
     _line,
     _rand,
     _scan,
     _scan_phases,
     _where,
+    _write,
 )
 from unvarnish.artifacts import read_artifact
 from unvarnish.phases.base import PhaseRunner
@@ -27,6 +29,7 @@ from unvarnish.scanners.deployment_exposure import (
     FAMILIES,
     NAME,
     RULES,
+    DeploymentExposureScanner,
     deployment_files,
     family_of,
 )
@@ -677,7 +680,7 @@ def test_script_line_fragments(tmp_path: Path):
         "curl https://get.example.test:8443/… | sudo bash")
     assert shell_pipe("wget -qO- $URL | sh") == "wget … | sh"
     assert shell_pipe("bash <(curl -fsSL https://h.test/y)") == "bash <(curl https://h.test/…)"
-    assert shell_pipe('sh -c "$(curl https://h.test)"') == "sh -c $(curl https://h.test)"
+    assert shell_pipe('sh -c "$(curl https://h.test/i)"') == "sh -c $(curl https://h.test/…)"
     assert shell_pipe("curl https://h.test/${TOKEN} | sh") == "curl https://h.test/… | sh"
     assert shell_pipe("curl https://${HOST}/x | sh") == "curl https://… | sh"
     assert shell_pipe("curl -f https://h.test/v || sh x.sh") is None
@@ -722,6 +725,8 @@ def test_fragment_builders_stay_linear():
     n = 40_000
     hostile = ["curl https://" * n + " | sh", "curl " + "https://a" * n + " | sh",
                "curl https://" + "a." * n + " | sh", "curl https://" + "@" * n + " | sh",
+               "curl \"" + "\\\" " * n + "https://a | sh", "curl " + "'a' " * n + "https://a | sh",
+               "curl " + "https://a/ " * n + "| sh", "curl https://a " + "| " * n + "sh",
                "${{ github['event'" * n, "${{ " + "github[' " * n + "}}",
                "${{ " + "toJSON( " * n + "}}", "${{ github" + "['a']" * n + " }}",
                "git fetch " + "refs/pull/ " * n, "git fetch " + "pull/x/ " * n,
@@ -769,3 +774,119 @@ def test_only_a_download_urls_plain_host_is_shown():
         "curl https://h.test/… | sh")
     assert shell_pipe(f"curl https://u:1234/{value}@h.test/i | sh") == "curl https://… | sh"
     assert shell_pipe("curl HTTPS://h.test:8443 | sh") == "curl https://h.test:8443 | sh"
+
+
+# --- QC fix: families main read keep their reading; URL hosts shown only when whole ---------------
+
+DB_COMPOSE = 'services:\n  db:\n    image: postgres:16\n    ports:\n      - "5432:5432"\n'
+K8S_IN_WORKFLOWS = """\
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tool
+spec:
+  containers:
+    - name: tool
+      image: busybox:1.36
+      securityContext:
+        privileged: true
+      resources:
+        limits:
+          memory: 32Mi
+"""
+
+
+def test_names_main_read_as_compose_or_dockerfile_keep_that_family():
+    for path in ("ci/docker-compose.gitlab-ci.yml", "compose.gitlab-ci.yaml",
+                 "docker-compose.gitlab-ci.yaml", WF + "docker-compose.yml",
+                 WF + "compose.ci.yaml"):
+        assert family_of(path) == "compose", path
+    for path in ("Dockerfile.gitlab-ci.yml", WF + "Dockerfile.yml"):
+        assert family_of(path) == "dockerfile", path
+    assert family_of("ci/deploy.gitlab-ci.yml") == "gitlab_ci"
+    assert family_of(WF + "deploy.yaml") == "github_actions"
+
+
+def test_a_compose_file_named_like_gitlab_ci_keeps_its_compose_findings(tmp_path: Path):
+    path = "ci/docker-compose.gitlab-ci.yml"
+    scanner_findings, notes = _scan(tmp_path, {path: DB_COMPOSE})
+    rules = _by_rule(scanner_findings)
+    assert _where(rules["compose_database_port"]) == {(path, _line(DB_COMPOSE, "5432:5432"))}
+    assert not any(r.startswith(("gitlab_", "gha_")) for r in rules)
+
+
+def test_a_kubernetes_manifest_under_workflows_is_still_read_as_one(tmp_path: Path):
+    path = WF + "pod.yaml"
+    scanner = DeploymentExposureScanner()
+    findings = scanner.run(_ctx(_write(tmp_path, {path: K8S_IN_WORKFLOWS})))
+    rules = _by_rule(findings)
+    assert _where(rules["k8s_privileged"]) == {(path, _line(K8S_IN_WORKFLOWS, "privileged"))}
+    assert scanner.coverage_files == {"kubernetes": [path]}
+    # Turning the workflow family off does not hide it, as on main.
+    scanner = DeploymentExposureScanner()
+    findings = scanner.run(_ctx(_write(tmp_path, {path: K8S_IN_WORKFLOWS}),
+                                github_actions=False))
+    assert "k8s_privileged" in _by_rule(findings)
+
+
+def test_a_workflow_that_writes_a_manifest_is_still_a_workflow(tmp_path: Path):
+    workflow = ("on: push\npermissions: {}\njobs:\n  x:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - uses: org/tool@main\n      - run: |\n"
+                "          cat <<EOF | kubectl apply -f -\n          apiVersion: v1\n"
+                "          kind: ConfigMap\n          EOF\n")
+    path = WF + "apply.yml"
+    scanner = DeploymentExposureScanner()
+    findings = scanner.run(_ctx(_write(tmp_path, {path: workflow})))
+    assert "gha_unpinned_action" in _by_rule(findings)
+    assert scanner.coverage_files == {"github_actions": [path]}
+
+
+# Userinfo cut short by a character the old authority stopped at: the prefix passed for a host.
+USERINFO_SPLIT = _opaque("userinfo-split")[:10]
+
+
+def test_a_url_host_is_hidden_unless_its_authority_ends_cleanly_and_has_no_at():
+    from unvarnish.scanners.pipelines import shell_pipe
+
+    secret = USERINFO_SPLIT
+    hidden = {
+        f'curl "https://u:12345&{secret}@ex.test/i" | sh': "curl https://… | sh",
+        f'curl "https://pw123abc;{secret}@ex.test/i" | sh': "curl https://… | sh",
+        f'curl "https://pw123abc|{secret}@ex.test/i" | sh': "curl https://… | sh",
+        f'curl "https://pw123abc({secret}@ex.test/i" | sh': "curl https://… | sh",
+        f'curl "https://pw123abc){secret}@ex.test/i" | sh': "curl https://… | sh",
+        f'curl "https://pw123abc<{secret}@ex.test/i" | sh': "curl https://… | sh",
+        f'curl "https://pw123abc`{secret}@ex.test/i" | sh': "curl https://… | sh",
+        f"curl 'https://pw123abc\"{secret}@ex.test/i' | sh": "curl https://… | sh",
+        f'curl "https://pw123abc\'{secret}@ex.test/i" | sh': "curl https://… | sh",
+        f"curl https://pw123abc|{secret}@ex.test/i | sh": "curl https://… | sh",
+        f"curl https://pw123abc;{secret}@ex.test/i | sh": "curl https://… | sh",
+        f'curl -x "http://u:123;{secret}@p:1" https://ex.test/x | bash':
+            "curl http://… | bash",
+        # Whitespace inside quotes does not end the word.
+        f'curl "https://u:12345 {secret}@ex.test/i" | sh': "curl https://… | sh",
+        # An "@" anywhere in the word, after a path or query too.
+        f"curl https://ex.test/i?{secret}@x | sh": "curl https://… | sh",
+        f"curl https://ex.test#{secret}@x | sh": "curl https://… | sh",
+        f"bash <(curl -fsSL https://pw123abc;{secret}@ex.test/i)": "bash <(curl https://…)",
+        f'sh -c "$(curl https://pw123abc&{secret}@ex.test/i)"': "sh -c $(curl https://…)",
+        # An authority ended by anything but `/ ? #`, whitespace, its closing quote or the end.
+        "sh -c \"$(curl https://h.test)\"": "sh -c $(curl https://…)",
+        'curl "https://h.test\' | sh': "curl https://… | sh",
+    }
+    for line, shown in hidden.items():
+        assert shell_pipe(line) == shown, line
+        assert secret not in (shell_pipe(line) or ""), line
+        assert "pw123abc" not in (shell_pipe(line) or ""), line
+        assert "12345" not in (shell_pipe(line) or ""), line
+    shown_whole = {
+        "curl https://h.test/i.sh | sh": "curl https://h.test/… | sh",
+        "curl https://h.test?x=1 | sh": "curl https://h.test/… | sh",
+        "curl https://h.test#x | sh": "curl https://h.test/… | sh",
+        'curl "https://h.test" | sh': "curl https://h.test | sh",
+        "curl 'https://h.test:8443/i' | sh": "curl https://h.test:8443/… | sh",
+        "curl https://h.test | sh": "curl https://h.test | sh",
+        "curl -o- https://h.test/x 'u@x' | sh": "curl https://h.test/… | sh",  # another word
+    }
+    for line, shown in shown_whole.items():
+        assert shell_pipe(line) == shown, line

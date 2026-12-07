@@ -2180,12 +2180,17 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   rebuilds from its own words: `${{ context }}` for an injection (up to three), the deploy
   command (`npm publish`), `gh pr checkout …` or `git fetch … refs/pull/…`, and
   `curl <scheme>://<host>/… | sh` (or `bash <(curl ...)`), whose host is shown only when it
-  is a plain host and port and no `@` appears anywhere in the URL's word; otherwise
-  `https://…`. Hits cited by a YAML node (`uses:`, `ref:`, `permissions:`, `image:`) show
+  is a plain host and port, its authority ends at `/`, `?`, `#`, unquoted whitespace, the
+  quote the URL was opened in or the end of the line, and no `@` appears anywhere in the
+  URL's word (quotes join a word as in the shell; read before the line is split on `|`);
+  otherwise `https://…`. A password cut short by `;`, `&`, `|`, a parenthesis, a backtick
+  or another quote (`"https://u:pw;rest@host"`) would otherwise leave its first part
+  passing for a host (second QC fix). Hits cited by a YAML node (`uses:`, `ref:`, `permissions:`, `image:`) show
   `key: value` from the parsed scalar, since a flow mapping's line also holds its siblings
   (`{uses: x@v1, with: {key: ...}}`). The result still passes `redact_excerpt`. *Cost if
   wrong:* the excerpt no longer shows the options around the match, so a reader opens the
-  file at the cited line to see them.
+  file at the cited line to see them, and a bare host closed by a parenthesis
+  (`sh -c "$(curl https://get.example.com)"`) shows as `https://…`.
 - **Linear on hostile input:** `${{ }}` is found with `str.find` (a `${{` with no `}}` after
   it ends the search), a pipeline is split on `|` once, and every regex run is bounded or
   possessive; a timing test feeds lines where every start fails late. **Aliases charge the
@@ -2196,6 +2201,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   for Compose and Kubernetes. Hits found before that stay, as there. *Cost if wrong:* a
   hand-written workflow over about 10 MB of scripts (the scanner reads files up to 5 MB)
   would be listed as not parsed.
+- **File names keep the family they had before pipelines were read (second QC fix).** A
+  Compose name (`docker-compose.gitlab-ci.yml`, `.github/workflows/compose.yml`) or a
+  Dockerfile name is tested before the pipeline names, so such a file keeps its Compose or
+  Dockerfile findings. A YAML file in `.github/workflows/` with `apiVersion` and `kind` and
+  no top-level `jobs:` is read as a Kubernetes manifest, as before; every workflow has
+  `jobs:`, so one whose script writes a manifest stays a workflow. *Cost if wrong:* a
+  workflow written as one flow mapping (`{on: push, jobs: {...}}`) that also holds
+  `apiVersion:` and `kind:` text is read as a manifest, finds nothing and is counted as one.
 - **The pipeline files read are recorded by path (`coverage_files`, additive in the scan
   artifact)** so architecture.md names them, up to ten, or says none were found; the scan
   text version moved to 2026-12-07.4 so earlier scans rerun once. *Cost if wrong:* a tool

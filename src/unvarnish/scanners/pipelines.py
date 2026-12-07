@@ -208,29 +208,68 @@ SHELL_START_RE = re.compile(
 SUBST_RE = re.compile(
     r"(?<![\w.\-])((?:ba|z|da|k)?sh)[ \t]++(-c[ \t]++)?[\"']?(<\(|\$\()[ \t]*+"
     r"(curl|wget)(?![\w.\-])")
-# A download URL's scheme and authority, up to where its path, query or fragment starts. Only
-# a plain host (and port) is shown: an authority with userinfo, a variable or anything else is
-# not, nor any other scheme's (`x://value` in a header is not a host).
+# A download URL's scheme and authority, up to the first character that cannot be part of a
+# plain host. Only a plain host (and port) is shown: an authority with userinfo, a variable or
+# anything else is not, nor any other scheme's (`x://value` in a header is not a host).
 URL_RE = re.compile(r"(?<![\w+.\-])(https?|ftps?)://([^\s/?#\"'()<>|;&`]{0,300})",
                     re.IGNORECASE)
 HOST_RE = re.compile(r"[a-z0-9](?:[a-z0-9.\-]{0,252})(?::[0-9]{1,5})?", re.IGNORECASE)
-# The rest of the URL's word. An "@" anywhere in it hides the host: a password holding a "/"
-# (`https://u:1234/x@host`) would otherwise pass for a host and port.
-URL_TAIL_RE = re.compile(r"[^\s\"'<>|;&`()]*+")
+QUOTES = "\"'"
 
 
-def _url_host(text: str) -> str:
-    """The first URL in `text` as `scheme://host/…`, its host `…` unless it is a plain host
-    and port, then a bare `…` when there is no URL. Never a path, query, user or password."""
-    m = URL_RE.search(text)
+def _shell_word(text: str, pos: int) -> tuple[int, int, str | None]:
+    """The span of the whitespace-delimited word holding `pos`, quotes joining it as the shell
+    does (`"a b"` is one word; `|`, `;`, `&` and parentheses do not split it), and the quote
+    open at `pos`. One pass over `text`."""
+    start, quote, i, n = 0, None, 0, len(text)
+    seen, at_pos = False, None
+    while i < n:
+        if not seen and i >= pos:
+            seen, at_pos = True, quote
+        c = text[i]
+        if quote is None:
+            if c.isspace():
+                if i >= pos:
+                    return start, i, at_pos
+                start = i + 1
+            elif c == "\\":
+                i += 2
+                continue
+            elif c in QUOTES:
+                quote = c
+        elif c == quote:
+            quote = None
+        elif quote == '"' and c == "\\":
+            i += 2
+            continue
+        i += 1
+    return start, n, at_pos if seen else quote
+
+
+def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:
+    """The first URL in `text[pos:endpos]` as `scheme://host/…`, its host `…` unless it is a
+    plain host and port, then a bare `…` when there is no URL. Never a path, query, user or
+    password.
+
+    The host is shown only when its authority ends at `/`, `?`, `#`, unquoted whitespace, the
+    quote the URL was opened in, or the end of the line, and no `@` appears anywhere in the
+    URL's whole word, read before any pipe split. Any other end (`;`, `&`, `|`, a parenthesis,
+    a backtick, another quote) may cut a password short (`"https://u:pw;rest@host"`), and an
+    `@` after it would leave its first part passing for a host."""
+    m = URL_RE.search(text, pos, len(text) if endpos is None else endpos)
     if m is None:
         return "…"
-    authority = m.group(2)
-    tail = URL_TAIL_RE.match(text, m.end())
-    rest = tail.group(0) if tail else ""
-    if "@" in authority or "@" in rest or not HOST_RE.fullmatch(authority):
-        return f"{m.group(1).lower()}://…"
-    return f"{m.group(1).lower()}://{authority}{'/…' if rest else ''}"
+    hidden = f"{m.group(1).lower()}://…"
+    word_start, word_end, quote = _shell_word(text, m.start())
+    if "@" in text[word_start:word_end] or not HOST_RE.fullmatch(m.group(2)):
+        return hidden
+    stop = m.end()
+    nxt = text[stop] if stop < len(text) else ""
+    if nxt in ("/", "?", "#"):
+        return f"{m.group(1).lower()}://{m.group(2)}/…"
+    if nxt == "" or (nxt.isspace() and quote is None) or (quote and nxt == quote):
+        return f"{m.group(1).lower()}://{m.group(2)}"
+    return hidden
 
 
 def shell_pipe(line: str) -> str | None:
@@ -242,19 +281,23 @@ def shell_pipe(line: str) -> str | None:
         return None
     m = SUBST_RE.search(line)
     if m:
-        url = _url_host(line[m.end():])
+        url = _url_host(line, m.end())
         c = "-c " if m.group(2) else ""
         return f"{m.group(1)} {c}{m.group(3)}{m.group(4)} {url})"
+    # Each pipe stage as a span of the line, so the URL is judged against the whole line.
+    pipes = list(PIPE_RE.finditer(line))
+    stages = zip([0] + [p.end() for p in pipes], [p.start() for p in pipes] + [len(line)],
+                 strict=True)
     fetched: re.Match[str] | None = None
-    fetch_part = ""
-    for i, part in enumerate(PIPE_RE.split(line)):
+    fetch_end = 0
+    for i, (start, end) in enumerate(stages):
         if i and fetched:
-            shell = SHELL_START_RE.match(part)
+            shell = SHELL_START_RE.match(line, start, end)
             if shell:
                 sudo = "sudo " if shell.group(1) else ""
-                return (f"{fetched.group(0)} {_url_host(fetch_part[fetched.end():])} | "
+                return (f"{fetched.group(0)} {_url_host(line, fetched.end(), fetch_end)} | "
                         f"{sudo}{shell.group(2)}")
         if fetched is None:
-            fetched = FETCH_RE.search(part)
-            fetch_part = part
+            fetched = FETCH_RE.search(line, start, end)
+            fetch_end = end
     return None

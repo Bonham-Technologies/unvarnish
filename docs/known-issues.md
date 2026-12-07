@@ -87,7 +87,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `github['event']['pull_request']['head']['sha']`), and a ref passed through `env:`
   (`ref: ${{ env.PR_SHA }}`) is not traced back to the pull request. Script-line excerpts
   show only what matched (`curl https://host/… | sh`, `${{ github.event.issue.title }}`,
-  `npm publish`, `gh pr checkout …`), so the reader opens the file for the rest of the line.
+  `npm publish`, `gh pr checkout …`), so the reader opens the file for the rest of the line;
+  a download URL's host is hidden (`https://…`) whenever its word holds an `@` or its host
+  ends in anything but `/`, `?`, `#`, whitespace or its closing quote, so
+  `sh -c "$(curl https://host)"` shows no host. A file named `*.gitlab-ci.yml` (but not a
+  Compose or Dockerfile name) is read as GitLab CI even when it holds a Kubernetes manifest,
+  which was read as one before.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no

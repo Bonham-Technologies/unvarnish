@@ -334,18 +334,28 @@ COMPOSE_NAME_RE = re.compile(r"^(?:docker-)?compose(?:[.-][\w.-]+)?\.ya?ml$")
 K8S_HINT_RE = re.compile(r"(?<![\w-])[\"']?apiVersion[\"']?[ \t]*:")
 K8S_KIND_RE = re.compile(r"(?<![\w-])[\"']?kind[\"']?[ \t]*:")
 SKIPPED_CLASSES = {Classification.binary, Classification.vendored, Classification.docs}
+# Every workflow has a top-level `jobs:`; a Kubernetes manifest never does.
+WORKFLOW_JOBS_RE = re.compile(r"(?m)^[\"']?jobs[\"']?[ \t]*:")
+
+
+def is_manifest_in_workflows(text: str) -> bool:
+    """Whether a YAML file in `.github/workflows/` is a Kubernetes manifest rather than a
+    workflow: it names an `apiVersion` and `kind` and has no top-level `jobs`. Such a file
+    was read as a Kubernetes manifest before pipelines were read, and still is; a workflow
+    whose script writes a manifest stays a workflow."""
+    return bool(K8S_HINT_RE.search(text) and K8S_KIND_RE.search(text)
+                and not WORKFLOW_JOBS_RE.search(text))
 
 
 def family_of(path: str) -> str | None:
     """The family a file's name puts it in; YAML that is not Compose is a Kubernetes
-    candidate, judged by its content."""
+    candidate, judged by its content. Compose and Dockerfile names are tested before the
+    pipeline ones, as before pipelines were read: `docker-compose.gitlab-ci.yml` stays a
+    Compose file. A Kubernetes manifest in `.github/workflows/` is told apart by its content
+    (`DeploymentExposureScanner._sort_workflows`)."""
     pure = PurePosixPath(path)
     name = pure.name
     low = name.lower()
-    if low == ".gitlab-ci.yml" or low.endswith((".gitlab-ci.yml", ".gitlab-ci.yaml")):
-        return "gitlab_ci"
-    if pure.parent.parts[-2:] == (".github", "workflows") and low.endswith((".yml", ".yaml")):
-        return "github_actions"
     if COMPOSE_NAME_RE.match(low):
         return "compose"
     if low.endswith(".dockerignore"):
@@ -354,6 +364,10 @@ def family_of(path: str) -> str | None:
                                                                      "Containerfile."))
             or low.endswith((".dockerfile", ".containerfile"))):
         return "dockerfile"
+    if low == ".gitlab-ci.yml" or low.endswith((".gitlab-ci.yml", ".gitlab-ci.yaml")):
+        return "gitlab_ci"
+    if pure.parent.parts[-2:] == (".github", "workflows") and low.endswith((".yml", ".yaml")):
+        return "github_actions"
     if low.endswith(".tf"):
         return "terraform"
     if low.endswith((".yaml", ".yml")):
@@ -687,9 +701,11 @@ class _Hit:
         raws = list(raws)
         excerpt = (cut_after(self.text, self.key, self.raw, raws, self.start) if self.key
                    else redact_excerpt(self.text, raws))
-        # Notes are built from names (service, key, container, resource), never values, so
-        # they are not searched for the file's values: a weak password that is also a
-        # service's name (`postgres`) would blank it. They still pass the pattern redactor.
+        # Notes are built from names (service, key, container, resource) and, in the pipeline
+        # rules, from the value a rule cites: an action or image reference, a checkout `ref`
+        # or `repository`, a deploy command, an expression's context. They are not searched
+        # for the file's credential values, since a weak password that is also a service's
+        # name (`postgres`) would blank it; each code span passes the pattern redactor.
         note = "; ".join(dict.fromkeys(_redact_note(n) for n in self.notes)) or None
         return Evidence(path=self.path, line_start=self.line, line_end=self.line,
                         excerpt=excerpt or None, note=note, fingerprint=self.fingerprint)
@@ -787,15 +803,16 @@ class DeploymentExposureScanner:
         enabled = [f for f in FAMILIES if _option(ctx, f)]
         disabled = [f for f in FAMILIES if f not in enabled]
         candidates = deployment_files(ctx.census, ctx.options)
+        texts = self._sort_workflows(ctx, candidates)
         unparsable: list[str] = []
         seen_any = False
         for family in enabled:
             checked = 0
             for path in candidates[family]:
-                try:
-                    text = (ctx.source_root / path).read_text(encoding="utf-8",
-                                                              errors="replace")
-                except OSError:
+                text = texts.pop(path, None)
+                if text is None:
+                    text = _read_source(ctx, path)
+                if text is None:
                     continue
                 if family == "kubernetes" and not (K8S_HINT_RE.search(text)
                                                    and K8S_KIND_RE.search(text)):
@@ -1215,6 +1232,24 @@ class DeploymentExposureScanner:
 
     # --- CI pipelines (UNVAR-137) ----------------------------------------------------------
 
+    @staticmethod
+    def _sort_workflows(ctx: ScanContext, candidates: dict[str, list[str]]) -> dict[str, str]:
+        """Moves each Kubernetes manifest in `.github/workflows/` to the Kubernetes candidates
+        (`is_manifest_in_workflows`); returns the texts read, so no file is read twice."""
+        texts: dict[str, str] = {}
+        workflows: list[str] = []
+        for path in candidates["github_actions"]:
+            text = _read_source(ctx, path)
+            if text is None:
+                continue
+            texts[path] = text
+            if is_manifest_in_workflows(text):
+                candidates["kubernetes"].append(path)
+            else:
+                workflows.append(path)
+        candidates["github_actions"] = workflows
+        return texts
+
     def _github_actions(self, path: str, text: str, lines: list[str]) -> bool:
         docs = load_yaml(text)
         if docs is None:
@@ -1385,6 +1420,13 @@ def _read(node: yaml.Node | None) -> str | None:
     if isinstance(node, yaml.ScalarNode):
         _spend(1 + len(node.value) // SCALAR_CHARS_PER_VISIT)
     return scalar(node)
+
+
+def _read_source(ctx: ScanContext, path: str) -> str | None:
+    try:
+        return (ctx.source_root / path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 def _text(lines: list[str], n: int) -> str:
