@@ -1234,9 +1234,9 @@ class DeploymentExposureScanner:
                 continue
             label = f"job {code_span(job_id)}"
             uses = get(job, "uses")  # a reusable workflow
-            if unpinned_action(scalar(uses) or ""):
+            if unpinned_action(_read(uses) or ""):
                 self._hit("gha_unpinned_action", path, *_at(lines, uses),
-                          f"{label}: {code_span((scalar(uses) or '').strip())}")
+                          f"{label}: {code_span((_read(uses) or '').strip())}")
             own = get(job, "permissions")
             self._write_all(path, lines, own, label)
             self._literal_env("gha_secret_literal", path, lines, get(job, "env"),
@@ -1249,7 +1249,7 @@ class DeploymentExposureScanner:
     def _step(self, path: str, lines: list[str], step: yaml.Node, label: str,
               privileged: list[str], open_token: bool) -> None:
         uses_node, run_node = get(step, "uses"), get(step, "run")
-        uses, run = (scalar(uses_node) or "").strip(), scalar(run_node)
+        uses, run = (_read(uses_node) or "").strip(), _read(run_node)
         if unpinned_action(uses):
             self._hit("gha_unpinned_action", path, *_at(lines, uses_node),
                       f"{label}: {code_span(uses)}")
@@ -1260,10 +1260,10 @@ class DeploymentExposureScanner:
             if uses.lower().startswith("actions/checkout@"):
                 for key in ("ref", "repository"):
                     node = get(step, "with", key)
-                    if names_pr_head(scalar(node) or ""):
+                    if names_pr_head(_read(node) or ""):
                         self._hit("gha_untrusted_checkout", path, *_at(lines, node),
                                   f"{label}: a {trigger} workflow checks out "
-                                  f"{code_span((scalar(node) or '').strip())}")
+                                  f"{code_span((_read(node) or '').strip())}")
             for n in self._located(lines, run_node, run_checks_out_pr):
                 self._hit("gha_untrusted_checkout", path, n, _text(lines, n),
                           f"{label}: a {trigger} workflow fetches the pull request's code in "
@@ -1286,7 +1286,7 @@ class DeploymentExposureScanner:
 
     def _write_all(self, path: str, lines: list[str], node: yaml.Node | None,
                    where: str) -> None:
-        if (scalar(node) or "").strip().lower() == "write-all":
+        if (_read(node) or "").strip().lower() == "write-all":
             self._hit("gha_token_permissions", path, *_at(lines, node),
                       f"{where}: `permissions: write-all`")
 
@@ -1296,7 +1296,7 @@ class DeploymentExposureScanner:
         value (a GitLab variable may be `{value: ..., description: ...}`), cut after its key
         and identified by fingerprint."""
         for knode, vnode in keyed(node):
-            value = scalar(get(vnode, "value") if isinstance(vnode, yaml.MappingNode)
+            value = _read(get(vnode, "value") if isinstance(vnode, yaml.MappingNode)
                            else vnode)
             if not value or not value.strip():
                 continue
@@ -1325,7 +1325,7 @@ class DeploymentExposureScanner:
             return
         for node in [get(job, "image"), *seq(get(job, "services"))]:
             named = get(node, "name") if isinstance(node, yaml.MappingNode) else node
-            image = scalar(named)
+            image = _read(named)
             tag = _floating_tag(image or "")
             if named is not None and tag:
                 self._hit("gitlab_unpinned_image", path, *_at(lines, named),
@@ -1349,6 +1349,7 @@ class DeploymentExposureScanner:
         first, last = node.start_mark.line, node.end_mark.line
         if node.end_mark.column == 0 and last > first:
             last -= 1  # a block scalar ends at the start of the next line
+        _spend(last - first + len(node.value) // SCALAR_CHARS_PER_VISIT)
         out = [i + 1 for i in range(first, min(last, len(lines) - 1) + 1) if test(lines[i])]
         if not out and test(node.value):
             out = [first + 1]
@@ -1358,6 +1359,20 @@ class DeploymentExposureScanner:
 # Top-level `.gitlab-ci.yml` keys that are not jobs.
 GITLAB_KEYWORDS = {"image", "services", "stages", "types", "before_script", "after_script",
                    "variables", "cache", "default", "include", "workflow", "spec"}
+
+
+# A scalar's text is read once per alias that reaches it: one long script aliased into
+# thousands of steps or jobs would be scanned thousands of times. Every read in the pipeline
+# rules is charged to the file's work budget, one visit per this many characters (and one
+# per source line `_located` reads), so such a file is reported as not parsed (UNVAR-137).
+SCALAR_CHARS_PER_VISIT = 200
+
+
+def _read(node: yaml.Node | None) -> str | None:
+    """`scalar`, charged to the work budget by length."""
+    if isinstance(node, yaml.ScalarNode):
+        _spend(1 + len(node.value) // SCALAR_CHARS_PER_VISIT)
+    return scalar(node)
 
 
 def _text(lines: list[str], n: int) -> str:

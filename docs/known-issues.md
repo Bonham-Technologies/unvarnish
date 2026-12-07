@@ -75,8 +75,11 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   projects or templates, or a `.gitlab-ci.yml` under another name set in the project's
   settings. Script injection is checked in `run:` only (not `actions/github-script`'s
   `script:`), `curl | sh` in GitLab scripts only, and a deploy step is recognised only by a
-  known command or action name. A workflow that is not valid YAML is listed as not parsed,
-  and architecture.md then says no pipeline files were found among those read.
+  known command or action name. Only `pull_request_target` and `workflow_run` count as
+  privileged: an `issue_comment` workflow that checks out the pull request
+  (`gh pr checkout`) is not reported, and `inputs.*`, `steps.*.outputs` and `env.*` are
+  not traced back to an untrusted source. A workflow that is not valid YAML is listed as
+  not parsed, and architecture.md then says no pipeline files were found among those read.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no

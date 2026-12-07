@@ -153,13 +153,15 @@ def deployment_exposure(inp: RenderInputs) -> str:
     checked = f"The deployment files ({_join(files)}) were checked offline"
     findings = [f for f in scan.findings if f.scanner == DEPLOYMENT]
     if not findings:
+        # Pipelines are cleared only when some were read (UNVAR-137).
+        ci = (", and no unpinned action or CI image, pull request checkout in a privileged "
+              "workflow, untrusted input in a script, broad token permissions, literal CI "
+              "secret or `curl | sh`"
+              if any(counts.get(f, 0) for f in PIPELINE_FAMILIES) else "")
         return (f"{checked}: no port published on all interfaces or exposed by a "
                 "LoadBalancer or NodePort Service, privileged or root container, host PID, "
                 "IPC or path, added SYS_ADMIN or ALL capability, literal password or Secret "
-                "value, open ingress or public storage was found, and no unpinned action or "
-                "CI image, pull request checkout in a privileged workflow, untrusted input in "
-                "a script, broad token permissions, literal CI secret or `curl | sh`. "
-                + pipelines)
+                f"value, open ingress or public storage was found{ci}. " + pipelines)
     by_severity = ", ".join(f"{n} {sev}" for sev in dict.fromkeys(f.severity for f in findings)
                             if (n := sum(1 for f in findings if f.severity == sev)))
     shown = [f.title for f in findings[:EXPOSURE_TITLES]]

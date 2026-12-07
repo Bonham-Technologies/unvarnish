@@ -410,7 +410,9 @@ def test_hostile_lines_stay_linear(tmp_path: Path):
              "bash <( " * n,
              "npm " * n + "x",
              "helm " * n,
-             "docker:// " * n]
+             "docker:// " * n,
+             "git fetch " + "gh pr " * n,
+             "git fetch " + (" pull/" + "x" * 99) * (n // 10)]
     run = "\n".join(f"          {ln}" for ln in lines)
     workflow = ("on: pull_request_target\njobs:\n  x:\n    steps:\n"
                 f"      - uses: {'a@' * n}\n"
@@ -465,6 +467,15 @@ def test_architecture_names_the_pipeline_files_read(engagement):
 def test_architecture_says_no_pipeline_files_exist(engagement):
     para, _ = _architecture(engagement, "noci", {"Dockerfile": "FROM alpine\nUSER app\n"})
     assert "No CI pipeline files (GitHub Actions workflows, GitLab CI files) were found." in para
+    # Nothing is claimed about pipelines that were not read.
+    assert "unpinned action" not in para
+
+
+def test_architecture_clears_the_pipelines_it_read(engagement):
+    para, _ = _architecture(engagement, "safeci", {WF + "ci.yml": SAFE_WORKFLOW,
+                                                   "Dockerfile": "FROM alpine\nUSER app\n"})
+    assert "no unpinned action or CI image" in para
+    assert para.rstrip().endswith(f"Pipeline files read: `{WF}ci.yml`.")
 
 
 def test_architecture_says_no_pipeline_files_when_nothing_was_found(engagement):
@@ -524,3 +535,66 @@ def test_architecture_pipeline_sentence_when_off_or_long():
                            coverage_files={NAME: {"github_actions": paths}})
     para = deployment_exposure(SimpleNamespace(scan=scan))
     assert f"`{WF}w09.yml` and 2 more." in para and "w10" not in para
+
+
+# --- review fixes: aliases, case, commits, more PR checkouts -------------------------------------
+
+def test_aliases_of_a_large_script_cost_work_and_stay_bounded(tmp_path: Path):
+    """One long scalar aliased into thousands of steps, script lists or jobs is read once per
+    alias: the work is charged to the file's budget, so the file is reported as not parsed
+    instead of the scan running for minutes."""
+    body = "".join(f"          echo ${{{{ github.event.issue.title }}}} {i}\n"
+                   for i in range(5000))
+    steps = ("on: pull_request_target\njobs:\n  x:\n    steps:\n      - &s\n        run: |\n"
+             + body + "  y:\n    steps: [" + ", ".join(["*s"] * 5000) + "]\n")
+    jobs = ("on: pull_request_target\njobs:\n  x: &j\n    steps:\n      - run: |\n" + body
+            + "".join(f"  y{i}: *j\n" for i in range(5000)))
+    script = "".join(f"    curl x{i} | sh\n" for i in range(5000))
+    gitlab = ("x:\n  script:\n  - &s |\n" + script + "j:\n  script: ["
+              + ", ".join(["*s"] * 5000) + "]\n")
+    env = ("on: push\njobs:\n" + f"  a:\n    env: {{K: &v {'x' * 200_000}}}\n"
+           + "".join(f"  j{i}:\n    env: {{K: *v}}\n" for i in range(3000)))
+    start = time.monotonic()
+    findings, notes = _scan(tmp_path, {WF + "steps.yml": steps, WF + "jobs.yml": jobs,
+                                       WF + "env.yml": env, ".gitlab-ci.yml": gitlab})
+    assert time.monotonic() - start < 20
+    (note,) = notes
+    assert "could not be parsed" in note
+    for path in (WF + "steps.yml", WF + "jobs.yml", WF + "env.yml", ".gitlab-ci.yml"):
+        assert path in note
+
+
+def test_contexts_are_case_insensitive_and_commit_lists_are_untrusted(tmp_path: Path):
+    workflow = ("on: pull_request_target\npermissions: {}\njobs:\n  x:\n    steps:\n"
+                "      - run: echo ${{ GitHub.Event.Issue.Title }}\n"
+                "      - run: echo ${{ Github.Head_Ref }}\n"
+                "      - run: echo '${{ toJSON(github.event.commits) }}'\n"
+                "      - run: echo ${{ github.event.pull_request.commits }}\n"
+                "      - run: echo ${{ GITHUB.EVENT.PULL_REQUEST.NUMBER }}\n"
+                f"      - uses: actions/checkout@{SHA}\n"
+                "        with:\n          ref: ${{ GitHub.Event.Pull_Request.Head.Sha }}\n")
+    findings, _ = _scan(tmp_path, {WF + "x.yml": workflow})
+    rules = _by_rule(findings)
+    path = WF + "x.yml"
+    assert _where(rules["gha_script_injection"]) == {
+        (path, _line(workflow, "Issue.Title")), (path, _line(workflow, "Head_Ref")),
+        (path, _line(workflow, "toJSON"))}
+    assert _where(rules["gha_untrusted_checkout"]) == {(path, _line(workflow, "Head.Sha"))}
+
+
+def test_more_pull_request_checkouts(tmp_path: Path):
+    workflow = (
+        "on: [workflow_run, pull_request_target]\npermissions: {}\njobs:\n  x:\n    steps:\n"
+        f"      - uses: actions/checkout@{SHA}\n"
+        "        with:\n"
+        "          ref: ${{ github.event.workflow_run.pull_requests[0].head.sha }}\n"
+        "      - run: gh  pr   checkout \"$PR\"\n"
+        "      - run: git fetch origin pull/$PR/head:pr && git checkout pr\n"
+        "      - run: git pull origin \"pull/${PR_NUMBER}/merge\"\n"
+        "      - run: git fetch origin main && git checkout main\n"
+        "      - run: gh pr diff \"$PR\"\n")
+    findings, _ = _scan(tmp_path, {WF + "x.yml": workflow})
+    path = WF + "x.yml"
+    assert _where(_by_rule(findings)["gha_untrusted_checkout"]) == {
+        (path, _line(workflow, "pull_requests[0]")), (path, _line(workflow, "gh  pr")),
+        (path, _line(workflow, "pull/$PR/head")), (path, _line(workflow, "merge\""))}

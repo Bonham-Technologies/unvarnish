@@ -33,16 +33,22 @@ def unpinned_action(uses: str) -> bool:
 
 # Contexts a pull request's or issue's author controls. `github.event` is read with its path,
 # bounded so a crafted line costs little: up to 20 segments of up to 100 characters.
+# Context and property names are case-insensitive in GitHub's expressions
+# (`GitHub.Event.Issue.Title` reads the same field), so every match ignores case.
 EVENT_RE = re.compile(
-    r"(?<![\w.])github\.event(?![\w])((?:\.[\w\-*]{1,100}|\[[^\]\n]{0,100}\]){0,20})")
-HEAD_REF_RE = re.compile(r"(?<![\w.])github\.head_ref(?![\w])")
+    r"(?<![\w.])github\.event(?![\w])((?:\.[\w\-*]{1,100}|\[[^\]\n]{0,100}\]){0,20})",
+    re.IGNORECASE)
+HEAD_REF_RE = re.compile(r"(?<![\w.])github\.head_ref(?![\w])", re.IGNORECASE)
 # `github.event` fields that are numbers, hashes or timestamps, and parts of the event only
 # people with write access set (the repository, a manual run's inputs).
 SAFE_LAST = {"number", "id", "node_id", "sha", "head_sha", "base_sha", "merge_commit_sha",
              "before", "after", "run_id", "run_number", "run_attempt", "created_at",
              "updated_at", "closed_at", "merged_at", "merged", "draft", "additions",
-             "deletions", "changed_files", "commits", "size", "forced", "state"}
+             "deletions", "changed_files", "size", "forced", "state"}
 SAFE_FIRST = {"repository", "inputs", "organization", "installation", "enterprise"}
+# A pull request's `commits` is a count; a push's `commits` is the list of commit objects
+# with their messages and authors (`toJSON(github.event.commits)`).
+SAFE_AFTER = {("pull_request", "commits")}
 
 
 def expressions(text: str) -> Iterator[str]:
@@ -64,7 +70,12 @@ SEGMENT_RE = re.compile(r"[\w\-*]{1,100}|\[[^\]\n]{0,100}\]")
 
 def _segments(path: str) -> list[str]:
     """`.pull_request['title']` as `["pull_request", "title"]`."""
-    return [s.strip("[]'\" ") for s in SEGMENT_RE.findall(path)]
+    return [s.strip("[]'\" ").lower() for s in SEGMENT_RE.findall(path)]
+
+
+def _trusted(parts: list[str]) -> bool:
+    return bool(parts) and (parts[-1] in SAFE_LAST or parts[0] in SAFE_FIRST
+                            or tuple(parts[-2:]) in SAFE_AFTER)
 
 
 def untrusted_contexts(text: str) -> list[str]:
@@ -73,10 +84,9 @@ def untrusted_contexts(text: str) -> list[str]:
     found: dict[str, None] = {}
     for expr in expressions(text):
         for m in EVENT_RE.finditer(expr):
-            parts = _segments(m.group(1))
-            if parts and (parts[-1] in SAFE_LAST or parts[0] in SAFE_FIRST):
+            if _trusted(_segments(m.group(1))):
                 continue
-            found["github.event" + m.group(1)] = None
+            found[m.group(0)] = None
         for m in HEAD_REF_RE.finditer(expr):
             found[m.group(0)] = None
     return list(found)
@@ -86,22 +96,29 @@ def untrusted_contexts(text: str) -> list[str]:
 
 PRIVILEGED_TRIGGERS = ("pull_request_target", "workflow_run")
 # What names the pull request's (or the triggering run's) own code rather than the base.
+# Matched on the lowercased text: expressions ignore case.
 PR_HEAD_MARKERS = ("github.event.pull_request.head.", "github.head_ref",
-                   "github.event.workflow_run.head_", "github.event.pull_request.merge_commit_sha",
-                   "refs/pull/")
-RUN_CHECKOUT_MARKERS = ("gh pr checkout", "refs/pull/", "pull/${{")
+                   "github.event.workflow_run.head_", "github.event.workflow_run.pull_requests",
+                   "github.event.pull_request.merge_commit_sha", "refs/pull/")
+RUN_CHECKOUT_MARKERS = ("refs/pull/", "pull/${{")
+GH_PR_CHECKOUT_RE = re.compile(r"(?<![\w\-])gh[ \t]++pr[ \t]++checkout(?![\w\-])")
+# A pull request refspec however its number is written (`pull/$PR/head`, `pull/${N}/merge`).
+PULL_REFSPEC_RE = re.compile(r"(?<![\w\-/])pull/[^\s/]{1,100}/(?:head|merge)(?![\w\-])")
+GIT_GET_WORDS = ("checkout", "fetch", "pull", "switch")
 
 
 def names_pr_head(text: str) -> bool:
-    return any(m in text for m in PR_HEAD_MARKERS)
+    low = text.lower()
+    return any(m in low for m in PR_HEAD_MARKERS)
 
 
 def run_checks_out_pr(text: str) -> bool:
     """A `run:` that fetches or checks out the pull request's code."""
-    if any(m in text for m in RUN_CHECKOUT_MARKERS):
+    low = text.lower()
+    if any(m in low for m in RUN_CHECKOUT_MARKERS) or GH_PR_CHECKOUT_RE.search(low):
         return True
-    return ("git " in text and ("checkout" in text or "fetch" in text)
-            and names_pr_head(text))
+    return ("git " in low and any(w in low for w in GIT_GET_WORDS)
+            and (names_pr_head(low) or PULL_REFSPEC_RE.search(low) is not None))
 
 
 # --- deploy and publish steps --------------------------------------------------------------------
