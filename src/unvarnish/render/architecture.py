@@ -4,7 +4,8 @@ from unvarnish.phases.base import ToolContext
 from unvarnish.render.diagram import context_diagram, module_diagram, to_mermaid
 from unvarnish.render.findings import ai_indicators, analysis_mode, generated_at
 from unvarnish.render.inputs import RenderInputs
-from unvarnish.scanners.deployment_exposure import FAMILIES, FAMILY_NOUNS
+from unvarnish.render.markdown import code_span
+from unvarnish.scanners.deployment_exposure import FAMILIES, FAMILY_NOUNS, PIPELINE_FAMILIES
 from unvarnish.scanners.deployment_exposure import NAME as DEPLOYMENT
 from unvarnish.scanners.hardcoded_infra import OUTPUT_NOTE
 from unvarnish.schemas.finding import evidence_location
@@ -14,6 +15,7 @@ TOP_AUTHORS = 5
 HARDCODED_ROWS = 30
 AI_ROWS = 40
 EXPOSURE_TITLES = 3  # finding titles named in the Deployment exposure paragraph
+PIPELINE_PATHS = 10  # CI pipeline files named in it (UNVAR-137)
 
 
 def module_mermaid_or_none(tm, diagram=None) -> str | None:
@@ -130,27 +132,34 @@ def _join(parts: list[str]) -> str:
 
 
 def deployment_exposure(inp: RenderInputs) -> str:
-    """The "Deployment exposure" paragraph (UNVAR-98), from the scan artifact alone."""
+    """The "Deployment exposure" paragraph (UNVAR-98), from the scan artifact alone, ending
+    with the CI pipeline files read, or that there are none (UNVAR-137)."""
     scan = inp.scan
     if DEPLOYMENT not in scan.scanners_run or any(s.name == DEPLOYMENT for s in scan.skipped):
         why = "failed" if DEPLOYMENT in scan.scanners_run else "did not run"
         return (f"Not checked: the {DEPLOYMENT} scanner {why}, so the Compose, Dockerfile, "
-                "Kubernetes and Terraform files were not read.")
+                "Kubernetes, Terraform and CI pipeline files were not read.")
     counts = scan.coverage.get(DEPLOYMENT, {})
     if not counts:  # the scanner ran with every family turned off
         return (f"Not checked: every file family is turned off in scanners.{DEPLOYMENT}, so "
-                "the Compose, Dockerfile, Kubernetes and Terraform files were not read.")
+                "the Compose, Dockerfile, Kubernetes, Terraform and CI pipeline files were not "
+                "read.")
+    pipelines = _pipeline_files(scan, counts)
     files = [plural(n, *FAMILY_NOUNS[f]) for f in FAMILIES if (n := counts.get(f, 0))]
     if not files:
         return ("No deployment files (Compose, Dockerfile, Kubernetes manifests, Terraform) "
-                "were found, so how the tool is exposed once deployed was not analysed.")
+                "were found, so how the tool is exposed once deployed was not analysed. "
+                + pipelines)
     checked = f"The deployment files ({_join(files)}) were checked offline"
     findings = [f for f in scan.findings if f.scanner == DEPLOYMENT]
     if not findings:
         return (f"{checked}: no port published on all interfaces or exposed by a "
                 "LoadBalancer or NodePort Service, privileged or root container, host PID, "
                 "IPC or path, added SYS_ADMIN or ALL capability, literal password or Secret "
-                "value, open ingress or public storage was found.")
+                "value, open ingress or public storage was found, and no unpinned action or "
+                "CI image, pull request checkout in a privileged workflow, untrusted input in "
+                "a script, broad token permissions, literal CI secret or `curl | sh`. "
+                + pipelines)
     by_severity = ", ".join(f"{n} {sev}" for sev in dict.fromkeys(f.severity for f in findings)
                             if (n := sum(1 for f in findings if f.severity == sev)))
     shown = [f.title for f in findings[:EXPOSURE_TITLES]]
@@ -158,4 +167,21 @@ def deployment_exposure(inp: RenderInputs) -> str:
     listed = "; ".join(shown) + (f"; and {more} more" if more else "")
     return (f"{checked}: {plural(len(findings), 'rule')} matched ({by_severity}), "
             f"{'the most severe: ' if more else ''}{listed}. Each is a finding in findings.md "
-            "with its locations.")
+            f"with its locations. {pipelines}")
+
+
+def _pipeline_files(scan, counts: dict[str, int]) -> str:
+    """Which CI pipeline files were read, that none were found, or that their families are
+    turned off."""
+    enabled = [f for f in PIPELINE_FAMILIES if f in counts]
+    if not enabled:
+        return f"CI pipeline files were not checked (turned off in scanners.{DEPLOYMENT})."
+    read = scan.coverage_files.get(DEPLOYMENT, {})
+    paths = [p for f in enabled for p in read.get(f, [])]
+    if not paths:
+        nouns = ", ".join(FAMILY_NOUNS[f][1] for f in enabled)
+        return f"No CI pipeline files ({nouns}) were found."
+    shown = [code_span(p) for p in paths[:PIPELINE_PATHS]]
+    if len(paths) > PIPELINE_PATHS:
+        shown.append(f"{len(paths) - PIPELINE_PATHS} more")
+    return f"Pipeline files read: {_join(shown)}."

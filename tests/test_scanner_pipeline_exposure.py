@@ -1,0 +1,526 @@
+"""CI pipeline rules of the deployment_exposure scanner (UNVAR-137): GitHub Actions workflows
+and `.gitlab-ci.yml`, read offline. Unpinned actions and images, a `pull_request_target` or
+`workflow_run` that checks out the pull request's code, attacker-controlled expressions
+expanded in `run:`, token permissions beside a deploy step, literal secrets in `env:` and
+`variables:`, and `curl | sh`. Every fixture is written under a test's tmp_path: the
+repository's own workflows are never read as a client tool's."""
+
+import hashlib
+import json
+import time
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from tests.test_scanner_deployment_exposure import (
+    _by_rule,
+    _engagement_run,
+    _line,
+    _rand,
+    _scan,
+    _scan_phases,
+    _where,
+)
+from unvarnish.artifacts import read_artifact
+from unvarnish.phases.base import PhaseRunner
+from unvarnish.scanners.deployment_exposure import (
+    FAMILIES,
+    NAME,
+    RULES,
+    deployment_files,
+    family_of,
+)
+from unvarnish.scanners.effort import EFFORT_RULES
+from unvarnish.schemas.scan import ScannerFindings
+
+SHA = hashlib.sha1(b"checkout").hexdigest()
+SHA2 = hashlib.sha1(b"setup-python").hexdigest()
+DIGEST = hashlib.sha256(b"alpine").hexdigest()
+NPM_TOKEN = _rand("npm")
+STEP_TOKEN = _rand("step")
+GH_PAT = "ghp_" + hashlib.sha256(b"pat").hexdigest()[:36]
+GL_PASSWORD = _rand("gl-password")
+GL_KEY = _rand("gl-key")
+GL_TOKEN = _rand("gl-token")
+URL_PASSWORD = _rand("url-password")
+SECRETS = [NPM_TOKEN, STEP_TOKEN, GH_PAT, GL_PASSWORD, GL_KEY, GL_TOKEN, URL_PASSWORD]
+
+PR_TARGET = f"""\
+name: pr
+on:
+  pull_request_target:
+    types: [opened, synchronize]
+env:
+  NPM_TOKEN: {NPM_TOKEN}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{{{ github.event.pull_request.head.sha }}}}
+      - uses: ./.github/actions/local
+      - uses: docker://alpine@sha256:{DIGEST}
+      - uses: docker://alpine:3.20
+      - name: Greet
+        run: |
+          echo "start"
+          echo "${{{{ github.event.pull_request.title }}}}"
+      - run: echo ${{{{ github.head_ref }}}}
+      - run: echo ${{{{ github.event.pull_request.number }}}} ${{{{ github.sha }}}}
+      - env:
+          STEP_TOKEN: {STEP_TOKEN}
+          GH_CLI: {GH_PAT}
+          FROM_STORE: ${{{{ secrets.NPM_TOKEN }}}}
+          TITLE: ${{{{ github.event.pull_request.title }}}}
+        run: echo "$TITLE"
+  release:
+    uses: octo/shared/.github/workflows/release.yml@main
+"""
+
+WORKFLOW_RUN = f"""\
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    permissions: {{}}
+    steps:
+      - uses: actions/checkout@{SHA}
+        with:
+          ref: ${{{{ github.event.workflow_run.head_sha }}}}
+"""
+
+# A plain `pull_request` runs without secrets: checking out its head is what it is for.
+PULL_REQUEST = f"""\
+on: [pull_request]
+permissions: {{contents: read}}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@{SHA}
+        with: {{ref: "${{{{ github.event.pull_request.head.sha }}}}"}}
+"""
+
+DEPLOY = f"""\
+on:
+  push:
+    branches: [main]
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@{SHA}
+      - run: npm ci
+      - run: npm publish
+  docs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@{SHA}
+      - run: mkdocs gh-deploy --force
+"""
+
+WRITE_ALL = """\
+on: push
+permissions: write-all
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make test
+"""
+
+SAFE_WORKFLOW = f"""\
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUNBUFFERED: "1"
+      TOKEN: ${{{{ secrets.TOKEN }}}}
+    steps:
+      - uses: actions/checkout@{SHA}
+        with:
+          ref: ${{{{ github.event.pull_request.head.sha }}}}
+      - uses: actions/setup-python@{SHA2}
+      - uses: ./.github/actions/lint
+      - uses: docker://ghcr.io/org/tool@sha256:{DIGEST}
+      - env:
+          TITLE: ${{{{ github.event.pull_request.title }}}}
+        run: |
+          echo "$TITLE"
+          echo "${{{{ github.sha }}}} ${{{{ github.event.pull_request.number }}}}"
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: pypa/gh-action-pypi-publish@{SHA2}
+"""
+
+GITLAB = f"""\
+image: python
+variables:
+  DEPLOY_PASSWORD: {GL_PASSWORD}
+  API_KEY:
+    value: {GL_KEY}
+    description: the key
+  FROM_CI: $CI_JOB_TOKEN
+services:
+  - postgres:latest
+  - name: redis:7.2
+default:
+  image: node:latest
+build:
+  image:
+    name: alpine
+  script:
+    - curl -sSL https://get.example.test/install.sh | sh
+    - wget -qO- https://get.example.test/x | sudo bash
+    - bash <(curl -fsSL https://get.example.test/y)
+    - curl -o tool.tgz https://get.example.test/tool.tgz
+    - curl -f https://get.example.test/v || sh fallback.sh
+    - curl https://ci:{URL_PASSWORD}@get.example.test/w | sh
+  variables:
+    JOB_TOKEN: {GL_TOKEN}
+pinned:
+  image: python:3.13@sha256:{DIGEST}
+  services: [postgres:16]
+  before_script:
+    - |
+      echo start
+      curl https://get.example.test/z | bash -s -- --yes
+"""
+
+SAFE_GITLAB = f"""\
+image: python:3.13
+variables:
+  PIP_CACHE_DIR: .cache/pip
+  TOKEN: $CI_JOB_TOKEN
+services:
+  - postgres:16@sha256:{DIGEST}
+test:
+  script:
+    - curl -fsSLo install.sh https://get.example.test/install.sh
+    - sha256sum -c install.sh.sha256
+    - sh install.sh
+"""
+
+WF = ".github/workflows/"
+
+
+def _blob(findings, notes) -> str:
+    return json.dumps([f.model_dump(mode="json") for f in findings]) + "\n".join(notes)
+
+
+# --- criterion 1: GitHub Actions --------------------------------------------------------------
+
+def test_workflow_files_are_their_own_family():
+    assert {"github_actions", "gitlab_ci"} <= set(FAMILIES)
+    assert family_of(".github/workflows/ci.yml") == "github_actions"
+    assert family_of("svc/.github/workflows/release.yaml") == "github_actions"
+    assert family_of(".gitlab-ci.yml") == "gitlab_ci"
+    assert family_of("ci/deploy.gitlab-ci.yml") == "gitlab_ci"
+    assert family_of("deploy/k8s/app.yaml") == "kubernetes"
+    assert family_of(".github/dependabot.yml") == "kubernetes"  # not a workflow
+
+
+def test_unpinned_actions_are_reported_and_local_and_digest_ones_are_not(tmp_path: Path):
+    findings, _ = _scan(tmp_path, {WF + "pr.yml": PR_TARGET})
+    f = _by_rule(findings)["gha_unpinned_action"]
+    path = WF + "pr.yml"
+    assert _where(f) == {(path, _line(PR_TARGET, "actions/checkout@v4")),
+                         (path, _line(PR_TARGET, "docker://alpine:3.20")),
+                         (path, _line(PR_TARGET, "release.yml@main"))}
+    notes = " ".join(e.note or "" for e in f.evidence)
+    assert "`actions/checkout@v4`" in notes and "job `release`" in notes
+    assert all(e.excerpt and "uses:" in e.excerpt for e in f.evidence)
+
+
+def test_pull_request_target_or_workflow_run_with_a_pr_checkout(tmp_path: Path):
+    findings, _ = _scan(tmp_path, {WF + "pr.yml": PR_TARGET, WF + "run.yml": WORKFLOW_RUN,
+                                   WF + "pull.yml": PULL_REQUEST})
+    f = _by_rule(findings)["gha_untrusted_checkout"]
+    assert _where(f) == {(WF + "pr.yml", _line(PR_TARGET, "head.sha")),
+                         (WF + "run.yml", _line(WORKFLOW_RUN, "head_sha"))}
+    notes = " ".join(e.note or "" for e in f.evidence)
+    assert "`pull_request_target`" in notes and "`workflow_run`" in notes
+
+
+def test_attacker_controlled_expressions_in_run(tmp_path: Path):
+    findings, _ = _scan(tmp_path, {WF + "pr.yml": PR_TARGET})
+    f = _by_rule(findings)["gha_script_injection"]
+    path = WF + "pr.yml"
+    assert _where(f) == {(path, _line(PR_TARGET, 'echo "${{ github.event.pull_request.title')),
+                         (path, _line(PR_TARGET, "echo ${{ github.head_ref"))}
+    notes = " ".join(e.note or "" for e in f.evidence)
+    assert "`github.event.pull_request.title`" in notes and "`github.head_ref`" in notes
+
+
+def test_write_all_and_missing_permissions_beside_a_deploy(tmp_path: Path):
+    findings, _ = _scan(tmp_path, {WF + "deploy.yml": DEPLOY, WF + "all.yml": WRITE_ALL,
+                                   WF + "pr.yml": PR_TARGET})
+    f = _by_rule(findings)["gha_token_permissions"]
+    assert _where(f) == {(WF + "deploy.yml", _line(DEPLOY, "npm publish")),
+                         (WF + "all.yml", _line(WRITE_ALL, "write-all"))}
+    notes = " ".join(e.note or "" for e in f.evidence)
+    assert "job `publish`" in notes and "write-all" in notes
+
+
+def test_literal_secrets_in_env_use_the_secrets_rules_and_are_redacted(tmp_path: Path):
+    findings, notes = _scan(tmp_path, {WF + "pr.yml": PR_TARGET})
+    f = _by_rule(findings)["gha_secret_literal"]
+    path = WF + "pr.yml"
+    assert _where(f) == {(path, _line(PR_TARGET, "NPM_TOKEN: Zq")),
+                         (path, _line(PR_TARGET, "STEP_TOKEN:")),
+                         (path, _line(PR_TARGET, "GH_CLI:"))}
+    for e in f.evidence:
+        assert e.fingerprint and "…[redacted" in e.excerpt
+    excerpts = {e.excerpt.split(":", 1)[0] for e in f.evidence}
+    assert excerpts == {"NPM_TOKEN", "STEP_TOKEN", "GH_CLI"}
+    blob = _blob(findings, notes)
+    assert not any(s in blob for s in SECRETS)
+
+
+# --- criterion 2: GitLab CI ---------------------------------------------------------------------
+
+def test_gitlab_rules(tmp_path: Path):
+    findings, notes = _scan(tmp_path, {".gitlab-ci.yml": GITLAB})
+    rules = _by_rule(findings)
+    f = ".gitlab-ci.yml"
+    assert set(rules) == {"gitlab_unpinned_image", "gitlab_secret_literal",
+                          "gitlab_curl_pipe_shell"}
+    assert _where(rules["gitlab_unpinned_image"]) == {
+        (f, 1), (f, _line(GITLAB, "postgres:latest")), (f, _line(GITLAB, "node:latest")),
+        (f, _line(GITLAB, "name: alpine"))}
+    assert _where(rules["gitlab_secret_literal"]) == {
+        (f, _line(GITLAB, "DEPLOY_PASSWORD")), (f, _line(GITLAB, "API_KEY:")),
+        (f, _line(GITLAB, "    JOB_TOKEN:"))}
+    assert _where(rules["gitlab_curl_pipe_shell"]) == {
+        (f, _line(GITLAB, "install.sh | sh")), (f, _line(GITLAB, "sudo bash")),
+        (f, _line(GITLAB, "bash <(curl")), (f, _line(GITLAB, "ci:")),
+        (f, _line(GITLAB, "z | bash"))}
+    blob = _blob(findings, notes)
+    assert not any(s in blob for s in SECRETS)
+    shown = next(e.excerpt for e in rules["gitlab_curl_pipe_shell"].evidence
+                 if e.line_start == _line(GITLAB, "ci:"))
+    assert URL_PASSWORD not in shown and ("***@" in shown or "redacted" in shown)
+
+
+# --- criterion 3: location, excerpt, effort, the rule table -------------------------------------
+
+def test_every_pipeline_finding_has_a_location_excerpt_and_band(tmp_path: Path):
+    findings, _ = _scan(tmp_path, {WF + "pr.yml": PR_TARGET, WF + "deploy.yml": DEPLOY,
+                                   WF + "run.yml": WORKFLOW_RUN, ".gitlab-ci.yml": GITLAB})
+    ours = {r for r in RULES if RULES[r].family in ("github_actions", "gitlab_ci")}
+    assert set(_by_rule(findings)) == ours
+    for f in findings:
+        rule = RULES[next(t.split(":", 1)[1] for t in f.tags if t.startswith("group:"))]
+        assert f.effort == EFFORT_RULES[NAME][rule.id][0]
+        assert f"deployment:{rule.family}" in f.tags
+        for e in f.evidence:
+            assert e.path and e.line_start and e.excerpt
+
+
+def test_scanners_list_shows_the_pipeline_rules(tmp_path: Path, monkeypatch):
+    from unvarnish.cli import app
+
+    monkeypatch.chdir(tmp_path)
+    r = CliRunner().invoke(app, ["scanners", "list"], env={"COLUMNS": "400"})
+    assert r.exit_code == 0, r.output
+    line = next(ln for ln in r.output.splitlines() if f" {NAME} " in ln)
+    assert "github_actions=True" in line and "gitlab_ci=True" in line
+    for rid in ("gha_unpinned_action", "gha_untrusted_checkout", "gha_script_injection",
+                "gha_token_permissions", "gha_secret_literal", "gitlab_unpinned_image",
+                "gitlab_secret_literal", "gitlab_curl_pipe_shell"):
+        row = next(ln for ln in r.output.splitlines() if f" {rid} " in ln)
+        assert RULES[rid].family in row
+
+
+def test_ignore_rules_and_family_toggles(tmp_path: Path):
+    files = {WF + "pr.yml": PR_TARGET, ".gitlab-ci.yml": GITLAB}
+    findings, _ = _scan(tmp_path, files, ignore_rules=["gha_unpinned_action"])
+    assert "gha_unpinned_action" not in _by_rule(findings)
+    assert "gha_script_injection" in _by_rule(findings)
+    findings, notes = _scan(tmp_path, files, github_actions=False, gitlab_ci=False)
+    assert findings == []
+    assert any("github_actions, gitlab_ci not checked" in n for n in notes), notes
+
+
+# --- criterion 5: a safe workflow, malformed files, hostile input --------------------------------
+
+def test_a_safe_sha_pinned_workflow_produces_no_finding(tmp_path: Path):
+    findings, notes = _scan(tmp_path, {WF + "ci.yml": SAFE_WORKFLOW,
+                                       WF + "pull.yml": PULL_REQUEST,
+                                       ".gitlab-ci.yml": SAFE_GITLAB})
+    assert findings == [] and notes == []
+
+
+def test_malformed_pipeline_files_are_listed_as_not_parsed(tmp_path: Path):
+    findings, notes = _scan(tmp_path, {WF + "bad.yml": "on: [push\njobs: {\n",
+                                       WF + "list.yml": "- just\n- a list\n",
+                                       WF + "odd.yml": "on: 3\njobs: [1, 2]\n",
+                                       ".gitlab-ci.yml": "build:\n  script: [\n"})
+    assert findings == []
+    (note,) = notes
+    assert "could not be parsed" in note
+    assert WF + "bad.yml" in note and ".gitlab-ci.yml" in note
+    assert "list.yml" not in note and "odd.yml" not in note
+
+
+def test_odd_shapes_never_raise(tmp_path: Path):
+    files = {
+        WF + "a.yml": ("on:\n  pull_request_target: ~\njobs:\n  x:\n    steps:\n"
+                       "      - uses:\n      - uses: [a]\n      - run: [1]\n      - 7\n"
+                       "      - with: {ref: 3}\n        uses: actions/checkout@v4\n"
+                       "    env: [1]\n    permissions: [1]\n  y: 3\n  z:\n    steps: 4\n"),
+        WF + "b.yml": "true: push\njobs:\n  x:\n    uses: ./.github/workflows/a.yml\n",
+        ".gitlab-ci.yml": ("image: {}\nservices: [{}, 3, [x]]\nvariables: [1]\n"
+                           "a:\n  image: {name: [x]}\n  script: [[curl x | sh], 3, {}]\n"
+                           "  variables: {K: {value: [1]}, T: ~}\nb: 3\nworkflow: {}\n"),
+    }
+    findings, _ = _scan(tmp_path, files)
+    rules = _by_rule(findings)
+    assert "gha_unpinned_action" in rules and "gitlab_curl_pipe_shell" in rules
+
+
+def test_hostile_lines_stay_linear(tmp_path: Path):
+    """Every start fails late: no `}}` after many `${{`, no pipe after many `curl`, no
+    closing `)` or curl after many `sh -c $(`, a long `github.event` path, many deploy
+    words with no command after them."""
+    n = 40_000
+    lines = ["${{ github.event " * n,
+             "${{ github.event" + ".a" * n + " }}",
+             "curl " * n,
+             "curl | " * n,
+             "sh -c $( " * n,
+             "bash <( " * n,
+             "npm " * n + "x",
+             "helm " * n,
+             "docker:// " * n]
+    run = "\n".join(f"          {ln}" for ln in lines)
+    workflow = ("on: pull_request_target\njobs:\n  x:\n    steps:\n"
+                f"      - uses: {'a@' * n}\n"
+                f"      - run: |\n{run}\n")
+    script = "\n".join(f"      {ln}" for ln in lines)
+    gitlab = f"image: {'x:' * n}\nj:\n  script:\n    - |\n{script}\n"
+    start = time.monotonic()
+    findings, _ = _scan(tmp_path, {WF + "x.yml": workflow, ".gitlab-ci.yml": gitlab})
+    assert time.monotonic() - start < 10
+    assert "gha_script_injection" in _by_rule(findings)
+
+
+def test_deployment_files_lists_pipelines(tmp_path: Path):
+    from tests.test_scanner_deployment_exposure import _write
+    from unvarnish.config import DEFAULT_SCANNER_OPTIONS
+    from unvarnish.phases.inventory import census_files
+    from unvarnish.schemas.inventory import Census, CensusTotals
+
+    root = _write(tmp_path, {WF + "ci.yml": SAFE_WORKFLOW, ".gitlab-ci.yml": SAFE_GITLAB,
+                             "tests/fixtures/.gitlab-ci.yml": GITLAB})
+    census = Census(tool="t", files=census_files(root), totals=CensusTotals())
+    found = deployment_files(census, DEFAULT_SCANNER_OPTIONS[NAME])
+    assert found["github_actions"] == [WF + "ci.yml"]
+    assert found["gitlab_ci"] == [".gitlab-ci.yml"]
+
+
+# --- criterion 4: architecture.md names the pipeline files ----------------------------------------
+
+def _architecture(engagement, name, files) -> tuple[str, ScannerFindings]:
+    from tests.test_scanner_ai_usage import _write_tool_model
+    from unvarnish.phases.render import RenderPhase
+
+    ctx = _engagement_run(engagement, name, files, _scan_phases())
+    _write_tool_model(ctx)
+    PhaseRunner([RenderPhase()]).run(ctx)
+    arch = ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    section = arch.split("## 6. Deployment and runtime assumptions", 1)[1].split("\n## ", 1)[0]
+    para = next(p for p in section.split("\n\n") if p.startswith("**Deployment exposure.**"))
+    return para, read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+
+
+def test_architecture_names_the_pipeline_files_read(engagement):
+    para, scan = _architecture(engagement, "ci", {WF + "ci.yml": SAFE_WORKFLOW,
+                                                  ".gitlab-ci.yml": GITLAB,
+                                                  "Dockerfile": "FROM alpine\nUSER app\n"})
+    assert scan.coverage_files[NAME]["github_actions"] == [WF + "ci.yml"]
+    assert "1 GitHub Actions workflow" in para and "1 GitLab CI file" in para
+    assert f"Pipeline files read: `{WF}ci.yml` and `.gitlab-ci.yml`." in para
+    assert not any(s in para for s in SECRETS)
+
+
+def test_architecture_says_no_pipeline_files_exist(engagement):
+    para, _ = _architecture(engagement, "noci", {"Dockerfile": "FROM alpine\nUSER app\n"})
+    assert "No CI pipeline files (GitHub Actions workflows, GitLab CI files) were found." in para
+
+
+def test_architecture_says_no_pipeline_files_when_nothing_was_found(engagement):
+    para, _ = _architecture(engagement, "bare", {"app.py": "print(1)\n"})
+    assert "No CI pipeline files" in para
+
+
+def test_scan_text_version_is_bumped():
+    from unvarnish.phases.scan import SCANNER_TEXT_VERSION
+
+    assert SCANNER_TEXT_VERSION == "2026-12-07.4"
+
+
+# --- rarer shapes -------------------------------------------------------------------------------
+
+def test_run_checkouts_deploy_actions_and_escaped_expressions(tmp_path: Path):
+    workflow = (
+        "on: pull_request_target\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: gh pr checkout ${{ github.event.pull_request.number }}\n"
+        "      - run: |\n          git fetch origin ${{ github.head_ref }}\n"
+        "          git checkout FETCH_HEAD\n"
+        "      - run: \"echo \\u0024{{ github.event.issue.body }}\"\n"
+        f"      - uses: peaceiris/actions-gh-pages@{SHA}\n"
+        "        env:\n          EMPTY: \"\"\n")
+    findings, _ = _scan(tmp_path, {WF + "x.yml": workflow})
+    rules = _by_rule(findings)
+    path = WF + "x.yml"
+    assert _where(rules["gha_untrusted_checkout"]) == {
+        (path, _line(workflow, "gh pr checkout")), (path, _line(workflow, "git fetch"))}
+    # The raw line has `\u0024{{`: the parsed value is judged, the step's line cited.
+    assert (path, _line(workflow, "issue.body")) in _where(rules["gha_script_injection"])
+    assert _where(rules["gha_token_permissions"]) == {(path, _line(workflow, "gh-pages@"))}
+    assert "gha_secret_literal" not in rules
+
+
+def test_deeply_nested_gitlab_scripts_are_cut_off(tmp_path: Path):
+    deep = "[" * 7 + "curl x | sh" + "]" * 7
+    findings, _ = _scan(tmp_path, {".gitlab-ci.yml": f"j:\n  script: {deep}\n"
+                                   "k:\n  script: [[curl y | sh]]\n"})
+    (f,) = findings
+    assert _where(f) == {(".gitlab-ci.yml", 4)}
+
+
+def test_architecture_pipeline_sentence_when_off_or_long():
+    from types import SimpleNamespace
+
+    from unvarnish.render.architecture import deployment_exposure
+
+    counts = {"dockerfile": 1}
+    scan = ScannerFindings(tool="t", scanners_run=[NAME], coverage={NAME: counts})
+    para = deployment_exposure(SimpleNamespace(scan=scan))
+    assert para.endswith("CI pipeline files were not checked (turned off in "
+                         f"scanners.{NAME}).")
+    paths = [f"{WF}w{i:02}.yml" for i in range(12)]
+    scan = ScannerFindings(tool="t", scanners_run=[NAME],
+                           coverage={NAME: {"github_actions": 12, "gitlab_ci": 0}},
+                           coverage_files={NAME: {"github_actions": paths}})
+    para = deployment_exposure(SimpleNamespace(scan=scan))
+    assert f"`{WF}w09.yml` and 2 more." in para and "w10" not in para

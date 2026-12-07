@@ -69,6 +69,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   password containing an unencoded `/` is neither reported nor masked.
   PyYAML parses about 0.5 MB a second, so a multi-megabyte manifest with `apiVersion` and
   `kind` costs seconds per file.
+- [UNVAR-137] The CI pipeline rules read only GitHub Actions workflows and `.gitlab-ci.yml`:
+  Jenkinsfiles, CircleCI, Azure Pipelines, Bitbucket Pipelines, Travis and Cloud Build files
+  are not read, nor composite actions (`action.yml`), GitLab `include:` files from other
+  projects or templates, or a `.gitlab-ci.yml` under another name set in the project's
+  settings. Script injection is checked in `run:` only (not `actions/github-script`'s
+  `script:`), `curl | sh` in GitLab scripts only, and a deploy step is recognised only by a
+  known command or action name. A workflow that is not valid YAML is listed as not parsed,
+  and architecture.md then says no pipeline files were found among those read.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no
