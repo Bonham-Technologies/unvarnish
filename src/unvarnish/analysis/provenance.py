@@ -199,15 +199,15 @@ def _stripped(line: str) -> str | None:
 
 def _assigned(line: str) -> str | None:
     """The key a line assigns with `=` or `:` (TOML, JSON), unquoted; None for another line."""
-    s = line.lstrip()
-    if s[:1] in ("\"", "'"):
-        end = s.find(s[0], 1)
+    text = line.lstrip()
+    if text[:1] in ("\"", "'"):
+        end = text.find(text[0], 1)
         if end < 0:
             return None
-        key, rest = s[1:end], s[end + 1:]
+        key, rest = text[1:end], text[end + 1:]
     else:
-        end = next((i for i, c in enumerate(s) if c in " \t=:"), len(s))
-        key, rest = s[:end], s[end:]
+        end = next((i for i, c in enumerate(text) if c in " \t=:"), len(text))
+        key, rest = text[:end], text[end:]
     return key if key and rest.lstrip()[:1] in ("=", ":") else None
 
 
