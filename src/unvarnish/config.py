@@ -33,7 +33,10 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     "oversized_files": {"file_lines": 1500, "function_lines": 150, "html_script_lines": 500},
     "bus_factor": {"single_author_share": 0.9},
     "generated_bulk": {"commit_lines": 2000},
-    "dependencies": {"offline": True},
+    # Rules can be switched off, and private package names kept from the registry check
+    # (UNVAR-134).
+    "dependencies": {"offline": True, "internal_packages": [], "ignore_rules": [],
+                     "max_evidence": 25},
     "secrets": {"use_gitleaks": True},
     "hardcoded_infra": {"max_evidence": 25, "include_tests": False},
     "vendored_bulk": {"binary_bytes": 1_000_000},

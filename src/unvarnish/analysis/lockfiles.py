@@ -34,6 +34,7 @@ import yaml
 from unvarnish.analysis.licences import normal_name
 from unvarnish.export.sbom import exact_version
 from unvarnish.scanners.hardcoded_infra import mask_userinfo
+from unvarnish.scanners.secrets import mask_spec
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
 # A monorepo's lockfile can run to tens of megabytes; one over this is noted, not parsed.
@@ -76,15 +77,16 @@ def _folder_key(path: str) -> str:
 def _entry(name: object, version: object, **kw) -> Locked | None:
     """A Locked for a name and version as a lockfile wrote them; None for a local package or
     one without a usable name or version."""
-    if not isinstance(name, str) or not name or "://" in name:
-        return None
+    if not isinstance(name, str) or not name or ":" in name:
+        return None  # a URL or git spec, never a package name (no ecosystem here has ':')
     if not isinstance(version, str) or not version.strip():
         return None
     version = version.strip()
     if version.startswith(LOCAL_VERSION_PREFIXES):
         return None
-    if version.startswith(URL_VERSION_PREFIXES) or "://" in version:
-        return Locked(name=name, version=None, constraint=mask_userinfo(version), **kw)
+    masked = mask_spec(mask_userinfo(version))
+    if version.startswith(URL_VERSION_PREFIXES) or "://" in version or masked != version:
+        return Locked(name=name, version=None, constraint=masked, **kw)
     return Locked(name=name, version=version, **kw)
 
 
@@ -134,11 +136,12 @@ def parse_package_lock(text: str) -> list[Locked]:
     return out
 
 
-def _package_lock_packages(packages: dict) -> list[Locked]:
-    """The root ("") and each workspace folder declare what their package.json's dependencies
-    and devDependencies name, as the manifest parser reads them; peer and optional
-    dependencies are not declarations. A member's package resolves to its own
-    node_modules copy if it has one, else the root's hoisted one."""
+def package_lock_owners(packages: dict) -> dict[str, set[str]]:
+    """Install path -> the workspace folders whose package.json declares it. The root ("")
+    and each workspace folder declare what their package.json's dependencies and
+    devDependencies name, as the manifest parser reads them; peer and optional dependencies
+    are not declarations. A member's package resolves to its own node_modules copy if it
+    has one, else the root's hoisted one."""
     owners: dict[str, set[str]] = defaultdict(set)
     for folder, info in packages.items():
         if "node_modules/" in folder:
@@ -151,6 +154,13 @@ def _package_lock_packages(packages: dict) -> list[Locked]:
                 if path not in packages:
                     path = f"node_modules/{name}"  # hoisted to the root
                 owners[path].add(member)
+    return owners
+
+
+def _package_lock_packages(packages: dict) -> list[Locked]:
+    """Every installed package, direct when a workspace folder declares it
+    (`package_lock_owners`)."""
+    owners = package_lock_owners(packages)
     out = []
     for path, info in packages.items():
         if "node_modules/" not in path:
@@ -183,9 +193,12 @@ def _package_lock_v1(deps: dict, top: bool, out: list[Locked]) -> None:
 # --- npm: yarn.lock (classic v1 and berry) -------------------------------------------------------
 
 def _spec_name(spec: str) -> str:
-    """"@scope/ui@^1.2" -> "@scope/ui"; an alias "x@npm:real@^1" -> "real"."""
+    """"@scope/ui@^1.2" -> "@scope/ui"; an alias "x@npm:real@^1" -> "real". A key that is
+    a bare URL or git spec (`https://user:password@host/x.tgz`, `github:u:p@org/repo`) is
+    no name: no npm name holds a ':', so it comes back whole, never cut at its userinfo's
+    "@" into a part a URL mask no longer recognises."""
     at = spec.find("@", 1)
-    if at < 0:
+    if at < 0 or ":" in spec[:at]:
         return spec
     name, rng = spec[:at], spec[at + 1:]
     if rng.startswith("npm:") and rng.find("@", 5) > 0:
@@ -268,17 +281,29 @@ def _strip_peers(version: str) -> str:
     return version.split("(", 1)[0].split("_", 1)[0]
 
 
+def _pnpm_version(version: str) -> str:
+    """A pnpm version as a key or an importer writes it, without its peer suffix. A URL or
+    git spec (`https://user:password@host/x.tgz(react@18.2.0)`) is masked whole first
+    (`mask_userinfo`, `mask_spec`), then cut at its "(" only: a password may hold "_" or
+    "(", which must never cut it into a part the masks no longer recognise."""
+    if ":" not in version:
+        return _strip_peers(version)
+    return mask_spec(mask_userinfo(version)).split("(", 1)[0]
+
+
 def _pnpm_key(key: str, major: int) -> tuple[str | None, str | None]:
-    """A `packages` key: "/name/1.0.0" (v5), "/name@1.0.0" (v6) or "name@1.0.0" (v9)."""
+    """A `packages` key: "/name/1.0.0" (v5), "/name@1.0.0" (v6) or "name@1.0.0" (v9). The
+    name ends at the first "@" after a leading scope "@", so a version that is a URL or git
+    spec (`blob@https://user:password@host/x.tgz`) stays whole, and masked; a key with no
+    name in front of its spec (a ":" before that "@") has no name."""
     k = key.lstrip("/")
     if major and major < 6:
         name, _, version = k.rpartition("/")
         return (name or None), _strip_peers(version) or None
-    k = _strip_peers(k)
-    at = k.rfind("@")
-    if at <= 0:
-        return None, None
-    return k[:at], k[at + 1:]
+    at = k.find("@", 1)
+    if at < 0 or ":" in k[:at] or "(" in k[:at]:
+        return None, (_pnpm_version(k) if ":" in k else None)
+    return k[:at], _pnpm_version(k[at + 1:]) or None
 
 
 def parse_pnpm_lock(text: str) -> list[Locked]:
@@ -296,23 +321,25 @@ def parse_pnpm_lock(text: str) -> list[Locked]:
             for name, value in _object(importer.get(key) or {}, key).items():
                 version = value.get("version") if isinstance(value, dict) else value
                 if isinstance(version, str) and version:
-                    pair = (name, _strip_peers(version))
+                    pair = (name, _pnpm_version(version))
                     direct[pair] = direct.get(pair, True) and dev
                     owners[pair].add(_folder_key(str(folder)))
     out = []
     seen: set[tuple[str, str]] = set()
     for key, info in _object(data.get("packages") or {}, "packages").items():
         info = _object(info or {}, key)
-        name, version = _pnpm_key(key, major)
+        name, spec = _pnpm_key(key, major)
         name = info.get("name") or name
-        version = info.get("version") or version
+        version = info.get("version") or spec
         if (name, version) in seen:
             continue
         seen.add((name, version))
-        is_direct = (name, version) in direct
-        dev = direct[(name, version)] if is_direct else str(info.get("dev")) == "true"
+        # an importer names a URL or git package by the key's spec, not by its version
+        pair = (name, version) if (name, version) in direct else (name, spec)
+        is_direct = pair in direct
+        dev = direct[pair] if is_direct else str(info.get("dev")) == "true"
         entry = _entry(name, version, direct=is_direct, dev=dev,
-                       importers=frozenset(owners.get((name, version), ())))
+                       importers=frozenset(owners.get(pair, ())))
         if entry:
             out.append(entry)
     return out
