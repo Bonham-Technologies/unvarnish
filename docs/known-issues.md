@@ -85,6 +85,30 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   password containing an unencoded `/` is neither reported nor masked.
   PyYAML parses about 0.5 MB a second, so a multi-megabyte manifest with `apiVersion` and
   `kind` costs seconds per file.
+- [UNVAR-137] The CI pipeline rules read only GitHub Actions workflows and `.gitlab-ci.yml`:
+  Jenkinsfiles, CircleCI, Azure Pipelines, Bitbucket Pipelines, Travis and Cloud Build files
+  are not read, nor composite actions (`action.yml`), GitLab `include:` files from other
+  projects or templates, or a `.gitlab-ci.yml` under another name set in the project's
+  settings. Script injection is checked in `run:` only (not `actions/github-script`'s
+  `script:`), `curl | sh` in GitLab scripts only, and a deploy step is recognised only by a
+  known command or action name. Only `pull_request_target` and `workflow_run` count as
+  privileged: an `issue_comment` workflow that checks out the pull request
+  (`gh pr checkout`) is not reported, and `inputs.*`, `steps.*.outputs` and `env.*` are
+  not traced back to an untrusted source. A workflow that is not valid YAML is listed as
+  not parsed, and architecture.md then says no pipeline files were found among those read.
+  Each script line is judged alone: a `curl ... \` continued onto a `| sh` line is not
+  reported, nor a pipe into `sudo` with an option that takes an argument
+  (`| sudo -u root bash`) or into `sudo env A=1 bash`, nor `|& bash`. The checkout rule
+  matches the dotted form only (`github.event.pull_request.head.sha`, not
+  `github['event']['pull_request']['head']['sha']`), and a ref passed through `env:`
+  (`ref: ${{ env.PR_SHA }}`) is not traced back to the pull request. Script-line excerpts
+  show only what matched (`curl https://host/… | sh`, `${{ github.event.issue.title }}`,
+  `npm publish`, `gh pr checkout …`), so the reader opens the file for the rest of the line;
+  a download URL's host is hidden (`https://…`) whenever its word holds an `@` or its host
+  ends in anything but `/`, `?`, `#`, whitespace or its closing quote, so
+  `sh -c "$(curl https://host)"` shows no host. A file named `*.gitlab-ci.yml` (but not a
+  Compose or Dockerfile name) is read as GitLab CI even when it holds a Kubernetes manifest,
+  which was read as one before.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no

@@ -651,7 +651,7 @@ def test_every_rule_has_an_effort_band_and_a_title():
     assert set(EFFORT_RULES[NAME]) == set(RULES)
     for rid, rule in RULES.items():
         assert rule.id == rid and rule.family in {"compose", "dockerfile", "kubernetes",
-                                                  "terraform"}
+                                                  "terraform", "github_actions", "gitlab_ci"}
         assert rule.title and rule.impact and rule.remediation
         assert isinstance(rule.severity, Severity) and isinstance(rule.category, Category)
 
@@ -716,8 +716,9 @@ def test_scanner_makes_no_network_call_and_runs_no_binary(tmp_path: Path, monkey
 # --- criterion 5: no deployment files, unparsable files, the inputs hash -------------------------
 
 def test_a_tool_without_deployment_files_gets_one_note_and_no_findings(tmp_path: Path):
+    # A workflow is a deployment file since UNVAR-137: a CI config that is not one stands in.
     findings, notes = _scan(tmp_path, {"app.py": "print(1)\n",
-                                       ".github/workflows/ci.yml": "on: push\n"})
+                                       ".circleci/config.yml": "version: 2.1\n"})
     assert findings == []
     assert len(notes) == 1 and notes[0].startswith(f"{NAME}: not checked")
 

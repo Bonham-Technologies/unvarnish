@@ -2116,6 +2116,106 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   notes use the same mask. *Cost if wrong:* a password with both a raw "@" and a raw "/" (not
   a URL any client accepts) keeps its part after the "@".
 
+## CI pipeline rules in deployment_exposure (UNVAR-137)
+
+- **New rules in `deployment_exposure`, not a new scanner or binary (owner's choice, option
+  A).** GitHub Actions workflows and `.gitlab-ci.yml` are two more families with the same
+  machinery: PyYAML's node tree for line numbers, one finding per rule, `ignore_rules`, the
+  rule table in `scanners list`, effort bands, and malformed YAML listed as not parsed.
+  zizmor, actionlint or poutine would cover more at the price of an install and a binary in
+  the image. *Cost if wrong:* checks those tools make (cache poisoning, `GITHUB_ENV`
+  writes, artipacked credentials) are missed until a rule is added.
+- **Pinned means a full 40-character commit SHA**, or `@sha256:` plus 64 hex digits for a
+  `docker://` image; local `./` actions are not reported, and a reusable workflow at job
+  level (`uses: org/repo/.github/workflows/x.yml@main`) counts like an action. Medium,
+  security: a moved tag runs new code with the workflow's secrets. *Cost if wrong:* a
+  tool that pins first-party actions by tag on purpose gets a finding to dismiss.
+- **A privileged checkout is `actions/checkout` whose `ref` or `repository` names the pull
+  request's head** (`github.event.pull_request.head.*`, `github.head_ref`,
+  `github.event.workflow_run.head_*`, `github.event.workflow_run.pull_requests`,
+  `merge_commit_sha`, `refs/pull/`, matched ignoring case), or a `run:` with
+  `gh pr checkout` (any spacing), `refs/pull/`, or a `git checkout`/`fetch`/`pull`/`switch`
+  of those or of a `pull/<number>/head|merge` refspec however the number is written
+  (`pull/$PR/head`), in a workflow triggered by `pull_request_target` or `workflow_run`.
+  A plain checkout there takes the base, which is safe; under `pull_request` nothing is
+  reported. High. *Cost if wrong:* a workflow that checks out PR code only to read it
+  (labelling, diffs) is reported too.
+- **Script injection reads every `${{ github.event.* }}` and `github.head_ref` inside `run:`**,
+  except fields that are numbers, hashes, timestamps or flags (`number`, `id`, `sha`,
+  `head_sha`, `before`, `after`, `created_at`, `merged`, ...) and parts only people with
+  write access set (`repository`, `inputs`, `organization`, `installation`, `enterprise`).
+  The value through `env:` (the fix) is not reported. The index form
+  (`github['event']['issue']['title']`, `github['head_ref']`) reads the same, and
+  `toJSON(github)`, which dumps the whole event, is reported too. High. *Cost if wrong:* a
+  string field an attacker cannot set (a label's colour) is reported.
+- **Contexts are matched ignoring case, and a push's `commits` is untrusted.** GitHub's
+  expressions read `GitHub.Event.Issue.Title` as `github.event.issue.title`, so the
+  injection and checkout rules lowercase before comparing. `commits` is exempt only as
+  `pull_request.commits` (a count): `toJSON(github.event.commits)` carries every commit's
+  message and author. *Cost if wrong:* a push workflow that only logs
+  `toJSON(github.event.commits)` gets a finding to dismiss.
+- **`permissions: write-all` is reported wherever it appears; a missing block only beside a
+  deploy or publish step**: a known command (`npm publish`, `twine upload`, `docker push`,
+  `kubectl apply`, `terraform apply`, `gh release create`, ...) or an action named for it
+  (`*deploy*`, `*publish*`, `*release*`, `gh-pages`, `docker/build-push-action`, ...), in a
+  job with no `permissions` at job or workflow level. Medium. *Cost if wrong:* a deploy
+  through a custom script (`./deploy.sh`) is not recognised.
+- **Literal secrets use the secrets scanner's own rules**: each `env:` (workflow, job,
+  step) or GitLab `variables:` entry, also `{value: ...}`, is read by `scan_text` as the line
+  `KEY: value` (and `KEY: "value"` for a value with spaces), so placeholders such as
+  `${{ secrets.X }}` and `$CI_JOB_TOKEN` are skipped there as everywhere, and the excerpt is
+  cut after the key with a fingerprint. High. The secrets scanner reports the same value as a
+  credential. *Cost if wrong:* one leak shows as two findings, as for Compose files.
+- **GitLab images:** `image:` and `services:` (global, `default:` and each job; a string or
+  `name:`) tagged `latest` or untagged are low, dependency, as for Kubernetes; a tag or a
+  digest pins, and a `$VARIABLE` image is not judged. **`curl | sh`:** a script line
+  (`before_script`, `script`, `after_script`, nested lists flattened) where curl or wget is
+  piped into `sh`, `bash`, `zsh`, `dash`, `ksh` or `ash` (also through `sudo` or another
+  stage), or `bash <(curl ...)` / `sh -c "$(curl ...)"`. Medium. `||` is not a pipe.
+  *Cost if wrong:* a pipe into `python -` or a downloaded script run in a second line is
+  missed.
+- **Script-line excerpts are the matched fragment, never the line (QC fix).** A `run:` or
+  `script:` line can carry credentials no secrets rule recognises (`curl -u admin:pw`,
+  `--oauth2-bearer`, an `Authorization: Bearer|Basic|Token` or `Cookie:` header, `-b`,
+  `?key=`/`&sig=` values, a leading `X=value`, a token in a URL path), and masking each
+  shape would always miss the next one. So the four run-line rules show text the scanner
+  rebuilds from its own words: `${{ context }}` for an injection (up to three), the deploy
+  command (`npm publish`), `gh pr checkout …` or `git fetch … refs/pull/…`, and
+  `curl <scheme>://<host>/… | sh` (or `bash <(curl ...)`), whose host is shown only when it
+  is a plain host and port, its authority ends at `/`, `?`, `#`, unquoted whitespace, the
+  quote the URL was opened in or the end of the line, and no `@` appears anywhere in the
+  URL's word (quotes join a word as in the shell; read before the line is split on `|`);
+  otherwise `https://…`. A password cut short by `;`, `&`, `|`, a parenthesis, a backtick
+  or another quote (`"https://u:pw;rest@host"`) would otherwise leave its first part
+  passing for a host (second QC fix). Hits cited by a YAML node (`uses:`, `ref:`, `permissions:`, `image:`) show
+  `key: value` from the parsed scalar, since a flow mapping's line also holds its siblings
+  (`{uses: x@v1, with: {key: ...}}`). The result still passes `redact_excerpt`. *Cost if
+  wrong:* the excerpt no longer shows the options around the match, so a reader opens the
+  file at the cited line to see them, and a bare host closed by a parenthesis
+  (`sh -c "$(curl https://get.example.com)"`) shows as `https://…`.
+- **Linear on hostile input:** `${{ }}` is found with `str.find` (a `${{` with no `}}` after
+  it ends the search), a pipeline is split on `|` once, and every regex run is bounded or
+  possessive; a timing test feeds lines where every start fails late. **Aliases charge the
+  work budget by text read:** each scalar the pipeline rules read costs one node visit
+  per 200 characters (and per source line searched), so one long script aliased into
+  thousands of steps, jobs or `script:` lists, which would be scanned once per alias,
+  exhausts the 200,000-visit budget in seconds and the file is listed as not parsed, as
+  for Compose and Kubernetes. Hits found before that stay, as there. *Cost if wrong:* a
+  hand-written workflow over about 10 MB of scripts (the scanner reads files up to 5 MB)
+  would be listed as not parsed.
+- **File names keep the family they had before pipelines were read (second QC fix).** A
+  Compose name (`docker-compose.gitlab-ci.yml`, `.github/workflows/compose.yml`) or a
+  Dockerfile name is tested before the pipeline names, so such a file keeps its Compose or
+  Dockerfile findings. A YAML file in `.github/workflows/` with `apiVersion` and `kind` and
+  no top-level `jobs:` is read as a Kubernetes manifest, as before; every workflow has
+  `jobs:`, so one whose script writes a manifest stays a workflow. *Cost if wrong:* a
+  workflow written as one flow mapping (`{on: push, jobs: {...}}`) that also holds
+  `apiVersion:` and `kind:` text is read as a manifest, finds nothing and is counted as one.
+- **The pipeline files read are recorded by path (`coverage_files`, additive in the scan
+  artifact)** so architecture.md names them, up to ten, or says none were found; the scan
+  text version moved to 2026-12-07.4 so earlier scans rerun once. *Cost if wrong:* a tool
+  with hundreds of workflows lists ten and a count.
+
 ## Candidate verdict per tool (UNVAR-102)
 
 - **Fixed ordered rules, first match wins, and no model (owner's choice, option A).** A

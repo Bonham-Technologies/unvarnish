@@ -529,6 +529,20 @@ configuration error.
   build-output directories are read, because many projects keep Dockerfiles there.
 - Secrets are shown as `KEY=…[redacted N chars]` with a fingerprint; to see the value, open
   the cited line. The secrets scanner may report the same value as a credential.
+- CI pipelines (UNVAR-137): `.github/workflows/*.yml` and `*.yaml` (in any directory's
+  `.github/workflows/`) and `.gitlab-ci.yml` (or `*.gitlab-ci.yml`) are read as the
+  `github_actions` and `gitlab_ci` families (a Compose or Dockerfile name there stays
+  Compose or Dockerfile, and a Kubernetes manifest in `.github/workflows/`, one with
+  `apiVersion` and `kind` and no `jobs:`, stays Kubernetes); turn either off with
+  `scanners.deployment_exposure.github_actions: false`, or drop one rule with
+  `ignore_rules: [gha_unpinned_action]`. Rules: `gha_unpinned_action`,
+  `gha_untrusted_checkout`, `gha_script_injection`, `gha_token_permissions`,
+  `gha_secret_literal`, `gitlab_unpinned_image`, `gitlab_secret_literal`,
+  `gitlab_curl_pipe_shell`. architecture.md's "Deployment exposure" paragraph ends with the
+  pipeline files read ("Pipeline files read: ...", up to ten), or says none were found. A
+  workflow or `.gitlab-ci.yml` that is not valid YAML is named in the "could not be parsed"
+  note under "Not analysed". Other CI systems (Jenkins, CircleCI, Azure Pipelines,
+  Bitbucket) are not read; the hygiene scanner still notes whether any CI exists.
 
 ## Sensitive data
 

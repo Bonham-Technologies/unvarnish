@@ -138,6 +138,15 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "tf_open_ingress": (M, "restrict the source ranges to known networks"),
         "tf_public_storage": (M, "make the storage private and serve files through signed "
                                  "URLs"),
+        "gha_unpinned_action": (S, "pin each action to a full commit SHA"),
+        "gha_untrusted_checkout": (M, "check out the base, or build pull requests in a "
+                                      "pull_request workflow"),
+        "gha_script_injection": (S, "pass the value through an environment variable"),
+        "gha_token_permissions": (S, "declare least-privilege permissions per job"),
+        "gha_secret_literal": (S, "rotate the credential and store it as an Actions secret"),
+        "gitlab_unpinned_image": (S, "pin each image to a version or digest"),
+        "gitlab_secret_literal": (S, "rotate the credential and store it as a CI/CD variable"),
+        "gitlab_curl_pipe_shell": (S, "download, verify a checksum, then run"),
     },
 }
 

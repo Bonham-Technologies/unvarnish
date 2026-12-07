@@ -365,7 +365,7 @@ Scanner notes:
 - dependencies: registry check: not checked (offline mode); declared packages were not looked up on deps.dev, so a package name no registry publishes (one an AI assistant invented, say) is not flagged (set scanners.dependencies.offline: false, then rerun)
 - end_of_life: no end-of-life data bundle; runtime and framework versions were not checked against end-of-life dates (run `unvarnish eol refresh` while online, or set UNVARNISH_EOL_DIR to a folder holding endoflife.json, then rerun)
 - sast: not checked (no rules directory configured; set scanners.sast.rules to a local Opengrep rules directory)
-- deployment_exposure: not checked (no deployment files found: Compose files, Dockerfiles, Kubernetes manifests, Terraform files)
+- deployment_exposure: not checked (no deployment files found: Compose files, Dockerfiles, Kubernetes manifests, Terraform files, GitHub Actions workflows, GitLab CI files)
 
 1 model finding was rejected on verification and is excluded above; it remains in `analysis/findings.json` for inspection.
 
