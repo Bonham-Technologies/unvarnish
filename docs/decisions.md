@@ -2620,6 +2620,17 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   wrong:* a low-criticality tool with one critical finding that is cheap to fix is proposed for
   retirement; the why line says the reason and asks to confirm nobody relies on it, and
   `must_keep` overrides it.
+- **A tool rule 7 retires is never a merge partner.** Rule 2 skips, as a partner, any tool
+  that meets rule 7's test (a critical finding, criticality `low` or status `abandoned`,
+  criticality not `high`, not in `must_keep`), as it already skips tools named in
+  `consolidation.retire`; the test is applied to the partner whatever rule the partner itself
+  ends on, so the choice does not depend on rule order. Without this, a business-critical tool
+  with more findings was told to merge into an abandoned tool the same brief proposed to
+  retire. The tool then merges into another candidate, or goes on down the rules; its facts
+  may still name the retired tool as the one sharing the most rows, which is true. Whether a
+  high-criticality tool should ever merge into a lower-criticality one is left to the owner.
+  *Cost if wrong:* a tool whose only overlap is with a tool rule 7 retires gets fix or keep
+  instead of merge.
 - **The verdict facts gain a business context line only when the engagement records any**
   ("business context: criticality low, users 10-50, no owner recorded", or "business context
   not recorded"), so engagements without context keep their facts. *Cost if wrong:* none

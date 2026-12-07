@@ -681,7 +681,9 @@ rules run in order and the first that matches wins:
 - **Merge.** "Ranks ahead" means fewer critical and high findings, then more capabilities,
   then listed first in `engagement.yaml`. Only tools that rank ahead of it and share more than
   half of its capabilities are candidates (exactly half is not a merge), never a tool named in
-  `consolidation.retire`; its partner is the candidate it shares the most matrix rows with, a
+  `consolidation.retire` nor one that rule 7 retires (a critical finding, criticality `low`
+  or status `abandoned`, criticality not `high`, not in `consolidation.must_keep`), so no tool
+  is told to merge into a tool the brief proposes to retire; its partner is the candidate it shares the most matrix rows with, a
   tie going to the better-ranked one. So of two overlapping tools only the weaker one merges
   and the other goes on down the rules. Merge needs the capability matrix, so it never fires
   without a model, for a tool without a tool model, or when capability grouping failed.
@@ -695,8 +697,9 @@ rules run in order and the first that matches wins:
   below). Rule 7 runs after rule 2 and before rule 3, in the table's order; it is numbered 7
   so that rules 1 to 6 keep their numbers. A high-criticality tool is never retired by a
   rule, abandoned or not: only `consolidation.retire` retires it. High findings alone, medium
-  criticality, `pilot` and `production` never trigger rule 7. Users, team and notes are facts,
-  not rules.
+  criticality, `pilot` and `production` never trigger rule 7. A tool rule 7 retires is no
+  merge partner for rule 2 (see "Merge"), though the facts may still name it as the tool
+  sharing the most rows. Users, team and notes are facts, not rules.
 - **Bus factor** is a fact, not a rule: the bus-factor scanner already reports single-author
   concentration as a high finding and a low bus factor as a medium one.
 - **Model evidence.** A tool counts as model-analysed only when both its tool model and its

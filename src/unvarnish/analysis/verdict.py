@@ -121,20 +121,27 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
     def rank(t: str) -> tuple[int, int, int]:  # lower is the better merge target
         return (_severe(by_tool[t]), -len(caps.get(t, ())), order[t])
 
+    # Tools rule 7 would retire (its predicate, whatever rule the tool itself ends on) are no
+    # merge partner: a tool is never told to merge into one the brief proposes to retire.
+    unrelied = {i.tool for i in inputs if i.by_severity.get("critical", 0) and unrelied_on(i)
+                and not _named(i.tool, c.must_keep)}
+
     out: list[ToolVerdict] = []
     for i in inputs:
         keep, retire = _named(i.tool, c.must_keep), _named(i.tool, c.retire)
         mine = caps.get(i.tool, set())
-        # Merge partners: tools ahead of it sharing more than half its capabilities. The partner
-        # shares the most rows, then ranks best (rank ends in engagement order, so no ties).
-        # With none, the facts name the closest tool (most rows, ties to the earlier tool).
+        # Merge partners: tools ahead of it sharing more than half its capabilities, neither
+        # named in `consolidation.retire` nor retired by rule 7. The partner shares the most
+        # rows, then ranks best (rank ends in engagement order, so no ties). With none, the
+        # facts name the closest tool (most rows, ties to the earlier tool), which may be one
+        # rule 7 retires.
         partner = closest = None
         overlap: dict[str, int] = {}
         if normalised and mine:
             overlap = {o.tool: len(mine & caps.get(o.tool, set())) for o in inputs
                        if o.tool != i.tool and not _named(o.tool, c.retire)}
             ahead = [(-n, rank(t), t) for t, n in overlap.items()
-                     if 2 * n > len(mine) and rank(t) < rank(i.tool)]
+                     if 2 * n > len(mine) and rank(t) < rank(i.tool) and t not in unrelied]
             if ahead:
                 partner = min(ahead)[2]
             elif any(overlap.values()):

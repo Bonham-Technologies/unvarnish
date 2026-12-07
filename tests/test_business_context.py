@@ -12,7 +12,7 @@ import yaml
 
 from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_render_documents import _phases
-from tests.test_verdicts import SHARED, _inp, _one
+from tests.test_verdicts import SHARED, _inp, _matrix, _one
 from unvarnish.analysis.context import (
     OWNER_TITLE,
     context_findings,
@@ -316,6 +316,49 @@ def test_retire_by_criticality_yields_to_must_keep_and_merge():
     assert (kept.verdict, kept.rule) == ("fix", 4)
     merged = _one(tool_verdicts([a, _inp("b")], SHARED, None, normalised=True), "a")
     assert (merged.verdict, merged.rule) == ("merge", 2)
+
+
+def _with(tool: str, ctx: ToolBusinessContext | None, **kw):
+    i = _inp(tool, **kw)
+    return type(i)(**{**i.__dict__, "context": ctx})
+
+
+def test_a_tool_rule_7_retires_is_never_a_merge_partner():
+    # QC repro: alpha ranks ahead of beta (fewer critical or high findings) and has all of
+    # beta's capabilities, but rule 7 retires it, so the business-critical beta must not be
+    # told to merge into it.
+    alpha = _with("alpha", _ctx(criticality="low", status="abandoned"), critical=1)
+    beta = _with("beta", _ctx(criticality="high"), critical=1, high=1)
+    matrix = _matrix(("alpha", "beta"), ("alpha", "beta"), ("alpha", "beta"))
+    out = tool_verdicts([alpha, beta], matrix, None, normalised=True)
+    a, b = _one(out, "alpha"), _one(out, "beta")
+    assert (a.verdict, a.rule) == ("retire", 7)
+    assert (b.verdict, b.rule, b.merge_into) == ("fix", 4, None)
+    assert "alpha" not in b.why
+    # the facts still say where its capabilities are
+    assert "3 of 3 capabilities also in `alpha`" in b.facts
+
+
+def test_merge_picks_another_partner_when_the_best_one_is_retired_by_rule_7():
+    # Without rule 7, alpha (all three of beta's rows) beats gamma (two of three).
+    alpha = _with("alpha", _ctx(status="abandoned"), critical=1)
+    beta = _with("beta", _ctx(criticality="high"), critical=1, high=1)
+    gamma = _with("gamma", None)
+    matrix = _matrix(("alpha", "beta", "gamma"), ("alpha", "beta", "gamma"), ("alpha", "beta"))
+    out = tool_verdicts([alpha, beta, gamma], matrix, None, normalised=True)
+    b = _one(out, "beta")
+    assert (b.verdict, b.rule, b.merge_into) == ("merge", 2, "gamma")
+    assert "`gamma`" in b.why and "2 of 3 capabilities also in `gamma`" in b.facts
+
+
+def test_a_must_keep_tool_stays_a_merge_partner_whatever_its_context():
+    alpha = _with("alpha", _ctx(criticality="low", status="abandoned"), critical=1)
+    beta = _with("beta", _ctx(criticality="high"), critical=1, high=1)
+    matrix = _matrix(("alpha", "beta"), ("alpha", "beta"), ("alpha", "beta"))
+    out = tool_verdicts([alpha, beta], matrix, ConsolidationConstraints(must_keep=["alpha"]),
+                        normalised=True)
+    assert (_one(out, "alpha").verdict, _one(out, "alpha").rule) == ("fix", 4)
+    assert (_one(out, "beta").verdict, _one(out, "beta").merge_into) == ("merge", "alpha")
 
 
 def test_retire_by_criticality_says_why_and_the_facts_name_the_context():
