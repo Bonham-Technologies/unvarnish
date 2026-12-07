@@ -39,6 +39,7 @@ class ToolPaths:
         self.ai_usage = self.inventory / "ai-usage.json"  # written by scan (UNVAR-91)
         # written by scan (UNVAR-100)
         self.sensitive_data = self.inventory / "sensitive-data.json"
+        self.duplication = self.inventory / "duplication.json"  # written by scan (UNVAR-136)
         self.failures = self.analysis / "failures.json"
         self.findings_doc = self.docs / "findings.md"
         self.render_state = self.docs / "render-state.json"

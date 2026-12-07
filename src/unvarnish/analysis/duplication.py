@@ -1,0 +1,303 @@
+"""Duplicated code by token-window hashing (UNVAR-136), with the standard library only.
+
+Each file the duplication scanner compares becomes a *segment*: a sequence of units, each a
+tree-sitter leaf token (comments left out, so whitespace and comments never matter) or, for
+a language without a grammar, a normalised line (whitespace collapsed, blank lines dropped).
+A unit's value is a stable 61-bit hash of its text, so two tools hash alike.
+
+A rolling (Karp-Rabin) hash over every `gram` consecutive units, and winnowing (Schleimer,
+Wilkerson and Aiken, 2003) over every `window` consecutive gram hashes, selects about
+2 / (window + 1) of the positions as fingerprints. With `gram + window - 1 == threshold`,
+every run of `threshold` identical units shares at least one fingerprint, so:
+
+- within a tool, each fingerprint that occurs twice is extended to the maximal identical
+  run around it; runs of at least `threshold` units are clones, grouped by their content;
+- across tools, `compare` joins the persisted fingerprints alone (`shared_code`), never the
+  code.
+
+Every step is linear in the units: one pass to hash, one to winnow, and each clone extended
+once (a pair already inside a found clone is skipped), with the extension done by comparing
+slices of an `array`, in C.
+"""
+
+from __future__ import annotations
+
+import bisect
+import hashlib
+from array import array
+from collections import deque
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from unvarnish.analysis.treesitter import _kind_ids
+from unvarnish.schemas.comparison import SharedCode
+from unvarnish.schemas.duplication import DuplicationInventory
+
+PRIME = (1 << 61) - 1
+BASE = 1_000_003
+MAX_WINDOW = 32
+CHUNK = 256  # units compared per slice while extending a clone
+Method = Literal["tokens", "lines"]
+
+
+def window_sizes(threshold: int) -> tuple[int, int]:
+    """(gram, window) whose winnowing guarantees a fingerprint in every run of `threshold`."""
+    window = max(1, min(MAX_WINDOW, threshold // 3))
+    return threshold - window + 1, window
+
+
+@dataclass
+class Segment:
+    """One file, notebook cell or inline script, as units."""
+
+    path: str
+    cell: int | None
+    language: str | None
+    method: Method
+    values: array = field(default_factory=lambda: array("q"))
+    lines: array = field(default_factory=lambda: array("l"))  # each unit's line
+
+    @property
+    def code_lines(self) -> int:
+        """Lines that hold at least one unit."""
+        lines = self.lines
+        return sum(1 for i in range(len(lines)) if i == 0 or lines[i] != lines[i - 1])
+
+
+def _value(salt: bytes, text: bytes, memo: dict[bytes, int]) -> int:
+    key = salt + text
+    v = memo.get(key)
+    if v is None:
+        v = int.from_bytes(hashlib.blake2b(key, digest_size=8).digest(), "big") % PRIME
+        memo[key] = v
+    return v
+
+
+def token_segment(seg: Segment, source: bytes, parser: Any, memo: dict[bytes, int],
+                  line_offset: int = 0) -> Segment:
+    """Fill `seg` with the leaf tokens of `source`'s parse tree, comments left out."""
+    tree = parser.parse(source)
+    comments = _kind_ids(tree.language, seg.language or "")[2]
+    values, lines = seg.values, seg.lines
+    cursor = tree.walk()
+    while True:
+        node = cursor.node
+        if node.kind_id not in comments:
+            if cursor.goto_first_child():
+                continue
+            start, end = node.start_byte, node.end_byte
+            if end > start:
+                values.append(_value(b"t", source[start:end], memo))
+                lines.append(node.start_point.row + 1 + line_offset)
+        while not cursor.goto_next_sibling():
+            if not cursor.goto_parent():
+                return seg
+
+
+def line_segment(seg: Segment, text: str, memo: dict[bytes, int],
+                 line_offset: int = 0) -> Segment:
+    """Fill `seg` with `text`'s normalised lines: whitespace collapsed, blank lines dropped."""
+    for n, raw in enumerate(text.splitlines(), start=1 + line_offset):
+        norm = " ".join(raw.split())
+        if norm:
+            seg.values.append(_value(b"l", norm.encode("utf-8"), memo))
+            seg.lines.append(n)
+    return seg
+
+
+def gram_hashes(values: array, gram: int) -> array:
+    """The rolling hash of every `gram` consecutive values."""
+    out = array("q")
+    n = len(values)
+    if n < gram:
+        return out
+    top = pow(BASE, gram - 1, PRIME)
+    h = 0
+    for v in values[:gram]:
+        h = (h * BASE + v) % PRIME
+    out.append(h)
+    for i in range(gram, n):
+        h = ((h - values[i - gram] * top) * BASE + values[i]) % PRIME
+        out.append(h)
+    return out
+
+
+def winnow(hashes: array, window: int) -> list[int]:
+    """Indices of the hashes winnowing selects: the minimum of every `window` consecutive
+    hashes, the rightmost on a tie, each recorded once. Empty when there are fewer than
+    `window` hashes (the segment is shorter than the threshold)."""
+    if len(hashes) < window:
+        return []
+    picked: list[int] = []
+    dq: deque[int] = deque()
+    last = -1
+    for i, h in enumerate(hashes):
+        while dq and hashes[dq[-1]] >= h:
+            dq.pop()
+        dq.append(i)
+        if dq[0] <= i - window:
+            dq.popleft()
+        if i >= window - 1 and dq[0] != last:
+            last = dq[0]
+            picked.append(last)
+    return picked
+
+
+@dataclass(frozen=True)
+class Place:
+    segment: int
+    line_start: int
+    line_end: int
+
+
+@dataclass
+class CloneGroup:
+    units: int  # identical units in each place
+    places: list[Place]
+    method: Method
+
+    @property
+    def span(self) -> int:
+        return sum(p.line_end - p.line_start + 1 for p in self.places)
+
+
+@dataclass
+class Clones:
+    groups: list[CloneGroup]
+    duplicated_lines: int
+    lines: int
+    fingerprints: list[str]  # per segment, the persisted string (FileFingerprints)
+
+
+def _forward(vals: array, a: int, b: int) -> int:
+    k = 0
+    while vals[a + k:a + k + CHUNK] == vals[b + k:b + k + CHUNK]:
+        k += CHUNK
+    while vals[a + k] == vals[b + k]:
+        k += 1
+    return k
+
+
+def _backward(vals: array, a: int, b: int) -> int:
+    k = 0
+    while a - k - CHUNK >= 0 and vals[a - k - CHUNK:a - k] == vals[b - k - CHUNK:b - k]:
+        k += CHUNK
+    while vals[a - k - 1] == vals[b - k - 1]:
+        k += 1
+    return k
+
+
+def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clones:
+    """Clone groups within `segments` and each segment's fingerprints.
+
+    `thresholds` holds the minimum units of a clone per method ("tokens", "lines")."""
+    # One array of every segment's values, a unique negative sentinel before and after each,
+    # so no comparison runs across a segment's ends.
+    vals = array("q", [-1])
+    starts: list[int] = []
+    buckets: dict[int, list[int]] = {}
+    fingerprints: list[str] = []
+    for n, seg in enumerate(segments):
+        start = len(vals)
+        starts.append(start)
+        vals.extend(seg.values)
+        vals.append(-2 - n)
+        gram, window = window_sizes(thresholds[seg.method])
+        hashes = gram_hashes(seg.values, gram)
+        entries = []
+        for i in winnow(hashes, window):
+            h = hashes[i]
+            buckets.setdefault(h, []).append(start + i)
+            first, last = seg.lines[i], seg.lines[i + gram - 1]
+            entries.append(f"{h:x}:{first}" if first == last else f"{h:x}:{first}-{last}")
+        fingerprints.append(" ".join(entries))
+
+    pairs = sorted((ps[0], q) for ps in buckets.values() if len(ps) > 1 for q in ps[1:])
+    by_delta: dict[int, int] = {}  # offset between the places -> end of the last match
+    active: list[tuple[int, int, int, int]] = []  # matches whose first place holds x
+    groups: dict[tuple[int, bytes], set[int]] = {}
+    for x, y in pairs:
+        delta = y - x
+        if by_delta.get(delta, -1) > x:
+            continue  # inside a clone already found at this offset
+        active = [m for m in active if m[1] > x]
+        if any(a0 <= x and b0 <= y < b1 for a0, _, b0, b1 in active):
+            continue  # inside a clone already found at another offset (a repeated pattern)
+        back = _backward(vals, x, y)
+        length = back + _forward(vals, x, y)
+        a0, b0 = x - back, y - back
+        by_delta[delta] = a0 + length
+        active.append((a0, a0 + length, b0, b0 + length))
+        seg = bisect.bisect_right(starts, a0) - 1
+        if length < thresholds[segments[seg].method]:
+            continue
+        key = (length, hashlib.blake2b(vals[a0:a0 + length].tobytes(),
+                                       digest_size=16).digest())
+        groups.setdefault(key, set()).update((a0, b0))
+
+    out: list[CloneGroup] = []
+    duplicated: dict[int, set[int]] = {}
+    for (length, _), positions in groups.items():
+        places = []
+        for p in sorted(positions):
+            n = bisect.bisect_right(starts, p) - 1
+            lines = segments[n].lines
+            i = p - starts[n]
+            places.append(Place(n, lines[i], lines[i + length - 1]))
+            duplicated.setdefault(n, set()).update(lines[i:i + length])
+        n0 = places[0].segment
+        out.append(CloneGroup(units=length, places=places, method=segments[n0].method))
+    out.sort(key=lambda g: (-g.span, -len(g.places), g.places[0].segment,
+                            g.places[0].line_start))
+    return Clones(groups=out, duplicated_lines=sum(len(s) for s in duplicated.values()),
+                  lines=sum(s.code_lines for s in segments), fingerprints=fingerprints)
+
+
+# --- across tools: a join of the persisted fingerprints ---------------------------------------
+
+def _entries(inv: DuplicationInventory) -> list[tuple[int, list[tuple[int, int, int]]]]:
+    """Each file's lines compared and its fingerprints as (hash, first line, last line)."""
+    out = []
+    for f in inv.files:
+        fps = []
+        for entry in f.fingerprints.split():
+            digest, _, span = entry.partition(":")
+            first, _, last = span.partition("-")
+            fps.append((int(digest, 16), int(first), int(last or first)))
+        out.append((f.lines, fps))
+    return out
+
+
+def _covered(entries: list[tuple[int, list[tuple[int, int, int]]]], other: set[int]) -> int:
+    """Lines of these files under a fingerprint `other` holds too, at most each file's
+    lines compared."""
+    total = 0
+    for lines, fps in entries:
+        spans = sorted((a, b) for h, a, b in fps if h in other)
+        count, end = 0, 0
+        for a, b in spans:
+            if b > end:
+                count += b - max(a, end + 1) + 1
+                end = b
+        total += min(count, lines)
+    return total
+
+
+def shared_code(invs: Sequence[DuplicationInventory]) -> list[SharedCode]:
+    """Every pair of tools, in the order given: the lines of the smaller tool (fewer lines
+    compared; the first on a tie) whose fingerprints the other tool holds too, and their
+    share of its lines. Two sets made with different thresholds are not comparable."""
+    entries = [_entries(inv) for inv in invs]
+    sets = [{h for _, fps in e for h, _, _ in fps} for e in entries]
+    out: list[SharedCode] = []
+    for i, a in enumerate(invs):
+        for j in range(i + 1, len(invs)):
+            b = invs[j]
+            small, big = (i, j) if a.lines <= b.lines else (j, i)
+            row = SharedCode(tools=[a.tool, b.tool], smaller=invs[small].tool)
+            if (a.min_tokens, a.min_lines) == (b.min_tokens, b.min_lines):
+                row.lines = _covered(entries[small], sets[big])
+                row.share = row.lines / invs[small].lines if invs[small].lines else 0.0
+            out.append(row)
+    return out

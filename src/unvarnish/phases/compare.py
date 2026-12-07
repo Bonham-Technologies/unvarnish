@@ -14,6 +14,7 @@ from unvarnish.analysis.comparison import (
     risk_row,
     tool_summary,
 )
+from unvarnish.analysis.duplication import shared_code
 from unvarnish.analysis.effort import effort_days_part
 from unvarnish.analysis.verdict import VERDICT_RULES_VERSION, tool_verdicts, verdict_inputs
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
@@ -50,6 +51,7 @@ from unvarnish.schemas.comparison import (
 )
 from unvarnish.schemas.cost import CostEntry, Usage
 from unvarnish.schemas.diagrams import DiagramSet
+from unvarnish.schemas.duplication import DuplicationInventory
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.render import RenderState
@@ -85,6 +87,8 @@ class ToolInputs:
     errors: list[str]  # optional artifacts that exist but could not be read
     ai_usage: AIUsage | None = None  # None when the ai_usage scanner did not run (UNVAR-91)
     triage: TriageConfig | None = None  # the reviewer's triage (UNVAR-132)
+    # The duplication hash set; None when the scanner did not run (UNVAR-136)
+    duplication: DuplicationInventory | None = None
 
 
 def _optional[T](path: Path, cls: type[T], errors: list[str]) -> T | None:
@@ -116,6 +120,7 @@ def load_tool_inputs(eng: Engagement, tool: str) -> ToolInputs | None:
         errors=errors,
         ai_usage=_optional(p.ai_usage, AIUsage, errors),
         triage=active_triage(eng.config),
+        duplication=_optional(p.duplication, DuplicationInventory, errors),
     )
 
 
@@ -150,7 +155,7 @@ class ComparePhase:
         for tool in eng.tool_names():
             p = eng.tool_paths(tool)
             out += [p.census, p.metrics, p.git, p.dependencies, p.scanner_findings,
-                    p.tool_model, p.model_findings, p.ai_usage]
+                    p.tool_model, p.model_findings, p.ai_usage, p.duplication]
         return out
 
     def inputs_hash(self, ectx: EngagementContext) -> str:
@@ -263,15 +268,19 @@ class ComparePhase:
                     if r.recommended_tool not in models:
                         r.recommended_tool = f"{r.recommended_tool} (not a reviewed tool)"
 
+        # Shared code (UNVAR-136): a join of the tools' hash sets, no model call.
+        hashed = [i.duplication for i in inputs if i.duplication is not None]
+        shared = shared_code(hashed) if len(hashed) >= 2 else None
         verdicts = tool_verdicts(
             [verdict_inputs(i, r) for i, r in zip(inputs, risk, strict=True)], matrix,
-            eng.config.consolidation, normalised=norm is not None)
+            eng.config.consolidation, normalised=norm is not None, shared_code=shared)
         cmp = Comparison(
             tools=[i.tool for i in inputs], tools_with_model=list(models), tools_not_run=not_run,
             summaries=summaries,
             capability_matrix=matrix, unmapped_capabilities=unmapped,
             dropped_references=dropped, integration_map=integration, risk_table=risk,
-            consolidation=consolidation, verdicts=verdicts,
+            consolidation=consolidation, verdicts=verdicts, shared_code=shared,
+            shared_code_unchecked=[i.tool for i in inputs if i.duplication is None],
             skipped_reason="; ".join(skipped) or None,
             constraints=(None if eng.config.consolidation.is_empty()
                          else eng.config.consolidation),

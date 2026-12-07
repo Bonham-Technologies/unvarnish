@@ -1,0 +1,356 @@
+"""The duplication scanner (UNVAR-136): clone groups within a tool from a token-window hash over
+the tree-sitter tokens, normalised lines where a language has no grammar, and the hash sets
+compare joins across tools."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from unvarnish.analysis import duplication as dup
+from unvarnish.analysis.delta import group_count, group_of, match_findings
+from unvarnish.analysis.languages import Classification
+from unvarnish.cli import app
+from unvarnish.config import DEFAULT_SCANNER_OPTIONS
+from unvarnish.phases.inventory import census_files
+from unvarnish.scanners import builtin_scanners
+from unvarnish.scanners.base import ScanContext
+from unvarnish.scanners.duplication import DuplicationScanner
+from unvarnish.schemas.duplication import DuplicationInventory
+from unvarnish.schemas.finding import Category, Effort, Severity
+from unvarnish.schemas.git import GitStats
+from unvarnish.schemas.inventory import Census, CensusTotals, Dependencies, FileRecord, Metrics
+
+runner = CliRunner()
+
+# About 170 tokens: one clone at the default min_tokens (100).
+CLONE = '''def summarise_expenses(rows, currency="EUR", threshold=250):
+    totals = {}
+    flagged = []
+    for row in rows:
+        amount = float(row.get("amount", 0)) * RATES.get(row.get("currency"), 1.0)
+        key = (row["employee"], row["category"])
+        totals[key] = totals.get(key, 0.0) + amount
+        if amount > threshold and not row.get("receipt"):
+            flagged.append({"employee": row["employee"], "amount": round(amount, 2)})
+    report = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"currency": currency, "report": report, "flagged": flagged}
+'''
+
+# A second clone, sharing no long run with CLONE.
+OTHER = CLONE.replace("summarise_expenses", "tally").replace("row", "item").replace(
+    "amount", "value")
+
+
+def _unique(name: str, n: int = 6) -> str:
+    return "".join(f"def {name}_{i}(value):\n    return value * {i} + {len(name)}\n\n"
+                   for i in range(n))
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, body in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+    return root
+
+
+def _ctx(root: Path, records: list[FileRecord] | None = None, **options) -> ScanContext:
+    files = records if records is not None else census_files(root)
+    census = Census(tool="t", files=files, totals=CensusTotals())
+    return ScanContext(tool="t", source_root=root, census=census,
+                       metrics=Metrics(tool="t", files=[]),
+                       git=GitStats(tool="t", available=False),
+                       dependencies=Dependencies(tool="t", dependencies=[]),
+                       options={**DEFAULT_SCANNER_OPTIONS["duplication"], **options})
+
+
+def _run(root: Path, files: dict[str, str], **options):
+    ctx = _ctx(_write(root, files), **options)
+    return DuplicationScanner().run(ctx), ctx.inventory
+
+
+# --- AC1: one grouped maintainability finding ---
+
+def test_a_copied_function_is_one_grouped_finding_with_file_line_ranges(tmp_path):
+    findings, inv = _run(tmp_path, {
+        "app/a.py": _unique("alpha") + CLONE,
+        "app/b.py": "import os\n\n" + CLONE + _unique("beta"),
+        "app/c.py": _unique("gamma", 20),
+    })
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.scanner == "duplication" and f.category == Category.maintainability
+    assert f.title == "Duplicated code"
+    assert f.effort == Effort.M and "duplication.clones" in (f.effort_note or "")
+    assert group_of(f) == "duplication.clones" and group_count(f) == 1
+    a_start = _unique("alpha").count("\n") + 1
+    places = {(e.path, e.line_start, e.line_end) for e in f.evidence}
+    assert places == {("app/a.py", a_start, a_start + 10), ("app/b.py", 3, 13)}
+    assert all(e.excerpt is None for e in f.evidence)  # ranges, never code
+    assert "11 lines" in f.evidence[0].note
+    # The share is the duplicated lines over the lines compared.
+    assert inv.duplicated_lines == 22 and inv.clone_groups == 1
+    # Lines of code: blank lines and comments hold no token.
+    assert inv.lines == sum(len([ln for ln in b.splitlines() if ln.strip()]) for b in (
+        _unique("alpha") + CLONE, "import os\n\n" + CLONE + _unique("beta"),
+        _unique("gamma", 20)))
+    assert f"{inv.duplicated_lines / inv.lines:.1%}" in f.summary
+    assert "app/a.py" in f.summary and "app/b.py" in f.summary
+
+
+def test_no_clone_no_finding_but_the_hash_set_is_kept(tmp_path):
+    findings, inv = _run(tmp_path, {"a.py": CLONE, "b.py": _unique("beta", 20)})
+    assert findings == []
+    assert isinstance(inv, DuplicationInventory) and inv.clone_groups == 0
+    assert inv.files and all(f.fingerprints for f in inv.files)
+
+
+def test_three_copies_are_one_group_of_three_places(tmp_path):
+    findings, _ = _run(tmp_path, {f"m{i}.py": _unique(f"u{i}") + CLONE for i in range(3)})
+    (f,) = findings
+    assert group_count(f) == 1 and len(f.evidence) == 3
+    assert "3 places" in f.evidence[0].note
+
+
+def test_a_clone_below_min_tokens_is_not_reported(tmp_path):
+    findings, _ = _run(tmp_path, {"a.py": CLONE, "b.py": CLONE}, min_tokens=400)
+    assert findings == []
+
+
+def test_severity_follows_the_share(tmp_path):
+    files = {"a.py": CLONE, "b.py": CLONE}
+    (medium,), _ = _run(tmp_path / "m", files)
+    assert medium.severity == Severity.medium  # 100% of the lines compared
+    (low,), _ = _run(tmp_path / "l", {**files, "big.py": _unique("pad", 400)})
+    assert low.severity == Severity.low
+
+
+def test_groups_are_ranked_and_capped(tmp_path):
+    other = OTHER
+    files = {"a.py": CLONE + "\n" + _unique("x"), "b.py": CLONE, "c.py": other,
+             "d.py": _unique("y") + other, "e.py": other}
+    (f,), _ = _run(tmp_path, files, max_evidence=2)
+    assert group_count(f) == 2 and len(f.evidence) == 2
+    assert {e.path for e in f.evidence} <= {"c.py", "d.py", "e.py"}  # three places first
+
+
+def test_a_repeated_block_inside_one_file_is_found(tmp_path):
+    findings, _ = _run(tmp_path, {"a.py": CLONE + "\n\n" + CLONE.replace("def summarise_",
+                                                                          "def other_")})
+    (f,) = findings
+    assert {e.path for e in f.evidence} == {"a.py"} and len(f.evidence) == 2
+
+
+def test_comments_and_whitespace_are_ignored(tmp_path):
+    spaced = CLONE.replace("    totals = {}\n", "    # running totals\n    totals   =   {}\n\n")
+    findings, _ = _run(tmp_path, {"a.py": CLONE, "b.py": spaced})
+    assert len(findings) == 1
+
+
+@pytest.mark.parametrize(("option", "value"), [
+    ("min_tokens", 3), ("min_lines", 1), ("medium_share", 1.5), ("max_evidence", 0)])
+def test_bad_options_fail_the_scanner_not_the_run(tmp_path, option, value):
+    with pytest.raises(ValueError, match=option):
+        _run(tmp_path, {"a.py": CLONE}, **{option: value})
+
+
+def test_unreadable_and_oversized_files_are_skipped(tmp_path, monkeypatch):
+    from unvarnish.scanners import duplication as scanner
+
+    root = _write(tmp_path, {"a.py": CLONE, "b.py": CLONE})
+    ctx = _ctx(root)
+    (root / "b.py").unlink()  # listed in the census, gone from disk
+    monkeypatch.setattr(scanner, "MAX_PARSE_BYTES", 10_000)
+    (root / "big.py").write_text(CLONE * 100, encoding="utf-8")
+    ctx.census.files.append(FileRecord(path="big.py", bytes=1, lines=1, language="python",
+                                       classification=Classification.source, excluded=False,
+                                       exclusion_reason=None))
+    assert DuplicationScanner().run(ctx) == []
+    assert [f.path for f in ctx.inventory.files] == ["a.py"]
+
+
+# --- AC2: what is compared ---
+
+def test_vendored_generated_excluded_and_tests_are_left_out(tmp_path):
+    files = {"a.py": CLONE, "node_modules/x/index.py": CLONE, "gen/b.min.js": "x",
+             "dist/c.py": CLONE, "tests/test_d.py": CLONE}
+    root = _write(tmp_path, files)
+    records = census_files(root)
+    by_path = {r.path: r for r in records}
+    assert by_path["node_modules/x/index.py"].classification == Classification.vendored
+    assert by_path["tests/test_d.py"].classification == Classification.test
+    records.append(FileRecord(path="gen/e.py", bytes=1, lines=11, language="python",
+                              classification=Classification.generated, excluded=False,
+                              exclusion_reason=None))
+    (root / "gen" / "e.py").write_text(CLONE, encoding="utf-8")
+    assert by_path["dist/c.py"].excluded
+    ctx = _ctx(root, records)
+    assert DuplicationScanner().run(ctx) == []
+    assert [f.path for f in ctx.inventory.files] == ["a.py"]
+    ctx = _ctx(root, records, include_tests=True)
+    (f,) = DuplicationScanner().run(ctx)
+    assert {e.path for e in f.evidence} == {"a.py", "tests/test_d.py"}
+
+
+def test_scanners_list_shows_the_thresholds():
+    r = runner.invoke(app, ["scanners", "list"], env={"COLUMNS": "400"})
+    assert r.exit_code == 0, r.output
+    line = next(ln for ln in r.output.splitlines() if "duplication" in ln)
+    for option in ("min_tokens=100", "min_lines=10", "medium_share=0.05", "max_evidence=25",
+                   "include_tests=False"):
+        assert option in line, line
+
+
+def test_registered_and_the_scan_reruns():
+    from unvarnish.phases.scan import INVENTORIES, SCANNER_TEXT_VERSION
+
+    assert "duplication" in [s.name for s in builtin_scanners()]
+    assert INVENTORIES["duplication"] == "duplication"
+    assert SCANNER_TEXT_VERSION == "2026-12-07.3"
+
+
+# --- the hash set: hashes, never code ---
+
+def test_the_hash_set_holds_hashes_and_line_ranges_only(tmp_path):
+    _, inv = _run(tmp_path, {"a.py": CLONE, "b.py": _unique("b", 30)})
+    blob = json.dumps(inv.model_dump(mode="json"))
+    for word in ("summarise_expenses", "flagged", "threshold", "return value"):
+        assert word not in blob
+    entry = inv.files[0]
+    first = entry.fingerprints.split()[0]
+    digest, lines = first.split(":")
+    int(digest, 16)
+    start, _, end = lines.partition("-")
+    assert 1 <= int(start) <= int(end or start)
+
+
+def test_fingerprints_are_stable_across_runs_and_positions(tmp_path):
+    _, one = _run(tmp_path / "1", {"a.py": CLONE})
+    _, two = _run(tmp_path / "2", {"z.py": "x = 1\n" * 40 + CLONE})
+    hashes = [{fp.split(":")[0] for fp in inv.files[0].fingerprints.split()}
+              for inv in (one, two)]
+    assert hashes[0] and hashes[0] <= hashes[1]
+
+
+# --- AC5: languages without a grammar ---
+
+LINES_ONLY = "".join(f"      MOVE WS-AMOUNT-{i} TO WS-TOTAL-{i % 7}.\n" for i in range(14))
+
+
+def test_a_language_without_a_grammar_is_compared_by_normalised_lines(tmp_path):
+    root = _write(tmp_path, {"a.cbl": LINES_ONLY, "b.cbl": "\n".join(
+        "   " + ln.strip() + "   " for ln in LINES_ONLY.splitlines()) + "\n"})
+    records = [FileRecord(path=p, bytes=1, lines=14, language="cobol",
+                          classification=Classification.source, excluded=False,
+                          exclusion_reason=None) for p in ("a.cbl", "b.cbl")]
+    ctx = _ctx(root, records)
+    (f,) = DuplicationScanner().run(ctx)
+    assert "normalised lines" in f.summary and "cobol" in f.summary
+    assert all("normalised lines" in e.note for e in f.evidence)
+    assert ctx.inventory.line_hashed_languages == ["cobol"]
+    assert {e.method for e in ctx.inventory.files} == {"lines"}
+
+
+def test_a_grammar_that_failed_to_load_falls_back_to_lines(tmp_path):
+    root = _write(tmp_path, {"a.py": CLONE, "b.py": CLONE})
+    ctx = _ctx(root)
+    ctx.census.grammars_unavailable = ["python"]
+    (f,) = DuplicationScanner().run(ctx)
+    assert ctx.inventory.line_hashed_languages == ["python"]
+    assert "normalised lines" in f.summary
+
+
+# --- notebooks and HTML ---
+
+def test_notebook_cells_are_compared_and_cited_by_cell(tmp_path):
+    cell = {"cell_type": "code", "metadata": {}, "execution_count": 1, "outputs": [],
+            "source": CLONE.splitlines(keepends=True)}
+    nb = {"nbformat": 4, "nbformat_minor": 5, "metadata": {
+        "kernelspec": {"language": "python", "name": "python3"}},
+        "cells": [{"cell_type": "markdown", "metadata": {}, "source": ["# x\n"]}, cell,
+                  {**cell, "source": ["x = 1\n"]}, cell]}
+    (f,), _ = _run(tmp_path, {"n.ipynb": json.dumps(nb)})
+    assert {(e.path, e.cell, e.line_start, e.line_end) for e in f.evidence} == {
+        ("n.ipynb", 2, 1, 11), ("n.ipynb", 4, 1, 11)}
+
+
+def test_html_inline_scripts_are_compared_as_javascript(tmp_path):
+    script = "".join(f"  const total{i} = items.filter(x => x.ok).map(x => x.v * {i});\n"
+                     for i in range(12))
+    page = f"<html><body>\n<p>a</p>\n<script>\nfunction run() {{\n{script}}}\n</script>\n</body>"
+    (f,), _ = _run(tmp_path, {"a.html": page, "b.html": "<div>\n</div>\n" + page})
+    lines = {e.path: (e.line_start, e.line_end) for e in f.evidence}
+    assert lines["a.html"][0] in (3, 4) and lines["b.html"][0] == lines["a.html"][0] + 2
+
+
+# --- AC6: the 70K-line pathological fixture ---
+
+BOUND_SECONDS = 30
+
+
+def test_the_70k_line_fixture_and_a_copy_finish_within_the_bound(tmp_path, huge_html):
+    root = tmp_path / "huge"
+    root.mkdir()
+    shutil.copy(huge_html, root / "dashboard.html")
+    shutil.copy(huge_html, root / "copy.html")
+    ctx = _ctx(root)
+    t0 = time.monotonic()
+    (f,) = DuplicationScanner().run(ctx)
+    elapsed = time.monotonic() - t0
+    assert elapsed < BOUND_SECONDS, f"{elapsed:.1f} s"
+    assert group_count(f) == 50  # each script block is one clone of its copy
+    assert ctx.inventory.lines > 120_000
+    assert ctx.inventory.duplicated_lines == ctx.inventory.lines
+    # A small artifact: a fraction of the lines, no code.
+    size = len(json.dumps(ctx.inventory.model_dump(mode="json")))
+    assert size < 40 * ctx.inventory.lines
+
+
+def test_a_long_repeated_pattern_stays_linear(tmp_path):
+    body = "print('-' * 40)\n" * 20_000
+    t0 = time.monotonic()
+    findings, _ = _run(tmp_path, {"a.py": body, "b.py": body})
+    assert time.monotonic() - t0 < BOUND_SECONDS
+    assert findings and findings[0].evidence
+
+
+# --- AC7: the re-audit delta treats it as a grouped finding ---
+
+def test_delta_matches_by_group_and_reports_the_count_change(tmp_path):
+    other = OTHER
+    (before,), _ = _run(tmp_path / "1", {"a.py": CLONE, "b.py": CLONE})
+    (after,), _ = _run(tmp_path / "2", {"z.py": "x = 1\n" + CLONE, "b.py": CLONE,
+                                        "c.py": other, "d.py": other})
+    assert before.id != after.id
+    (entry,) = match_findings([before], [after], drift=50)
+    assert entry.status == "changed" and entry.matched_by == "group"
+    assert (entry.previous_count, entry.count) == (1, 2)
+
+
+# --- the join compare makes ---
+
+def test_shared_code_is_a_pure_join_of_two_hash_sets(tmp_path):
+    _, a = _run(tmp_path / "a", {"x.py": CLONE + _unique("a", 30)})
+    _, b = _run(tmp_path / "b", {"y.py": _unique("b", 4) + CLONE})
+    _, c = _run(tmp_path / "c", {"z.py": _unique("c", 30)})
+    a.tool, b.tool, c.tool = "a", "b", "c"
+    rows = {tuple(r.tools): r for r in dup.shared_code([a, b, c])}
+    assert set(rows) == {("a", "b"), ("a", "c"), ("b", "c")}
+    ab = rows[("a", "b")]
+    assert ab.smaller == "b" and ab.lines is not None and 5 <= ab.lines <= 11
+    assert ab.share == pytest.approx(ab.lines / b.lines)
+    assert rows[("a", "c")].lines == 0 and rows[("a", "c")].share == 0
+
+
+def test_hash_sets_made_with_other_thresholds_are_not_compared(tmp_path):
+    _, a = _run(tmp_path / "a", {"x.py": CLONE})
+    _, b = _run(tmp_path / "b", {"y.py": CLONE}, min_tokens=60)
+    a.tool, b.tool = "a", "b"
+    (row,) = dup.shared_code([a, b])
+    assert row.lines is None and row.share is None

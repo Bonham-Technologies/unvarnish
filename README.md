@@ -79,6 +79,7 @@ Deterministic, no model needed; options live under `scanners:` in `engagement.ya
 |---|---|---|
 | `secrets` | keys, tokens, passwords, connection strings, passwords in any scheme URL, unquoted secret values in YAML, INI, `.npmrc` and `.env`-style files, Kubernetes `env` literals, private keys, in the working tree (notebook cells and their stored outputs too, which the note marks "in cell output") and the full git history; adds gitleaks results when gitleaks is on PATH (always redacted) | `use_gitleaks` |
 | `oversized_files` | files and functions over size thresholds, HTML inline script | `file_lines`, `function_lines`, `html_script_lines` |
+| `duplication` | duplicated code: the share of a tool's lines of code in clone groups (runs of at least `min_tokens` identical tree-sitter tokens, comments and whitespace ignored; at least `min_lines` normalised lines in a language without a grammar, labelled as such) and its largest groups with `file:line` ranges, as one maintainability finding, medium from `medium_share` (default 5%), low below; source files only, tests with `include_tests`, inline scripts of HTML and notebook code cells included. Its hash set (`inventory/duplication.json`, hashes and line ranges, no code) gives the comparison its shared-code table | `min_tokens`, `min_lines`, `medium_share`, `max_evidence`, `include_tests` |
 | `hygiene` | missing tests, CI, README, license, linter config; TODO density; swallowed errors | |
 | `bus_factor` | single-author concentration | `single_author_share` |
 | `dependencies` | published advisories (osv-scanner, offline by default) and unpinned dependencies without a lockfile; packages notebooks install with `%pip install` or `!pip install` that no manifest declares; with an offline exploit data bundle (`unvarnish vulndata refresh`), an advisory in CISA's KEV catalog is critical and every advisory shows its EPSS score, which orders them (an older bundle than `max_data_age_days`, default 30, is noted); online (`offline: false`), package licences from deps.dev, and with a `licences` allowlist each licence outside it is a compliance finding (medium for copyleft, low otherwise) | `offline`, `enabled`, `osv_args`, `max_data_age_days`, `licences` |
@@ -247,7 +248,9 @@ Writes `comparison/comparison.json` and `comparison/comparison.md`: one paragrap
 capability matrix (one model call groups every tool's capabilities into cross-tool rows;
 anything it cannot group stays as its own row), an integration and data map (pure join of the
 tools' stores and external systems), a risk comparison table (pure join of the per-tool
-numbers), and, for two or more model-analysed tools, a consolidation proposal (one model call).
+numbers), a shared-code table (lines each pair of tools has in common and their share of the
+smaller tool, a pure join of the `duplication` scanner's hash sets), and, for two or more
+model-analysed tools, a consolidation proposal (one model call).
 Tools that were run without a model appear in the risk table and are flagged. With one tool the
 matrix and proposal are skipped and the document says so. The proposal is labelled a starting
 point for your own architecture work.

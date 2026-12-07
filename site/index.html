@@ -116,7 +116,7 @@
         <div class="container">
             <p class="eyebrow">What it finds</p>
             <h2>Deterministic scanners first, no model needed</h2>
-            <p class="section-lede">Fifteen scanners run before any model sees the code. Their
+            <p class="section-lede">Sixteen scanners run before any model sees the code. Their
                 findings are reproducible and carry their evidence. Without a model configured,
                 Unvarnish still writes the scanner-based findings document.</p>
             <div class="table-wrap">
@@ -128,6 +128,7 @@
                         <tr><td><code>dependencies</code></td><td>Published advisories through osv-scanner (offline by default), and unpinned dependencies without a lockfile. With the offline exploit data from <code>unvarnish vulndata refresh</code>, advisories known to be exploited (CISA KEV) are raised to critical and ordered by EPSS.</td></tr>
                         <tr><td><code>hardcoded_infra</code></td><td>URLs, internal hostnames, IP addresses, absolute paths and emails, with credentials masked.</td></tr>
                         <tr><td><code>oversized_files</code></td><td>Files and functions over size thresholds, and large inline scripts in HTML.</td></tr>
+                        <tr><td><code>duplication</code></td><td>Copied code: the duplicated share of each tool and its largest clone groups, with file and line ranges, and across tools the code two tools share. Hashes only, never the code.</td></tr>
                         <tr><td><code>hygiene</code></td><td>Missing tests, CI, README, licence or linter config; TODO density; swallowed errors.</td></tr>
                         <tr><td><code>bus_factor</code></td><td>Code concentrated in a single author.</td></tr>
                         <tr><td><code>vendored_bulk</code></td><td>Dependency or build directories and large binaries committed with the source.</td></tr>

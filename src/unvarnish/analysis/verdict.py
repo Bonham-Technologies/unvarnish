@@ -14,7 +14,7 @@ from unvarnish.analysis.comparison import normalise_name
 from unvarnish.analysis.triage import dismissed_kev, live_findings, without_dismissed
 from unvarnish.config import ConsolidationConstraints, TriageConfig
 from unvarnish.scanners.end_of_life import eol_counts
-from unvarnish.schemas.comparison import MatrixRow, RiskRow, ToolVerdict
+from unvarnish.schemas.comparison import MatrixRow, RiskRow, SharedCode, ToolVerdict
 from unvarnish.schemas.finding import Effort, Severity
 from unvarnish.schemas.inventory import Dependencies
 from unvarnish.schemas.scan import ScannerFindings
@@ -24,8 +24,11 @@ if TYPE_CHECKING:
 
 # Joins compare's inputs hash: a change to the rules reruns compare (its model calls come
 # from the cache) so every comparison carries verdicts from the current rules.
-VERDICT_RULES_VERSION = "2026-12-01.2"
+VERDICT_RULES_VERSION = "2026-12-07.2"
 LARGE_BANDS = (Effort.L, Effort.XL)  # the brief's "large" bands (UNVAR-99)
+# A merge verdict cites the code it shares with its partner from this share of the smaller
+# tool's lines (UNVAR-136). Cited evidence only: shared code never changes a verdict.
+SHARED_CODE_CITE_SHARE = 0.10
 
 WHY = {
     1: "The engagement config lists it under `consolidation.retire`.",
@@ -86,8 +89,10 @@ def _severe(i: VerdictInputs) -> int:
 
 def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
                   constraints: ConsolidationConstraints | None, *,
-                  normalised: bool) -> list[ToolVerdict]:
-    """One verdict per tool, in `inputs` order (the engagement's tool order)."""
+                  normalised: bool,
+                  shared_code: list[SharedCode] | None = None) -> list[ToolVerdict]:
+    """One verdict per tool, in `inputs` order (the engagement's tool order). `shared_code`
+    (UNVAR-136) is cited by a merge verdict, never a reason for one."""
     c = constraints or ConsolidationConstraints()
     order = {i.tool: n for n, i in enumerate(inputs)}
     by_tool = {i.tool: i for i in inputs}
@@ -163,6 +168,12 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         facts.append("bus factor unknown" if i.bus_factor is None
                      else f"bus factor {i.bus_factor}")
         why = WHY[rule].format(into=partner)
+        if rule == 2 and (code := _shared(shared_code, i.tool, partner)) is not None:
+            lines, share, smaller = code
+            facts.insert(len(facts) - 1, f"{lines:,} lines of code also in `{partner}` "
+                                         f"({share:.0%} of `{smaller}`)")  # before bus factor
+            why += (f" The duplication scanner backs it: {lines:,} lines of code, {share:.0%} "
+                    f"of `{smaller}`, are in both tools.")
         if keep:  # the brief shows only this line, so the constraint is stated here too
             why += (" It is named in `consolidation.must_keep`"
                     + (" (and in `consolidation.retire`; must_keep wins)" if retire else "")
@@ -172,6 +183,16 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
             why=why, facts=facts,
             merge_into=partner if rule == 2 else None))
     return out
+
+
+def _shared(rows: list[SharedCode] | None, tool: str,
+            partner: str | None) -> tuple[int, float, str] | None:
+    """(lines, share, smaller tool) the pair shares, when the share reaches the threshold."""
+    for r in rows or []:
+        if (set(r.tools) == {tool, partner} and r.lines is not None and r.share is not None
+                and r.share >= SHARED_CODE_CITE_SHARE):
+            return r.lines, r.share, r.smaller
+    return None
 
 
 def _checked(n: int | None) -> str:

@@ -4,6 +4,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-136] The `duplication` scanner finds exact token clones only: a copy with renamed
+  variables or reordered statements is not reported. HTML markup and styles are not
+  compared, only inline scripts. The cross-tool shared-code table is an estimate from
+  winnowed fingerprints: it counts identical runs from 69 tokens (at `min_tokens` 100),
+  shorter than the within-tool threshold, and may miss up to a window (32 tokens) at each end
+  of a shared run. A language compared by normalised lines in one tool and by tokens in
+  another (a grammar missing on one machine) shares nothing across them. Overlapping groups (a run shared by two places, a
+  shorter part of it by a third) are listed separately.
+  The re-audit delta compares the number of clone groups, not the duplicated share.
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
   evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets
