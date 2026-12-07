@@ -47,6 +47,11 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "unpinned": (S, "commit a lockfile or pin versions"),
         "licences": (M, "clear the licence with legal, or replace the package"),
         "notebook_installs": (S, "declare the packages in the manifest"),
+        "sources": (M, "move each package to a registry release, or confirm the registry is "
+                       "the company's own"),
+        "install_scripts": (S, "review each script and allow scripts only where needed"),
+        "integrity": (S, "regenerate the lockfile with a current package manager"),
+        "registry": (S, "remove or correct each name, or list it as internal"),
     },
     "hardcoded_infra": {
         "url": (M, "move the values into configuration per environment"),

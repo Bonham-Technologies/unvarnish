@@ -134,11 +134,12 @@ def parse_package_lock(text: str) -> list[Locked]:
     return out
 
 
-def _package_lock_packages(packages: dict) -> list[Locked]:
-    """The root ("") and each workspace folder declare what their package.json's dependencies
-    and devDependencies name, as the manifest parser reads them; peer and optional
-    dependencies are not declarations. A member's package resolves to its own
-    node_modules copy if it has one, else the root's hoisted one."""
+def package_lock_owners(packages: dict) -> dict[str, set[str]]:
+    """Install path -> the workspace folders whose package.json declares it. The root ("")
+    and each workspace folder declare what their package.json's dependencies and
+    devDependencies name, as the manifest parser reads them; peer and optional dependencies
+    are not declarations. A member's package resolves to its own node_modules copy if it
+    has one, else the root's hoisted one."""
     owners: dict[str, set[str]] = defaultdict(set)
     for folder, info in packages.items():
         if "node_modules/" in folder:
@@ -151,6 +152,13 @@ def _package_lock_packages(packages: dict) -> list[Locked]:
                 if path not in packages:
                     path = f"node_modules/{name}"  # hoisted to the root
                 owners[path].add(member)
+    return owners
+
+
+def _package_lock_packages(packages: dict) -> list[Locked]:
+    """Every installed package, direct when a workspace folder declares it
+    (`package_lock_owners`)."""
+    owners = package_lock_owners(packages)
     out = []
     for path, info in packages.items():
         if "node_modules/" not in path:

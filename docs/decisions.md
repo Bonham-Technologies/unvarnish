@@ -1067,6 +1067,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | bus_factor | `low_bus_factor` | M |
   | dependencies | `advisories`, `unpinned` | S |
   | dependencies | `licences` (UNVAR-93) | M |
+  | dependencies | `sources` (UNVAR-134) | M |
+  | dependencies | `install_scripts`, `integrity`, `registry` (UNVAR-134) | S |
   | hardcoded_infra | `url`, `host`, `ip`, `path` | M |
   | hardcoded_infra | `email` | S |
   | vendored_bulk | `vendored_directories` | M |
@@ -2592,3 +2594,57 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   overrides re-rate the baseline's finding too. Reviewer findings are not compared: no run
   finds them. *Cost if wrong:* a finding fixed after the reviewer dismissed it does not show
   as resolved.
+
+## Dependency trust (UNVAR-134)
+
+- **Trust is part of the `dependencies` scanner, not a scanner of its own.** It reads the
+  same manifests and lockfiles, its options sit beside `offline` and `licences`, and a new
+  registered scanner would need a README row and a site change for one family of findings.
+  The scanner gains a rule table (`RULES`) so `scanners list` shows its rules and
+  `ignore_rules` can switch any of them off, as `deployment_exposure`'s can. *Cost if
+  wrong:* a consultant who wants trust findings without advisories lists the other rules in
+  `ignore_rules`.
+- **The offline checks read the source in the scanner; only the registry lookup runs in the
+  inventory.** Sources, install scripts and integrity hashes need line numbers and nothing
+  from outside the tree, so `analysis/provenance.py` reads them when the scan runs and
+  nothing is added to `dependencies.json` (no resolved URL is stored, as since UNVAR-104).
+  The deps.dev lookup is a network call, so it sits with osv-scanner's online lookup in the
+  inventory, whose result is cached and whose inputs hash includes the online switch and the
+  internal names. *Cost if wrong:* the lockfiles are parsed a second time per scan;
+  milliseconds against the scan's other work.
+- **deps.dev's GetPackage, called directly, decides whether a package exists.** osv-scanner
+  reaches deps.dev only for licences and reports an unknown package the same way as one
+  without a licence, and a range without a lockfile is not resolved at all, so its output
+  cannot tell a made-up name from an unlicensed one. deps.dev is the service the online mode
+  already depends on, and the request carries only the ecosystem and the package name.
+  *Cost if wrong:* a package published moments ago is not yet indexed and is flagged high;
+  the reviewer dismisses it with a reason (`triage.findings`).
+- **A failed request makes the whole check "not checked", never a partial one.** The first
+  network error, refusal or status other than 200 or 404 stops the lookups, and nothing
+  found before it is reported: a high finding must not depend on how far a flaky network
+  got, and the note says what failed. *Cost if wrong:* one transient error hides real
+  missing packages until `run --phase inventory --force`.
+- **Only declared dependencies resolved from their registry are looked up.** A transitive
+  package came from a lockfile the registry already served, and git, URL, local and
+  manifest-sourced packages (Poetry `source`, uv `index`, Cargo `registry`) are not the
+  public registry's. A requirements file's `--index-url` is not treated as a source for each
+  package: it may mirror the public index. *Cost if wrong:* a private package installed
+  through `--index-url` is flagged high until it is listed in `internal_packages`.
+- **`internal_packages` exempts names from the registry check only.** A private package
+  resolved from git or a private registry is still listed under sources, and its install
+  script and hash are still checked: those risks do not depend on who owns the name.
+  Matching is exact or by a trailing `*` prefix, never a glob, so no pattern can backtrack.
+  *Cost if wrong:* a client with many private packages sees each private registry once in
+  the sources finding.
+- **Severities: missing from the registry high, other sources medium, install scripts and
+  missing hashes low.** A missing name is a package anyone can publish and the tool will
+  install; a git or URL source is code outside every advisory database; an install script or
+  a missing hash is a weakness that needs another failure to be exploited. Install scripts
+  are common (esbuild, sharp), so the finding lists them for review, direct ones first.
+  *Cost if wrong:* a `severity` entry under `triage.findings` re-rates a finding per
+  engagement.
+- **A URL is shown through `scrub_text`, a lockfile's resolved URL by scheme and host
+  only.** Manifest lines are what the consultant edits, so the masked URL is useful there;
+  lockfile URLs repeat per package and can carry a token in the path, so only the origin is
+  kept. Evidence has a note, never an excerpt of the raw line. *Cost if wrong:* a token in a
+  manifest URL's path that does not look token-like is shown.

@@ -4,6 +4,16 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-134] Dependency trust: Gemfile, Gemfile.lock, composer.json, composer.lock, go.mod
+  and go.sum are not read for sources or integrity hashes, and yarn berry records no install
+  scripts, so neither does the scanner. A requirements file's `--index-url` makes every
+  package in it come from that index, but each is still looked up on the public registry:
+  list private names under `internal_packages`. A git dependency pinned to a commit is
+  counted as an entry without an integrity hash. The registry check stops at the first
+  failed request and keeps nothing from it, so one transient error leaves the whole check
+  "not checked" until the inventory is rerun with `--force`; it looks up at most 500
+  declared packages, one at a time. A name's line is found by searching the manifest for it
+  as a word, so a name that also appears earlier (in a comment, say) cites that line.
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
   evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets

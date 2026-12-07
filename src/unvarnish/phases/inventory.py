@@ -5,7 +5,7 @@ import json
 import shutil
 from pathlib import Path, PurePosixPath
 
-from unvarnish.analysis import eol, treesitter, vulndata
+from unvarnish.analysis import eol, provenance, registry, treesitter, vulndata
 from unvarnish.analysis.advisories import lookup_dependencies
 from unvarnish.analysis.dependencies import frameworks_of, parse_manifests
 from unvarnish.analysis.languages import (
@@ -52,6 +52,9 @@ DEPENDENCY_RECORDS = (
 # Mixed into the inputs hash of a tool that holds notebooks; bump when how they are read
 # changes (UNVAR-133).
 NOTEBOOK_READER = "notebook-cells.1"
+# `scanners.dependencies` options only the scanner reads: changing one reruns the scan, never
+# the inventory's osv-scanner lookup (UNVAR-93, UNVAR-134).
+SCANNER_ONLY_OPTIONS = frozenset({"licences", "ignore_rules", "max_evidence"})
 SAMPLE_BYTES = 8192
 METRICS_CLASSES = {Classification.source, Classification.test}
 
@@ -127,9 +130,14 @@ class InventoryPhase:
         # gitignored file changes what is excluded without touching the tree (UNVAR-28).
         # The licence allowlist is the scanner's, never osv-scanner's (UNVAR-93): changing it
         # reruns the scan, not the lookup. Left out, an engagement without it hashes as before.
+        # So are the scanner's own rule switches and evidence cap (UNVAR-134); the internal
+        # package names change what the registry check sends, but an empty list hashes as
+        # before.
         deps_options = json.dumps({k: v for k, v in ctx.config.scanners.get("dependencies",
                                                                              {}).items()
-                                   if k != "licences"}, sort_keys=True)
+                                   if k not in SCANNER_ONLY_OPTIONS
+                                   and not (k == "internal_packages" and not v)},
+                                  sort_keys=True)
         tracked = tracked_files(ctx)
         index = "no-index" if tracked is None else hash_inputs(sorted(tracked))
         parts = [hash_tree(ctx.source_root), deps_options,
@@ -152,6 +160,8 @@ class InventoryPhase:
         # before them reruns once; offline adds nothing and its hash is what it was.
         if ctx.config.scanners.get("dependencies", {}).get("offline", True) is False:
             parts.append("licences")
+            # and whether each declared package is on its registry (UNVAR-134)
+            parts.append("registry-off" if env_flag(registry.DISABLE_ENV) else "registry")
         parts.append(DEPENDENCY_RECORDS)
         # A tool with notebooks reruns once when they are read cell by cell (UNVAR-133): its
         # census lines, metrics and notes change. Without one nothing is added.
@@ -243,6 +253,11 @@ class InventoryPhase:
         # Offline needs no note: the option says why, and the artifact stays as it was.
         offline = options.get("offline", True) is not False
         licences_note = None if packages is not None or offline else note or "not looked up"
+        # deps.dev knows each declared package (UNVAR-134); online only, never a manifest's
+        # git, URL or local source
+        skip = (set() if offline else
+                provenance.source_names(provenance.manifest_sources(root, records)))
+        found = registry.check_registry(deps, options, skip=skip)
         write_artifact(ctx.paths.dependencies,
                        Dependencies(tool=ctx.tool, dependencies=deps, advisories_checked=checked,
                                     advisories=advisories, advisories_note=note,
@@ -251,7 +266,10 @@ class InventoryPhase:
                                     exploit_data_note=exploit_note,
                                     licences_checked=packages is not None,
                                     licences_note=licences_note,
-                                    packages=packages or [], lockfiles=lockfiles),
+                                    packages=packages or [], lockfiles=lockfiles,
+                                    registry_checked=found.checked,
+                                    registry_note=found.note,
+                                    registry_missing=found.missing),
                        produced_by=self.name, inputs_hash=h)
         message = f"{plural(totals.files, 'file')}, {len(metrics)} measured"
         if gaps:
