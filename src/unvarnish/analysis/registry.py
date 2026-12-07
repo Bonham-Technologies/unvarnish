@@ -76,17 +76,38 @@ def internal_patterns(options: dict) -> list[str] | None:
     return [x.strip() for x in value if x.strip()]
 
 
+class _Names:
+    """Names compared as the registry compares them: exact names in a set, and prefixes
+    (`@acme/*`, `acme-*`) in a set looked up by each length one holds, so matching n names
+    against p patterns costs n * (distinct prefix lengths), never n * p (UNVAR-134). An npm
+    scope (`@acme/`) is one such length: a single set lookup on the name's `@acme/` part."""
+
+    def __init__(self, ecosystem: str, patterns: Iterable[str]) -> None:
+        self.exact: set[str] = set()
+        self.prefixes: set[str] = set()
+        for pattern in patterns:
+            if pattern.endswith("*"):
+                self.prefixes.add(normal_name(ecosystem, pattern[:-1]))
+            else:
+                self.exact.add(normal_name(ecosystem, pattern))
+        self.lengths = sorted({len(p) for p in self.prefixes})
+
+    def match(self, key: str) -> bool:
+        """Whether a name, already normalised, is one of the names or starts with a prefix."""
+        if key in self.exact:
+            return True
+        for n in self.lengths:
+            if n > len(key):
+                return False
+            if key[:n] in self.prefixes:
+                return True
+        return False
+
+
 def is_internal(ecosystem: str, name: str, patterns: Iterable[str]) -> bool:
     """A name the client publishes privately: an exact name, or a prefix ending in `*`
     (`@acme/*`, `acme-*`), compared as the registry compares names."""
-    key = normal_name(ecosystem, name)
-    for pattern in patterns:
-        if pattern.endswith("*"):
-            if key.startswith(normal_name(ecosystem, pattern[:-1])):
-                return True
-        elif key == normal_name(ecosystem, pattern):
-            return True
-    return False
+    return _Names(ecosystem, patterns).match(normal_name(ecosystem, name))
 
 
 def _url(rec: DependencyRecord) -> str:
@@ -112,7 +133,11 @@ def check_registry(records: Iterable[DependencyRecord], options: dict, *,
     fetch = fetch or fetch_status
     skip = list(skip)
     skipped = {pair for pair in skip if not pair[1].endswith("*")}
-    prefixes = [pair for pair in skip if pair[1].endswith("*")]
+    # built once per ecosystem, before any request and outside the deadline: each record
+    # then costs a few set lookups, however many names and scopes are configured
+    internal = {eco: _Names(eco, patterns) for eco in SYSTEMS}
+    scoped = {eco: _Names(eco, [p for e, p in skip if e == eco and p.endswith("*")])
+              for eco in SYSTEMS}
     todo: list[DependencyRecord] = []
     seen: set[tuple[str, str]] = set()
     unsupported: set[str] = set()
@@ -124,9 +149,8 @@ def check_registry(records: Iterable[DependencyRecord], options: dict, *,
             continue
         key = (rec.ecosystem, normal_name(rec.ecosystem, rec.name))
         if (key in seen or key in skipped or not from_registry(rec)
-                or is_internal(rec.ecosystem, rec.name, patterns)
-                or is_internal(rec.ecosystem, rec.name,
-                               [p for eco, p in prefixes if eco == rec.ecosystem])):
+                or internal[rec.ecosystem].match(key[1])
+                or scoped[rec.ecosystem].match(key[1])):
             continue
         seen.add(key)
         todo.append(rec)

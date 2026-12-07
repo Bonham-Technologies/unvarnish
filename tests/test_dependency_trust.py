@@ -991,3 +991,137 @@ def test_a_long_minified_line_of_quoted_strings_is_read_in_linear_time():
                        | {"z": "git+https://h.example/o/z.git"}})
     assert provenance._quoted('a "b" \'c\' "d') == ["b", "c"]
     assert _timed(provenance._package_json, "package.json", text) < 4.0  # quadratic: ~11s
+
+
+# --- QC fixes: credentials in scheme-less git specs, and a linear registry check ---------------
+
+# a password with a raw "/", "?" or "#": each part on its own is a secret
+PART_A, PART_B = "s3cr" + "3tXq", "PASS" + "w0rdZ"
+
+
+def _leaks(found: dict, notes: list[str], *secrets: str) -> list[str]:
+    """Every secret that shows in a finding, a note, the SARIF or the CSV export."""
+    from unvarnish.export.findings_data import csv_text, sarif_documents
+
+    findings = list(found.values())
+    texts = [f.model_dump_json() for f in findings] + notes
+    texts += [json.dumps(sarif_documents("t", findings)), csv_text(findings)]
+    return [s for s in secrets if any(s in t for t in texts)]
+
+
+def test_scheme_less_git_specs_never_show_their_credentials(tmp_path):
+    pkg = json.dumps({"dependencies": {
+        "a": f"github:user:{SECRET}@org/repo",
+        "b": f"bitbucket:u:{SECRET}@org/repo#main",
+        "c": f"gitlab:u:{SECRET}@o/r",
+        "d": f"gist:u:{SECRET}@11081aaa",
+        "e": f"github:u:{PART_A}/{PART_B}@org/e",
+        "f": f"gitlab:u:{PART_A}#{PART_B}@o/f",
+        "g": f"github:{SECRET}@org/g",
+        "h": "git@github.com:org/h.git",
+    }}, indent=2)
+    found, notes = _scan(tmp_path, {"package.json": pkg})
+    assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
+    shown = {e.note for e in found[SOURCES].evidence}
+    assert "a: from git or another version-control repository: github:***@org/repo" in shown
+    assert any("bitbucket:***@org/repo#main" in n for n in shown)
+    assert any("git@github.com:org/h.git" in n for n in shown)  # a fixed user, no secret
+    assert provenance.shown("gitlab:u:p@o/r") == "gitlab:***@o/r"
+    assert provenance.shown("git:u:p@h.example:o/r") == "git:***@h.example:o/r"
+
+
+def test_lockfile_versions_and_origins_never_show_part_of_a_password(tmp_path):
+    v1 = json.dumps({"name": "app", "lockfileVersion": 1, "dependencies": {
+        "a": {"version": f"github:user:{SECRET}@org/a#0123456789abcdef0123456789abcdef01234567"},
+        "b": {"version": f"bitbucket:u:{PART_A}/{PART_B}@org/b#main"},
+    }}, indent=2)
+    v3 = _lock({
+        "": {"name": "app", "dependencies": {"c": "x", "d": "x", "e": "x"}},
+        "node_modules/c": {"version": f"gitlab:u:{SECRET}@o/c"},
+        "node_modules/d": {"version": "1.0.0",
+                           "resolved": f"https://u:{PART_A}/{PART_B}@npm.corp.example/d/-/d.tgz"},
+        "node_modules/e": {"version": "1.0.0",
+                           "resolved": f"https://u:{PART_A}?{PART_B}@cdn.corp.example/e.tgz"},
+    })
+    yarn = (f'"https://user:{SECRET}@cdn.corp.example/x.tgz":\n  version "1.0.0"\n\n'
+            f'"github:u:{PART_A}/{PART_B}@org/y":\n  version "2.0.0"\n')
+    found, notes = _scan(tmp_path, {"package-lock.json": v1, "web/package-lock.json": v3,
+                                    "yarn.lock": yarn})
+    assert INTEGRITY in found and SOURCES in found
+    assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
+    rows = {e.note for e in found[SOURCES].evidence}
+    assert any("https://npm.corp.example" in n for n in rows)
+    assert any("https://cdn.corp.example" in n for n in rows)
+
+
+def test_origin_and_yarn_names_take_a_password_with_a_raw_slash_whole():
+    from unvarnish.analysis import lockfiles
+
+    assert provenance.origin(f"https://u:{PART_A}/{PART_B}@h.example/x") == ("https",
+                                                                             "h.example")
+    assert provenance.origin(f"https://u:{PART_A}#{PART_B}@h.example/x") == ("https",
+                                                                             "h.example")
+    assert provenance._origin_text(f"git+https://u:{PART_A}/{PART_B}@h.example/x") == \
+        "git+https://h.example"
+    assert provenance._origin_text(f"u:{PART_A}/{PART_B}@h.example:o/r") == "h.example"
+    assert provenance._origin_text(f"github:u:{SECRET}@o/r") == "github"
+    bare = f"https://user:{SECRET}@cdn.corp.example/x.tgz"
+    assert lockfiles._spec_name(bare) == bare  # whole, for the caller to mask, never cut
+    assert lockfiles._spec_name("@scope/ui@^1.2") == "@scope/ui"
+    assert lockfiles._spec_name("x@npm:real@^1") == "real"
+    yarn = (f'"{bare}":\n  version "1.0.0"\n\n'
+            f'"github:u:{SECRET}@org/y":\n  version "2.0.0"\n\nok@^1:\n  version "1.0.0"\n')
+    locked = lockfiles.parse_yarn_lock(yarn)
+    assert [e.name for e in locked] == ["ok"]
+    assert not any(SECRET in repr(e) for e in locked)
+
+
+def test_internal_prefixes_and_npm_scopes_keep_their_meaning(monkeypatch):
+    monkeypatch.delenv(registry.DISABLE_ENV, raising=False)
+    fake = FakeDepsDev()
+    records = [dep("pypi", "Acme_Tools"), dep("pypi", "acme"), dep("pypi", "requests"),
+               dep("npm", "@Corp/ui", "^1", "package.json"),
+               dep("npm", "@corpx/ui", "^1", "package.json"),
+               dep("npm", "corp-widgets", "^1", "package.json"),
+               dep("npm", "@other/x", "^1", "package.json")]
+    registry.check_registry(records, {"offline": False, "internal_packages": ["acme.*"]},
+                            skip={("npm", "@corp/*"), ("npm", "corp-*")}, fetch=fake)
+    assert [u.rsplit("/", 1)[1] for u in fake.urls] == ["acme", "requests", "%40corpx%2Fui",
+                                                       "%40other%2Fx"]
+    fake = FakeDepsDev()
+    registry.check_registry(records, {"offline": False, "internal_packages": ["*"]},
+                            fetch=fake)
+    assert fake.urls == []
+
+
+def test_the_registry_check_is_linear_in_records_and_scopes(monkeypatch):
+    monkeypatch.delenv(registry.DISABLE_ENV, raising=False)
+    n = 20_000
+    records = [dep("npm", f"@team{i}/pkg{i}", "^1", "package.json") for i in range(n)]
+    skip = {("npm", f"@scope{i}/*") for i in range(n)} | {("npm", f"exact{i}")
+                                                           for i in range(n)}
+    options = {"offline": False,
+               "internal_packages": [f"@int{i}/*" for i in range(n)]
+               + [f"int-{i}-*" for i in range(n)] + [f"name{i}" for i in range(n)]}
+    fake = FakeDepsDev()
+    took = _timed(lambda: registry.check_registry(records, options, skip=skip, fetch=fake))
+    assert len(fake.urls) == registry.MAX_LOOKUPS
+    assert took < 3.0  # quadratic: minutes
+
+
+def test_a_scheme_less_git_constraint_is_masked_in_the_records_and_unpinned(tmp_path):
+    from unvarnish.analysis import lockfiles
+    from unvarnish.analysis.dependencies import parse_manifests
+
+    pkg = json.dumps({"dependencies": {"a": f"github:u:{PART_A}/{PART_B}@org/a",
+                                       "b": f"gitlab:{SECRET}@o/b"}}, indent=2)
+    deps, _, failures = parse_manifests(tmp_path, _records(tmp_path, {"package.json": pkg}))
+    assert failures == []
+    assert sorted(d.constraint for d in deps) == ["github:***@org/a", "gitlab:***@o/b"]
+    found, notes = _scan(tmp_path, {"package.json": pkg},
+                         Dependencies(tool="t", dependencies=[d.model_copy(
+                             update={"direct": True}) for d in deps]))
+    assert any(e.note.startswith("unpinned:") for f in found.values() for e in f.evidence)
+    assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
+    locked = lockfiles._entry("c", f"bitbucket:u:{SECRET}@org/c#main")
+    assert locked is not None and locked.constraint == "bitbucket:***@org/c#main"

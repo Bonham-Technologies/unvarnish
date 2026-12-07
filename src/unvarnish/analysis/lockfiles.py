@@ -34,6 +34,7 @@ import yaml
 from unvarnish.analysis.licences import normal_name
 from unvarnish.export.sbom import exact_version
 from unvarnish.scanners.hardcoded_infra import mask_userinfo
+from unvarnish.scanners.secrets import mask_spec
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
 # A monorepo's lockfile can run to tens of megabytes; one over this is noted, not parsed.
@@ -76,15 +77,16 @@ def _folder_key(path: str) -> str:
 def _entry(name: object, version: object, **kw) -> Locked | None:
     """A Locked for a name and version as a lockfile wrote them; None for a local package or
     one without a usable name or version."""
-    if not isinstance(name, str) or not name or "://" in name:
-        return None
+    if not isinstance(name, str) or not name or ":" in name:
+        return None  # a URL or git spec, never a package name (no ecosystem here has ':')
     if not isinstance(version, str) or not version.strip():
         return None
     version = version.strip()
     if version.startswith(LOCAL_VERSION_PREFIXES):
         return None
     if version.startswith(URL_VERSION_PREFIXES) or "://" in version:
-        return Locked(name=name, version=None, constraint=mask_userinfo(version), **kw)
+        return Locked(name=name, version=None,
+                      constraint=mask_spec(mask_userinfo(version)), **kw)
     return Locked(name=name, version=version, **kw)
 
 
@@ -191,9 +193,12 @@ def _package_lock_v1(deps: dict, top: bool, out: list[Locked]) -> None:
 # --- npm: yarn.lock (classic v1 and berry) -------------------------------------------------------
 
 def _spec_name(spec: str) -> str:
-    """"@scope/ui@^1.2" -> "@scope/ui"; an alias "x@npm:real@^1" -> "real"."""
+    """"@scope/ui@^1.2" -> "@scope/ui"; an alias "x@npm:real@^1" -> "real". A key that is
+    a bare URL or git spec (`https://user:password@host/x.tgz`, `github:u:p@org/repo`) is
+    no name: no npm name holds a ':', so it comes back whole, never cut at its userinfo's
+    "@" into a part a URL mask no longer recognises."""
     at = spec.find("@", 1)
-    if at < 0:
+    if at < 0 or ":" in spec[:at]:
         return spec
     name, rng = spec[:at], spec[at + 1:]
     if rng.startswith("npm:") and rng.find("@", 5) > 0:

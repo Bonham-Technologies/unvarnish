@@ -2662,3 +2662,23 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   lockfile URLs repeat per package and can carry a token in the path, so only the origin is
   kept. Evidence has a note, never an excerpt of the raw line. *Cost if wrong:* a token in a
   manifest URL's path that does not look token-like is shown.
+- **A credential is hidden whole or not at all, by the shared last-"@" rule.** A scheme-less
+  git spec (`github:user:password@org/repo`, `bitbucket:`, `gitlab:`, `gist:`, `git:`) has
+  everything between its prefix and its last "@" replaced by `***` (`mask_spec`), so a
+  password holding "/", "?", "#" or "@" is never cut into a shown part; `git@host:path`
+  keeps its fixed user. `mask_spec` sits beside `mask_userinfo` in `scanners/secrets.py`, and
+  the manifest parser and lockfile reader apply both to every constraint, so
+  `dependencies.json` and the `unpinned` finding hold the masked spec too
+  (`DEPENDENCY_RECORDS` gains `git-spec-masked`, so a stored inventory is rebuilt once). A
+  URL's origin is read after `mask_userinfo`, the rule every URL mask
+  shares (UNVAR-127), so a raw "/" in a password is not taken for the end of the host. A
+  yarn key that is a bare URL or git spec is kept whole for the mask, and the inventory
+  drops it, since no package name it reads holds a ":". *Cost if wrong:* a git ref holding
+  an "@" is shown as `***@` and the rest of the ref.
+- **The registry check matches names by set lookups, built once before any request.** Exact
+  internal names go in one set per ecosystem, and `*` prefixes (internal ones and `.npmrc`
+  scopes) in another, looked up once per distinct prefix length: an npm scope is one such
+  lookup on the name's `@scope/` part. A long manifest with a long `.npmrc` then costs
+  records times lengths, not records times patterns (8000 x 8000 took 9.7 s before, outside
+  the 300-second budget). *Cost if wrong:* none known; a prefix still matches as
+  `startswith` did.

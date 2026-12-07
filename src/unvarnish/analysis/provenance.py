@@ -31,11 +31,11 @@ from pathlib import Path, PurePosixPath
 from unvarnish.analysis import lockfiles
 from unvarnish.analysis.dependencies import PY_COMMENT_RE
 from unvarnish.analysis.licences import normal_name
-from unvarnish.scanners.hardcoded_infra import safe_url, scrub_text
+from unvarnish.scanners.hardcoded_infra import mask_userinfo, safe_url, scrub_text
+from unvarnish.scanners.secrets import GIT_SPEC_PREFIXES, mask_spec
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
-VCS_PREFIXES = ("git+", "git:", "git@", "github:", "gitlab:", "bitbucket:", "gist:", "hg+",
-                "svn+", "bzr+")
+VCS_PREFIXES = GIT_SPEC_PREFIXES
 LOCAL_PREFIXES = ("file:", "path:", "link:", "portal:", "workspace")
 NPM_HOSTS = frozenset({"registry.npmjs.org", "registry.npmjs.com", "registry.yarnpkg.com"})
 PYPI_HOSTS = frozenset({"pypi.org", "pypi.python.org", "files.pythonhosted.org"})
@@ -96,9 +96,10 @@ def _str(value: object) -> str | None:
 def shown(value: str) -> str:
     """A spec or URL safe to print: each `scheme://` token of any scheme (git+ssh, svn, git
     and the rest, not only those `scrub_text` recognises) without its user, password, query,
-    fragment or token-like path segments, then every recognised secret redacted."""
+    fragment or token-like path segments, each scheme-less git spec without its user and
+    password (`mask_spec`), then every recognised secret redacted."""
     tokens = value.strip().split()
-    return scrub_text(" ".join(safe_url(t) if "://" in t else t for t in tokens))
+    return scrub_text(" ".join(safe_url(t) if "://" in t else mask_spec(t) for t in tokens))
 
 
 def _safe(value: str | None) -> str | None:
@@ -110,8 +111,9 @@ def _safe(value: str | None) -> str | None:
 
 def origin(url: str) -> tuple[str, str] | None:
     """(scheme, host[:port]) of a URL, without its user, password or path; None without a
-    scheme."""
-    scheme, sep, rest = url.strip().partition("://")
+    scheme. The userinfo is masked first by the shared last-"@" rule (`mask_userinfo`), so a
+    password holding a raw "/", "?" or "#" is never read as the host."""
+    scheme, sep, rest = mask_userinfo(url.strip()).partition("://")
     if not sep or not scheme:
         return None
     end = len(rest)
@@ -123,17 +125,23 @@ def origin(url: str) -> tuple[str, str] | None:
 
 
 def _origin_text(url: str) -> str:
-    """A URL as scheme://host; a scheme-less spec (github:org/repo, git@host:path) by what
-    comes before its first ':' or '/', without a user."""
+    """A URL as scheme://host; a hosted shorthand (`github:org/repo`) by its prefix; another
+    scheme-less spec (`git@host:path`) by the host after its last "@", so nothing before an
+    "@", a user or a password, is ever shown."""
     got = origin(url)
     if got:
         return f"{got[0]}://{got[1]}"
-    cut = len(url)
-    for ch in ":/":
-        i = url.find(ch)
+    low = url.lower()
+    for prefix in ("github:", "gitlab:", "bitbucket:", "gist:"):
+        if low.startswith(prefix):
+            return prefix[:-1]
+    rest = url.rpartition("@")[2]
+    cut = len(rest)
+    for ch in ":/#?":
+        i = rest.find(ch)
         if 0 <= i < cut:
             cut = i
-    return url[:cut].rpartition("@")[2]
+    return rest[:cut]
 
 
 def _host(url: str) -> str:
