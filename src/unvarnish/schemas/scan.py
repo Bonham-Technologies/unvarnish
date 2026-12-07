@@ -19,3 +19,6 @@ class ScannerFindings(BaseModel):
     # What a scanner read, by kind, for a document to say what was checked: the
     # deployment_exposure scanner's files per family (UNVAR-98).
     coverage: dict[str, dict[str, int]] = Field(default_factory=dict)
+    # The paths behind those counts, by scanner and kind, for a document to name them: the
+    # CI pipeline files deployment_exposure read (UNVAR-137).
+    coverage_files: dict[str, dict[str, list[str]]] = Field(default_factory=dict)

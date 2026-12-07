@@ -5,7 +5,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from unvarnish.scanners.secrets import mask_userinfo
+from unvarnish.scanners.secrets import mask_spec, mask_userinfo
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
 FRAMEWORK_HINTS: dict[str, str] = {
@@ -236,9 +236,9 @@ def parse_manifests(
                 deps += _parse_composer_json(text, rec.path)
         except Exception as exc:  # one bad manifest never kills a run
             failures.append(f"{rec.path}: could not parse manifest ({exc!r})")
-    for d in deps:  # one place for every parser: a URL's user:password never leaves here
-        if d.constraint:
-            d.constraint = mask_userinfo(d.constraint)
+    for d in deps:  # one place for every parser: a URL's user:password never leaves here,
+        if d.constraint:  # nor a scheme-less git spec's (`github:user:password@org/repo`)
+            d.constraint = mask_spec(mask_userinfo(d.constraint))
     return deps, frameworks_of(deps), failures
 
 

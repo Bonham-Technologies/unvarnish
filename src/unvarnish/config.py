@@ -36,7 +36,10 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
                     "max_evidence": 25, "include_tests": False},
     "bus_factor": {"single_author_share": 0.9},
     "generated_bulk": {"commit_lines": 2000},
-    "dependencies": {"offline": True},
+    # Rules can be switched off, and private package names kept from the registry check
+    # (UNVAR-134).
+    "dependencies": {"offline": True, "internal_packages": [], "ignore_rules": [],
+                     "max_evidence": 25},
     "secrets": {"use_gitleaks": True},
     "hardcoded_infra": {"max_evidence": 25, "include_tests": False},
     "vendored_bulk": {"binary_bytes": 1_000_000},
@@ -53,10 +56,11 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     # Opengrep with a local rules directory only (UNVAR-89); empty: not checked.
     "sast": {"rules": "", "max_evidence": 25},
     "ai_usage": {"max_evidence": 25, "include_tests": False},
-    # Compose, Dockerfile, Kubernetes and Terraform rules, offline (UNVAR-98).
+    # Compose, Dockerfile, Kubernetes and Terraform rules, offline (UNVAR-98); GitHub
+    # Actions workflows and .gitlab-ci.yml (UNVAR-137).
     "deployment_exposure": {"compose": True, "dockerfile": True, "kubernetes": True,
-                            "terraform": True, "ignore_rules": [], "max_evidence": 25,
-                            "include_tests": False},
+                            "terraform": True, "github_actions": True, "gitlab_ci": True,
+                            "ignore_rules": [], "max_evidence": 25, "include_tests": False},
     # Field-name patterns (UNVAR-100): engagement.yaml merges into the bundled set.
     "sensitive_data": {"patterns": bundled_sensitive_patterns(), "include_tests": False},
 }
