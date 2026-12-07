@@ -13,7 +13,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   failed request and keeps nothing from it, so one transient error leaves the whole check
   "not checked" until the inventory is rerun with `--force`; it looks up at most 500
   declared packages, one at a time. A name's line is found by searching the manifest for it
-  as a word, so a name that also appears earlier (in a comment, say) cites that line.
+  as a word, so a name that also appears earlier (in a comment, say) cites that line. An
+  `.npmrc` `registry=` (not a scope) or `.yarnrc.yml` `npmScopes` does not keep names from
+  the lookup. A token in a URL's path that does not look like one (low entropy) is shown.
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
   evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets

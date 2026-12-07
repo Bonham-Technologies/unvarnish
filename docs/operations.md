@@ -266,9 +266,11 @@ configuration error.
     tarball URLs), `Cargo.toml` (`git`, `registry`), `.npmrc`, `.yarnrc.yml` and
     `pip.conf`/`pip.ini`; and one row per lockfile and origin for packages a lockfile
     resolved elsewhere (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, uv.lock,
-    Cargo.lock). URLs show with the user and password masked (`https://***@host/...`) and
-    without query strings or token-like path segments; a lockfile row shows only the scheme
-    and host. `.npmrc` `_authToken` lines are never read.
+    Cargo.lock). URLs of every scheme (`git+ssh://`, `svn://` and `git://` included) show
+    with the user and password masked (`https://***@host/...`) and without query strings,
+    fragments or token-like path segments; a lockfile row shows only the scheme and host, and
+    a lockfile version that is a URL is shown the same way. `.npmrc` `_authToken` lines are
+    never read.
   - "npm packages that run install scripts" (low) lists the packages package-lock.json marks
     `hasInstallScript` and pnpm-lock.yaml marks `requiresBuild`, the ones the tool declares
     first, up to `max_evidence` (default 25).
@@ -279,9 +281,10 @@ configuration error.
   (`https://api.deps.dev/v3/systems/<ecosystem>/packages/<name>`, the only request this
   adds). A name deps.dev does not know is a high finding, "Declared package not found on the
   registry", per manifest and ecosystem, with the line that declares it. Git, URL and local
-  dependencies, and packages a manifest sends to another source, are not looked up. A
-  failed request (no network, a proxy refusal, HTTP 429 or 5xx) makes the whole check "not
-  checked" with the reason, never a finding; rerun `unvarnish run --phase inventory --force`
+  dependencies, packages a manifest sends to another source, and packages of a scope an
+  `.npmrc` sends to another registry (`@acme:registry=...`) are not looked up. A failed
+  request (no network, a proxy refusal, HTTP 429 or 5xx), or lookups that together take over
+  300 seconds, make the whole check "not checked" with the reason, never a finding; rerun `unvarnish run --phase inventory --force`
   once the network is back. Offline, the findings document lists "registry check: not
   checked (offline mode)" under "Not analysed". Composer (packagist) is not indexed by
   deps.dev and is named in a note.
@@ -297,7 +300,8 @@ configuration error.
   reruns the inventory.
 - Switch rules off with `ignore_rules` (`advisories`, `unpinned`, `licences`,
   `notebook_installs`, `sources`, `install_scripts`, `integrity`, `registry`); an unknown
-  name fails the scanner, which the run reports. `unvarnish scanners list` prints the rule
+  name fails the scanner, which the run reports. With `registry` listed, the inventory sends
+  no package name to deps.dev at all (changing that reruns the inventory). `unvarnish scanners list` prints the rule
   table with severities and effort bands.
 - `UNVARNISH_DISABLE_REGISTRY_CHECK=1` turns the online lookup off (the test suite sets it).
 

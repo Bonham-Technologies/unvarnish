@@ -2643,8 +2643,22 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   are common (esbuild, sharp), so the finding lists them for review, direct ones first.
   *Cost if wrong:* a `severity` entry under `triage.findings` re-rates a finding per
   engagement.
-- **A URL is shown through `scrub_text`, a lockfile's resolved URL by scheme and host
-  only.** Manifest lines are what the consultant edits, so the masked URL is useful there;
+- **Ignoring the `registry` rule stops the lookups, not only the finding.** A consultant who
+  switches it off may be keeping the client's package names from leaving the machine, so the
+  inventory sends nothing then, and the switch joins its inputs hash online. *Cost if
+  wrong:* toggling the rule reruns the inventory's online lookups.
+- **An `.npmrc` scope routed to another registry is never looked up.** `@acme:registry=`
+  sends every `@acme/*` package to the company's registry, as a Poetry `source` does for
+  one package, so a lookup would send private names and flag them high. *Cost if wrong:* a
+  scope that the private registry only mirrors is not checked for invented names.
+- **The lookups stop after 300 seconds in all.** Each request times out after 10 seconds, but
+  500 slow ones would hold the inventory for over an hour; past the budget the check is
+  "not checked", as for any failure. *Cost if wrong:* a slow network shows no registry
+  findings until the inventory is rerun.
+- **A URL is shown through `shown` (`safe_url` on every `scheme://` token, then
+  `scrub_text`), a lockfile's resolved URL by scheme and host only.** `scrub_text` alone
+  leaves the query of a `git+ssh://` or `svn://` URL, which `scrub_text`'s URL pattern does
+  not know. Manifest lines are what the consultant edits, so the masked URL is useful there;
   lockfile URLs repeat per package and can carry a token in the path, so only the origin is
   kept. Evidence has a note, never an excerpt of the raw line. *Cost if wrong:* a token in a
   manifest URL's path that does not look token-like is shown.

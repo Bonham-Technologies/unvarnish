@@ -161,7 +161,9 @@ class InventoryPhase:
         if ctx.config.scanners.get("dependencies", {}).get("offline", True) is False:
             parts.append("licences")
             # and whether each declared package is on its registry (UNVAR-134)
-            parts.append("registry-off" if env_flag(registry.DISABLE_ENV) else "registry")
+            # (the `registry` rule in ignore_rules turns it off: never a request then)
+            parts.append("registry-off" if registry.switched_off(
+                ctx.config.scanners.get("dependencies", {})) else "registry")
         parts.append(DEPENDENCY_RECORDS)
         # A tool with notebooks reruns once when they are read cell by cell (UNVAR-133): its
         # census lines, metrics and notes change. Without one nothing is added.

@@ -12,15 +12,18 @@ installs. This module reads, from text alone and without a network:
   outside the default registry, and whether it runs an install script (npm's
   `hasInstallScript`, pnpm's `requiresBuild`), with whether the tool declares it.
 
-A URL is kept only as `scrub_text` shows it (user, password, query, fragment and token-like
-path segments removed), and a lockfile's resolved URL only as its scheme and host, so no
-credential leaves this module. Every reader is a single pass over lines or a parsed document;
-a file that cannot be parsed is skipped, as the inventory already notes it."""
+A URL of any scheme is kept only as `shown` makes it (user, password, query, fragment and
+token-like path segments removed), and a lockfile's resolved URL only as its scheme and host,
+so no credential leaves this module. Every reader is a single pass over lines or a parsed
+document, and lines are found through indexes built in one pass (`_LineIndex`); a file that
+cannot be parsed is skipped, as the inventory already notes it."""
 
 from __future__ import annotations
 
 import json
 import tomllib
+from bisect import bisect_left
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -28,7 +31,7 @@ from pathlib import Path, PurePosixPath
 from unvarnish.analysis import lockfiles
 from unvarnish.analysis.dependencies import PY_COMMENT_RE
 from unvarnish.analysis.licences import normal_name
-from unvarnish.scanners.hardcoded_infra import scrub_text
+from unvarnish.scanners.hardcoded_infra import safe_url, scrub_text
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
 VCS_PREFIXES = ("git+", "git:", "git@", "github:", "gitlab:", "bitbucket:", "gist:", "hg+",
@@ -71,6 +74,12 @@ class LockEntry:
     install_script: bool = False
     direct: bool = False
 
+    def __post_init__(self) -> None:
+        # an old npm lockfile records a git or URL dependency's location, credentials and
+        # all, as its version: never keep it raw
+        self.name = _safe(self.name) or self.name
+        self.version = _safe(self.version)
+
 
 @dataclass
 class Provenance:
@@ -82,6 +91,21 @@ class Provenance:
 
 def _str(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def shown(value: str) -> str:
+    """A spec or URL safe to print: each `scheme://` token of any scheme (git+ssh, svn, git
+    and the rest, not only those `scrub_text` recognises) without its user, password, query,
+    fragment or token-like path segments, then every recognised secret redacted."""
+    tokens = value.strip().split()
+    return scrub_text(" ".join(safe_url(t) if "://" in t else t for t in tokens))
+
+
+def _safe(value: str | None) -> str | None:
+    """A lockfile name or version, shown safely when it is a URL or a git spec."""
+    if value is None or not ("://" in value or value.lower().startswith(VCS_PREFIXES)):
+        return value
+    return shown(value)[:200]
 
 
 def origin(url: str) -> tuple[str, str] | None:
@@ -158,13 +182,6 @@ def from_registry(rec: DependencyRecord) -> bool:
     return not (c and (spec_kind(c, rec.ecosystem) or is_local(c)))
 
 
-def _line_with(lines: list[str], needle: str, start: int = 0) -> int | None:
-    for i in range(start, len(lines)):
-        if needle in lines[i]:
-            return i + 1
-    return None
-
-
 def _line_equal(lines: list[str], text: str, start: int = 0) -> int | None:
     for i in range(start, len(lines)):
         if lines[i].strip() == text:
@@ -172,29 +189,75 @@ def _line_equal(lines: list[str], text: str, start: int = 0) -> int | None:
     return None
 
 
-def _header(lines: list[str], header: str) -> int:
-    """The index just after a TOML table header, or 0 when the table has none."""
-    return _line_equal(lines, f"[{header}]") or 0
+def _unquote(s: str) -> str:
+    return s[1:-1] if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'" else s
 
 
-def _key_line(lines: list[str], key: str, start: int = 0) -> int | None:
-    """The first line from `start` that assigns `key` (bare or quoted) with `=` or `:`."""
-    candidates = (key, f'"{key}"', f"'{key}'")
-    for i in range(start, len(lines)):
-        s = lines[i].lstrip()
-        for c in candidates:
-            if s.startswith(c) and s[len(c):].lstrip()[:1] in ("=", ":"):
-                return i + 1
-    return _line_with(lines, key, start)
+def _stripped(line: str) -> str | None:
+    return line.strip() or None
 
 
-def _json_key_line(lines: list[str], key: str, start: int = 0) -> int | None:
-    needle = json.dumps(key)
-    for i in range(start, len(lines)):
-        s = lines[i].lstrip()
-        if s.startswith(needle) and s[len(needle):].lstrip()[:1] == ":":
-            return i + 1
-    return _line_with(lines, needle, start)
+def _assigned(line: str) -> str | None:
+    """The key a line assigns with `=` or `:` (TOML, JSON), unquoted; None for another line."""
+    s = line.lstrip()
+    if s[:1] in ("\"", "'"):
+        end = s.find(s[0], 1)
+        if end < 0:
+            return None
+        key, rest = s[1:end], s[end + 1:]
+    else:
+        end = next((i for i, c in enumerate(s) if c in " \t=:"), len(s))
+        key, rest = s[:end], s[end:]
+    return key if key and rest.lstrip()[:1] in ("=", ":") else None
+
+
+def _mapping_key(line: str) -> str | None:
+    """The key of a YAML block mapping line (`  key:`, `  'key':`), unquoted."""
+    s = line.strip()
+    return (_unquote(s[:-1].rstrip()) or None) if s.endswith(":") else None
+
+
+def _quoted(line: str) -> list[str]:
+    """Every '...' or "..." string on a line, in order. Each quote kind's next position is
+    searched for again only once passed, so a line costs one pass however many it holds."""
+    out: list[str] = []
+    i = 0
+    nxt = {q: line.find(q) for q in "\"'"}
+    while True:
+        for q, j in nxt.items():
+            if 0 <= j < i:
+                nxt[q] = line.find(q, i)
+        starts = [j for j in nxt.values() if j >= 0]
+        if not starts:
+            return out
+        j = min(starts)
+        end = line.find(line[j], j + 1)
+        if end < 0:
+            return out
+        out.append(line[j + 1:end])
+        i = end + 1
+
+
+class _LineIndex:
+    """Line numbers by what each line holds, built in one pass, so finding the lines of n
+    entries in a file of m lines costs n + m, never n * m (a pnpm or yarn lockfile holds
+    thousands of each)."""
+
+    def __init__(self, lines: list[str], keys: Callable[[str], object]) -> None:
+        self._at: dict[str, list[int]] = defaultdict(list)
+        for n, line in enumerate(lines, start=1):
+            got = keys(line)
+            for key in (got if isinstance(got, list) else [got]):
+                if key is not None:
+                    self._at[key].append(n)
+
+    def first(self, key: str, start: int = 0) -> int | None:
+        """The first line numbered after `start`, an index as in `range(start, ...)`."""
+        ns = self._at.get(key)
+        if not ns:
+            return None
+        i = bisect_left(ns, start + 1)
+        return ns[i] if i < len(ns) else None
 
 
 def declaration_line(text: str, name: str) -> int | None:
@@ -215,7 +278,7 @@ def declaration_line(text: str, name: str) -> int | None:
 
 
 class _Hits:
-    """Collects one manifest's source hits; the shown value is scrubbed here, once."""
+    """Collects one manifest's source hits; the shown value is made safe here, once."""
 
     def __init__(self, path: str, ecosystem: str | None) -> None:
         self.path, self.ecosystem = path, ecosystem
@@ -223,7 +286,7 @@ class _Hits:
 
     def add(self, kind: str, value: str, name: str | None, line: int | None) -> None:
         self.out.append(SourceHit(path=self.path, line=line, kind=kind,
-                                  shown=scrub_text(value.strip())[:200], name=name or None,
+                                  shown=shown(value)[:200], name=name or None,
                                   ecosystem=self.ecosystem))
 
 
@@ -303,6 +366,7 @@ def _requirements(path: str, text: str) -> list[SourceHit]:
 def _pyproject(path: str, text: str) -> list[SourceHit]:
     data = tomllib.loads(text)
     lines = text.splitlines()
+    quoted = _LineIndex(lines, _quoted)
     hits = _Hits(path, "pypi")
     project = data.get("project") or {}
     reqs: list[object] = list(project.get("dependencies") or [])
@@ -317,7 +381,7 @@ def _pyproject(path: str, text: str) -> list[SourceHit]:
         ref_tokens = ref.split()
         if at and ref_tokens and (kind := spec_kind(ref_tokens[0])):
             hits.add(kind, ref_tokens[0], name.partition("[")[0].strip().lower(),
-                     _line_with(lines, req))
+                     quoted.first(req))
     tool = data.get("tool") or {}
     poetry = tool.get("poetry") or {}
     tables = [("tool.poetry.dependencies", poetry.get("dependencies")),
@@ -327,8 +391,9 @@ def _pyproject(path: str, text: str) -> list[SourceHit]:
             tables.append((f"tool.poetry.group.{group}.dependencies", body.get("dependencies")))
     uv = tool.get("uv") or {}
     tables.append(("tool.uv.sources", uv.get("sources")))
+    keys = _TomlKeys(lines)
     for header, table in tables:
-        _source_tables(hits, lines, header, table)
+        _source_tables(hits, keys, header, table)
     indexes = [s.get("url") for s in [*(poetry.get("source") or []), *(uv.get("index") or [])]
                if isinstance(s, dict)]
     for key in ("index-url", "extra-index-url"):
@@ -336,26 +401,45 @@ def _pyproject(path: str, text: str) -> list[SourceHit]:
         indexes += value if isinstance(value, list) else [value]
     for url in indexes:
         if isinstance(url, str) and "://" in url and not _default_pypi(url):
-            hits.add("registry", url, None, _line_with(lines, url))
+            hits.add("registry", url, None, quoted.first(url))
     return hits.out
 
 
-def _source_tables(hits: _Hits, lines: list[str], header: str, table: object) -> None:
+class _TomlKeys:
+    """A TOML file's key lines and table headers, indexed once."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.keys = _LineIndex(lines, _assigned)
+        self.headers = _LineIndex(lines, _stripped)
+
+    def table(self, header: str) -> int:
+        """The index just after `[header]`, or 0 when the file has none."""
+        return self.headers.first(f"[{header}]") or 0
+
+    def key(self, header: str, name: str, start: int) -> int | None:
+        """The line from `start` that assigns `name` (bare or quoted), else its own table's
+        header (`[dependencies.name]`)."""
+        return (self.keys.first(name, start) or self.headers.first(f"[{header}.{name}]")
+                or self.headers.first(f'[{header}."{name}"]'))
+
+
+def _source_tables(hits: _Hits, keys: _TomlKeys, header: str, table: object) -> None:
     if not isinstance(table, dict):
         return
-    start = _header(lines, header)
+    start = keys.table(header)
     for name, spec in table.items():
         for one in spec if isinstance(spec, list) else [spec]:
             if isinstance(one, dict) and (got := _table_source(one)):
-                hits.add(got[0], got[1], str(name).lower(), _key_line(lines, str(name), start))
+                hits.add(got[0], got[1], str(name).lower(), keys.key(header, str(name), start))
 
 
 def _cargo_toml(path: str, text: str) -> list[SourceHit]:
     data = tomllib.loads(text)
     lines = text.splitlines()
     hits = _Hits(path, "cargo")
+    keys = _TomlKeys(lines)
     for table in ("dependencies", "dev-dependencies", "build-dependencies"):
-        _source_tables(hits, lines, table, data.get(table))
+        _source_tables(hits, keys, table, data.get(table))
     return hits.out
 
 
@@ -364,15 +448,18 @@ def _package_json(path: str, text: str) -> list[SourceHit]:
     if not isinstance(data, dict):
         return []
     lines = text.splitlines()
+    # a key at the start of its line, as npm writes package.json; else any line quoting it
+    # (a minified file)
+    keys, quoted = _LineIndex(lines, _assigned), _LineIndex(lines, _quoted)
     hits = _Hits(path, "npm")
     for key in ("dependencies", "devDependencies", "optionalDependencies"):
         table = data.get(key)
         if not isinstance(table, dict):
             continue
-        start = (_json_key_line(lines, key) or 1) - 1
+        start = (keys.first(key) or quoted.first(key) or 1) - 1
         for name, spec in table.items():
             if isinstance(spec, str) and (kind := spec_kind(spec, "npm")):
-                hits.add(kind, spec, name, _json_key_line(lines, name, start))
+                hits.add(kind, spec, name, keys.first(name, start) or quoted.first(name, start))
     return hits.out
 
 
@@ -542,7 +629,7 @@ def _yarn_lock(text: str) -> list[LockEntry]:
 
 def _yarn_berry(text: str) -> list[LockEntry]:
     data = lockfiles._object(lockfiles._load_yaml(text), "yarn.lock")
-    lines = text.splitlines()
+    keys = _LineIndex(text.splitlines(), _mapping_key)
     out = []
     for key, info in data.items():
         if key == "__metadata" or not isinstance(info, dict):
@@ -554,7 +641,7 @@ def _yarn_berry(text: str) -> list[LockEntry]:
         name = lockfiles._spec_name(resolution or str(key).split(",")[0].strip())
         protocol = resolution[len(name) + 1:] if resolution.startswith(name + "@") else ""
         out.append(LockEntry(name=name, version=_str(info.get("version")),
-                             line=_line_with(lines, str(key)), hashed=bool(info.get("checksum")),
+                             line=keys.first(str(key)), hashed=bool(info.get("checksum")),
                              source=_npm_source(protocol)))
     return out
 
@@ -566,6 +653,7 @@ def _pnpm_lock(text: str) -> list[LockEntry]:
     direct = {(e.name, e.version) for e in lockfiles.parse_pnpm_lock(text) if e.direct}
     lines = text.splitlines()
     start = (_line_equal(lines, "packages:") or 1) - 1
+    keys = _LineIndex(lines, _mapping_key)
     out = []
     for key, info in lockfiles._object(data.get("packages") or {}, "packages").items():
         info = info if isinstance(info, dict) else {}
@@ -580,7 +668,7 @@ def _pnpm_lock(text: str) -> list[LockEntry]:
             source: tuple[str, str] | None = ("vcs", _origin_text(str(res.get("repo") or "")))
         else:
             source = _npm_source(res.get("tarball"))
-        out.append(LockEntry(name=name, version=version, line=_line_with(lines, str(key), start),
+        out.append(LockEntry(name=name, version=version, line=keys.first(str(key), start),
                              hashed=bool(res.get("integrity")), source=source,
                              install_script=str(info.get("requiresBuild")).lower() == "true",
                              direct=(name, version) in direct))
@@ -599,13 +687,13 @@ def _pypi_lock_source(kind: str | None, url: object) -> tuple[str, str] | None:
 def _poetry_lock(text: str) -> list[LockEntry]:
     packages = lockfiles._toml_packages(text)
     meta = (tomllib.loads(text).get("metadata") or {}).get("files") or {}
-    lines = text.splitlines()
+    names = _LineIndex(text.splitlines(), _stripped)
     out = []
     pos = 0
     for p in packages:
         source = p.get("source") if isinstance(p.get("source"), dict) else {}
         kind = {"git": "vcs", "url": "url", "legacy": "registry"}.get(str(source.get("type")))
-        line = _line_equal(lines, f'name = "{p["name"]}"', pos)
+        line = names.first(f'name = "{p["name"]}"', pos)
         pos = line or pos
         if source.get("type") in ("directory", "file"):
             continue
@@ -617,12 +705,12 @@ def _poetry_lock(text: str) -> list[LockEntry]:
 
 
 def _uv_lock(text: str) -> list[LockEntry]:
-    lines = text.splitlines()
+    names = _LineIndex(text.splitlines(), _stripped)
     out = []
     pos = 0
     for p in lockfiles._toml_packages(text):
         source = p.get("source") if isinstance(p.get("source"), dict) else {}
-        line = _line_equal(lines, f'name = "{p["name"]}"', pos)
+        line = names.first(f'name = "{p["name"]}"', pos)
         pos = line or pos
         if any(k in source for k in ("path", "directory", "editable", "virtual")):
             continue
@@ -637,13 +725,13 @@ def _uv_lock(text: str) -> list[LockEntry]:
 
 
 def _cargo_lock(text: str) -> list[LockEntry]:
-    lines = text.splitlines()
+    names = _LineIndex(text.splitlines(), _stripped)
     meta = tomllib.loads(text).get("metadata") or {}
     checksums = {tuple(k.split(" ")[1:3]) for k in meta if k.startswith("checksum ")}
     out = []
     pos = 0
     for p in lockfiles._toml_packages(text):
-        line = _line_equal(lines, f'name = "{p["name"]}"', pos)
+        line = names.first(f'name = "{p["name"]}"', pos)
         pos = line or pos
         src = _str(p.get("source"))
         if src is None:
@@ -725,6 +813,12 @@ def read(root: Path, files: Iterable[FileRecord]) -> Provenance:
 
 
 def source_names(hits: Iterable[SourceHit]) -> set[tuple[str, str]]:
-    """(ecosystem, registry name) of each package a manifest names a source for."""
-    return {(h.ecosystem, normal_name(h.ecosystem, h.name)) for h in hits
-            if h.name and h.ecosystem}
+    """(ecosystem, registry name) of each package a manifest names a source for, and
+    ("npm", "@scope/*") for each scope an `.npmrc` sends to another registry."""
+    hits = list(hits)
+    out = {(h.ecosystem, normal_name(h.ecosystem, h.name)) for h in hits
+           if h.name and h.ecosystem}
+    out |= {("npm", f"{h.name.lower()}/*") for h in hits
+            if h.ecosystem is None and h.name and h.name.startswith("@")
+            and PurePosixPath(h.path).name == ".npmrc"}
+    return out

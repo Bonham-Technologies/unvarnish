@@ -4,13 +4,15 @@ AI assistants invent plausible package names, and a name nobody has published is
 can publish later. deps.dev, which osv-scanner already reads licences from online (UNVAR-93),
 answers GetPackage with 404 for a name it does not index: that is the finding. Only declared
 (direct) dependencies resolved from their registry are looked up; a git, URL or local source,
-a package whose manifest names another source, and a name in
-`scanners.dependencies.internal_packages` are never sent. Offline nothing is sent. A failed
-request stops the check: the result is "not checked", never a finding."""
+a package whose manifest names another source (an npm scope `.npmrc` sends to another registry
+included), and a name in `scanners.dependencies.internal_packages` are never sent. Offline,
+or with the `registry` rule in `ignore_rules`, nothing is sent. A failed request, or lookups
+that together run past `MAX_SECONDS`, stop the check: the result is "not checked", never a
+finding."""
 
 from __future__ import annotations
 
-import http.client
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,7 +35,8 @@ SYSTEMS = {"pypi": "pypi", "npm": "npm", "cargo": "cargo", "go": "go", "maven": 
 REGISTRY_NAMES = {"pypi": "PyPI", "npm": "npm", "cargo": "crates.io", "go": "the Go module proxy",
                   "maven": "Maven Central", "rubygems": "RubyGems"}
 MAX_LOOKUPS = 500
-TIMEOUT = 10
+TIMEOUT = 10  # seconds per request
+MAX_SECONDS = 300  # for every lookup together
 
 
 class RegistryCheck(NamedTuple):
@@ -51,6 +54,18 @@ def fetch_status(url: str) -> int:
             return int(resp.status)
     except urllib.error.HTTPError as exc:
         return int(exc.code)
+
+
+def switched_off(options: dict) -> str | None:
+    """Why the online lookup is off although the engagement is online, or None."""
+    if options.get("enabled", True) is False:
+        return "disabled in engagement.yaml"
+    ignored = options.get("ignore_rules") or []
+    if isinstance(ignored, list) and "registry" in ignored:
+        return "switched off by scanners.dependencies.ignore_rules"
+    if env_flag(DISABLE_ENV):
+        return f"disabled by {DISABLE_ENV}"
+    return None
 
 
 def internal_patterns(options: dict) -> list[str] | None:
@@ -84,19 +99,20 @@ def check_registry(records: Iterable[DependencyRecord], options: dict, *,
                    skip: Iterable[tuple[str, str]] = (),
                    fetch: Callable[[str], int] | None = None) -> RegistryCheck:
     """Look each declared package up on deps.dev. `skip` holds (ecosystem, normalised name)
-    pairs a manifest sends to another source."""
+    pairs a manifest sends to another source; a name ending in `*` is a prefix (an npm scope,
+    `@acme/*`)."""
     if options.get("offline", True) is not False:
         return RegistryCheck(False, [], None)
-    if options.get("enabled", True) is False:
-        return RegistryCheck(False, [], "disabled in engagement.yaml")
-    if env_flag(DISABLE_ENV):
-        return RegistryCheck(False, [], f"disabled by {DISABLE_ENV}")
+    if off := switched_off(options):
+        return RegistryCheck(False, [], off)
     patterns = internal_patterns(options)
     if patterns is None:
         return RegistryCheck(False, [], "scanners.dependencies.internal_packages must be a "
                                         "list of package names")
     fetch = fetch or fetch_status
-    skipped = set(skip)
+    skip = list(skip)
+    skipped = {pair for pair in skip if not pair[1].endswith("*")}
+    prefixes = [pair for pair in skip if pair[1].endswith("*")]
     todo: list[DependencyRecord] = []
     seen: set[tuple[str, str]] = set()
     unsupported: set[str] = set()
@@ -108,15 +124,20 @@ def check_registry(records: Iterable[DependencyRecord], options: dict, *,
             continue
         key = (rec.ecosystem, normal_name(rec.ecosystem, rec.name))
         if (key in seen or key in skipped or not from_registry(rec)
-                or is_internal(rec.ecosystem, rec.name, patterns)):
+                or is_internal(rec.ecosystem, rec.name, patterns)
+                or is_internal(rec.ecosystem, rec.name,
+                               [p for eco, p in prefixes if eco == rec.ecosystem])):
             continue
         seen.add(key)
         todo.append(rec)
     missing: list[MissingPackage] = []
+    deadline = time.monotonic() + MAX_SECONDS
     for rec in todo[:MAX_LOOKUPS]:
+        if time.monotonic() >= deadline:
+            return RegistryCheck(False, [], f"deps.dev lookups took over {MAX_SECONDS} seconds")
         try:
             status = fetch(_url(rec))
-        except (OSError, ValueError, http.client.HTTPException) as exc:
+        except Exception as exc:  # any failure is "not checked", never a crash or a finding
             why = scrub_text(f"{type(exc).__name__}: {exc}")[:160]
             return RegistryCheck(False, [], f"deps.dev could not be reached ({why})")
         if status == 404:

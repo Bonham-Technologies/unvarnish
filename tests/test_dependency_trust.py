@@ -842,3 +842,152 @@ def test_spec_helpers():
     assert provenance.spec_kind("https://github.com/a/b.git#v1") == "vcs"
     assert provenance.from_registry(dep("pypi", "x", "@ file:///tmp/x")) is False
     assert provenance.from_registry(dep("pypi", "x", None)) is True
+
+
+# --- review fixes -------------------------------------------------------------------------------
+
+def test_urls_of_every_scheme_drop_query_fragment_and_token_like_path(tmp_path):
+    token = "ghp_" + "aB3dE5fG7hJ9" + "kL1mN2pQ4rS6"  # token-like: long, high entropy
+    files = {
+        "requirements.txt": (f"git+ssh://git.corp.example/o/r.git?token={SECRET}#egg=bar\n"
+                             f"git+ssh://git@git.corp.example/{token}/r.git#egg=baz\n"
+                             f"svn+svn://svn.corp.example/repo?auth={SECRET}#egg=qux\n"),
+        "package.json": json.dumps({"dependencies": {
+            "c": f"git+ssh://git@github.com/o/c.git#{SECRET}",
+            "d": f"git://git.corp.example/d.git?private_token={SECRET}"}}, indent=2),
+        "Cargo.toml": ("[dependencies]\n"
+                       f'z = {{ git = "ssh://git.corp.example/z?token={SECRET}" }}\n'),
+    }
+    found, _ = _scan(tmp_path, files)
+    f = found[SOURCES]
+    assert len(f.evidence) == 6
+    text = f.model_dump_json()
+    assert SECRET not in text and token not in text
+    assert any("git+ssh://git.corp.example/o/r.git" in e.note for e in f.evidence)
+
+
+def test_a_lockfile_version_that_is_a_url_never_shows_its_credentials(tmp_path):
+    v1 = json.dumps({"name": "app", "lockfileVersion": 1, "dependencies": {
+        "a": {"version": f"git+https://ci:{SECRET}@git.corp.example/a.git#"
+                         "0123456789abcdef0123456789abcdef01234567"},
+        "b": {"version": f"https://ci:{SECRET}@cdn.corp.example/b.tgz?sig={SECRET}"},
+    }}, indent=2)
+    v3 = _lock({
+        "": {"name": "app", "dependencies": {"c": "x"}},
+        "node_modules/c": {"version": f"https://ci:{SECRET}@cdn.corp.example/c.tgz",
+                           "hasInstallScript": True,
+                           "resolved": f"https://ci:{SECRET}@cdn.corp.example/c.tgz"},
+    })
+    found, _ = _scan(tmp_path, {"package-lock.json": v1, "web/package-lock.json": v3})
+    assert INTEGRITY in found and SCRIPTS in found
+    for f in found.values():
+        assert SECRET not in f.model_dump_json()
+
+
+def _timed(fn, *args) -> float:
+    start = time.perf_counter()
+    fn(*args)
+    return time.perf_counter() - start
+
+
+def test_large_lockfiles_and_manifests_are_read_in_linear_time():
+    n = 6000
+    pnpm = ["lockfileVersion: '9.0'", "", "packages:", ""]
+    for i in range(n):
+        pnpm += [f"  pkg{i}@1.0.{i}:", "    resolution: {integrity: sha512-x}", ""]
+    berry = ["__metadata:", "  version: 6", ""]
+    for i in range(n):
+        berry += [f'"pkg{i}@npm:^1.0.0":', f"  version: 1.0.{i}",
+                  f'  resolution: "pkg{i}@npm:1.0.{i}"', "  checksum: abc", ""]
+    toml_lock = "\n".join(f'[[package]]\nname="p{i}"\nversion="1.0"\n' for i in range(n))
+    reqs = ",\n".join(f'"p{i} @ git+https://h.example/o/p{i}.git"' for i in range(n))
+    cargo = "[dependencies]\n" + "\n".join(f'c{i} = {{ git = "https://h.example/c{i}" }}'
+                                           for i in range(n))
+    pkg = json.dumps({"dependencies": {f"d{i}": f"git+https://h.example/o/d{i}.git"
+                                       for i in range(n)}}, indent=2)
+    pnpm_text = "\n".join(pnpm)
+    parse = _timed(lockfiles_parse_pnpm, pnpm_text)
+    assert _timed(provenance._pnpm_lock, pnpm_text) < 3 * parse + 1.0
+    assert _timed(provenance._yarn_lock, "\n".join(berry)) < 3.0
+    assert _timed(provenance._poetry_lock, toml_lock) < 2.0
+    assert _timed(provenance._uv_lock, toml_lock) < 2.0
+    assert _timed(provenance._cargo_lock, toml_lock.replace("version", "source = \"git+"
+                                                            "https://h.example/x\"\nversion")) < 2.0
+    assert _timed(provenance._pyproject, "pyproject.toml",
+                  f"[project]\nname = 'x'\ndependencies = [\n{reqs}\n]\n") < 2.0
+    assert _timed(provenance._cargo_toml, "Cargo.toml", cargo) < 2.0
+    assert _timed(provenance._package_json, "package.json", pkg) < 2.0
+
+
+def lockfiles_parse_pnpm(text: str) -> None:
+    from unvarnish.analysis import lockfiles
+
+    lockfiles.parse_pnpm_lock(text)
+
+
+def test_lines_are_still_found_for_dotted_and_quoted_keys():
+    cargo = ('[dependencies]\nserde = "1"\n"quoted" = { git = "https://h.example/q" }\n\n'
+             '[dependencies.dotted]\ngit = "https://h.example/d"\n')
+    hits = {h.name: h.line for h in provenance._cargo_toml("Cargo.toml", cargo)}
+    assert hits == {"quoted": 3, "dotted": 5}
+    pnpm = ("lockfileVersion: '6.0'\n\npackages:\n\n  '/@scope/a@1.0.0':\n"
+            "    resolution: {integrity: sha512-x}\n\n  /b@2.0.0:\n    resolution: {}\n")
+    assert [(e.name, e.line) for e in provenance._pnpm_lock(pnpm)] == [("@scope/a", 5),
+                                                                        ("b", 8)]
+
+
+def test_ignoring_the_registry_rule_sends_no_request(ingested, monkeypatch):
+    monkeypatch.delenv(registry.DISABLE_ENV, raising=False)
+    fake = FakeDepsDev()
+    result = registry.check_registry([dep("pypi", "requests")],
+                                     {"offline": False, "ignore_rules": ["registry"]},
+                                     fetch=fake)
+    assert fake.urls == [] and not result.checked and "ignore_rules" in result.note
+    eng, tool = ingested
+    options = eng.config.scanners["dependencies"]
+    options["offline"] = False
+    ctx = build_context(eng, tool)
+    before = InventoryPhase().inputs_hash(ctx)
+    options["ignore_rules"] = ["integrity"]
+    assert InventoryPhase().inputs_hash(ctx) == before
+    options["ignore_rules"] = ["registry"]
+    assert InventoryPhase().inputs_hash(ctx) != before
+
+
+def test_a_scope_npmrc_sends_to_another_registry_is_not_looked_up(tmp_path, monkeypatch):
+    monkeypatch.delenv(registry.DISABLE_ENV, raising=False)
+    files = {".npmrc": "@acme:registry=https://npm.acme.example/\n",
+             "package.json": json.dumps({"dependencies": {"@acme/ui": "^1.0.0",
+                                                          "left-pad": "^1.0.0"}})}
+    records = _records(tmp_path, files)
+    skip = provenance.source_names(provenance.manifest_sources(tmp_path, records))
+    fake = FakeDepsDev()
+    registry.check_registry([dep("npm", "@acme/ui", "^1.0.0", "package.json"),
+                             dep("npm", "@Acme/Forms", "^1.0.0", "package.json"),
+                             dep("npm", "left-pad", "^1.0.0", "package.json")],
+                            ONLINE, skip=skip, fetch=fake)
+    assert fake.urls == ["https://api.deps.dev/v3/systems/npm/packages/left-pad"]
+
+
+def test_any_error_or_a_slow_network_means_not_checked(monkeypatch):
+    monkeypatch.delenv(registry.DISABLE_ENV, raising=False)
+    records = [dep("pypi", "requests"), dep("pypi", "reqeusts")]
+    result = registry.check_registry(records, ONLINE,
+                                     fetch=FakeDepsDev(error=RuntimeError("boom")))
+    assert not result.checked and result.missing == [] and "deps.dev" in result.note
+    monkeypatch.setattr(registry, "MAX_SECONDS", 0)
+    fake = FakeDepsDev(unknown={"reqeusts"})
+    result = registry.check_registry(records, ONLINE, fetch=fake)
+    assert not result.checked and result.missing == [] and "seconds" in result.note
+
+
+def test_a_minified_package_json_still_cites_its_line(tmp_path):
+    text = json.dumps({"dependencies": {"a": "git+https://h.example/o/a.git"}})
+    assert [h.line for h in provenance._package_json("package.json", text)] == [1]
+
+
+def test_a_long_minified_line_of_quoted_strings_is_read_in_linear_time():
+    text = json.dumps({"dependencies": {f"d{i}": "^1.0.0" for i in range(200_000)}
+                       | {"z": "git+https://h.example/o/z.git"}})
+    assert provenance._quoted('a "b" \'c\' "d') == ["b", "c"]
+    assert _timed(provenance._package_json, "package.json", text) < 4.0  # quadratic: ~11s
