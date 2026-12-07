@@ -4,6 +4,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-135] Business context: `unvarnish ask` reads the findings artifacts and the tool
+  model, not `context` in `engagement.yaml`, so it does not know a tool's owner, users or
+  criticality and does not list the "No named owner recorded" finding. That finding is not
+  compared by `run --baseline` (no run stores it), so it never shows as new or resolved. The
+  per-tool documents (findings, architecture, requirements) do not show the context beyond
+  that finding, and the highest-severity table in the brief keeps its order (only the action
+  plan is ordered by criticality).
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
   evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets

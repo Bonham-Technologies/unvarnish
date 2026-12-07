@@ -239,6 +239,37 @@ did to each finding. With `--baseline`, a finding dismissed now is neither resol
 Changing `triage` reruns only `render`, `compare`, `render_comparison` and `render_brief`.
 Triage lives in `engagement.yaml` only, one block for every tool.
 
+## Business context
+
+Record what interviews tell you about each tool under `context` in `engagement.yaml`, keyed
+by tool name. Every field is optional:
+
+```yaml
+context:
+  expense-bot:
+    owner: D. Ruiz                   # the person accountable for the tool
+    team: Finance operations
+    users: 10-50                     # a number (40) or a band (10-50, 500+)
+    criticality: high                # low, medium or high
+    status: production               # production, pilot or abandoned
+    notes: Used for the month-end close; nobody else can change it.
+```
+
+When any tool has an owner, team, users or criticality, the brief's "By tool" table and the
+comparison's "Tools reviewed" table gain Owner, Users and Criticality columns ("not recorded"
+where a tool has none); status and notes are listed below the comparison's table. Once any
+tool has context, a tool with no `owner` gets a low process finding, "No named owner
+recorded". Criticality and status feed the candidate verdicts (rule 7 in
+`docs/operations.md`: a low-criticality or abandoned tool with a critical finding is a
+candidate to retire; a high-criticality tool is never retired by rule), and the brief's action
+plan lists the tools in each bucket by criticality, high first. The context goes to the model
+only as facts beside the consolidation proposal and the prose summaries, never the owner's
+name, and no model output changes it. A bad value stops the command naming the key
+(`engagement.yaml: context.expense-bot.criticality: ...`); context for a tool the engagement
+does not have is a warning. Changing it reruns only `compare`, `render_comparison` and
+`render_brief`, and `render` for a tool whose owner finding comes or goes. With no context set,
+every document is unchanged.
+
 ## Comparing tools
 
     unvarnish compare           # after `run` on the tools you want compared

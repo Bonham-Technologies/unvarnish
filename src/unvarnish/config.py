@@ -281,6 +281,67 @@ class ConsolidationConstraints(BaseModel):
                     or self.retire or self.notes)
 
 
+Criticality = Literal["low", "medium", "high"]
+ToolStatus = Literal["production", "pilot", "abandoned"]
+# "40", "10-50" or "500+": a head count or a band, as an interview gives it.
+USERS_RE = re.compile(r"^(\d{1,9})(?:\s*-\s*(\d{1,9})|(\+))?$")
+USERS_HINT = "a number of users (such as 40) or a band (such as 10-50 or 500+)"
+
+
+def _absent(v: Any) -> Any:
+    """Blank free text is not recorded: None, so it changes nothing."""
+    if isinstance(v, str):
+        v = v.strip()
+        return v or None
+    return v
+
+
+def _no_none(v: Any) -> bool:
+    return v is None
+
+
+class ToolBusinessContext(BaseModel):
+    """What the consultant's interviews say about one tool (UNVAR-135), under
+    `context.<tool>` in engagement.yaml. Every field is optional; an unset field is left out
+    of a saved engagement.yaml. Never written or changed by a model."""
+
+    owner: str | None = Field(default=None, exclude_if=_no_none)
+    team: str | None = Field(default=None, exclude_if=_no_none)
+    users: int | str | None = Field(default=None, exclude_if=_no_none)
+    criticality: Criticality | None = Field(default=None, exclude_if=_no_none)
+    status: ToolStatus | None = Field(default=None, exclude_if=_no_none)
+    notes: str | None = Field(default=None, exclude_if=_no_none)
+
+    @field_validator("owner", "team", "notes", mode="before")
+    @classmethod
+    def _text(cls, v: Any) -> Any:
+        return _absent(v)
+
+    @field_validator("criticality", "status", mode="before")
+    @classmethod
+    def _choice(cls, v: Any) -> Any:
+        v = _absent(v)
+        return v.lower() if isinstance(v, str) else v
+
+    @field_validator("users", mode="before")
+    @classmethod
+    def _users(cls, v: Any) -> int | str | None:
+        v = _absent(v)
+        if v is None:
+            return None
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            return v
+        m = USERS_RE.match(v) if isinstance(v, str) else None
+        if m is None or (m[2] is not None and int(m[2]) < int(m[1])):
+            raise ValueError(f"expected {USERS_HINT}")
+        if m[2] is not None:
+            return f"{int(m[1])}-{int(m[2])}"
+        return f"{int(m[1])}+" if m[3] else int(m[1])
+
+    def is_empty(self) -> bool:
+        return all(getattr(self, f) is None for f in type(self).model_fields)
+
+
 class BaselineConfig(BaseModel):
     """The re-audit delta (`run --baseline`, UNVAR-40)."""
 
@@ -401,6 +462,9 @@ class EngagementConfig(BaseModel):
     # Left out of a saved engagement.yaml when empty, so `init` writes what it always did.
     triage: TriageConfig = Field(default_factory=TriageConfig,
                                  exclude_if=lambda v: v.is_empty())
+    # Business context per tool, by tool name (UNVAR-135); left out of a saved file when empty.
+    context: dict[str, ToolBusinessContext] = Field(default_factory=dict,
+                                                    exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _triage_named(self) -> EngagementConfig:
@@ -413,6 +477,16 @@ class EngagementConfig(BaseModel):
             raise ValueError("triage: no reviewer name for " + ", ".join(unnamed) + "; set "
                              "`by` on each, `triage.reviewer` or `consultant`")
         return self
+
+    @field_validator("context", mode="before")
+    @classmethod
+    def _bare_tool_names(cls, v: Any) -> Any:
+        """`context: {alpha: }` (a tool named with nothing under it) records nothing."""
+        if v is None:
+            return {}
+        if isinstance(v, dict):
+            return {k: ({} if x is None else x) for k, x in v.items()}
+        return v
 
     @field_validator("scanners", mode="before")
     @classmethod

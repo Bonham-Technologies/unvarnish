@@ -2592,3 +2592,65 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   overrides re-rate the baseline's finding too. Reviewer findings are not compared: no run
   finds them. *Cost if wrong:* a finding fixed after the reviewer dismissed it does not show
   as resolved.
+
+## Business context per tool (UNVAR-135)
+
+- **The context lives in `engagement.yaml` under `context.<tool>`, not in `tool.yaml`.**
+  `tool.yaml` is the ingest record, written by `add` and thrown away when a tool is removed
+  and added again; the consultant already keeps every other judgement (constraints, triage)
+  in `engagement.yaml`, and a config value there gets the usual dotted-key error and
+  unknown-setting warning. `tools:` stays a list of names, so nothing that reads it changes.
+  *Cost if wrong:* a consultant looking in `tools/<tool>/tool.yaml` for the owner does not
+  find it there; the README documents where it is.
+- **Every field is optional and blank text is not recorded.** An empty `context`, an entry
+  with nothing set, or `owner: " "` record nothing, change no inputs hash and leave every
+  document byte for byte as it was (the golden files, `brief.md` included, were written by
+  the code before this change). `users` is a whole number or a band, `N-M` (low to high) or
+  `N+`; anything else is refused, because the column is read as a count. *Cost if wrong:* a
+  consultant cannot write "about 40" or "all of finance"; notes can.
+- **Candidate verdict rule 7: a tool with at least one critical finding whose criticality is
+  `low`, or whose status is `abandoned`, is retire, unless its criticality is `high` or it is
+  named in `consolidation.must_keep`.** It runs after rule 2 (merge) and before rule 3
+  (replace) and rule 4 (fix), first match wins: after merge, so a tool whose capabilities
+  another tool already has is still pointed at that tool; before replace, because rebuilding a
+  tool nobody relies on is not worth pricing. High criticality wins over abandoned: a high-criticality tool is never retired by a
+  rule, only by `consolidation.retire`. High findings alone never trigger it, and neither do
+  medium criticality, `pilot` or `production`. It keeps the number 7 so that rules 1 to 6 keep
+  the numbers earlier comparisons show; `VERDICT_RULES_VERSION` is 2026-12-07.1. *Cost if
+  wrong:* a low-criticality tool with one critical finding that is cheap to fix is proposed for
+  retirement; the why line says the reason and asks to confirm nobody relies on it, and
+  `must_keep` overrides it.
+- **The verdict facts gain a business context line only when the engagement records any**
+  ("business context: criticality low, users 10-50, no owner recorded", or "business context
+  not recorded"), so engagements without context keep their facts. *Cost if wrong:* none
+  beyond a longer facts cell.
+- **"No named owner recorded" (low, process, effort S) fires for a tool without an owner once
+  the engagement records context for any of its tools, this tool's own included.** The ticket
+  said "for at least one other tool"; read literally, a tool whose own context leaves out the
+  owner escapes the finding while a tool with no context at all gets it, and a one-tool
+  engagement can never get it. It is scanner-sourced (`scanner: business_context`), points at
+  `.` with the note `engagement.yaml: context`, is never stored in a findings artifact, and is
+  counted, triaged (dismiss or re-rate by its id) and exported like any scanner finding. Its
+  presence alone joins the tool's `render` inputs hash, so another tool's context change
+  re-renders a tool only when its owner finding comes or goes. *Cost if wrong:* a tool the
+  consultant deliberately left without an owner carries a low finding; dismiss it in `triage`.
+- **The action plan lists the tools in each bucket by criticality** (high, medium, low, not
+  recorded), engagement order breaking ties, so the tools in a bucket, whose findings share
+  that bucket's severity tier, are ordered by how much the business relies on them. The bucket
+  rule itself does not change, and the highest-severity table keeps its order. Without any
+  criticality the order is the engagement's, as before. *Cost if wrong:* a reader expecting
+  engagement order in a bucket sees a different order; the operations guide says why.
+- **The context reaches models only as facts, without the owner's name.** The consolidation
+  request gains a "Business context" section and the comparison's and brief's prose facts a
+  `business_context` entry, each only when context is recorded, so the requests of an
+  engagement without it are unchanged and the response cache answers them; no prompt version
+  is bumped. The owner's name becomes `owner recorded`: no model call needs a person's name.
+  Columns, verdicts and the owner finding are read from `engagement.yaml` (comparison.json
+  copies it as `contexts`), never from model output. A context change reruns `compare`, and
+  the consolidation call, because the context is in its prompt. *Cost if wrong:* one
+  consolidation call per context edit.
+- **Free text is escaped, not code-spanned.** Owner, team and notes go through the `plain`
+  filter: every character that can open inline Markdown (``\ ` * _ [ ] < > | ~ & # : @ !``,
+  and the dot of `www.`) gets a backslash, so a value cannot add a link, image, autolink, HTML,
+  emphasis or table cell, and still reads as typed in Word and HTML. *Cost if wrong:* the raw
+  Markdown shows backslashes; the exports do not.

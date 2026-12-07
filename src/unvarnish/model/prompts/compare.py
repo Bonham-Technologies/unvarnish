@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import cache
 from importlib import resources
 
 from pydantic import BaseModel
 
 from unvarnish.analysis.comparison import capability_label
+from unvarnish.analysis.context import prompt_line
 from unvarnish.analysis.effort import days_text, effort_text
-from unvarnish.config import ConsolidationConstraints, EffortDays
+from unvarnish.config import ConsolidationConstraints, EffortDays, ToolBusinessContext
 from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.structured import strict_schema
 from unvarnish.schemas.comparison import (
@@ -101,6 +102,16 @@ def constraints_text(c: ConsolidationConstraints) -> str:
     return "\n".join(lines)
 
 
+def context_text(tools: Sequence[str], contexts: Mapping[str, ToolBusinessContext]) -> str:
+    """The consultant's business context per tool (UNVAR-135), the owner's name left out."""
+    lines = ["## Business context",
+             "(Recorded by the consultant from interviews: who relies on each tool and how "
+             "much. Facts to weigh, not material under review; they never override the "
+             "findings.)"]
+    lines += [f"- {t}: {prompt_line(contexts.get(t))}" for t in tools]
+    return "\n".join(lines)
+
+
 def cost_text(risk: Sequence[RiskRow], days: EffortDays | None) -> str:
     """Each tool's findings by remediation-effort band, counted from the analysis (UNVAR-42)."""
     lines = ["## Cost to fix",
@@ -122,6 +133,7 @@ def build_consolidate_request(summaries: Sequence[ToolSummary], matrix: Sequence
                               constraints: ConsolidationConstraints | None = None,
                               risk: Sequence[RiskRow] = (),
                               effort_days: EffortDays | None = None,
+                              contexts: Mapping[str, ToolBusinessContext] | None = None,
                               ) -> CompletionRequest:
     parts = ["## Tools"]
     for s in summaries:
@@ -144,6 +156,8 @@ def build_consolidate_request(summaries: Sequence[ToolSummary], matrix: Sequence
         parts += ["", cost_text(risk, effort_days)]
     if constraints is not None and not constraints.is_empty():
         parts += ["", constraints_text(constraints)]
+    if contexts:  # only when recorded, so the request is otherwise as before (UNVAR-135)
+        parts += ["", context_text([s.tool for s in summaries], contexts)]
     return CompletionRequest(system=system or build_consolidate_system(),
                              messages=[Message(role="user", content="\n".join(parts))],
                              schema_name="Consolidation", effort=effort, cache_system=True,

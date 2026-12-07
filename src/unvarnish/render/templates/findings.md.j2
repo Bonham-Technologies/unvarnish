@@ -167,11 +167,12 @@ No findings.
 ### {{ sev | capitalize }} ({{ group | length }})
 
 {% if sev in compact_severities %}
-{% set from_scanner = group | selectattr("source", "equalto", "scanner") | list %}
+{% set from_context = group | selectattr("scanner", "equalto", "business_context") | list %}
+{% set from_scanner = group | selectattr("source", "equalto", "scanner") | rejectattr("scanner", "equalto", "business_context") | list %}
 {% set from_model = group | selectattr("source", "equalto", "model") | list %}
 {% set from_reviewer = group | selectattr("source", "equalto", "reviewer") | list %}
 One row per finding. Impact, remediation, and evidence for each are in
-{% if from_scanner and from_model %}`inventory/scanner-findings.json` (scanner findings) and `analysis/findings.json` (model findings){% elif from_model %}`analysis/findings.json`{% elif from_scanner %}`inventory/scanner-findings.json`{% endif %}{% if from_reviewer %}{% if from_scanner or from_model %}, and {% endif %}`engagement.yaml` (`triage.added`, the reviewer's findings){% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
+{% if from_scanner and from_model %}`inventory/scanner-findings.json` (scanner findings) and `analysis/findings.json` (model findings){% elif from_model %}`analysis/findings.json`{% elif from_scanner %}`inventory/scanner-findings.json`{% endif %}{% if from_reviewer %}{% if from_scanner or from_model %}, and {% endif %}`engagement.yaml` (`triage.added`, the reviewer's findings){% endif %}{% if from_context %}{% if from_scanner or from_model or from_reviewer %}, and {% endif %}`engagement.yaml` (`context`, the business context: the "No named owner recorded" check){% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
 
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|

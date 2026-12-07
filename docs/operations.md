@@ -646,6 +646,10 @@ The action-plan buckets are decided by each finding's severity and effort band a
 | medium | Fix before scaling | Fix before scaling | Fix before scaling | Fix before scaling | Fix before scaling |
 | low, info | Accept | Accept | Accept | Accept | Accept |
 
+Within each bucket, the "By tool" list is ordered by the tools' recorded criticality (high,
+medium, low, then not recorded), ties in `engagement.yaml` order; with no criticality
+recorded it is the engagement's order.
+
 To change a finding's bucket, change its band (`scanners.<name>.effort` for a scanner rule,
 see above) or its severity; the brief has no settings of its own. Template overrides work as
 for the other documents (`brief.md.j2`).
@@ -663,13 +667,14 @@ rules run in order and the first that matches wins:
 |---|---|---|
 | 1 | The tool is named in `consolidation.retire` | retire |
 | 2 | More than half of its capabilities share a matrix row with one other tool, and that tool ranks ahead of it | merge (into that tool) |
+| 7 | At least one critical finding, and its business context gives criticality `low` or status `abandoned`, and its criticality is not `high` | retire |
 | 3 | At least one critical finding has effort L or XL | replace |
 | 4 | At least one critical or high finding | fix |
 | 5 | No complete model analysis: no tool model, or no model findings because `verify` did not finish (scanner findings only) | none: "not enough evidence" |
 | 6 | Otherwise | keep |
 
 - **Names.** A tool is named in a constraint when an entry equals its name, ignoring case and
-  punctuation at either end. `must_keep: [alpha]` skips rules 1 to 3 for `alpha`, so it is
+  punctuation at either end. `must_keep: [alpha]` skips rules 1, 2, 7 and 3 for `alpha`, so it is
   only ever fix, keep or "not enough evidence", and its why line says so (the brief shows only
   that line); named in both lists, `must_keep` wins and the why line and facts say the
   constraints conflict.
@@ -686,6 +691,12 @@ rules run in order and the first that matches wins:
 - **Known-exploited advisories and end-of-life runtimes** are already critical and high
   findings (a KEV-listed advisory is raised to critical; a runtime past end of life is high),
   so they reach rule 4 through the severity count; the facts list them, or "not checked".
+- **Business context** (UNVAR-135, `context` in `engagement.yaml`, see "Business context"
+  below). Rule 7 runs after rule 2 and before rule 3, in the table's order; it is numbered 7
+  so that rules 1 to 6 keep their numbers. A high-criticality tool is never retired by a
+  rule, abandoned or not: only `consolidation.retire` retires it. High findings alone, medium
+  criticality, `pilot` and `production` never trigger rule 7. Users, team and notes are facts,
+  not rules.
 - **Bus factor** is a fact, not a rule: the bus-factor scanner already reports single-author
   concentration as a high finding and a low bus factor as a medium one.
 - **Model evidence.** A tool counts as model-analysed only when both its tool model and its
@@ -696,12 +707,42 @@ rules run in order and the first that matches wins:
 - **Facts.** The constraint the tool is named in (first, when it is named), critical and high
   counts (and how many critical findings are L or XL), known-exploited advisories and past
   end-of-life runtimes, capability overlap with the merge partner (or, with none, the tool it
-  shares the most rows with, a tie going to the tool listed first), and the bus factor.
+  shares the most rows with, a tie going to the tool listed first), and the bus factor; when
+  the engagement records business context, a last line with the tool's criticality, status,
+  users and whether an owner is recorded ("business context not recorded" for a tool without).
 
-To change a verdict, change its inputs: the constraints in `engagement.yaml`, a finding's
-severity or band, or (for a "not enough evidence" tool) run the model phases. A constraint
+To change a verdict, change its inputs: the constraints or business context in
+`engagement.yaml`, a finding's severity or band, or (for a "not enough evidence" tool) run the
+model phases. A constraint
 change reruns `compare` and the two documents, not the per-tool phases; the consolidation
 model call is repeated because the constraints are in its prompt.
+
+## Business context
+
+Record the interviews' answers per tool under `context` in `engagement.yaml` (the README's
+"Business context" has the fields): `owner`, `team`, `users` (a number or a band such as
+`10-50` or `500+`), `criticality` (`low`, `medium`, `high`), `status` (`production`, `pilot`,
+`abandoned`) and `notes`, all optional.
+
+- **Documents.** With any owner, team, users or criticality recorded, the brief's "By tool"
+  table and section 1 of `comparison.md` gain Owner (with the team in brackets), Users and
+  Criticality columns; a tool without a value reads "not recorded". Status and notes are
+  listed under the comparison's table. Free text is escaped, so it shows as typed and cannot
+  add links or table cells.
+- **"No named owner recorded".** Once any tool has context, every tool without an `owner`
+  gets a low process finding (effort S, source scanner `business_context`, location: the
+  whole tool). It is counted, exported and triaged like a scanner finding; dismiss it by its
+  id in `triage` if the tool has no owner on purpose.
+- **Verdicts and the action plan.** Rule 7 of "Candidate verdicts" and the order of tools in
+  each action-plan bucket use criticality and status.
+- **Models.** The consolidation request gets a "Business context" section and the
+  comparison's and brief's prose blocks a `business_context` fact, without the owner's name
+  ("owner recorded"). No model output changes the context, the columns or a verdict.
+- **Reruns.** A context change reruns `compare` (one consolidation call: the context is in its
+  prompt), `render_comparison` and `render_brief`, and `render` only for a tool whose owner
+  finding appears or goes; no per-tool model phase reruns. With nothing recorded, nothing
+  changes. A `context` entry for a tool the engagement does not have is a warning from `run`
+  and `compare`.
 
 ## Reviewer triage
 
