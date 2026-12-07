@@ -8,6 +8,7 @@ stub, and the offline tests refuse every socket."""
 from __future__ import annotations
 
 import json
+import re
 import socket
 import time
 from pathlib import Path
@@ -214,7 +215,8 @@ def test_manifest_sources_are_listed_with_file_line_and_masked_credentials(tmp_p
     notes = {(e.path, e.line_start): e.note for e in f.evidence}
     helpers = notes[("requirements.txt", _line(REQUIREMENTS, "helpers.git"))]
     assert "git" in helpers and "***@git.corp.example" in helpers
-    assert "registry" in notes[(".npmrc", 1)] and "https://npm.corp.example" in notes[(".npmrc", 1)]
+    assert "registry" in notes[(".npmrc", 1)]
+    assert re.search(r"https://npm\.corp\.example\b", notes[(".npmrc", 1)])
     assert "@acme" in notes[(".npmrc", 2)]
     assert "URL" in notes[("package.json", _line(PACKAGE_JSON, '"blob"'))]
 
@@ -241,7 +243,7 @@ def test_lockfile_sources_are_grouped_by_host_without_path_or_credentials(tmp_pa
     corp = next(n for n in rows if "npm.corp.example" in n)
     assert "2 packages" in corp and "registry" in corp
     assert rows[corp] == _line(NPM_LOCK, '"node_modules/fsevents"')
-    git = next(n for n in rows if "github.com" in n)
+    git = next(n for n in rows if re.search(r"\bgithub\.com\b", n))
     assert "1 package" in git and "git" in git
     text = f.model_dump_json()
     assert SECRET not in text and "/repo/" not in text and "acme/from-git" not in text
@@ -1050,8 +1052,8 @@ def test_lockfile_versions_and_origins_never_show_part_of_a_password(tmp_path):
     assert INTEGRITY in found and SOURCES in found
     assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
     rows = {e.note for e in found[SOURCES].evidence}
-    assert any("https://npm.corp.example" in n for n in rows)
-    assert any("https://cdn.corp.example" in n for n in rows)
+    assert any(re.search(r"https://npm\.corp\.example\b", n) for n in rows)
+    assert any(re.search(r"https://cdn\.corp\.example\b", n) for n in rows)
 
 
 def test_origin_and_yarn_names_take_a_password_with_a_raw_slash_whole():
