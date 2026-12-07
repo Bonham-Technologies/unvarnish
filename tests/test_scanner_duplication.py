@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from array import array
 from pathlib import Path
 
 import pytest
@@ -320,6 +321,26 @@ def test_a_long_repeated_pattern_stays_linear(tmp_path):
     assert findings and findings[0].evidence
 
 
+@pytest.mark.parametrize("layout", ["files", "one file"])
+def test_many_copies_of_one_block_stay_linear(layout):
+    """Thousands of copies of one block, as files or inside one file: each copy's pairs must
+    not be checked against every match found before it (quadratic)."""
+    block = array("q", range(1_000, 1_150))
+    segments = []
+    for n in range(20_000 if layout == "files" else 1):
+        seg = dup.Segment(path=f"f{n}.py", cell=None, language="python", method="tokens")
+        for c in range(1 if layout == "files" else 20_000):
+            seg.values.extend(block)
+            seg.values.append(10_000_000 + c)  # a unique token between copies
+        seg.lines.extend(range(1, len(seg.values) + 1))
+        segments.append(seg)
+    t0 = time.monotonic()
+    clones = dup.find_clones(segments, {"tokens": 100, "lines": 10})
+    elapsed = time.monotonic() - t0
+    assert elapsed < 12, f"{elapsed:.1f} s"  # about 3 s; 19 s when it was quadratic
+    assert len(clones.groups) == 1 and len(clones.groups[0].places) == 20_000
+
+
 # --- AC7: the re-audit delta treats it as a grouped finding ---
 
 def test_delta_matches_by_group_and_reports_the_count_change(tmp_path):
@@ -346,6 +367,34 @@ def test_shared_code_is_a_pure_join_of_two_hash_sets(tmp_path):
     assert ab.smaller == "b" and ab.lines is not None and 5 <= ab.lines <= 11
     assert ab.share == pytest.approx(ab.lines / b.lines)
     assert rows[("a", "c")].lines == 0 and rows[("a", "c")].share == 0
+
+
+def test_shared_lines_are_lines_of_code_not_blank_or_comment_lines(tmp_path):
+    """The share's numerator counts lines of code, like its denominator: blank and comment
+    lines inside a shared run are not shared code."""
+    spaced = "".join(ln + "\n\n# a note\n\n" if ln.strip() else ln + "\n"
+                     for ln in CLONE.splitlines())
+    _, a = _run(tmp_path / "a", {"x.py": spaced + _unique("a", 40)})
+    _, b = _run(tmp_path / "b", {"y.py": spaced + _unique("b", 20)})
+    a.tool, b.tool = "a", "b"
+    (row,) = dup.shared_code([a, b])
+    assert row.smaller == "b"
+    clone_loc = len([ln for ln in CLONE.splitlines() if ln.strip()])
+    assert row.lines is not None and 0 < row.lines <= clone_loc
+
+
+def test_a_grammar_not_on_disk_is_never_downloaded(tmp_path, monkeypatch):
+    """Air-gapped: a grammar missing from the pack's cache falls back to normalised lines
+    instead of being fetched."""
+    from unvarnish.scanners import duplication as scanner
+
+    def no_download(language):
+        raise AssertionError(f"tried to load {language}")
+
+    monkeypatch.setattr(scanner, "grammar_cached", lambda language: False)
+    monkeypatch.setattr(scanner, "get_parser", no_download)
+    (f,), inv = _run(tmp_path, {"a.py": CLONE, "b.py": CLONE})
+    assert inv.line_hashed_languages == ["python"] and "normalised lines" in f.summary
 
 
 def test_hash_sets_made_with_other_thresholds_are_not_compared(tmp_path):

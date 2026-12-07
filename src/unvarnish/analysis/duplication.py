@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import bisect
 import hashlib
+import heapq
 from array import array
 from collections import deque
 from collections.abc import Sequence
@@ -38,6 +39,7 @@ PRIME = (1 << 61) - 1
 BASE = 1_000_003
 MAX_WINDOW = 32
 CHUNK = 256  # units compared per slice while extending a clone
+LOOKBACK = 8  # earlier matches, nearest by start, a pair is checked against
 Method = Literal["tokens", "lines"]
 
 
@@ -63,6 +65,17 @@ class Segment:
         """Lines that hold at least one unit."""
         lines = self.lines
         return sum(1 for i in range(len(lines)) if i == 0 or lines[i] != lines[i - 1])
+
+    def gaps(self) -> str:
+        """The lines between the first and the last line of code that hold no unit (blank,
+        comment-only, or inside a multi-line token), as space-separated `<line>` or
+        `<first>-<last>`, so a join counts lines of code, as the share's denominator does."""
+        out = []
+        held = sorted(set(self.lines))
+        for prev, nxt in zip(held, held[1:], strict=False):
+            if nxt > prev + 1:
+                out.append(f"{prev + 1}" if nxt == prev + 2 else f"{prev + 1}-{nxt - 1}")
+        return " ".join(out)
 
 
 def _value(salt: bytes, text: bytes, memo: dict[bytes, int]) -> int:
@@ -215,20 +228,39 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
 
     pairs = sorted((ps[0], q) for ps in buckets.values() if len(ps) > 1 for q in ps[1:])
     by_delta: dict[int, int] = {}  # offset between the places -> end of the last match
-    active: list[tuple[int, int, int, int]] = []  # matches whose first place holds x
+    # The matches found so far, by where their second place starts: (b0, end of the second
+    # place, end of the first). Every match starts its first place at or before x (pairs come
+    # in x order), so (x, y) is inside one when its first place still holds x and its second
+    # holds y. A lookup checks the few nearest by start, never every match: thousands of
+    # copies of one block would otherwise compare each pair with every earlier match. A
+    # match found at the end of the scan is dropped once x is past it (`ends`, a heap).
+    b_starts: list[int] = []
+    b_spans: list[tuple[int, int]] = []
+    ends: list[int] = []
+    expired = 0
     groups: dict[tuple[int, bytes], set[int]] = {}
     for x, y in pairs:
         delta = y - x
         if by_delta.get(delta, -1) > x:
             continue  # inside a clone already found at this offset
-        active = [m for m in active if m[1] > x]
-        if any(a0 <= x and b0 <= y < b1 for a0, _, b0, b1 in active):
+        while ends and ends[0] <= x:
+            heapq.heappop(ends)
+            expired += 1
+        if expired > LOOKBACK and 2 * expired > len(b_starts):
+            live = [(b, s) for b, s in zip(b_starts, b_spans, strict=True) if s[1] > x]
+            b_starts, b_spans = [b for b, _ in live], [s for _, s in live]
+            expired = 0
+        k = bisect.bisect_right(b_starts, y)
+        if any(y < b1 and a1 > x for b1, a1 in b_spans[max(0, k - LOOKBACK):k]):
             continue  # inside a clone already found at another offset (a repeated pattern)
         back = _backward(vals, x, y)
         length = back + _forward(vals, x, y)
         a0, b0 = x - back, y - back
         by_delta[delta] = a0 + length
-        active.append((a0, a0 + length, b0, b0 + length))
+        k = bisect.bisect_right(b_starts, b0)
+        b_starts.insert(k, b0)
+        b_spans.insert(k, (b0 + length, a0 + length))
+        heapq.heappush(ends, a0 + length)
         seg = bisect.bisect_right(starts, a0) - 1
         if length < thresholds[segments[seg].method]:
             continue
@@ -256,30 +288,52 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
 
 # --- across tools: a join of the persisted fingerprints ---------------------------------------
 
-def _entries(inv: DuplicationInventory) -> list[tuple[int, list[tuple[int, int, int]]]]:
-    """Each file's lines compared and its fingerprints as (hash, first line, last line)."""
+def _ranges(text: str) -> list[tuple[int, int]]:
+    """`<line>` or `<first>-<last>` items, space-separated, as (first, last)."""
+    out = []
+    for item in text.split():
+        first, _, last = item.partition("-")
+        out.append((int(first), int(last or first)))
+    return out
+
+
+Entries = list[tuple[int, list[tuple[int, int, int]], list[tuple[int, int]]]]
+
+
+def _entries(inv: DuplicationInventory) -> Entries:
+    """Each file's lines compared, its fingerprints as (hash, first line, last line) and the
+    lines without code between them."""
     out = []
     for f in inv.files:
         fps = []
         for entry in f.fingerprints.split():
             digest, _, span = entry.partition(":")
-            first, _, last = span.partition("-")
-            fps.append((int(digest, 16), int(first), int(last or first)))
-        out.append((f.lines, fps))
+            first, last = _ranges(span)[0]
+            fps.append((int(digest, 16), first, last))
+        out.append((f.lines, fps, _ranges(f.gaps)))
     return out
 
 
-def _covered(entries: list[tuple[int, list[tuple[int, int, int]]]], other: set[int]) -> int:
-    """Lines of these files under a fingerprint `other` holds too, at most each file's
-    lines compared."""
+def _covered(entries: Entries, other: set[int]) -> int:
+    """Lines of code of these files under a fingerprint `other` holds too: the lines the
+    shared fingerprints span, less the lines without code among them."""
     total = 0
-    for lines, fps in entries:
-        spans = sorted((a, b) for h, a, b in fps if h in other)
-        count, end = 0, 0
-        for a, b in spans:
-            if b > end:
-                count += b - max(a, end + 1) + 1
-                end = b
+    for lines, fps, gaps in entries:
+        spans: list[list[int]] = []
+        for a, b in sorted((a, b) for h, a, b in fps if h in other):
+            if spans and a <= spans[-1][1] + 1:
+                spans[-1][1] = max(spans[-1][1], b)
+            else:
+                spans.append([a, b])
+        count = sum(b - a + 1 for a, b in spans)
+        g = 0
+        for a, b in spans:  # both sorted and disjoint: one pass
+            while g < len(gaps) and gaps[g][1] < a:
+                g += 1
+            k = g
+            while k < len(gaps) and gaps[k][0] <= b:
+                count -= min(b, gaps[k][1]) - max(a, gaps[k][0]) + 1
+                k += 1
         total += min(count, lines)
     return total
 
@@ -289,7 +343,7 @@ def shared_code(invs: Sequence[DuplicationInventory]) -> list[SharedCode]:
     compared; the first on a tie) whose fingerprints the other tool holds too, and their
     share of its lines. Two sets made with different thresholds are not comparable."""
     entries = [_entries(inv) for inv in invs]
-    sets = [{h for _, fps in e for h, _, _ in fps} for e in entries]
+    sets = [{h for _, fps, _ in e for h, _, _ in fps} for e in entries]
     out: list[SharedCode] = []
     for i, a in enumerate(invs):
         for j in range(i + 1, len(invs)):

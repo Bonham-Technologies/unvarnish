@@ -2596,7 +2596,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 ## Duplicated code (UNVAR-136)
 
 - **Built in, no new dependency (the owner's option A): a token-window hash over tree-sitter
-  tokens, within each tool and across tools.** The grammars are already loaded for metrics;
+  tokens, within each tool and across tools.** The grammars are already loaded for metrics,
+  and the scanner uses only those on disk, never downloading one (air-gapped sites);
   a Karp-Rabin rolling hash with winnowing (Schleimer, Wilkerson and Aiken, 2003) is a few
   dozen lines of standard library (`analysis/duplication.py`). jscpd or PMD CPD would add a
   Node or Java runtime to the image and site kit. *Cost if wrong:* the built-in finds fewer
@@ -2617,8 +2618,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **The share is duplicated lines of code over lines of code compared, where a line of code
   holds at least one token (or is a non-blank line).** Blank and comment-only lines would
   otherwise dilute the share differently in each tool. Lines are counted once however many
-  groups hold them. *Cost if wrong:* the share is higher than a share of physical lines; the
-  operations guide says which.
+  groups hold them. The shared-code count across tools uses the same unit: the scan records
+  each file's lines without code (`gaps`) and the join subtracts those inside shared spans, so
+  the share cannot mix physical lines over lines of code. *Cost if wrong:* the share is higher
+  than a share of physical lines; the operations guide says which.
 - **Medium from 5% (`medium_share` 0.05), low below, never high.** SonarQube's default
   quality gate fails new code above 3% duplicated lines; 5% over a whole code base is a
   common target. Duplication slows change and spreads defects but is not itself a defect,
@@ -2658,7 +2661,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **A repeated pattern is one group whose two places overlap.** A run that repeats a short
   sequence (the same statement many times) matches itself shifted by one period; the
   extension skips every other alignment of it, which keeps the scan linear, and reports the
-  run once. *Cost if wrong:* the evidence shows two overlapping ranges in one file.
+  run once. A pair is checked against the eight earlier matches nearest by position, not all
+  of them, so thousands of copies of one block stay linear too. *Cost if wrong:* the evidence shows two overlapping ranges in one file.
 - **Reruns.** The scan text version moved to 2026-12-07.3, so every scan reruns once
   (deterministic) and writes the hash set; `compare` reads `inventory/duplication.json` as
   an input.

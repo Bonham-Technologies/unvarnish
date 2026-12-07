@@ -516,8 +516,8 @@ configuration error.
   `scanners.duplication.include_tests: true`) as a sequence of tree-sitter tokens, comments
   and whitespace left out; HTML is compared by its inline scripts (as JavaScript), a notebook
   cell by cell. Vendored, generated and excluded files are never compared. A language whose
-  grammar is not available (`census.grammars_unavailable`, or none in the pack) is compared
-  by normalised lines instead (whitespace collapsed, blank lines dropped), and the finding's
+  grammar is not available (`census.grammars_unavailable`, none in the pack, or not on disk:
+  the scanner never downloads one) is compared by normalised lines instead (whitespace collapsed, blank lines dropped), and the finding's
   summary and evidence notes say so.
 - A clone is a run of at least `min_tokens` (default 100) identical tokens, or `min_lines`
   (default 10) normalised lines, in two or more places; places with the same run form a clone
@@ -528,18 +528,21 @@ configuration error.
   (`scanners.duplication.effort.clones` changes the band). No clone, no finding.
 - The scan writes `inventory/duplication.json`: the lines compared, the duplicated lines and,
   per file, the winnowed fingerprints as `<hash>:<first line>-<last line>` (about one in 16
-  token positions at the defaults), no code.
+  token positions at the defaults) and the line numbers between its first and last line of
+  code that hold none (`gaps`), no code.
 - `compare` joins two tools' fingerprints into the "Shared code" table in section 4 of
-  comparison.md: the smaller tool's (fewer lines of code compared) lines under a fingerprint
-  the other tool also has, and their share of its lines. No model call. A fingerprint covers
+  comparison.md: the smaller tool's (fewer lines of code compared) lines of code under a
+  fingerprint the other tool also has (blank and comment lines among them not counted), and
+  their share of its lines of code. No model call. A fingerprint covers
   `min_tokens` minus the winnowing window (69 tokens at the default 100), so the table counts
   identical runs from that length and always finds runs of `min_tokens`. Two tools scanned
   with different thresholds show "not comparable"; a tool without the hash set (the scanner
   did not run, or a scan from before it) is listed as not checked. A merge verdict cites the
   share when it is at least 10% (see "Candidate verdicts").
 - On the 70,000-line HTML fixture and a copy of it (`tests/test_scanner_duplication.py`) the
-  scanner takes about 2 s; the test fails past 30 s. Time is linear in tokens; memory is the
-  a few arrays of 8 bytes per token of the tool, plus the fingerprints.
+  scanner takes about 2 s; the test fails past 30 s. Time is linear in tokens, also for
+  thousands of copies of one block (20,000 copies take about 3 s); memory is a few arrays of
+  8 bytes per token of the tool, plus the fingerprints.
 
 ## Notebooks
 

@@ -16,7 +16,7 @@ from unvarnish.analysis import duplication as dup
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.metrics import SCRIPT_RE
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
-from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser
+from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, grammar_cached
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.schemas.duplication import DuplicationInventory, FileFingerprints
@@ -61,6 +61,7 @@ class DuplicationScanner:
         classes = {Classification.source} | ({Classification.test} if include_tests else set())
         self._memo: dict[bytes, int] = {}
         self._unavailable = set(ctx.census.grammars_unavailable)
+        self._cached: dict[str, bool] = {}
         segments: list[dup.Segment] = []
         for rec in sorted(ctx.census.files, key=lambda r: r.path):
             if rec.excluded or rec.classification not in classes:
@@ -74,7 +75,8 @@ class DuplicationScanner:
             duplicated_lines=clones.duplicated_lines, clone_groups=len(clones.groups),
             line_hashed_languages=line_langs,
             files=[FileFingerprints(path=s.path, cell=s.cell, language=s.language,
-                                    method=s.method, lines=s.code_lines, fingerprints=fp)
+                                    method=s.method, lines=s.code_lines, fingerprints=fp,
+                                    gaps=s.gaps())
                    for s, fp in zip(segments, clones.fingerprints, strict=True)])
         if not clones.groups:
             return []
@@ -100,8 +102,13 @@ class DuplicationScanner:
 
     def _segment(self, rel: str, cell: int | None, language: str | None, data: bytes,
                  line_offset: int = 0) -> dup.Segment:
-        parser = (None if language is None or language in self._unavailable
-                  else get_parser(language))
+        parser = None
+        if language is not None and language not in self._unavailable:
+            # Only a grammar already on disk: never a download, so an air-gapped scan does
+            # not wait on the network and compares that language by lines instead.
+            if language not in self._cached:
+                self._cached[language] = grammar_cached(language)
+            parser = get_parser(language) if self._cached[language] else None
         if parser is not None:
             seg = dup.Segment(path=rel, cell=cell, language=language, method="tokens")
             return dup.token_segment(seg, data, parser, self._memo, line_offset)

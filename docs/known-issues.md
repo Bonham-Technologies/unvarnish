@@ -10,8 +10,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   winnowed fingerprints: it counts identical runs from 69 tokens (at `min_tokens` 100),
   shorter than the within-tool threshold, and may miss up to a window (32 tokens) at each end
   of a shared run. A language compared by normalised lines in one tool and by tokens in
-  another (a grammar missing on one machine) shares nothing across them. Overlapping groups (a run shared by two places, a
-  shorter part of it by a third) are listed separately.
+  another (a grammar missing on one machine) shares nothing across them. Overlapping groups
+  (a run shared by two places, a shorter part of it by a third) are listed separately, and a
+  pair is checked against the eight nearest earlier matches only, so heavily nested repeats
+  can add an overlapping group.
   The re-audit delta compares the number of clone groups, not the duplicated share.
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their

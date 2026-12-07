@@ -23,6 +23,9 @@ class FileFingerprints(BaseModel):
     method: Literal["tokens", "lines"]
     lines: int  # lines compared
     fingerprints: str = ""
+    # Lines between the first and last line compared that hold no code, as `<line>` or
+    # `<first>-<last>`, space-separated: a join subtracts them to count lines of code.
+    gaps: str = ""
 
 
 class DuplicationInventory(BaseModel):
