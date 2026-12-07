@@ -11,6 +11,22 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   per-tool documents (findings, architecture, requirements) do not show the context beyond
   that finding, and the highest-severity table in the brief keeps its order (only the action
   plan is ordered by criticality).
+- [UNVAR-134] Dependency trust: Gemfile, Gemfile.lock, composer.json, composer.lock, go.mod
+  and go.sum are not read for sources or integrity hashes, and yarn berry records no install
+  scripts, so neither does the scanner. A requirements file's `--index-url` makes every
+  package in it come from that index, but each is still looked up on the public registry:
+  list private names under `internal_packages`. A git dependency pinned to a commit is
+  counted as an entry without an integrity hash. The registry check stops at the first
+  failed request and keeps nothing from it, so one transient error leaves the whole check
+  "not checked" until the inventory is rerun with `--force`; it looks up at most 500
+  declared packages, one at a time. A name's line is found by searching the manifest for it
+  as a word, so a name that also appears earlier (in a comment, say) cites that line. An
+  `.npmrc` `registry=` (not a scope) or `.yarnrc.yml` `npmScopes` does not keep names from
+  the lookup. A token in a URL's path that does not look like one (low entropy) is shown.
+  A URL password of one to five digits followed by a raw "/" (`https://u:123/x@host/`)
+  reads as a port and a path, as every URL mask reads it (UNVAR-127), so it is shown, and
+  a git ref holding an "@" is hidden from the spec's prefix up to that "@". An scp-style
+  spec without a password (`token@host:path`) keeps its user, as `git@host:path` does.
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
   evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets
@@ -76,6 +92,30 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   password containing an unencoded `/` is neither reported nor masked.
   PyYAML parses about 0.5 MB a second, so a multi-megabyte manifest with `apiVersion` and
   `kind` costs seconds per file.
+- [UNVAR-137] The CI pipeline rules read only GitHub Actions workflows and `.gitlab-ci.yml`:
+  Jenkinsfiles, CircleCI, Azure Pipelines, Bitbucket Pipelines, Travis and Cloud Build files
+  are not read, nor composite actions (`action.yml`), GitLab `include:` files from other
+  projects or templates, or a `.gitlab-ci.yml` under another name set in the project's
+  settings. Script injection is checked in `run:` only (not `actions/github-script`'s
+  `script:`), `curl | sh` in GitLab scripts only, and a deploy step is recognised only by a
+  known command or action name. Only `pull_request_target` and `workflow_run` count as
+  privileged: an `issue_comment` workflow that checks out the pull request
+  (`gh pr checkout`) is not reported, and `inputs.*`, `steps.*.outputs` and `env.*` are
+  not traced back to an untrusted source. A workflow that is not valid YAML is listed as
+  not parsed, and architecture.md then says no pipeline files were found among those read.
+  Each script line is judged alone: a `curl ... \` continued onto a `| sh` line is not
+  reported, nor a pipe into `sudo` with an option that takes an argument
+  (`| sudo -u root bash`) or into `sudo env A=1 bash`, nor `|& bash`. The checkout rule
+  matches the dotted form only (`github.event.pull_request.head.sha`, not
+  `github['event']['pull_request']['head']['sha']`), and a ref passed through `env:`
+  (`ref: ${{ env.PR_SHA }}`) is not traced back to the pull request. Script-line excerpts
+  show only what matched (`curl https://host/… | sh`, `${{ github.event.issue.title }}`,
+  `npm publish`, `gh pr checkout …`), so the reader opens the file for the rest of the line;
+  a download URL's host is hidden (`https://…`) whenever its word holds an `@` or its host
+  ends in anything but `/`, `?`, `#`, whitespace or its closing quote, so
+  `sh -c "$(curl https://host)"` shows no host. A file named `*.gitlab-ci.yml` (but not a
+  Compose or Dockerfile name) is read as GitLab CI even when it holds a Kubernetes manifest,
+  which was read as one before.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no

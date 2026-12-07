@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import PurePosixPath
 
-from unvarnish.analysis import vulndata
+from unvarnish.analysis import provenance, vulndata
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.licences import copyleft, expression, satisfied
 from unvarnish.analysis.notebooks import is_notebook, load_notebook, pip_installs
+from unvarnish.analysis.registry import REGISTRY_NAMES
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -24,7 +26,7 @@ from unvarnish.schemas.finding import (
     Source,
 )
 from unvarnish.schemas.inventory import DependencyRecord
-from unvarnish.util.plural import is_are, plural
+from unvarnish.util.plural import is_are, plural, pluralize
 
 LOCKFILE_NAMES: dict[str, set[str]] = {
     "pypi": {"poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock"},
@@ -48,6 +50,27 @@ DEFAULT_EXPLOIT_DATA_AGE_DAYS = 30
 # document's "Known exploited" row reads the phrase back (exploit_data_age_warning).
 EXPLOIT_AGE_NOTE_RE = re.compile(rf"^{NAME}: exploit data dated \d{{4}}-\d{{2}}-\d{{2}} is "
                                  r"(\d+ days? old, older than the \d+-day limit)")
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One kind of finding the scanner reports, as `scanners list` shows it; each can be
+    switched off with `scanners.dependencies.ignore_rules` (UNVAR-134)."""
+    id: str
+    family: str
+    severity: Severity | str  # a text where the finding's own data decides
+
+
+RULES: dict[str, Rule] = {r.id: r for r in (
+    Rule("advisories", "advisories", "per advisory"),
+    Rule("unpinned", "pinning", Severity.medium),
+    Rule("licences", "licences (online)", "medium or low"),
+    Rule("notebook_installs", "notebooks", Severity.low),
+    Rule("sources", "trust", Severity.medium),
+    Rule("install_scripts", "trust", Severity.low),
+    Rule("integrity", "trust", Severity.low),
+    Rule("registry", "trust (online)", Severity.high),
+)}
 
 
 def normalise_name(name: str) -> str:
@@ -139,15 +162,210 @@ def exploit_data_age_warning(notes: list[str]) -> str | None:
 class DependenciesScanner:
     name = NAME
     category = Category.dependency
+    rules = RULES
 
     def __init__(self, today: date | None = None) -> None:
         self._today = today
         self.notes: list[str] = []
 
     def run(self, ctx: ScanContext) -> list[Finding]:
+        ignored = [str(r) for r in (ctx.options.get("ignore_rules") or [])]
+        unknown = [r for r in ignored if r not in RULES]
+        if unknown:
+            raise ValueError(f"scanners.{NAME}.ignore_rules: unknown rule {unknown[0]!r}; "
+                             "rules: " + ", ".join(RULES))
         self.notes = self._exploit_notes(ctx)
-        return (self._advisories(ctx) + self._unpinned(ctx) + self._notebook_installs(ctx)
-                + self._licences(ctx))
+        trust = (provenance.read(ctx.source_root, ctx.census.files)
+                 if {"sources", "install_scripts", "integrity"} - set(ignored)
+                 else provenance.Provenance())
+        checks = {
+            "advisories": lambda: self._advisories(ctx),
+            "unpinned": lambda: self._unpinned(ctx),
+            "notebook_installs": lambda: self._notebook_installs(ctx),
+            "licences": lambda: self._licences(ctx),
+            "sources": lambda: self._sources(ctx, trust),
+            "install_scripts": lambda: self._install_scripts(ctx, trust),
+            "integrity": lambda: self._integrity(ctx, trust),
+            "registry": lambda: self._registry(ctx),
+        }
+        return [f for rule, check in checks.items() if rule not in ignored for f in check()]
+
+    def _max_evidence(self, ctx: ScanContext) -> int:
+        return max(1, int(ctx.options.get("max_evidence", 25)))
+
+    def _sources(self, ctx: ScanContext, trust: provenance.Provenance) -> list[Finding]:
+        """Dependencies resolved from git, a URL or a non-default registry (UNVAR-134): one
+        finding, one evidence row per manifest line and per lockfile origin."""
+        hits = sorted(trust.sources, key=lambda h: (h.path, h.line or 0, h.shown))
+        if not hits:
+            return []
+        evidence = []
+        for h in hits:
+            words = provenance.KIND_WORDS[h.kind]
+            if h.lockfile:
+                note = f"{plural(h.count, 'package')} from {words}: {h.shown}"
+            else:
+                note = f"{h.name + ': ' if h.name else ''}from {words}: {h.shown}"
+            evidence.append(Evidence(path=h.path, line_start=h.line, line_end=h.line,
+                                     note=note))
+        limit = self._max_evidence(ctx)
+        counts = {k: sum(1 for h in hits if h.kind == k) for k in provenance.KIND_WORDS}
+        parts = [f"{counts['vcs']} from git or another version-control repository",
+                 f"{counts['url']} from a URL",
+                 f"{counts['registry']} through a registry other than the default"]
+        n = len(hits)
+        shown = f" Showing the first {limit} of {n}." if n > limit else ""
+        return [Finding(
+            tool=ctx.tool, category=self.category, severity=Severity.medium,
+            title="Dependencies from outside the package registry",
+            summary=(f"{plural(n, 'place')} in the tool's manifests, registry settings and "
+                     f"lockfiles {'sends' if n == 1 else 'send'} dependencies outside the "
+                     f"default package registry ({', '.join(parts)}); credentials in the URLs "
+                     f"are masked.{shown}"),
+            impact=("A package from a git repository or a URL is not a registry release: no "
+                    "advisory database tracks it and the branch or URL can serve other code "
+                    "tomorrow. A registry other than the default decides what every name "
+                    "resolves to, so whoever runs it controls the code the tool installs."),
+            remediation=("Publish each git or URL dependency to the company's registry and "
+                         "depend on a version (or pin it to a commit), and confirm each "
+                         "non-default registry is the company's own, with its credentials kept "
+                         "out of the repository."),
+            evidence=evidence[:limit], source=Source.scanner, scanner=self.name,
+            tags=["sources", f"count:{n}"], **rule_effort(ctx, self.name, "sources"),
+        )]
+
+    def _install_scripts(self, ctx: ScanContext, trust: provenance.Provenance) -> list[Finding]:
+        """npm packages a lockfile marks as running an install script (UNVAR-134): the ones
+        the tool declares first."""
+        found = [(path, e) for path, entries in trust.locks.items() for e in entries
+                 if e.install_script]
+        if not found:
+            return []
+        found.sort(key=lambda pe: (not pe[1].direct, pe[1].name.lower(), pe[0]))
+        limit = self._max_evidence(ctx)
+        n = len(found)
+        direct = sum(1 for _, e in found if e.direct)
+        names = ", ".join(code_span(e.name) for _, e in found[:MAX_LISTED])
+        extra = f" (+{n - MAX_LISTED} more)" if n > MAX_LISTED else ""
+        shown = f" Showing the first {limit} of {n}." if n > limit else ""
+        return [Finding(
+            tool=ctx.tool, category=self.category, severity=Severity.low,
+            title="npm packages that run install scripts",
+            summary=(f"{n} npm {pluralize(n, 'package')} {'runs' if n == 1 else 'run'} a script "
+                     f"when installed (`hasInstallScript` in package-lock.json, `requiresBuild` "
+                     f"in pnpm-lock.yaml): {direct} declared by the tool, {n - direct} brought in "
+                     f"by other packages. {names}{extra}.{shown}"),
+            impact=("An install script runs with the installing user's rights on every "
+                    "developer machine and build server that installs the tool, before any of "
+                    "its code runs: a compromised release of one of these packages executes "
+                    "there."),
+            remediation=("Review why each package needs its script; install with "
+                         "`npm ci --ignore-scripts` and allow scripts only for the packages that "
+                         "need them (pnpm's `onlyBuiltDependencies`, or an allowlist tool)."),
+            evidence=[Evidence(path=path, line_start=e.line, line_end=e.line,
+                               note=f"{e.name} {e.version or ''} "
+                                    f"({'direct' if e.direct else 'transitive'})".replace(
+                                        "  ", " "))
+                      for path, e in found[:limit]],
+            source=Source.scanner, scanner=self.name, tags=["install-scripts", f"count:{n}"],
+            **rule_effort(ctx, self.name, "install_scripts"),
+        )]
+
+    def _integrity(self, ctx: ScanContext, trust: provenance.Provenance) -> list[Finding]:
+        """Lockfile entries that record no integrity hash, counted per lockfile (UNVAR-134)."""
+        rows = []
+        total = missing = 0
+        for path, entries in sorted(trust.locks.items()):
+            bare = [e for e in entries if not e.hashed]
+            total += len(entries)
+            missing += len(bare)
+            if not bare:
+                continue
+            listed = ", ".join(f"{e.name} {e.version}" if e.version else e.name
+                               for e in bare[:MAX_LISTED])
+            extra = f" (+{len(bare) - MAX_LISTED} more)" if len(bare) > MAX_LISTED else ""
+            first = next((e.line for e in bare if e.line), None)
+            rows.append(Evidence(path=path, line_start=first, line_end=first,
+                                 note=f"{len(bare)} of {plural(len(entries), 'entry')} without "
+                                      f"an integrity hash: {listed}{extra}"))
+        if not rows:
+            return []
+        limit = self._max_evidence(ctx)
+        k = len(rows)
+        return [Finding(
+            tool=ctx.tool, category=self.category, severity=Severity.low,
+            title="Lockfile entries without an integrity hash",
+            summary=(f"{missing} of {total} lockfile entries across {plural(k, 'lockfile')} "
+                     f"record no integrity hash, so the package manager cannot check that what "
+                     f"it downloads is what was locked."),
+            impact=("Without a hash an install accepts whatever the source serves under that "
+                    "name and version: a compromised registry, mirror or git host can "
+                    "substitute other code unnoticed."),
+            remediation=("Regenerate the lockfile with a current package manager, which records "
+                         "a hash for every registry package, and prefer registry releases to git "
+                         "or URL sources, which have none."),
+            evidence=rows[:limit], source=Source.scanner, scanner=self.name,
+            tags=["integrity", f"count:{missing}"], **rule_effort(ctx, self.name, "integrity"),
+        )]
+
+    def _registry(self, ctx: ScanContext) -> list[Finding]:
+        """Declared packages deps.dev does not know (UNVAR-134), online; offline, or when the
+        lookup failed, a note under "Not analysed"."""
+        deps = ctx.dependencies
+        if not any(d.direct for d in deps.dependencies):
+            return []
+        if not deps.registry_checked:
+            offline = ctx.options.get("offline", True) is not False
+            why = deps.registry_note or ("offline mode" if offline else "not looked up")
+            how = ("set scanners.dependencies.offline: false" if offline
+                   else "fix the cause above")
+            self.notes.append(
+                f"{NAME}: registry check: not checked ({why}); declared packages were not "
+                f"looked up on deps.dev, so a package name no registry publishes (one an AI "
+                f"assistant invented, say) is not flagged ({how}, then rerun)")
+            return []
+        if deps.registry_note:
+            self.notes.append(f"{NAME}: registry check: {deps.registry_note}")
+        groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for m in deps.registry_missing:
+            if m.name not in groups[(m.ecosystem, m.manifest)]:
+                groups[(m.ecosystem, m.manifest)].append(m.name)
+        out = []
+        for (eco, manifest), names in sorted(groups.items()):
+            try:
+                text = (ctx.source_root / manifest).read_text(encoding="utf-8",
+                                                              errors="replace")
+            except OSError:
+                text = ""
+            evidence = []
+            for name in names:
+                line = provenance.declaration_line(
+                    text, name.rpartition(":")[2] if eco == "maven" else name)
+                evidence.append(Evidence(path=manifest, line_start=line, line_end=line,
+                                         note=f"{name}: not on {REGISTRY_NAMES.get(eco, eco)}"))
+            n = len(names)
+            listed = ", ".join(code_span(x) for x in names[:MAX_UNPINNED])
+            extra = f" (+{n - MAX_UNPINNED} more)" if n > MAX_UNPINNED else ""
+            out.append(Finding(
+                tool=ctx.tool, category=Category.security, severity=Severity.high,
+                title="Declared package not found on the registry",
+                summary=(f"{plural(n, 'package')} declared in {manifest} {is_are(n)} not on "
+                         f"{REGISTRY_NAMES.get(eco, eco)} (ecosystem {eco}), as deps.dev "
+                         f"indexes it: {listed}{extra}."),
+                impact=("An install looks the name up on the public registry. While nobody has "
+                        "published it the install fails; once anyone does, their code runs in "
+                        "the tool. Attackers register the names AI assistants invent and the "
+                        "names companies use privately (dependency confusion)."),
+                remediation=("Find where each name came from: remove a dependency nobody chose, "
+                             "correct a misspelt one, and for a private package pin it to the "
+                             "company's registry and list it under "
+                             "scanners.dependencies.internal_packages, so it is neither looked "
+                             "up nor flagged."),
+                evidence=evidence[:self._max_evidence(ctx)], source=Source.scanner,
+                scanner=self.name, tags=["registry", f"count:{n}"],
+                **rule_effort(ctx, self.name, "registry"),
+            ))
+        return out
 
     def _notebook_installs(self, ctx: ScanContext) -> list[Finding]:
         """Packages a notebook installs with `%pip install` or `!pip install` that no manifest
