@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, tree_metrics
 from unvarnish.schemas.inventory import FileMetrics, HtmlBreakdown
 
@@ -89,8 +90,28 @@ def _merge_block_metrics(blocks: list[dict]) -> dict:
     }
 
 
+def notebook_metrics(nb: Notebook, relpath: str, size: int) -> FileMetrics:
+    """Metrics of a notebook's code cells (UNVAR-133), each parsed on its own in the
+    kernel's language. Lines are the view's (every cell's source, no outputs); the longest
+    function is named by its cell and its lines within that cell."""
+    blocks: list[dict] = []
+    for cell in nb.code_cells:
+        ts = _treesitter_metrics(cell.source.encode("utf-8"), nb.language)
+        if ts:
+            blocks.append({**ts, "max_function_cell": cell.number if ts["functions"] else None})
+    merged = _merge_block_metrics(blocks)
+    if merged:
+        longest = max(blocks, key=lambda b: b["max_function_lines"])
+        merged["max_function_cell"] = longest["max_function_cell"]
+    return FileMetrics(path=relpath, lines=count_lines(nb.view_bytes), bytes=size,
+                       cells=len(nb.code_cells),
+                       metrics_method="treesitter" if merged else "lines", **merged)
+
+
 def compute_metrics(path: Path, relpath: str, language: str | None) -> FileMetrics:
     size = path.stat().st_size
+    if is_notebook(relpath) and (nb := load_notebook(path)) is not None:
+        return notebook_metrics(nb, relpath, size)
     if size > MAX_PARSE_BYTES:
         return FileMetrics(path=relpath, lines=count_lines_in_file(path), bytes=size,
                            metrics_method="lines")

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from unvarnish.artifacts import hash_files, read_artifact, write_artifact
 from unvarnish.ask.bm25 import BM25, tokenize
 from unvarnish.engagement import Engagement
-from unvarnish.schemas.analysis import UnitResult
+from unvarnish.schemas.analysis import Unit, UnitResult
 from unvarnish.schemas.finding import Finding, Verification
 from unvarnish.schemas.rollup import Module
 from unvarnish.schemas.scan import ScannerFindings
@@ -68,6 +68,14 @@ def _finding_doc(tool: str, f: Finding) -> IndexDoc:
                     snippet=_snip(f"{f.title} [{f.severity}, {f.source}]: {f.summary}"))
 
 
+def unit_label(unit: Unit) -> str:
+    """`path:12-30`, or `path, cell 3, lines 1-9` for a notebook unit (UNVAR-133)."""
+    if unit.cell is not None:
+        first, last = unit.cell_lines()
+        return f"{unit.path}, cell {unit.cell}, lines {first}-{last}"
+    return f"{unit.path}:{unit.line_start}-{unit.line_end}"
+
+
 def _tool_docs(eng: Engagement, tool: str) -> list[IndexDoc]:
     p = eng.tool_paths(tool)
     docs: list[IndexDoc] = []
@@ -76,7 +84,7 @@ def _tool_docs(eng: Engagement, tool: str) -> list[IndexDoc]:
             r = read_artifact(path, UnitResult).data
         except Exception:
             continue
-        label = f"{r.unit.path}:{r.unit.line_start}-{r.unit.line_end}"
+        label = unit_label(r.unit)
         text = f"{label} {r.unit.name or ''} {r.extraction.purpose} " + " ".join(
             r.extraction.interface + r.extraction.risks)
         docs.append(IndexDoc(id=r.unit.id, kind="unit", tool=tool, path=r.unit.path, text=text,

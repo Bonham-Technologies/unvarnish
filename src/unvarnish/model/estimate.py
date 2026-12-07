@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from collections.abc import Collection, Sequence
 
+from unvarnish.analysis.notebooks import read_source_bytes
 from unvarnish.analysis.tokens import estimate_tokens
 from unvarnish.artifacts import read_artifact
 from unvarnish.model.prompts.extract import build_system_prompt
@@ -156,7 +157,7 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
     done: set[str] = set()
     for path, ids in index.modules.items():
         try:
-            source = (ctx.source_root / path).read_bytes()
+            source = read_source_bytes(ctx.source_root / path)  # a notebook's view
         except OSError:
             continue
         credentials = has_url_credentials(source)

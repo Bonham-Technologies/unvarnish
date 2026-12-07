@@ -2432,6 +2432,116 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   *Cost if wrong:* a mark planted in a Hebrew or Arabic name is missed; the escaped
   evidence path cannot be opened, which no phase needs for a name.
 
+## Jupyter notebooks cell by cell (UNVAR-133)
+
+- **A notebook is read through its view: every non-blank cell's source, in order, no
+  outputs.** `analysis/notebooks.py` parses nbformat 4 with the standard library and joins
+  the sources of code, markdown and raw cells, each ending in a newline. Split, metrics,
+  extract, verify, `ask`'s `grep_source`, the dry-run estimate and the `secrets`,
+  `hardcoded_infra` and `hygiene` scanners read the view instead of the file, so stored
+  outputs, base64 images and widget state (notebook metadata) never reach the extract,
+  rollup, verify or prose prompts. Values that `secrets` and `hardcoded_infra` report from
+  outputs are in the findings (secrets redacted) and the architecture table, which `ask`'s
+  model can read; a base64 image inline in a markdown cell's source is source and in the
+  view. Markdown cells are in the view so the scanners still see them, but only code cells
+  become units. *Cost if wrong:* a markdown cell's text that explained a code cell is not
+  shown to the model with it; adding it as neighbourhood is a prompt change.
+- **Locations: a cell and a line within it, recorded on the evidence.** `Evidence.cell` (the
+  cell's 1-based position among all cells, as Jupyter shows it) is optional and left out of
+  the artifact when None, so every other finding, its id and every existing artifact are
+  unchanged; with a cell, `line_start`/`line_end` count within that cell, and no line cites
+  the cell or its stored output. One function, `evidence_location`, writes
+  `notebook.ipynb, cell 3, line 2` for the findings document, architecture and brief, and
+  the CSV's Lines column reads `cell 3, line 2`. SARIF has no region for a cell (its lines
+  are not lines of the `.ipynb` file); the location's message holds the same text and its
+  properties `cell`, `cellLineStart` and `cellLineEnd`. The finding id adds the cell only
+  when set. *Cost if wrong:* a code-scanning dashboard shows a notebook finding at file
+  level, without the snippet; mapping a cell line to the JSON line would need a parser that
+  keeps positions.
+- **Units carry view offsets plus `cell` and `cell_line`.** A unit's bytes and lines are
+  offsets into the view, so extract slices it as it slices any file and unit ids stay
+  stable; `cell` and `cell_line` (the line within the cell where the unit starts) place it.
+  A unit never crosses a cell: a cell is one unit, or more when it is larger than a unit
+  (structural, then windowed). The extract prompt shows a notebook unit as
+  `cell 3, lines 1-6 of the cell`, so the model cites lines within the cell; the module
+  prompt keeps view lines (plus the cell) because a module finding has no cell field, and
+  `to_module_findings` maps them back, dropping a line in a markdown cell. Neither prompt
+  version is bumped: only notebook units read the new wording, and their ids are new, so no
+  cached extraction or rollup is invalidated for anyone else. *Cost if wrong:* a module
+  finding that spans cells is cut at its first cell's end.
+- **The kernel's language: `metadata.kernelspec.language`, then `language_info.name`, else
+  Python.** Units and metrics use it (tree-sitter per code cell, merged as HTML script blocks
+  are); the census keeps the file's language `jupyter`, and its line count is the view's.
+  The name is the author's text and reaches `units.json` and the extract prompt's header,
+  so only a short identifier (`[A-Za-z][A-Za-z0-9+#._-]{0,31}`) is taken; any other name
+  is skipped. *Cost if wrong:* a kernel name with no grammar (Julia) is windowed and
+  measured by lines, as an unknown language always was; a language with a longer or
+  stranger name is read as Python.
+- **A notebook that cannot be read that way degrades to text and is listed.** Invalid JSON,
+  nbformat other than 4, a cell or output of the wrong shape, or over 64 MB: every reader
+  falls back to the file's text as before, and the census adds a note under "Not analysed"
+  naming the file and why. *Cost if wrong:* an nbformat 3 notebook's outputs still reach
+  the model, as before this change; converting v3 is a later step.
+- **Outputs are scanned for secrets and hardcoded infrastructure, as text; what they show
+  is whole or hidden.** Stream text, `text/*`, JSON data and error tracebacks are read;
+  images and widget views are not. A match in an output cites the cell without a line, its
+  note says "in cell output", and it has no excerpt: the rest of an output's line is the
+  notebook's data (a printed row), so only the value is shown, redacted as everywhere else.
+  An email address in an output is data, not an address written into the code, and is not
+  listed (the "Notebook committed with outputs" finding covers data in outputs). *Cost if
+  wrong:* a reader opens the notebook to see an output match in context; a team address
+  printed by the code is missed.
+- **gitleaks in a notebook: duplicates by JSON line, as before, where a JSON line is one line
+  of text.** gitleaks reads the JSON, so a working-tree result on a JSON line that holds a
+  value the built-in rules matched (as stored or JSON-escaped) and no other line of cell or
+  output text is dropped, as `main` dropped one on a line they matched; any other gitleaks
+  result in the notebook is kept. A JSON line holding several lines (a source stored as one
+  string, a minified notebook) can hold a second secret only gitleaks found, so its result
+  is kept, reported and masked. *Cost if wrong:* a gitleaks result on a one-line JSON line
+  that holds a built-in match and a second, different secret is dropped and that second
+  value is not masked, as before; a source stored as one string can report one secret
+  twice (by cell, and by gitleaks on the JSON line).
+- **Excerpts of a notebook's JSON lines are dropped.** The scanners that still read a
+  notebook as text (gitleaks, `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
+  `end_of_life`, `deployment_exposure`) cite lines of the `.ipynb` file, which may be an
+  output's; the scan phase drops their excerpts in a notebook read cell by cell, keeping the
+  line and note, so no stored output reaches a document or `ask`'s model through them. A
+  notebook read as text keeps them, as before. *Cost if wrong:* such a finding in a
+  notebook shows no snippet until those scanners read the view.
+- **Extract never slices a notebook's JSON with view offsets.** A notebook unit whose file no
+  longer parses when extract runs (edited since split) fails its module instead; the next
+  run splits it again. *Cost if wrong:* none beyond a retry.
+- **A lone surrogate escape (`"\ud800"`) degrades to text.** JSON allows it and UTF-8 cannot
+  encode it, so such a notebook is read as text and listed under "Not analysed" instead of
+  crashing every reader. *Cost if wrong:* that notebook's outputs are read as text, as before.
+- **"Notebook committed with outputs" belongs to `sensitive_data`.** It gives each notebook's
+  output count and size (and widget state), and the table outputs whose column headers match
+  the same pattern set (`scanners.sensitive_data.patterns`), so an override applies to both.
+  Only the `<th>` cells inside an HTML table's `<thead>` are read (pandas writes row labels
+  as body `<th>`, which are values); a plain-text table is not read. Medium when a column
+  matched, low otherwise; effort S. The text states what is stored and where it goes, with
+  no legal or regulatory wording. *Cost if wrong:* a table printed as plain text with a
+  sensitive column is counted but not named.
+- **Inline installs are undeclared dependencies.** `%pip install`, `!pip install`, `pip3`,
+  `python -m pip`, `{sys.executable} -m pip` and `uv pip install` lines in code cells name
+  packages; options, requirement files, URLs, local paths and arguments built from variables
+  name none. A package no PyPI manifest declares (PEP 503 names) is listed in one low
+  `dependencies` finding, one evidence row per line (effort S). The packages do not join the
+  dependency records, so the SBOM and advisories do not cover them, which the finding says.
+  *Cost if wrong:* a package installed from a URL or a wheel is not listed.
+- **Secret masking (UNVAR-109) masks the view, never a cell cut from it.** Every place a
+  notebook's text enters a prompt masks the whole view first, then cuts the cell or unit from
+  it. The values hidden everywhere in the tool are found in each notebook's view and its
+  stored outputs' text, as the `secrets` scanner reads them. gitleaks reports lines of the
+  JSON, so each string on a flagged JSON line is decoded and every view line equal to one of
+  its lines is hidden whole; a flagged line in a stored output hides no view line (outputs'
+  text is not part of the view). *Cost if wrong:* a minified notebook (all its JSON on one
+  line) with a gitleaks result has every non-blank view line hidden; a short line elsewhere
+  in the view that equals a flagged line is hidden too.
+- **Reruns.** The scan text version moved to 2026-12-07.1 (past UNVAR-109's 2026-12-06.2);
+  the inventory hash adds a marker only when the tree holds a notebook, so other tools keep
+  every artifact fresh.
+
 ## Reviewer triage (UNVAR-132)
 
 - **One `triage` block in `engagement.yaml`, keyed by finding id; no per-tool file.** Ids

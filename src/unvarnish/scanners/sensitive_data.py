@@ -7,8 +7,10 @@ MongoEngine) and migrations (Django, Alembic), Prisma models, TypeScript interfa
 object types, TypeORM entities, and Mongoose, Zod and Drizzle schemas. Each name is matched
 word by word against the pattern set in `sensitive_data.yaml`, which
 `scanners.sensitive_data.patterns` overrides. The result is an inventory
-(`inventory/sensitive-data.json`), not findings. Name-based only: no data value is read or
-recorded. Offline and deterministic."""
+(`inventory/sensitive-data.json`), not findings, plus one finding for notebooks committed
+with stored outputs (UNVAR-133), which names the outputs whose table column headers match the
+same patterns. Name-based only: no data value is read or recorded. Offline and
+deterministic."""
 
 from __future__ import annotations
 
@@ -20,10 +22,14 @@ from pathlib import Path
 from typing import Any
 
 from unvarnish.analysis.languages import CONFIG_LANGS, DATA_EXTS, DOC_LANGS, Classification
+from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS, bundled_sensitive_patterns
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
-from unvarnish.schemas.finding import Category, Finding
+from unvarnish.scanners.effort import rule_effort
+from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.schemas.sensitive_data import SensitiveData, SensitiveField
+from unvarnish.util.plural import is_are, plural
 
 NAME = "sensitive_data"
 OPTION = f"scanners.{NAME}.patterns"
@@ -45,8 +51,12 @@ UNREAD_LANGUAGES = {"go", "rust", "java", "kotlin", "ruby", "php", "c_sharp", "s
                     "scala", "dart", "elixir", "graphql", "proto", "vue", "svelte"}
 
 
-# Languages whose files are never opened: configuration, documents and notebooks (whose
-# saved outputs can hold data).
+MAX_EVIDENCE = 25  # notebooks listed in the notebook-outputs finding (UNVAR-133)
+
+
+# Languages whose files are never opened for declarations: configuration, documents and
+# notebooks (whose saved outputs can hold data). Of a notebook, only the column headers of
+# its table outputs are read, for the notebook-outputs finding (UNVAR-133).
 NEVER_OPENED = CONFIG_LANGS | DOC_LANGS | {"jupyter"}
 
 
@@ -57,6 +67,10 @@ def opens(path: str, language: str | None) -> bool:
     if suffix == ".prisma":
         return True
     return language is not None and language not in NEVER_OPENED and suffix not in DATA_EXTS
+
+
+def _size(n: int) -> str:
+    return f"{n / 1_000_000:,.1f} MB" if n >= 1_000_000 else f"{n / 1000:,.1f} KB"
 
 
 def bundled_patterns() -> dict[str, Any]:
@@ -667,7 +681,68 @@ class SensitiveDataScanner:
         out.not_read = dict(sorted(not_read.items()))
         out.unparsed.sort()
         ctx.inventory = out
-        return []
+        return self._notebook_outputs(ctx, patterns, include_tests)
+
+    def _notebook_outputs(self, ctx: ScanContext, patterns: Patterns,
+                          include_tests: bool) -> list[Finding]:
+        """Notebooks committed with stored outputs (UNVAR-133): how many outputs and how
+        large, and the outputs whose table column names match the pattern set. Only the
+        column headers of HTML table outputs are read, never a value."""
+        skipped = {Classification.binary, Classification.vendored, Classification.generated}
+        if not include_tests:
+            skipped.add(Classification.test)
+        evidence: list[Evidence] = []
+        outputs = size = widgets = flagged = 0
+        for rec in ctx.census.files:
+            if rec.excluded or rec.classification in skipped or not is_notebook(rec.path):
+                continue
+            nb = load_notebook(ctx.source_root / rec.path)
+            if nb is None or not (nb.outputs() or nb.widget_state_bytes):
+                continue
+            stored = nb.outputs()
+            here = sum(o.size for _, o in stored)
+            matched: dict[int, list[str]] = {}
+            for cell, o in stored:
+                names = [c for c in o.columns if patterns.classify(c)]
+                if names:
+                    flagged += 1
+                    matched.setdefault(cell.number, [])
+                    matched[cell.number] += [n for n in names if n not in matched[cell.number]]
+            note = f"{plural(len(stored), 'output')}, {_size(here)}"
+            if nb.widget_state_bytes:
+                note += f"; widget state, {_size(nb.widget_state_bytes)}"
+            if matched:
+                note += "; columns matching the sensitive-data patterns: " + "; ".join(
+                    f"cell {n} ({', '.join(code_span(c) for c in cols)})"
+                    for n, cols in matched.items())
+            evidence.append(Evidence(path=rec.path, note=note))
+            outputs += len(stored)
+            size += here
+            widgets += nb.widget_state_bytes
+        if not evidence:
+            return []
+        n = len(evidence)
+        summary = (f"{plural(n, 'notebook')} {is_are(n)} committed with stored cell outputs: "
+                   f"{plural(outputs, 'output')}, {_size(size)} in all"
+                   + (f"; widget state, {_size(widgets)}." if widgets else "."))
+        if flagged:
+            summary += (f" In {plural(flagged, 'table output')}, column names match the "
+                        "sensitive-data patterns; the evidence names those columns.")
+        return [Finding(
+            tool=ctx.tool, category=self.category,
+            severity=Severity.medium if flagged else Severity.low,
+            title="Notebook committed with outputs", summary=summary,
+            impact=("Stored outputs are a copy of what the notebook printed or displayed when "
+                    "it last ran: tables, values and images. They go wherever the repository "
+                    "goes, and every run rewrites them, which buries code changes in diffs."),
+            remediation=("Clear the outputs before each commit (`jupyter nbconvert "
+                         "--clear-output --inplace`, or nbstripout as a git filter), and remove "
+                         "them from git history if they show data that should not travel with "
+                         "the code."),
+            evidence=evidence[:MAX_EVIDENCE], source=Source.scanner, scanner=self.name,
+            tags=["notebook-outputs", f"count:{n}"],
+            **rule_effort(ctx, self.name, "notebook_outputs"),
+        )]
 
     def _structures(self, root: Path, path: str, out: SensitiveData) -> list[_Struct] | None:
         """The structures one file declares; None when it holds nothing this pass reads."""

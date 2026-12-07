@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
+from unvarnish.analysis.notebooks import NotebookError, load_notebook, read_source_bytes
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, BackendError, BackendUnavailable, ModelRefusal
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, record_cost
@@ -59,14 +60,17 @@ def to_findings(
 ) -> tuple[list[Finding], int]:
     findings: list[Finding] = []
     dropped = 0
+    # A notebook unit is shown to the model with its lines within its cell (UNVAR-133).
+    lo, hi = unit.cell_lines() if unit.cell is not None else (unit.line_start, unit.line_end)
     for c in cands:
-        if not (unit.line_start <= c.line_start <= c.line_end <= unit.line_end):
+        if not (lo <= c.line_start <= c.line_end <= hi):
             dropped += 1
             continue
         findings.append(Finding(
             tool=tool, category=c.category, severity=c.severity, title=c.title,
             summary=c.summary, impact=c.impact, remediation=c.remediation,
-            evidence=[Evidence(path=unit.path, line_start=c.line_start, line_end=c.line_end,
+            evidence=[Evidence(path=unit.path, cell=unit.cell, line_start=c.line_start,
+                               line_end=c.line_end,
                                excerpt=redact_text((c.excerpt or "")[:200]) or None)],
             source=Source.model, model=model, confidence=c.confidence,
             effort=c.effort, effort_note=c.effort_note,
@@ -104,7 +108,10 @@ def unit_inputs_hash(unit: Unit, source: bytes, backend_name: str, model: str,
 def unit_notes(unit: Unit, hints: dict[str, list[int]],
                ai: dict[str, list[int]] | None = None) -> list[str]:
     """Scanner notes for the lines of this unit: route handlers with no auth nearby, then
-    model calls and tool definitions (UNVAR-91)."""
+    model calls and tool definitions (UNVAR-91). A notebook unit gets none: those scanners
+    read a notebook's JSON, so their lines are not the unit's (UNVAR-133)."""
+    if unit.cell is not None:
+        return []
     notes = [ROUTE_NOTE.format(line=n) for n in hints.get(unit.path, [])
              if unit.line_start <= n <= unit.line_end]
     return notes + [AI_NOTE.format(line=n) for n in (ai or {}).get(unit.path, [])
@@ -180,7 +187,14 @@ class ExtractPhase:
             module_usage = Usage()
             uid: str | None = None  # the unit in hand when an error escapes
             try:
-                source_bytes = (ctx.source_root / module_id).read_bytes()
+                # a notebook's view: its cells' sources, never its outputs (UNVAR-133)
+                source_bytes = read_source_bytes(ctx.source_root / module_id)
+                if (any(by_id[u].cell is not None for u in unit_ids)
+                        and load_notebook(ctx.source_root / module_id) is None):
+                    # Its units' offsets are into the view: never slice the JSON, whose
+                    # outputs they would send. Split reruns once the source changes.
+                    raise NotebookError(f"{module_id} is no longer read cell by cell; "
+                                        "rerun split")
                 shown_bytes = secrets.mask_bytes(module_id, source_bytes)
                 file_masked = shown_bytes != source_bytes
                 credentials = has_url_credentials(source_bytes)

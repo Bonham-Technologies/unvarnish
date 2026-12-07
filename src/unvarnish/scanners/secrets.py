@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import bisect
 import codecs
 import hashlib
+import json
 import logging
 import math
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis.languages import Classification, tool_cache_dir
+from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.gitleaks import DISABLE_ENV as GITLEAKS_DISABLE_ENV
@@ -397,6 +400,10 @@ class SecretMatch:
     line_text: str
     commit: str | None = None
     identity: str | None = None  # what tells two values apart when raw does not (PEM keys)
+    # In a notebook (UNVAR-133): the cell, with `line` then a line within it, and whether
+    # the match is in the cell's stored output (`line` then counts in that output's text).
+    cell: int | None = None
+    output: bool = False
 
 
 def fingerprint_of(m: SecretMatch) -> str:
@@ -713,6 +720,55 @@ def scan_history_lines(lines: Iterable[str]) -> list[SecretMatch]:
     return matches
 
 
+def _line_key(m: SecretMatch) -> tuple:
+    """The working-tree line a match is on, for redacting every value on it at once."""
+    return (None, m.path, m.cell, m.output, m.line)
+
+
+def notebook_matches(path: str, nb: Notebook) -> list[SecretMatch]:
+    """Matches in a notebook's cells, by cell and line within it, then in each stored
+    output's text (UNVAR-133)."""
+    out: list[SecretMatch] = []
+    for m in scan_text(path, nb.view):
+        where = nb.locate(m.line or 0)
+        if where is not None:
+            m.cell, m.line = where
+        out.append(m)
+    for cell, output in nb.outputs():
+        for m in scan_text(path, output.text):
+            m.cell, m.output = cell.number, True
+            out.append(m)
+    return out
+
+
+NEWLINE_RE = re.compile("\n")
+
+
+def json_lines_holding(file: Path, path: str,
+                       matches: Iterable[SecretMatch]) -> set[tuple[str, int]]:
+    """(path, line) of each line of a notebook's JSON that holds a value the built-in rules
+    matched in its cells or outputs, and no other line of cell or output text (UNVAR-133).
+    gitleaks reads the JSON, so a gitleaks result on such a line is the same secret, already
+    reported by cell; one on any other line is kept, as it was before notebooks were read by
+    cell. A JSON line holding several lines (a source stored as one string, a minified
+    notebook) may hold a second secret only gitleaks found: its result is kept, so the
+    finding is reported and the line is masked before any model call."""
+    try:
+        text = file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
+    found: set[int] = set()
+    for raw in {m.raw for m in matches if m.raw}:
+        for needle in {raw, json.dumps(raw)[1:-1]}:  # as stored, or JSON-escaped
+            pos = text.find(needle)
+            while pos >= 0:
+                found.add(bisect.bisect_left(newlines, pos) + 1)
+                pos = text.find(needle, pos + 1)
+    lines = text.split("\n")
+    return {(path, n) for n in found if n <= len(lines) and holds_one_line(lines[n - 1])}
+
+
 HISTORY_LOG_ARGS = [
     "log", "-p", "--all", "--no-color", "--unified=0", "--no-ext-diff", "--no-textconv",
     "--src-prefix=a/", "--dst-prefix=b/", "--format=%x1e%H",
@@ -733,13 +789,26 @@ class SecretsScanner:
         tree_seen: set[tuple[str, int | None]] = set()
         history_seen: set[tuple[str, str]] = set()
         for rec in ctx.census.files:
-            if tree_skip_reason(rec):
+            reason = tree_skip_reason(rec)
+            # A notebook is read cell by cell up to its own limit: most of a large one is
+            # stored outputs, which are scanned as text, never images (UNVAR-133).
+            nb = (load_notebook(ctx.source_root / rec.path)
+                  if reason in (None, "over 5 MB") and is_notebook(rec.path) else None)
+            if reason and nb is None:
                 continue
-            text = (ctx.source_root / rec.path).read_text(errors="replace", encoding="utf-8")
-            for m in scan_text(rec.path, text):
+            if nb is not None:
+                matches = notebook_matches(rec.path, nb)
+                if matches:  # gitleaks counts JSON lines: the ones holding these values
+                    tree_seen.update(json_lines_holding(ctx.source_root / rec.path, rec.path,
+                                                        matches))
+            else:
+                text = (ctx.source_root / rec.path).read_text(errors="replace",
+                                                              encoding="utf-8")
+                matches = scan_text(rec.path, text)
+                tree_seen.update((m.path, m.line) for m in matches)
+            for m in matches:
                 current.setdefault(fingerprint_of(m), []).append(m)
-                tree_seen.add((m.path, m.line))
-                line_groups.setdefault((None, m.path, m.line), []).append(m)
+                line_groups.setdefault(_line_key(m), []).append(m)
 
         history: dict[str, SecretMatch] = {}
         history_counts: dict[str, int] = {}
@@ -766,7 +835,7 @@ class SecretsScanner:
                 note += f"; {extra_note}"
             if fp in history_counts:
                 note += f"; also appears in {plural(history_counts[fp], 'commit')} in git history"
-            excerpt = redact_line(m.line_text, line_groups[(None, m.path, m.line)])
+            excerpt = redact_line(m.line_text, line_groups[_line_key(m)])
             findings.append(self._finding(ctx, rule, m, fp, rule.severity, rule.title,
                                           note, excerpt, extra=len(ms) - 1))
 
@@ -870,22 +939,31 @@ class SecretsScanner:
         return out
 
     def _finding(self, ctx: ScanContext, rule: SecretRule, m: SecretMatch, fp: str,
-                 severity: Severity, title: str, note: str, excerpt: str,
+                 severity: Severity, title: str, note: str, excerpt: str | None,
                  extra: int = 0, history: bool = False) -> Finding:
         more = (f" ({plural(extra, 'more occurrence', 'more occurrences')} with the same value)"
                 if extra else "")
+        where = (f"the stored output of cell {m.cell} of {m.path}" if m.output
+                 else f"cell {m.cell} of {m.path}" if m.cell is not None else m.path)
+        if m.output:
+            note = note.replace(f"fingerprint {fp}", f"fingerprint {fp}; in cell output", 1)
+            # Whole or hidden: the rest of an output's line is the notebook's data (a printed
+            # row), so an output match shows no excerpt, only the cell and the note.
+            excerpt = None
+        line = None if m.output else m.line
         return Finding(
             tool=ctx.tool, category=self.category, severity=severity, title=title,
-            summary=(f"{rule.title} found in {m.path}{more}. The value is redacted here and "
+            summary=(f"{rule.title} found in {where}{more}. The value is redacted here and "
                      f"identified by fingerprint."),
             impact=("Anyone who can read this code or its history holds a working credential. "
                     "Rotation is required regardless of whether the file is still present."),
             remediation=("Rotate the credential now. Move it to a secret manager or environment "
                          "variable. Purge it from git history (git filter-repo) before the "
                          "repository moves anywhere."),
-            evidence=[Evidence(path=m.path, line_start=m.line, line_end=m.line,
+            evidence=[Evidence(path=m.path, cell=m.cell, line_start=line, line_end=line,
                                excerpt=excerpt, fingerprint=fp, note=note)],
             source=Source.scanner, scanner=self.name,
-            tags=[rule.name, *(["history"] if history else [])],
+            tags=[rule.name, *(["history"] if history else []),
+                  *(["notebook-output"] if m.output else [])],
             **rule_effort(ctx, self.name, "credential_history" if history else "credential"),
         )

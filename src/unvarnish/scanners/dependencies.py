@@ -6,7 +6,10 @@ from datetime import UTC, date, datetime
 from pathlib import PurePosixPath
 
 from unvarnish.analysis import vulndata
+from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.licences import copyleft, expression, satisfied
+from unvarnish.analysis.notebooks import is_notebook, load_notebook, pip_installs
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.end_of_life import age_phrase, max_data_age_days
@@ -45,6 +48,11 @@ DEFAULT_EXPLOIT_DATA_AGE_DAYS = 30
 # document's "Known exploited" row reads the phrase back (exploit_data_age_warning).
 EXPLOIT_AGE_NOTE_RE = re.compile(rf"^{NAME}: exploit data dated \d{{4}}-\d{{2}}-\d{{2}} is "
                                  r"(\d+ days? old, older than the \d+-day limit)")
+
+
+def normalise_name(name: str) -> str:
+    """A Python package name as PEP 503 compares them."""
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def is_pinned(rec: DependencyRecord) -> bool:
@@ -138,7 +146,55 @@ class DependenciesScanner:
 
     def run(self, ctx: ScanContext) -> list[Finding]:
         self.notes = self._exploit_notes(ctx)
-        return self._advisories(ctx) + self._unpinned(ctx) + self._licences(ctx)
+        return (self._advisories(ctx) + self._unpinned(ctx) + self._notebook_installs(ctx)
+                + self._licences(ctx))
+
+    def _notebook_installs(self, ctx: ScanContext) -> list[Finding]:
+        """Packages a notebook installs with `%pip install` or `!pip install` that no manifest
+        declares (UNVAR-133): one finding, one evidence row per install line."""
+        declared = {normalise_name(d.name) for d in ctx.dependencies.dependencies
+                    if d.ecosystem == "pypi"}
+        evidence: list[Evidence] = []
+        undeclared: dict[str, str | None] = {}
+        for rec in ctx.census.files:
+            if (rec.excluded or rec.classification in (Classification.binary,
+                                                       Classification.vendored)
+                    or not is_notebook(rec.path)):
+                continue
+            nb = load_notebook(ctx.source_root / rec.path)
+            for install in pip_installs(nb) if nb is not None else []:
+                names = [(n, c) for n, c in install.packages
+                         if normalise_name(n) not in declared]
+                if not names:
+                    continue
+                for n, c in names:
+                    undeclared.setdefault(n, c)
+                evidence.append(Evidence(
+                    path=rec.path, cell=install.cell, line_start=install.line,
+                    line_end=install.line, excerpt=scrub_text(install.text.strip())[:200],
+                    note="installs " + ", ".join(code_span(n) for n, _ in names)))
+        if not undeclared:
+            return []
+        # as code: a name read from the notebook never becomes Markdown (UNVAR-146)
+        shown = ", ".join(code_span(n + (scrub_text(c) if c else ""))
+                          for n, c in list(undeclared.items())[:MAX_LISTED])
+        extra = f" (+{len(undeclared) - MAX_LISTED} more)" if len(undeclared) > MAX_LISTED else ""
+        n = len(undeclared)
+        return [Finding(
+            tool=ctx.tool, category=self.category, severity=Severity.low,
+            title="Undeclared dependencies installed in notebooks",
+            summary=(f"{plural(n, 'package')} {is_are(n)} installed by `%pip install` or "
+                     f"`!pip install` lines in notebook cells and declared in no manifest: "
+                     f"{shown}{extra}."),
+            impact=("What the notebook needs is known only by running it: a fresh environment "
+                    "installs whatever version is current that day, and the dependency list, "
+                    "advisories and licences of this review do not cover these packages."),
+            remediation=("Declare each package with a pinned version in the tool's manifest "
+                         "(requirements.txt or pyproject.toml) and remove the install lines."),
+            evidence=evidence[:MAX_UNPINNED], source=Source.scanner, scanner=self.name,
+            tags=["notebook-installs", f"count:{n}"],
+            **rule_effort(ctx, self.name, "notebook_installs"),
+        )]
 
     def _licences(self, ctx: ScanContext) -> list[Finding]:
         """Packages whose deps.dev licence is outside `scanners.dependencies.licences`, one

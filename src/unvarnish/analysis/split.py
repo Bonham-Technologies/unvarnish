@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from unvarnish.analysis.metrics import SCRIPT_RE, STYLE_RE
+from unvarnish.analysis.notebooks import Notebook
 from unvarnish.analysis.tokens import estimate_tokens
 from unvarnish.analysis.treesitter import (
     FUNCTION_NODE_TYPES,
@@ -209,6 +210,44 @@ def _markup(source: bytes, start: int, end: int, unit_tokens: int) -> list[Span]
              line_start=w.line_start, line_end=w.line_end)
         for w in window_spans(body, unit_tokens, base_byte=start, base_line=_line_of(source, start))
     ]
+
+
+# --- notebooks ---------------------------------------------------------------
+
+def notebook_units(nb: Notebook, path: str, unit_tokens: int, *, tool: str,
+                   generated: bool = False) -> list[Unit]:
+    """Units of a notebook's code cells (UNVAR-133): each cell one unit, or more when it is
+    larger than a unit, in the kernel's language. Never one that crosses a cell. Lines and
+    bytes are offsets into the notebook's view; `cell` and `cell_line` say where in the
+    notebook the unit sits."""
+    view = nb.view_bytes
+    units: list[Unit] = []
+    for cell in nb.code_cells:
+        source = view[cell.byte_start:cell.byte_end]
+        spans = structural_spans(source, nb.language, unit_tokens)
+        if spans is None and estimate_tokens(source) > unit_tokens:
+            spans = window_spans(source, unit_tokens)
+        if not spans:
+            spans = [Span(kind=UnitKind.file, name=None, byte_start=0, byte_end=len(source),
+                          line_start=1, line_end=max(cell.lines, 1))]
+        if len(spans) == 1 and spans[0].kind != UnitKind.window:
+            only = spans[0]  # the whole cell, named when it is one definition
+            spans = [Span(kind=only.kind if only.name else UnitKind.file, name=only.name,
+                          byte_start=0, byte_end=len(source), line_start=1,
+                          line_end=max(cell.lines, 1))]
+        for s in spans:
+            method = "windowed" if s.kind == UnitKind.window else "structural"
+            start, end = cell.byte_start + s.byte_start, cell.byte_start + s.byte_end
+            first = cell.first_line + s.line_start - 1
+            last = cell.first_line + s.line_end - 1
+            units.append(Unit(
+                id=unit_id(path, first, last, method, start, end), tool=tool, module_id=path,
+                path=path, language=nb.language, kind=s.kind, name=s.name, line_start=first,
+                line_end=last, byte_start=start, byte_end=end,
+                token_estimate=estimate_tokens(view[start:end]), split_method=method,
+                generated=generated, cell=cell.number, cell_line=s.line_start,
+            ))
+    return units
 
 
 # --- entry point ------------------------------------------------------------

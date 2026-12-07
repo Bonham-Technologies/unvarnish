@@ -28,7 +28,14 @@ from unvarnish.engagement import Engagement
 from unvarnish.render.comparison import tool_trends
 from unvarnish.render.findings import exploit_rank, generated_at
 from unvarnish.schemas.comparison import Comparison, ToolVerdict
-from unvarnish.schemas.finding import SEVERITY_ORDER, Effort, Finding, Severity, Source
+from unvarnish.schemas.finding import (
+    SEVERITY_ORDER,
+    Effort,
+    Finding,
+    Severity,
+    Source,
+    evidence_location,
+)
 
 if TYPE_CHECKING:
     from unvarnish.phases.compare import ToolInputs
@@ -128,7 +135,7 @@ def _location(f: Finding) -> str | None:
     ev = f.evidence[0]
     if ev.path in (".", ""):
         return None  # a finding about the whole tool, such as its authorship
-    return f"{ev.path}:{ev.line_start}" if ev.line_start else ev.path
+    return evidence_location(ev, end=False)
 
 
 def comparison_verdicts(eng: Engagement) -> list[ToolVerdict]:

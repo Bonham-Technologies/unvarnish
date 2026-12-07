@@ -176,7 +176,7 @@ One row per finding. Impact, remediation, and evidence for each are in
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|
 {% for f in group %}
-| {{ f.title | cell }}{% if f.triage and f.triage.original_severity %} (re-rated from {{ f.triage.original_severity }}){% endif %} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% elif f.source == "reviewer" %}reviewer{% else %}model{% endif %} | {{ f.effort or "not estimated" }} | {{ (f.evidence[0].path ~ (":" ~ f.evidence[0].line_start if f.evidence[0].line_start else "")) | code_span | cell }}{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
+| {{ f.title | cell }}{% if f.triage and f.triage.original_severity %} (re-rated from {{ f.triage.original_severity }}){% endif %} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% elif f.source == "reviewer" %}reviewer{% else %}model{% endif %} | {{ f.effort or "not estimated" }} | {{ f.evidence[0] | location(false) | code_span | cell }}{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
 {% endfor %}
 {{ "" }}
 {% else %}
@@ -205,7 +205,7 @@ One row per finding. Impact, remediation, and evidence for each are in
 
 **Evidence.**
 {% for e in f.evidence %}
-- {{ (e.path ~ (":" ~ e.line_start ~ ("-" ~ e.line_end if e.line_end and e.line_end != e.line_start else "") if e.line_start else "")) | code_span }}{% if e.excerpt %} — {{ e.excerpt | code_span }}{% endif %}{% if e.note %} ({{ e.note | one_line }}){% endif %}{{ "" }}
+- {{ e | location | code_span }}{% if e.excerpt %} — {{ e.excerpt | code_span }}{% endif %}{% if e.note %} ({{ e.note | one_line }}){% endif %}{{ "" }}
 {% endfor %}
 {{ "" }}
 {% endfor %}

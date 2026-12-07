@@ -11,6 +11,10 @@ verbatim, live keys included. Every place source text enters a prompt goes throu
 - hides the whole content of every working-tree line gitleaks reported: gitleaks runs with
   `--redact`, so Unvarnish never holds its value, only the lines.
 
+A notebook read cell by cell (UNVAR-133) reaches a model as its view, the cells' sources, so
+its values are found in the view and in its stored outputs' text, and a gitleaks line (a line
+of the notebook's JSON) hides every view line that one of that JSON line's strings holds.
+
 Masking keeps every line and its length: a value becomes a marker of the same length
 (`[masked****]`, `[***]` when shorter than 8, `*` or `**` below 3), measured in characters
 for prompt text and in bytes for `mask_bytes`, so unit byte offsets still hold. A value is
@@ -29,6 +33,7 @@ from pathlib import Path
 
 # MASK_MARKER_RE: the marker, as verify reads it; a masked value stands in for source text
 # as an elision does.
+from unvarnish.analysis.notebooks import Notebook, is_notebook, json_line_texts, load_notebook
 from unvarnish.scanners.secrets import MASK_MARKER_RE, scan_text, tree_skip_reason
 
 __all__ = ["MASK_MARKER_RE", "SECRET_NOTE", "SECRETS_MASKED", "VERIFY_NOTE", "ToolSecrets",
@@ -318,6 +323,9 @@ class ToolSecrets:
 
     values: frozenset[str] = frozenset()  # found by the rules, hidden wherever they appear
     flagged: dict[str, list[tuple[int, int]]] = field(default_factory=dict)  # gitleaks lines
+    # A notebook's gitleaks lines as lines of its view (UNVAR-133): path -> (view, lines).
+    # They apply when the text masked is that view; `flagged` when it is the JSON.
+    view_flagged: dict[str, tuple[str, list[tuple[int, int]]]] = field(default_factory=dict)
     _shared: _Matcher | None = field(default=None, init=False, repr=False,
                                             compare=False)
     # path -> (digest of the text, its spans): verify and `ask` read a file more than once
@@ -358,7 +366,11 @@ class ToolSecrets:
                     add(i, span)
         if LONE_CR_RE.search(text):
             self._as_scanner_reads(path, text, lines, add)
-        for lo, hi in self.flagged.get(path, []):
+        flagged = self.flagged.get(path, [])
+        view = self.view_flagged.get(path)
+        if view is not None and text == view[0]:
+            flagged = view[1]
+        for lo, hi in flagged:
             for i in range(max(lo, 1) - 1, min(hi, len(lines))):
                 add(i, _content(lines[i]))
         return out
@@ -462,18 +474,60 @@ def gitleaks_lines(scanner_findings: Path) -> dict[str, list[tuple[int, int]]]:
     return {p: sorted(v) for p, v in sorted(out.items())}
 
 
+def view_lines_flagged(raw: str, nb: Notebook, flagged: list[tuple[int, int]]
+                       ) -> list[tuple[int, int]]:
+    """The view lines a notebook's gitleaks lines stand for (UNVAR-133). gitleaks reads the
+    JSON, where a cell's source is JSON strings (one per line, or the whole source in one),
+    so every string on a flagged JSON line is decoded and each view line equal to one of its
+    lines is hidden. A flagged line in a stored output matches no view line: outputs' text is
+    not part of the view."""
+    raw_lines = raw.split("\n")
+    wanted: set[str] = set()
+    for lo, hi in flagged:
+        for i in range(max(lo, 1) - 1, min(hi, len(raw_lines))):
+            for decoded in json_line_texts(raw_lines[i]):
+                wanted.update(part.strip() for part in decoded.split("\n") if part.strip())
+    if not wanted:
+        return []
+    return [(n, n) for n, line in enumerate(nb.view.split("\n"), start=1)
+            if line.strip() in wanted]
+
+
 def load_tool_secrets(source_root: Path, census, scanner_findings: Path) -> ToolSecrets:
     """The values the built-in rules find in the files the secrets scanner reads, and the
     lines gitleaks reported. `census` may be None (no inventory): then only the per-file
-    rules and gitleaks lines apply."""
+    rules and gitleaks lines apply. A notebook read cell by cell is read as the scanner reads
+    it: its view and its stored outputs' text (UNVAR-133)."""
     values: set[str] = set()
+    notebooks: dict[str, Notebook] = {}
     for rec in (census.files if census is not None else []):
-        if tree_skip_reason(rec):
+        reason = tree_skip_reason(rec)
+        nb = (load_notebook(source_root / rec.path)
+              if reason in (None, "over 5 MB") and is_notebook(rec.path) else None)
+        if reason and nb is None:
+            continue
+        if nb is not None:
+            notebooks[rec.path] = nb
+            texts = [nb.view, *(o.text for _, o in nb.outputs())]
+        else:
+            try:
+                texts = [(source_root / rec.path).read_text(encoding="utf-8", errors="replace")]
+            except OSError:
+                continue
+        for text in texts:
+            values.update(m.raw for m in scan_text(rec.path, text)
+                          if m.rule != "private_key" and len(m.raw) >= MIN_SHARED_VALUE)
+    flagged = gitleaks_lines(scanner_findings)
+    view_flagged: dict[str, tuple[str, list[tuple[int, int]]]] = {}
+    for path, ranges in flagged.items():
+        nb = notebooks.get(path)
+        if nb is None and is_notebook(path):
+            nb = load_notebook(source_root / path)
+        if nb is None:
             continue
         try:
-            text = (source_root / rec.path).read_text(encoding="utf-8", errors="replace")
+            raw = (source_root / path).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        values.update(m.raw for m in scan_text(rec.path, text)
-                      if m.rule != "private_key" and len(m.raw) >= MIN_SHARED_VALUE)
-    return ToolSecrets(values=frozenset(values), flagged=gitleaks_lines(scanner_findings))
+        view_flagged[path] = (nb.view, view_lines_flagged(raw, nb, ranges))
+    return ToolSecrets(values=frozenset(values), flagged=flagged, view_flagged=view_flagged)

@@ -37,6 +37,20 @@ class Unit(BaseModel):
     token_estimate: int
     split_method: Literal["structural", "windowed"]
     generated: bool = False
+    # A notebook's code cell (UNVAR-133): the cell's number, and the line within the cell
+    # where the unit starts. A notebook unit's lines and bytes are offsets into the
+    # notebook's view (analysis/notebooks.py), never into the JSON file. Both are left out
+    # of the artifact when None, so every other unit is what it was.
+    cell: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    cell_line: int | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    def cell_line_of(self, line: int) -> int:
+        """The line within the unit's cell of one of the unit's lines (a view line)."""
+        return line - self.line_start + (self.cell_line or 1)
+
+    def cell_lines(self) -> tuple[int, int]:
+        """The unit's first and last line within its cell."""
+        return self.cell_line_of(self.line_start), self.cell_line_of(self.line_end)
 
 
 class SkippedFile(BaseModel):

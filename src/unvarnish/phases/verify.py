@@ -6,6 +6,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from unvarnish.analysis.notebooks import load_notebook, read_source_text
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, CompletionRequest
 from unvarnish.model.batch import find_batcher
@@ -120,9 +121,9 @@ def dedupe_findings(findings: list[Finding]) -> list[Finding]:
         if kept is None:
             by_key[key] = f.model_copy(deep=True)
             continue
-        seen = {(e.path, e.line_start, e.line_end) for e in kept.evidence}
+        seen = {(e.path, e.cell, e.line_start, e.line_end) for e in kept.evidence}
         kept.evidence.extend(e for e in f.evidence
-                             if (e.path, e.line_start, e.line_end) not in seen)
+                             if (e.path, e.cell, e.line_start, e.line_end) not in seen)
         known = [c for c in (kept.confidence, f.confidence) if c is not None]
         kept.confidence = max(known) if known else None
         n = next((int(t.split(":", 1)[1]) for t in kept.tags if t.startswith("occurrences:")), 1)
@@ -135,7 +136,7 @@ def shown_lines(source_root: Path, path: str,
                 secrets: ToolSecrets | None = None) -> tuple[list[str], bool]:
     """A file's lines as a model is shown them, with what the secrets scanner found masked
     (UNVAR-109), and whether anything was. Raises OSError when the file is unreadable."""
-    text = (source_root / path).read_text(encoding="utf-8", errors="replace")
+    text = read_source_text(source_root / path)  # a notebook's view (UNVAR-133)
     shown = (secrets or ToolSecrets()).mask_text(path, text)
     return shown.splitlines(), shown != text
 
@@ -144,19 +145,59 @@ def evidence_excerpt(source_root: Path, ev: Evidence, context: int = CONTEXT_LIN
                      max_lines: int = MAX_EXCERPT_LINES,
                      secrets: ToolSecrets | None = None) -> str:
     recorded = f"\nrecorded excerpt: {ev.excerpt}" if ev.excerpt else ""
-    try:
-        lines, masked = shown_lines(source_root, ev.path, secrets)
-    except OSError:
+    cited = shown_cited_lines(source_root, ev, secrets)
+    if cited is None:
         return f"{ev.path}: (file not readable){recorded}"
+    lines, masked = cited
+    where = ev.path if ev.cell is None else f"{ev.path}, cell {ev.cell}"
     if ev.line_start is None:
-        return f"{ev.path}: (whole file cited){recorded}"
+        return f"{where}: (whole {'file' if ev.cell is None else 'cell'} cited){recorded}"
     lo = max(1, ev.line_start - context)
     hi = min(len(lines), (ev.line_end or ev.line_start) + context, lo + max_lines - 1)
     body = "\n".join(f"{n:>6}: {lines[n - 1]}" for n in range(lo, hi + 1))
-    shown = f"{ev.path} lines {lo}-{hi}:\n{body}"
+    shown = f"{where} lines {lo}-{hi}:\n{body}"
     if masked and any(re.search(MASK_MARKER_RE, lines[n - 1]) for n in range(lo, hi + 1)):
         shown += f"\n{VERIFY_NOTE}"
     return shown
+
+
+def cited_lines(source_root: Path, ev: Evidence) -> list[str] | None:
+    """The lines evidence counts in: a notebook cell's own lines for evidence in a cell, else
+    the file's, a notebook's being its view, never its outputs (UNVAR-133). None when the
+    file, or the cell, cannot be read. Unmasked: for checks that never reach a model."""
+    path = source_root / ev.path
+    try:
+        if ev.cell is not None:
+            nb = load_notebook(path)
+            cell = nb.cell(ev.cell) if nb is not None else None
+            return cell.source.splitlines() if cell is not None else None
+        return read_source_text(path).splitlines()
+    except OSError:
+        return None
+
+
+def shown_cited_lines(source_root: Path, ev: Evidence,
+                      secrets: ToolSecrets | None = None) -> tuple[list[str], bool] | None:
+    """`cited_lines` as a model is shown them, with what the secrets scanner found masked
+    (UNVAR-109), and whether anything in them was. In a notebook the whole view is masked
+    before the cell is cut from it, so the scanner's lines and values line up."""
+    try:
+        if ev.cell is None:
+            return shown_lines(source_root, ev.path, secrets)
+        nb = load_notebook(source_root / ev.path)
+        cell = nb.cell(ev.cell) if nb is not None else None
+        if nb is None or cell is None:
+            return None
+        if not cell.first_line:  # blank: not in the view, nothing to mask
+            return cell.source.splitlines(), False
+        view = (secrets or ToolSecrets()).mask_text(ev.path, nb.view)
+        lo = cell.first_line - 1
+        # The cell's lines and the newline that ends it, so a trailing blank line is kept
+        # as `cited_lines` keeps it.
+        shown = "\n".join(view.split("\n")[lo:lo + cell.lines]) + "\n"
+        return shown.splitlines(), shown != cell.source
+    except OSError:
+        return None
 
 
 WINDOW_CONTEXT = 12          # lines either side of a matching line
@@ -272,8 +313,8 @@ def ground_evidence(findings: list[Finding], source_root: Path) -> None:
             if e.path not in texts:
                 try:
                     # escaped as the model saw it, so a quote of hidden text still matches
-                    texts[e.path] = escape_hidden((source_root / e.path).read_text(
-                        encoding="utf-8", errors="replace"), at_start=False)
+                    texts[e.path] = escape_hidden(read_source_text(source_root / e.path),
+                                                  at_start=False)
                 except OSError:
                     texts[e.path] = None
             text = texts[e.path]
@@ -356,10 +397,8 @@ def placeholder_credential(f: Finding, source_root: Path) -> str | None:
             if e.line_start is None or (e.line_end or e.line_start) - e.line_start >= \
                     PLACEHOLDER_MAX_LINES:
                 return None
-            try:
-                lines = (source_root / e.path).read_text(encoding="utf-8",
-                                                         errors="replace").splitlines()
-            except OSError:
+            lines = cited_lines(source_root, e)
+            if lines is None:
                 return None
             cited = "\n".join(lines[e.line_start - 1:(e.line_end or e.line_start)])
         values = _cited_values(cited)

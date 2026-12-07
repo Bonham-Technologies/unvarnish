@@ -486,9 +486,13 @@ configuration error.
   requirements.md: the data classes field names suggest, where each is declared, and the
   external systems and AI providers the same tool reaches. Without a model, requirements.md
   holds that section alone, and only when a field matched.
-- It opens source code (SQL included) and `.prisma` schemas only, never data files,
-  configuration (JSON, YAML, XML, TOML) or notebooks; in `.sql` files, strings and dump rows
-  (`INSERT`, `COPY ... FROM stdin`) are blanked before parsing.
+- It opens source code (SQL included) and `.prisma` schemas only for declarations, never
+  data files, configuration (JSON, YAML, XML, TOML) or notebooks; in `.sql` files, strings
+  and dump rows (`INSERT`, `COPY ... FROM stdin`) are blanked before parsing.
+- Of a notebook it reads only the column headers of stored HTML table outputs, for the one
+  finding it reports, "Notebook committed with outputs" (count, size, and the outputs whose
+  column names match the pattern set). Clear outputs with
+  `jupyter nbconvert --clear-output --inplace` or nbstripout.
 - The pattern set is `src/unvarnish/scanners/sensitive_data.yaml`; `unvarnish scanners list`
   shows the set in effect. Change it in engagement.yaml:
 
@@ -505,6 +509,26 @@ configuration error.
   A list replaces the bundled list it names, so restate the bundled entries you keep;
   `terms: []` turns a class off. `unvarnish config check` reports a malformed set.
 - Test code is skipped; set `scanners.sensitive_data.include_tests: true` to include it.
+
+## Notebooks
+
+- A `.ipynb` file (nbformat 4) is read cell by cell: each code cell is a unit in the
+  kernel's language, and evidence reads `notebook.ipynb, cell 3, line 2` (cell numbers count
+  every cell, markdown included, from the top, as Jupyter shows them). Stored outputs,
+  images and widget state are never sent to the extract, rollup, verify or prose prompts, so
+  `run --dry-run` prices a notebook by its code alone; values that `secrets` and
+  `hardcoded_infra` report from outputs appear in the findings (secrets redacted), which
+  `ask` can read. A base64 image written inline in a markdown cell's source is source, not
+  output, and is in the view.
+- `secrets` and `hardcoded_infra` also scan outputs as text; such evidence names the cell,
+  says "in cell output" and shows no excerpt (the rest of an output's line is the notebook's
+  data). Email addresses in outputs are data, not hardcoded addresses, and are not listed.
+  Scanners that still read a notebook's JSON keep their line numbers but lose their
+  excerpts, since a JSON line may be an output's. `dependencies` lists packages installed by
+  `%pip install` or `!pip install` lines that no manifest declares.
+- An nbformat 3, malformed or over-64 MB notebook is analysed as plain text, as before, and
+  listed under "Not analysed" with the reason; convert it with `jupyter nbconvert --to
+  notebook` to have it read cell by cell.
 
 ## Private repositories over SSH
 

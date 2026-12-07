@@ -12,7 +12,7 @@ from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
 from unvarnish.model.structured import strict_schema
 from unvarnish.schemas.analysis import UnitResult
-from unvarnish.schemas.finding import Category, Severity
+from unvarnish.schemas.finding import Category, Finding, Severity
 from unvarnish.schemas.rollup import ModuleDigest, ModuleRollup
 from unvarnish.schemas.toolmodel import DirectoryRollup, ToolRollup
 
@@ -53,11 +53,24 @@ def _join(items: Sequence[str]) -> str:
                                          if len(items) > LIST_CAP else "")
 
 
+def _view_lines(r: UnitResult, f: Finding) -> str:
+    """A unit finding's lines as the module prompt counts them: a notebook finding's lines
+    within its cell, moved back to the view (UNVAR-133)."""
+    e, u = f.evidence[0], r.unit
+    if e.cell is None or u.cell is None or e.line_start is None:
+        return f"{e.line_start}-{e.line_end}"
+    shift = u.line_start - (u.cell_line or 1)
+    return f"{e.line_start + shift}-{(e.line_end or e.line_start) + shift}"
+
+
 def unit_text(r: UnitResult) -> str:
     u, e = r.unit, r.extraction
     label = u.kind.value + (f" {u.name}" if u.name else "")
     window = " (window)" if u.split_method == "windowed" else ""
-    lines = [f"### {label}, lines {u.line_start}-{u.line_end}{window}", e.purpose]
+    # A notebook unit is placed by the notebook's view lines, which a module finding cites,
+    # and named by its cell (UNVAR-133).
+    cell = f" (cell {u.cell})" if u.cell is not None else ""
+    lines = [f"### {label}, lines {u.line_start}-{u.line_end}{cell}{window}", e.purpose]
     if e.interface:
         lines.append("interface: " + _join(e.interface))
     if e.external_calls:
@@ -75,8 +88,7 @@ def unit_text(r: UnitResult) -> str:
         lines.append("risks: " + _join(e.risks))
     if r.findings:
         lines.append("findings already recorded: " + _join([
-            f"{f.title} [{f.severity}] lines {f.evidence[0].line_start}-{f.evidence[0].line_end}"
-            for f in r.findings]))
+            f"{f.title} [{f.severity}] lines {_view_lines(r, f)}" for f in r.findings]))
     return "\n".join(lines)[:UNIT_TEXT_CHARS]
 
 

@@ -17,7 +17,8 @@ from unvarnish.analysis.languages import (
 )
 from unvarnish.analysis.licences import attach_licences
 from unvarnish.analysis.lockfiles import apply_lockfiles
-from unvarnish.analysis.metrics import compute_metrics, count_lines_in_file
+from unvarnish.analysis.metrics import compute_metrics, count_lines, count_lines_in_file
+from unvarnish.analysis.notebooks import is_notebook, load_notebook, notebook_problem
 from unvarnish.artifacts import (
     digest_file,
     hash_inputs,
@@ -48,6 +49,9 @@ from unvarnish.util.plural import plural
 DEPENDENCY_RECORDS = (
     "url-userinfo-masked.2;lockfile-versions;markers-hashes;http-names;extras-list"
 )
+# Mixed into the inputs hash of a tool that holds notebooks; bump when how they are read
+# changes (UNVAR-133).
+NOTEBOOK_READER = "notebook-cells.1"
 SAMPLE_BYTES = 8192
 METRICS_CLASSES = {Classification.source, Classification.test}
 
@@ -74,6 +78,8 @@ def file_record(path: Path, rel_str: str, excluder: Excluder) -> tuple[FileRecor
         sample = fh.read(SAMPLE_BYTES)
     binary = is_binary(sample)
     lines = 0 if binary else count_lines_in_file(path)
+    if not binary and is_notebook(rel) and (nb := load_notebook(path)) is not None:
+        lines = count_lines(nb.view_bytes)  # its cells' lines, not its outputs' (UNVAR-133)
     language = None if binary else detect_language(rel, sample)
     reason = excluder.reason(rel)
     return FileRecord(
@@ -147,6 +153,10 @@ class InventoryPhase:
         if ctx.config.scanners.get("dependencies", {}).get("offline", True) is False:
             parts.append("licences")
         parts.append(DEPENDENCY_RECORDS)
+        # A tool with notebooks reruns once when they are read cell by cell (UNVAR-133): its
+        # census lines, metrics and notes change. Without one nothing is added.
+        if any(is_notebook(rel) for _, rel in walk_files(ctx.source_root)[0]):
+            parts.append(NOTEBOOK_READER)
         return hash_inputs(parts)
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
@@ -203,6 +213,13 @@ class InventoryPhase:
                 except Exception as exc:  # one bad file never kills a run
                     failures.append(f"{rec.path}: metrics failed: {exc!r}")
 
+        notebook_notes = [
+            f"{rec.path}: notebook read as text, not cell by cell ({problem}), so its line "
+            f"numbers are lines of its JSON and its stored outputs were not set apart."
+            for rec in records
+            if is_notebook(rec.path) and not rec.excluded
+            and rec.classification != Classification.binary
+            and (problem := notebook_problem(root / rec.path))]
         deps, _, manifest_failures = parse_manifests(root, records)
         failures.extend(manifest_failures)
         deps, lockfiles, lock_notes = apply_lockfiles(root, records, deps)
@@ -210,7 +227,8 @@ class InventoryPhase:
         census = Census(tool=ctx.tool, files=records, totals=totals, languages=languages,
                         frameworks=frameworks_of(deps), failures=failures,
                         tracked_despite_gitignore=tracked_ignored, grammars_unavailable=gaps,
-                        notes=[grammar_note(g, measured[g]) for g in gaps] + lock_notes,
+                        notes=([grammar_note(g, measured[g]) for g in gaps] + lock_notes
+                               + notebook_notes),
                         content_digest=digest.hexdigest())
         eol_date = eol.bundle_date()
         h = self._hash(ctx, gaps, eol_date, vulndata.bundle_date())

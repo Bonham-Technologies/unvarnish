@@ -4,6 +4,26 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
+  `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
+  evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets
+  none of their extract notes; gitleaks results too. A secret or hardcoded value in a stored
+  output is cited by cell, without a line or excerpt; a hardcoded URL, host, IP or path
+  found only in an output is still named in its finding, which `ask` can read. Git-history
+  secret excerpts of a notebook are dropped while the notebook still parses in the tree;
+  for a deleted or unparseable notebook they are lines of its JSON (redacted), as before,
+  and may be an output's. SARIF gives a
+  cell location no region. nbformat 3 notebooks, and notebooks over 64 MB, are read as text
+  (listed under "Not analysed"). Column headers are read from HTML table outputs only, not
+  from plain-text tables. Inline installs from URLs, wheels or requirement files, and
+  `%conda install`, are not listed. Markdown cells are scanned but not shown to the model.
+  A gitleaks result in a notebook hides every view line equal to a line of the strings on
+  its JSON line, so a minified notebook with one kept has its whole view masked before a
+  model call. A gitleaks result on a one-line JSON line that also holds a built-in match is
+  dropped as a duplicate, and a second secret on it is then neither reported nor masked, as
+  before notebooks were read by cell; a hand-made notebook that splits one source line
+  across two JSON strings has a line only gitleaks found sent unmasked (Jupyter and VS Code
+  split sources at newlines).
 - [UNVAR-132] `unvarnish ask` reads the findings artifacts, not `triage` in
   `engagement.yaml`: it can describe a finding the reviewer dismissed as open, at its
   original severity, and does not know the reviewer's added findings. The architecture

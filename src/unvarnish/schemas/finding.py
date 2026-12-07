@@ -68,6 +68,11 @@ class Verification(StrEnum):
 
 class Evidence(BaseModel):
     path: str
+    # A notebook cell (UNVAR-133): its 1-based position among the notebook's cells, as
+    # Jupyter shows it. Then line_start and line_end are lines within that cell, and None
+    # cites the cell as a whole (or its stored output, which the note says). Left out of the
+    # artifact when None, so evidence in any other file is what it was.
+    cell: int | None = Field(default=None, exclude_if=lambda v: v is None)
     line_start: int | None = None
     line_end: int | None = None
     excerpt: str | None = None
@@ -111,9 +116,29 @@ class FindingTriage(BaseModel):
     original_severity: Severity | None = None  # re_rated: the severity before the override
 
 
+def evidence_location(e: Evidence, end: bool = True) -> str:
+    """Where evidence points, as the documents and exports show it: `path`, `path:12`,
+    `path:12-14`; in a notebook cell `path, cell 3`, `path, cell 3, line 2` or
+    `path, cell 3, lines 2-4` (UNVAR-133). With `end` False, only the first line."""
+    if e.cell is not None:
+        where = f"{e.path}, cell {e.cell}"
+        if e.line_start is None:
+            return where
+        if end and e.line_end is not None and e.line_end > e.line_start:
+            return f"{where}, lines {e.line_start}-{e.line_end}"
+        return f"{where}, line {e.line_start}"
+    if e.line_start is None:
+        return e.path
+    if end and e.line_end is not None and e.line_end > e.line_start:
+        return f"{e.path}:{e.line_start}-{e.line_end}"
+    return f"{e.path}:{e.line_start}"
+
+
 def compute_finding_id(tool: str, category: Category, title: str, evidence: Evidence) -> str:
+    # A cell joins the key only when set, so every other finding keeps its id.
+    cell = f"|cell {evidence.cell}" if evidence.cell is not None else ""
     key = (f"{tool}|{category}|{title}|{evidence.path}|{evidence.line_start}"
-           f"|{evidence.fingerprint or ''}")
+           f"|{evidence.fingerprint or ''}{cell}")
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
