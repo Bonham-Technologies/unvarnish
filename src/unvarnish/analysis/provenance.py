@@ -104,7 +104,8 @@ def shown(value: str) -> str:
 
 def _safe(value: str | None) -> str | None:
     """A lockfile name or version, shown safely when it is a URL or a git spec."""
-    if value is None or not ("://" in value or value.lower().startswith(VCS_PREFIXES)):
+    if value is None or not ("://" in value or value.lower().startswith(VCS_PREFIXES)
+                             or (":" in value and "@" in value)):
         return value
     return shown(value)[:200]
 
@@ -172,7 +173,19 @@ def spec_kind(spec: str, ecosystem: str | None = None) -> str | None:
     if (ecosystem == "npm" and "/" in s and ":" not in s and " " not in s and s[:1].isalnum()
             and not low.startswith(LOCAL_PREFIXES)):
         return "vcs"  # GitHub shorthand: org/repo or org/repo#ref
+    if ecosystem == "npm" and _scp(s):
+        return "vcs"  # git over ssh, scp-style: user[:password]@host.tld:path
     return None
+
+
+def _scp(spec: str) -> bool:
+    """npm's scp-style git spec, `user@host:path` with a dotted host and no space, as
+    npm-package-arg reads one (`git@` is a VCS prefix already)."""
+    at = spec.find("@")
+    if at <= 0 or " " in spec:
+        return False
+    host, colon, path = spec[at + 1:].partition(":")
+    return bool(colon and path and "." in host and not any(c in host for c in "/?#"))
 
 
 def is_local(spec: str) -> bool:
@@ -181,13 +194,32 @@ def is_local(spec: str) -> bool:
     return s.lower().startswith(LOCAL_PREFIXES) or s.startswith((".", "/", "~"))
 
 
-def from_registry(rec: DependencyRecord) -> bool:
-    """Whether a declared record names a package of its ecosystem's registry, so looking the
-    name up there means something: not a git, URL or local source."""
+def registry_name(rec: DependencyRecord) -> str | None:
+    """The name to look a declared record up by on its ecosystem's registry, or None when it
+    does not resolve from there: a git, URL or local source, or an npm protocol other than
+    the registry's (`jsr:`, `workspace:`, `patch:`, `catalog:` and the rest). An npm alias
+    (`"x": "npm:real@^1"`, `npm:@scope/real`) is looked up by the package it names."""
     c = (rec.constraint or "").strip()
     if c.startswith("@"):  # PEP 508 direct reference: name @ url
         c = c[1:].strip()
-    return not (c and (spec_kind(c, rec.ecosystem) or is_local(c)))
+    if c and (spec_kind(c, rec.ecosystem) or is_local(c)):
+        return None
+    if rec.ecosystem != "npm":
+        return rec.name
+    protocol, sep, rest = c.partition(":")
+    if not sep or not protocol.isalpha():
+        return rec.name
+    if protocol.lower() != "npm":
+        return None
+    at = rest.find("@", 1)
+    real = rest[:at] if at > 0 else rest
+    return real if real and ":" not in real and " " not in real else None
+
+
+def from_registry(rec: DependencyRecord) -> bool:
+    """Whether a declared record names a package of its ecosystem's registry, so looking the
+    name up there means something (`registry_name`)."""
+    return registry_name(rec) is not None
 
 
 def _line_equal(lines: list[str], text: str, start: int = 0) -> int | None:
@@ -658,7 +690,9 @@ def _pnpm_lock(text: str) -> list[LockEntry]:
     data = lockfiles._object(lockfiles._load_yaml(text), "pnpm-lock.yaml")
     raw = str(data.get("lockfileVersion") or "").strip("'\"")
     major = int(raw.split(".")[0]) if raw.split(".")[0].isdigit() else 0
-    direct = {(e.name, e.version) for e in lockfiles.parse_pnpm_lock(text) if e.direct}
+    # a URL or git package's Locked keeps its masked spec as the constraint, not the version
+    direct = {(e.name, e.version or e.constraint) for e in lockfiles.parse_pnpm_lock(text)
+              if e.direct}
     lines = text.splitlines()
     start = (_line_equal(lines, "packages:") or 1) - 1
     keys = _LineIndex(lines, _mapping_key)

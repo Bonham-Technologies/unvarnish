@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from unvarnish import __version__
 from unvarnish.analysis.licences import normal_name
-from unvarnish.analysis.provenance import from_registry
+from unvarnish.analysis.provenance import registry_name
 from unvarnish.scanners.hardcoded_infra import scrub_text
 from unvarnish.schemas.inventory import DependencyRecord, MissingPackage
 from unvarnish.util.env import env_flag
@@ -110,9 +110,9 @@ def is_internal(ecosystem: str, name: str, patterns: Iterable[str]) -> bool:
     return _Names(ecosystem, patterns).match(normal_name(ecosystem, name))
 
 
-def _url(rec: DependencyRecord) -> str:
-    name = normal_name("pypi", rec.name) if rec.ecosystem == "pypi" else rec.name
-    return DEPS_DEV_URL.format(system=SYSTEMS[rec.ecosystem],
+def _url(ecosystem: str, name: str) -> str:
+    name = normal_name("pypi", name) if ecosystem == "pypi" else name
+    return DEPS_DEV_URL.format(system=SYSTEMS[ecosystem],
                                name=urllib.parse.quote(name, safe=""))
 
 
@@ -138,7 +138,8 @@ def check_registry(records: Iterable[DependencyRecord], options: dict, *,
     internal = {eco: _Names(eco, patterns) for eco in SYSTEMS}
     scoped = {eco: _Names(eco, [p for e, p in skip if e == eco and p.endswith("*")])
               for eco in SYSTEMS}
-    todo: list[DependencyRecord] = []
+    # (record, the name looked up): an npm alias's own package, else the record's name
+    todo: list[tuple[DependencyRecord, str]] = []
     seen: set[tuple[str, str]] = set()
     unsupported: set[str] = set()
     for rec in records:
@@ -147,25 +148,28 @@ def check_registry(records: Iterable[DependencyRecord], options: dict, *,
         if rec.ecosystem not in SYSTEMS:
             unsupported.add(rec.ecosystem)
             continue
-        key = (rec.ecosystem, normal_name(rec.ecosystem, rec.name))
-        if (key in seen or key in skipped or not from_registry(rec)
+        name = registry_name(rec)
+        if name is None:
+            continue
+        key = (rec.ecosystem, normal_name(rec.ecosystem, name))
+        if (key in seen or key in skipped
                 or internal[rec.ecosystem].match(key[1])
                 or scoped[rec.ecosystem].match(key[1])):
             continue
         seen.add(key)
-        todo.append(rec)
+        todo.append((rec, name))
     missing: list[MissingPackage] = []
     deadline = time.monotonic() + MAX_SECONDS
-    for rec in todo[:MAX_LOOKUPS]:
+    for rec, name in todo[:MAX_LOOKUPS]:
         if time.monotonic() >= deadline:
             return RegistryCheck(False, [], f"deps.dev lookups took over {MAX_SECONDS} seconds")
         try:
-            status = fetch(_url(rec))
+            status = fetch(_url(rec.ecosystem, name))
         except Exception as exc:  # any failure is "not checked", never a crash or a finding
             why = scrub_text(f"{type(exc).__name__}: {exc}")[:160]
             return RegistryCheck(False, [], f"deps.dev could not be reached ({why})")
         if status == 404:
-            missing.append(MissingPackage(ecosystem=rec.ecosystem, name=rec.name,
+            missing.append(MissingPackage(ecosystem=rec.ecosystem, name=name,
                                           manifest=rec.manifest))
         elif status != 200:
             return RegistryCheck(False, [], f"deps.dev answered HTTP {status}")

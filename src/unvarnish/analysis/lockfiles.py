@@ -84,9 +84,9 @@ def _entry(name: object, version: object, **kw) -> Locked | None:
     version = version.strip()
     if version.startswith(LOCAL_VERSION_PREFIXES):
         return None
-    if version.startswith(URL_VERSION_PREFIXES) or "://" in version:
-        return Locked(name=name, version=None,
-                      constraint=mask_spec(mask_userinfo(version)), **kw)
+    masked = mask_spec(mask_userinfo(version))
+    if version.startswith(URL_VERSION_PREFIXES) or "://" in version or masked != version:
+        return Locked(name=name, version=None, constraint=masked, **kw)
     return Locked(name=name, version=version, **kw)
 
 
@@ -281,17 +281,29 @@ def _strip_peers(version: str) -> str:
     return version.split("(", 1)[0].split("_", 1)[0]
 
 
+def _pnpm_version(version: str) -> str:
+    """A pnpm version as a key or an importer writes it, without its peer suffix. A URL or
+    git spec (`https://user:password@host/x.tgz(react@18.2.0)`) is masked whole first
+    (`mask_userinfo`, `mask_spec`), then cut at its "(" only: a password may hold "_" or
+    "(", which must never cut it into a part the masks no longer recognise."""
+    if ":" not in version:
+        return _strip_peers(version)
+    return mask_spec(mask_userinfo(version)).split("(", 1)[0]
+
+
 def _pnpm_key(key: str, major: int) -> tuple[str | None, str | None]:
-    """A `packages` key: "/name/1.0.0" (v5), "/name@1.0.0" (v6) or "name@1.0.0" (v9)."""
+    """A `packages` key: "/name/1.0.0" (v5), "/name@1.0.0" (v6) or "name@1.0.0" (v9). The
+    name ends at the first "@" after a leading scope "@", so a version that is a URL or git
+    spec (`blob@https://user:password@host/x.tgz`) stays whole, and masked; a key with no
+    name in front of its spec (a ":" before that "@") has no name."""
     k = key.lstrip("/")
     if major and major < 6:
         name, _, version = k.rpartition("/")
         return (name or None), _strip_peers(version) or None
-    k = _strip_peers(k)
-    at = k.rfind("@")
-    if at <= 0:
-        return None, None
-    return k[:at], k[at + 1:]
+    at = k.find("@", 1)
+    if at < 0 or ":" in k[:at] or "(" in k[:at]:
+        return None, (_pnpm_version(k) if ":" in k else None)
+    return k[:at], _pnpm_version(k[at + 1:]) or None
 
 
 def parse_pnpm_lock(text: str) -> list[Locked]:
@@ -309,23 +321,25 @@ def parse_pnpm_lock(text: str) -> list[Locked]:
             for name, value in _object(importer.get(key) or {}, key).items():
                 version = value.get("version") if isinstance(value, dict) else value
                 if isinstance(version, str) and version:
-                    pair = (name, _strip_peers(version))
+                    pair = (name, _pnpm_version(version))
                     direct[pair] = direct.get(pair, True) and dev
                     owners[pair].add(_folder_key(str(folder)))
     out = []
     seen: set[tuple[str, str]] = set()
     for key, info in _object(data.get("packages") or {}, "packages").items():
         info = _object(info or {}, key)
-        name, version = _pnpm_key(key, major)
+        name, spec = _pnpm_key(key, major)
         name = info.get("name") or name
-        version = info.get("version") or version
+        version = info.get("version") or spec
         if (name, version) in seen:
             continue
         seen.add((name, version))
-        is_direct = (name, version) in direct
-        dev = direct[(name, version)] if is_direct else str(info.get("dev")) == "true"
+        # an importer names a URL or git package by the key's spec, not by its version
+        pair = (name, version) if (name, version) in direct else (name, spec)
+        is_direct = pair in direct
+        dev = direct[pair] if is_direct else str(info.get("dev")) == "true"
         entry = _entry(name, version, direct=is_direct, dev=dev,
-                       importers=frozenset(owners.get((name, version), ())))
+                       importers=frozenset(owners.get(pair, ())))
         if entry:
             out.append(entry)
     return out

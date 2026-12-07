@@ -44,12 +44,14 @@ from unvarnish.util.plural import plural
 # masked (UNVAR-127), and a marker or `--hash` stayed in a pinned requirement's constraint
 # (UNVAR-112); a package whose name starts with "http" was skipped as a URL (UNVAR-129);
 # an extras list with a comma or space cut a requirement's version (UNVAR-143); a scheme-less
-# git spec kept its user and password (`github:user:password@org/repo`, UNVAR-134).
+# git spec kept its user and password (`github:user:password@org/repo`, then an scp-style
+# `user:password@host:path`), and a pnpm v9 key that is a URL or git spec was dropped
+# (UNVAR-134).
 # Bump it when what the inventory reads from manifests or lockfiles, or how it masks them,
 # changes. A lockfile added or edited later changes the tree's hash.
 DEPENDENCY_RECORDS = (
     "url-userinfo-masked.2;lockfile-versions;markers-hashes;http-names;extras-list;"
-    "git-spec-masked"
+    "git-spec-masked.2"
 )
 # Mixed into the inputs hash of a tool that holds notebooks; bump when how they are read
 # changes (UNVAR-133).

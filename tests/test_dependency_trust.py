@@ -1125,3 +1125,161 @@ def test_a_scheme_less_git_constraint_is_masked_in_the_records_and_unpinned(tmp_
     assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
     locked = lockfiles._entry("c", f"bitbucket:u:{SECRET}@org/c#main")
     assert locked is not None and locked.constraint == "bitbucket:***@org/c#main"
+
+
+# --- second QC fixes: pnpm v9 URL and git keys, npm aliases, scp-style specs --------------------
+
+# a password with a raw "_" or "(", which pnpm's peer-suffix stripping would cut at
+PART_C, PART_D = "Uv9w" + "Xy7z", "Kq2r" + "Mn4p"
+
+
+def _pnpm_v9(with_name: bool) -> str:
+    """A pnpm v9 lockfile whose keys are URL and git specs carrying credentials."""
+    keys = [
+        (f"blob@https://ci:{SECRET}@cdn.corp.example/blob-1.0.0.tgz", "blob",
+         f"{{tarball: 'https://ci:{SECRET}@cdn.corp.example/blob-1.0.0.tgz'}}", True),
+        (f"under@https://ci:{PART_C}_{PART_D}@cdn.corp.example/under-1.0.0.tgz", "under",
+         f"{{tarball: 'https://ci:{PART_C}_{PART_D}@cdn.corp.example/under-1.0.0.tgz'}}",
+         False),
+        (f"paren@https://ci:{PART_C}({PART_D}@cdn.corp.example/paren-1.0.0.tgz(react@18.2.0)",
+         "paren", f"{{tarball: 'https://ci:{PART_C}({PART_D}@cdn.corp.example/p.tgz'}}", False),
+        (f"gitssh@git+ssh://u:{SECRET}@git.corp.example/o/gitssh.git#0123abc", "gitssh",
+         f"{{type: git, repo: 'ssh://u:{SECRET}@git.corp.example/o/gitssh.git', "
+         "commit: 0123abc}", True),
+        (f"gitplain@git://u:{PART_A}/{PART_B}@git.corp.example/o/gitplain.git#0123abc",
+         "gitplain", "{type: git, repo: 'git://git.corp.example/o/gitplain.git', "
+         "commit: 0123abc}", False),
+        (f"gh@github:u:{SECRET}@org/gh#0123abc", "gh",
+         "{type: git, repo: 'https://github.com/org/gh.git', commit: 0123abc}", True),
+        (f"@scope/scoped@https://ci:{SECRET}@cdn.corp.example/scoped-2.0.0.tgz",
+         "@scope/scoped", f"{{tarball: 'https://ci:{SECRET}@cdn.corp.example/s.tgz'}}", False),
+    ]
+    lines = ["lockfileVersion: '9.0'", "", "importers:", "  .:", "    dependencies:"]
+    for key, name, _, _ in keys:
+        lines += [f"      '{name}':", "        specifier: x",
+                  f"        version: '{key.partition(name + '@')[2]}'"]
+    lines += ["", "packages:", ""]
+    for key, name, resolution, build in keys:
+        lines.append(f"  '{key}':")
+        lines.append(f"    resolution: {resolution}")
+        if with_name:
+            lines += [f"    name: '{name}'", "    version: 1.0.0"]
+        if build:
+            lines.append("    requiresBuild: true")
+        lines.append("")
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("with_name", [False, True])
+def test_pnpm_v9_url_and_git_keys_never_show_their_credentials(tmp_path, with_name):
+    from unvarnish.analysis import lockfiles
+
+    text = _pnpm_v9(with_name)
+    found, notes = _scan(tmp_path, {"pnpm-lock.yaml": text})
+    assert {SOURCES, SCRIPTS, INTEGRITY} <= set(found)
+    secrets = (SECRET, PART_A, PART_B, PART_C, PART_D)
+    assert _leaks(found, notes, *secrets) == []
+    scripts = {e.note.split(" ")[0] for e in found[SCRIPTS].evidence}
+    assert scripts == {"blob", "gitssh", "gh"}
+    entries = provenance._pnpm_lock(text)
+    assert sorted(e.name for e in entries) == sorted(
+        ["blob", "under", "paren", "gitssh", "gitplain", "gh", "@scope/scoped"])
+    assert not any(s in repr(entries) for s in secrets)
+    locked = lockfiles.parse_pnpm_lock(text)
+    assert not any(s in repr(locked) for s in secrets)
+    assert {e.name for e in locked if e.direct} == {e.name for e in locked}
+
+
+def test_pnpm_keys_split_at_the_first_at_after_a_scope():
+    from unvarnish.analysis import lockfiles
+
+    key = lockfiles._pnpm_key
+    assert key("@scope/a@1.0.0", 9) == ("@scope/a", "1.0.0")
+    assert key("/@scope/a@1.0.0(react@18.2.0)", 6) == ("@scope/a", "1.0.0")
+    assert key("a@1.0.0(b@2.0.0)(c@3.0.0)", 9) == ("a", "1.0.0")
+    assert key("/a/1.0.0_react@18.2.0", 5) == ("a", "1.0.0")
+    assert key(f"blob@https://ci:{SECRET}@cdn.example/blob-1.0.0.tgz", 9) == (
+        "blob", "https://***@cdn.example/blob-1.0.0.tgz")
+    assert key(f"gh@github:u:{SECRET}@org/gh#abc", 9) == ("gh", "github:***@org/gh#abc")
+    assert key(f"x@https://ci:{PART_C}({PART_D}@h.example/x.tgz(react@18)", 9) == (
+        "x", "https://***@h.example/x.tgz")
+    # a key with no name in front of its spec is no name, never a cut credential
+    name, version = key(f"https://ci:{SECRET}@cdn.example/blob-1.0.0.tgz", 9)
+    assert name is None and SECRET not in (version or "")
+    name, version = key(f"github.com/org/repo/{SECRET[:3]}", 6)
+    assert name is None
+
+
+def test_an_npm_alias_looks_up_the_package_it_names(monkeypatch):
+    monkeypatch.delenv(registry.DISABLE_ENV, raising=False)
+    fake = FakeDepsDev(unknown={"lodahs"})
+    records = [dep("npm", "aliased", "npm:lodash@4.17.21", "package.json"),
+               dep("npm", "scoped-alias", "npm:@acme/real@^1.0.0", "package.json"),
+               dep("npm", "bare-alias", "npm:left-pad", "package.json"),
+               dep("npm", "typo", "npm:lodahs@^4", "package.json"),
+               dep("npm", "from-jsr", "jsr:@std/path@^1", "package.json"),
+               dep("npm", "member", "workspace:*", "package.json"),
+               dep("npm", "here", "file:../here", "package.json"),
+               dep("npm", "linked", "link:../linked", "package.json"),
+               dep("npm", "portal", "portal:../portal", "package.json"),
+               dep("npm", "patched", "patch:lodash@npm%3A4.17.21#./p.patch", "package.json"),
+               dep("npm", "catalogued", "catalog:", "package.json"),
+               dep("npm", "bad-alias", "npm:", "package.json")]
+    result = registry.check_registry(records, ONLINE, fetch=fake)
+    assert [u.rsplit("/", 1)[1] for u in fake.urls] == ["lodash", "%40acme%2Freal",
+                                                       "left-pad", "lodahs"]
+    assert result.checked
+    assert result.missing == [MissingPackage(ecosystem="npm", name="lodahs",
+                                             manifest="package.json")]
+    assert provenance.registry_name(dep("npm", "aliased", "npm:lodash@4.17.21")) == "lodash"
+    assert provenance.registry_name(dep("npm", "x", "jsr:@std/path@^1")) is None
+    assert provenance.registry_name(dep("npm", "x", "^1.0.0")) == "x"
+    assert provenance.registry_name(dep("pypi", "x", "==1.0")) == "x"
+
+
+def test_an_internal_or_scoped_alias_target_is_not_looked_up(monkeypatch):
+    monkeypatch.delenv(registry.DISABLE_ENV, raising=False)
+    fake = FakeDepsDev()
+    records = [dep("npm", "ui", "npm:@corp/ui@^1", "package.json"),
+               dep("npm", "tools", "npm:corp-tools@^1", "package.json")]
+    registry.check_registry(records, {"offline": False, "internal_packages": ["corp-*"]},
+                            skip={("npm", "@corp/*")}, fetch=fake)
+    assert fake.urls == []
+
+
+def test_scp_style_specs_with_a_password_are_masked_whole(tmp_path):
+    from unvarnish.scanners.secrets import mask_spec
+
+    assert mask_spec(f"u:{SECRET}@h.example:o/r.git") == "***@h.example:o/r.git"
+    assert mask_spec(f"u:{PART_A}/{PART_B}@h.example:o/r.git") == "***@h.example:o/r.git"
+    assert mask_spec(f"u:{PART_A}@{PART_B}@h.example:o/r") == "***@h.example:o/r"
+    assert mask_spec("git@h.example:o/r.git") == "git@h.example:o/r.git"  # a fixed user
+    assert mask_spec("npm:lodash@4.17.21") == "npm:lodash@4.17.21"  # an alias, not scp
+    assert mask_spec("1.0.0(react@18.2.0)") == "1.0.0(react@18.2.0)"
+    assert mask_spec("patch:lodash@npm:4.17.21#./p.patch") == \
+        "patch:lodash@npm:4.17.21#./p.patch"  # yarn's patch protocol, not scp
+    pkg = json.dumps({"dependencies": {"b": f"u:{SECRET}@h.example:o/r.git",
+                                       "c": f"u:{PART_A}/{PART_B}@h.example:o/c.git"}},
+                     indent=2)
+    cargo = ("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+             f'z = {{ git = "u:{SECRET}@h.example:o/r.git" }}\n')
+    files = {"package.json": pkg, "rs/Cargo.toml": cargo}
+    from unvarnish.analysis.dependencies import parse_manifests
+
+    deps, _, _ = parse_manifests(tmp_path, _records(tmp_path, files))
+    assert not any(s in repr(deps) for s in (SECRET, PART_A, PART_B))
+    found, notes = _scan(tmp_path, files, Dependencies(tool="t", dependencies=[
+        d.model_copy(update={"direct": True}) for d in deps]))
+    assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
+    rows = {(e.path, e.note) for e in found[SOURCES].evidence}
+    assert ("package.json", "b: from git or another version-control repository: "
+            "***@h.example:o/r.git") in rows  # npm reads git over ssh from the scp form
+    assert any(p == "rs/Cargo.toml" and "***@h.example:o/r.git" in n for p, n in rows)
+    assert provenance.shown(f"u:{SECRET}@h.example:o/r.git") == "***@h.example:o/r.git"
+    assert provenance.spec_kind("npm:lodash@4.17.21", "npm") is None
+    from unvarnish.analysis import lockfiles
+
+    locked = lockfiles._entry("d", f"u:{SECRET}@h.example:o/d.git")
+    assert locked is not None and locked.version is None
+    assert locked.constraint == "***@h.example:o/d.git"
+    assert provenance.spec_kind("@scope/x@1", "npm") is None

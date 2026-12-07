@@ -393,18 +393,31 @@ GIT_SPEC_PREFIXES = ("git+", "git:", "git@", "github:", "gitlab:", "bitbucket:",
                      "hg+", "svn+", "bzr+")
 
 
+# A package manager's own protocol (`patch:pkg@npm:1.0.0#...`), never an scp user.
+PACKAGE_PROTOCOLS = ("npm:", "patch:", "workspace:", "jsr:", "catalog:", "exec:", "link:",
+                     "portal:", "file:")
+
+
 def mask_spec(token: str, mask: str = "***") -> str:
     """A scheme-less git spec (`github:user:password@org/repo`, `git:token@host:path`)
     without its user and password (UNVAR-134): everything between the prefix and the token's
     last "@" becomes `mask`, so a password holding "/", "?", "#" or "@" is hidden whole,
-    never cut. `git@host:path` keeps its fixed user, which is no secret; any other text,
+    never cut. `git@host:path` keeps its fixed user, which is no secret. An scp-style spec
+    with no prefix and a password (`user:password@host:path`: a ":" before the last "@",
+    and a host then a ":" after it) is masked the same way, from its start. Any other text,
     a URL included, is returned as it is."""
     at = token.rfind("@")
     if at < 0 or "://" in token:
         return token
     low = token.lower()
     prefix = next((p for p in GIT_SPEC_PREFIXES if low.startswith(p)), None)
-    if prefix is None or (prefix == "git@" and at == 3):
+    if prefix is None:
+        host, colon, _ = token[at + 1:].partition(":")
+        scp = (":" in token[:at] and colon and host
+               and not any(c in host for c in "/?#() \t")
+               and not low.startswith(PACKAGE_PROTOCOLS))
+        return mask + token[at:] if scp else token
+    if prefix == "git@" and at == 3:
         return token
     start = 0 if prefix == "git@" else len(prefix)
     return token[:start] + mask + token[at:] if at >= start else token

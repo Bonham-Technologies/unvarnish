@@ -2627,7 +2627,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Only declared dependencies resolved from their registry are looked up.** A transitive
   package came from a lockfile the registry already served, and git, URL, local and
   manifest-sourced packages (Poetry `source`, uv `index`, Cargo `registry`) are not the
-  public registry's. A requirements file's `--index-url` is not treated as a source for each
+  public registry's. An npm alias (`"x": "npm:real@^1"`) is looked up, and reported, by the
+  package it names, since `x` is only the local name; any other npm protocol (`jsr:`,
+  `workspace:`, `patch:`, `catalog:` and the rest) is not looked up, as its package does
+  not come from the registry by that name (`registry_name`). A requirements file's `--index-url` is not treated as a source for each
   package: it may mirror the public index. *Cost if wrong:* a private package installed
   through `--index-url` is flagged high until it is listed in `internal_packages`.
 - **`internal_packages` exempts names from the registry check only.** A private package
@@ -2669,7 +2672,13 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   keeps its fixed user. `mask_spec` sits beside `mask_userinfo` in `scanners/secrets.py`, and
   the manifest parser and lockfile reader apply both to every constraint, so
   `dependencies.json` and the `unpinned` finding hold the masked spec too
-  (`DEPENDENCY_RECORDS` gains `git-spec-masked`, so a stored inventory is rebuilt once). A
+  (`DEPENDENCY_RECORDS` gains `git-spec-masked.2`, so a stored inventory is rebuilt once).
+  An scp-style spec with no prefix and a password (`user:password@host:path`) is masked from
+  its start to its last "@"; a token starting with a package manager's own protocol
+  (`patch:pkg@npm:1.0.0`) is not one. A pnpm `packages` key (`blob@https://user:password@
+  host/x.tgz`) is split at the first "@" after a leading scope "@", never the last, so the
+  name is `blob` and the URL or git spec after it stays whole for the masks, which run
+  before its peer suffix is cut at "(" (never at "_", which a password may hold). A
   URL's origin is read after `mask_userinfo`, the rule every URL mask
   shares (UNVAR-127), so a raw "/" in a password is not taken for the end of the host. A
   yarn key that is a bare URL or git spec is kept whole for the mask, and the inventory

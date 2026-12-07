@@ -18,7 +18,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   the lookup. A token in a URL's path that does not look like one (low entropy) is shown.
   A URL password of one to five digits followed by a raw "/" (`https://u:123/x@host/`)
   reads as a port and a path, as every URL mask reads it (UNVAR-127), so it is shown, and
-  a git ref holding an "@" is hidden from the spec's prefix up to that "@".
+  a git ref holding an "@" is hidden from the spec's prefix up to that "@". An scp-style
+  spec without a password (`token@host:path`) keeps its user, as `git@host:path` does.
 - [UNVAR-133] Notebooks: the `ai_usage`, `client_exposure`, `hidden_text`, `sast`,
   `end_of_life` and `deployment_exposure` scanners still read a notebook's JSON, so their
   evidence cites lines of the `.ipynb` file, without an excerpt, and a notebook unit gets
