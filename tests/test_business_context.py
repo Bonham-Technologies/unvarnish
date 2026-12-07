@@ -217,6 +217,8 @@ def test_plain_text_escapes_inline_markdown_and_autolinks():
     assert out == ("\\[a\\](http\\://x.example) \\<b\\> \\*c\\* \\_d\\_ \\`e\\` \\| f "
                    "www\\.g.example h\\@i.example \\& \\#")
     assert plain_text(None) == "" and plain_text("Dana Ruiz") == "Dana Ruiz"
+    # pandoc's gfm reader (the exports) and GitHub read `$...$` as TeX math.
+    assert plain_text("$x^2$ budget") == "\\$x^2\\$ budget"
 
 
 # --- AC3: "No named owner recorded" ----------------------------------------------------------

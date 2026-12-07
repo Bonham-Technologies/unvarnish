@@ -2650,7 +2650,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   the consolidation call, because the context is in its prompt. *Cost if wrong:* one
   consolidation call per context edit.
 - **Free text is escaped, not code-spanned.** Owner, team and notes go through the `plain`
-  filter: every character that can open inline Markdown (``\ ` * _ [ ] < > | ~ & # : @ !``,
+  filter: every character that can open inline Markdown (``\ ` * _ [ ] < > | ~ & # : @ ! $``,
   and the dot of `www.`) gets a backslash, so a value cannot add a link, image, autolink, HTML,
-  emphasis or table cell, and still reads as typed in Word and HTML. *Cost if wrong:* the raw
-  Markdown shows backslashes; the exports do not.
+  TeX math, emphasis or table cell, and still reads as typed in Word and HTML. *Cost if
+  wrong:* the raw Markdown shows backslashes; the exports do not.

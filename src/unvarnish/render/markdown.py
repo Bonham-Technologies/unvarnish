@@ -181,9 +181,10 @@ def cap_headings(text: str, top: int = 3) -> str:
 
 
 # Inline Markdown a consultant's free text must not open (UNVAR-135): emphasis, code, links,
-# images, raw HTML, entities, table borders, strikethrough and headings, and `:` and `@` so no
-# URL or e-mail address becomes a GFM autolink.
-PLAIN_ESCAPE_RE = re.compile(r"([\\`*_\[\]<>|~&#:@!])")
+# images, raw HTML, entities, table borders, strikethrough, headings and `$` TeX math (pandoc's
+# gfm reader and GitHub both read it), and `:` and `@` so no URL or e-mail address becomes a
+# GFM autolink.
+PLAIN_ESCAPE_RE = re.compile(r"([\\`*_\[\]<>|~&#:@!$])")
 WWW_RE = re.compile(r"(?i)\b(www)\.")
 
 
