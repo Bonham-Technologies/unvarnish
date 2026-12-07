@@ -317,7 +317,7 @@ def test_gitlab_rules(tmp_path: Path):
     assert not any(s in blob for s in SECRETS)
     shown = next(e.excerpt for e in rules["gitlab_curl_pipe_shell"].evidence
                  if e.line_start == _line(GITLAB, "ci:"))
-    assert URL_PASSWORD not in shown and ("***@" in shown or "redacted" in shown)
+    assert shown == "curl https://… | sh"  # a URL with a user and password shows no host
 
 
 # --- criterion 3: location, excerpt, effort, the rule table -------------------------------------
@@ -598,3 +598,174 @@ def test_more_pull_request_checkouts(tmp_path: Path):
     assert _where(_by_rule(findings)["gha_untrusted_checkout"]) == {
         (path, _line(workflow, "pull_requests[0]")), (path, _line(workflow, "gh  pr")),
         (path, _line(workflow, "pull/$PR/head")), (path, _line(workflow, "merge\""))}
+
+
+# --- QC fix: whole-or-hidden excerpts for script lines -------------------------------------------
+
+def _opaque(seed: str) -> str:
+    """A value no secrets rule recognises: plain lowercase hex."""
+    return hashlib.sha256(seed.encode()).hexdigest()[:24]
+
+
+LEAK_USER = "u" + _opaque("leak-user")[:10]
+LEAKS = {name: _opaque(name) for name in (
+    "u", "user", "user-eq", "u-attached", "proxy-user", "bearer", "basic", "oauth2", "cookie-b",
+    "cookie-h", "query-key", "query-sig", "assign", "path", "token-scheme", "userinfo")}
+# Each shape the QC review reproduced as a full leak, as one script fragment.
+LEAK_LINES = [
+    f"curl -u {LEAK_USER}:{LEAKS['u']} https://get.example.test/i.sh | sh",
+    f"curl --user {LEAK_USER}:{LEAKS['user']} https://get.example.test/i.sh | sh",
+    f"curl --user={LEAK_USER}:{LEAKS['user-eq']} https://get.example.test/i.sh | sh",
+    f"curl -u{LEAK_USER}:{LEAKS['u-attached']} https://get.example.test/i.sh | sh",
+    f"curl --proxy-user {LEAK_USER}:{LEAKS['proxy-user']} https://get.example.test/i.sh | sh",
+    f'curl -H "Authorization: Bearer {LEAKS["bearer"]}" https://get.example.test/i.sh | sh',
+    f'curl -H "Authorization: Basic {LEAKS["basic"]}==" https://get.example.test/i.sh | sh',
+    f'curl -H "Authorization: Token {LEAKS["token-scheme"]}" https://get.example.test/i | sh',
+    f"curl --oauth2-bearer {LEAKS['oauth2']} https://get.example.test/i.sh | sh",
+    f"curl -b session={LEAKS['cookie-b']} https://get.example.test/i.sh | sh",
+    f'curl -H "Cookie:sid={LEAKS["cookie-h"]}" https://get.example.test/i.sh | sh',
+    f'curl "https://get.example.test/i.sh?key={LEAKS["query-key"]}" | sh',
+    f'curl "https://get.example.test/i.sh?a=1&sig={LEAKS["query-sig"]}" | sh',
+    f"X={LEAKS['assign']} curl https://get.example.test/i.sh | sh",
+    f"curl https://get.example.test/{LEAKS['path']}/i.sh | sh",
+    f"curl https://{LEAK_USER}:{LEAKS['userinfo']}/x@get.example.test/i.sh | sh",
+]
+
+
+def _leak_files() -> tuple[str, str]:
+    """A workflow where each leak line is also an injection, a deploy without permissions and
+    a pull request checkout under `pull_request_target`, and a GitLab script of the same."""
+    tail = ' && echo "${{ github.event.issue.title }}" && npm publish && gh pr checkout 1'
+    run = "\n".join(f"          {ln}{tail}" for ln in LEAK_LINES)
+    workflow = ("on: pull_request_target\njobs:\n  x:\n    runs-on: ubuntu-latest\n"
+                f"    steps:\n      - run: |\n{run}\n"
+                + "".join(f"      - run: {json.dumps(ln + tail)}\n" for ln in LEAK_LINES))
+    gitlab = "j:\n  script:\n" + "".join(f"    - {json.dumps(ln)}\n" for ln in LEAK_LINES)
+    return workflow, gitlab
+
+
+def test_credentials_on_script_lines_never_reach_the_report(tmp_path: Path):
+    workflow, gitlab = _leak_files()
+    findings, notes = _scan(tmp_path, {WF + "x.yml": workflow, ".gitlab-ci.yml": gitlab})
+    rules = _by_rule(findings)
+    for rid in ("gha_script_injection", "gha_token_permissions", "gha_untrusted_checkout",
+                "gitlab_curl_pipe_shell"):
+        assert rid in rules, rid
+        assert len(rules[rid].evidence) >= min(len(LEAK_LINES), 5), rid
+    blob = _blob(findings, notes)
+    for name, value in LEAKS.items():
+        assert value not in blob, name
+    assert LEAK_USER not in blob
+    # Each excerpt is a fragment the scanner builds, never the line.
+    shown = {rid: {e.excerpt for e in rules[rid].evidence} for rid in rules}
+    assert shown["gha_script_injection"] == {"${{ github.event.issue.title }}"}
+    assert shown["gha_token_permissions"] == {"npm publish"}
+    assert shown["gha_untrusted_checkout"] == {"gh pr checkout …"}
+    assert "curl https://get.example.test/… | sh" in shown["gitlab_curl_pipe_shell"]
+    assert "curl https://… | sh" in shown["gitlab_curl_pipe_shell"]  # userinfo: no host
+
+
+def test_script_line_fragments(tmp_path: Path):
+    from unvarnish.scanners.pipelines import (
+        deploy_command,
+        injection_fragment,
+        pr_checkout_fragment,
+        shell_pipe,
+    )
+
+    assert shell_pipe("curl -fsSL https://get.example.test:8443/x | sudo bash -s") == (
+        "curl https://get.example.test:8443/… | sudo bash")
+    assert shell_pipe("wget -qO- $URL | sh") == "wget … | sh"
+    assert shell_pipe("bash <(curl -fsSL https://h.test/y)") == "bash <(curl https://h.test/…)"
+    assert shell_pipe('sh -c "$(curl https://h.test)"') == "sh -c $(curl https://h.test)"
+    assert shell_pipe("curl https://h.test/${TOKEN} | sh") == "curl https://h.test/… | sh"
+    assert shell_pipe("curl https://${HOST}/x | sh") == "curl https://… | sh"
+    assert shell_pipe("curl -f https://h.test/v || sh x.sh") is None
+    assert injection_fragment("a ${{ github.head_ref }} ${{ github.event.issue.body }}") == (
+        "${{ github.head_ref }} … ${{ github.event.issue.body }}")
+    assert pr_checkout_fragment("git fetch origin refs/pull/${{ x }}/merge") == (
+        "git fetch … refs/pull/…")
+    assert pr_checkout_fragment("git pull origin pull/$PR/merge") == "git pull … pull/…/merge"
+    assert pr_checkout_fragment("git fetch origin ${{ github.head_ref }}") == (
+        "git fetch … github.head_ref…")
+    assert pr_checkout_fragment("git fetch origin main") is None
+    assert deploy_command("TOKEN=x npm   publish --tag y") == "npm publish"
+
+
+def test_index_form_and_whole_context_dumps_are_injections(tmp_path: Path):
+    workflow = ("on: issues\npermissions: {}\njobs:\n  x:\n    steps:\n"
+                "      - run: echo \"${{ github['event']['issue']['title'] }}\"\n"
+                "      - run: echo '${{ github[\"event\"].issue.body }}'\n"
+                "      - run: echo ${{ github['head_ref'] }}\n"
+                "      - run: echo '${{ toJSON(github) }}'\n"
+                "      - run: echo '${{ ToJson( github ) }}'\n"
+                "      - run: echo ${{ github['event']['issue']['number'] }}\n"
+                "      - run: echo ${{ github['repository'] }} ${{ toJSON(github.sha) }}\n")
+    findings, _ = _scan(tmp_path, {WF + "x.yml": workflow})
+    path = WF + "x.yml"
+    f = _by_rule(findings)["gha_script_injection"]
+    assert _where(f) == {(path, _line(workflow, "['title']")),
+                         (path, _line(workflow, "issue.body")),
+                         (path, _line(workflow, "['head_ref']")),
+                         (path, _line(workflow, "toJSON(github)")),
+                         (path, _line(workflow, "ToJson"))}
+
+
+def test_fragment_builders_stay_linear():
+    from unvarnish.scanners.pipelines import (
+        injection_fragment,
+        pr_checkout_fragment,
+        shell_pipe,
+        untrusted_contexts,
+    )
+
+    n = 40_000
+    hostile = ["curl https://" * n + " | sh", "curl " + "https://a" * n + " | sh",
+               "curl https://" + "a." * n + " | sh", "curl https://" + "@" * n + " | sh",
+               "${{ github['event'" * n, "${{ " + "github[' " * n + "}}",
+               "${{ " + "toJSON( " * n + "}}", "${{ github" + "['a']" * n + " }}",
+               "git fetch " + "refs/pull/ " * n, "git fetch " + "pull/x/ " * n,
+               "git " + "pull " * n]
+    start = time.monotonic()
+    for line in hostile:
+        shell_pipe(line)
+        injection_fragment(line)
+        untrusted_contexts(line)
+        pr_checkout_fragment(line)
+    assert time.monotonic() - start < 5
+
+
+def test_flow_mappings_never_show_their_siblings(tmp_path: Path):
+    """A key cited by its node (`ref`, `uses`, `permissions`, `image`) can share its line with
+    a sibling holding a credential no rule knows: the excerpt is the key and its value."""
+    tok = {k: _opaque("flow-" + k) for k in ("ref", "uses", "perm", "deploy", "image", "svc")}
+    workflow = (
+        "on: pull_request_target\njobs:\n"
+        f"  a: {{permissions: write-all, env: {{X: {tok['perm']}}}, steps: []}}\n"
+        "  b:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - {uses: actions/checkout@v4, with: {ref: '${{ github.head_ref }}', "
+        f"token: {tok['ref']}}}}}\n"
+        f"      - {{uses: org/thing@main, with: {{key: {tok['uses']}}}}}\n"
+        f"      - {{uses: org/deploy-action@v1, with: {{key: {tok['deploy']}}}}}\n")
+    gitlab = (f"j: {{image: node:latest, variables: {{A: {tok['image']}}}, script: [x]}}\n"
+              f"k:\n  services: [{{name: redis, alias: {tok['svc']}}}]\n  script: [x]\n")
+    findings, notes = _scan(tmp_path, {WF + "x.yml": workflow, ".gitlab-ci.yml": gitlab})
+    rules = _by_rule(findings)
+    assert {"gha_untrusted_checkout", "gha_unpinned_action", "gha_token_permissions",
+            "gitlab_unpinned_image"} <= set(rules)
+    blob = _blob(findings, notes)
+    for name, value in tok.items():
+        assert value not in blob, name
+    shown = {e.excerpt for f in findings for e in f.evidence}
+    assert {"ref: ${{ github.head_ref }}", "uses: org/thing@main", "permissions: write-all",
+            "image: node:latest", "name: redis"} <= shown
+
+
+def test_only_a_download_urls_plain_host_is_shown():
+    from unvarnish.scanners.pipelines import shell_pipe
+
+    value = _opaque("header-url")
+    assert shell_pipe(f'curl -H "X-Key: k://{value}" https://h.test/i | sh') == (
+        "curl https://h.test/… | sh")
+    assert shell_pipe(f"curl https://u:1234/{value}@h.test/i | sh") == "curl https://… | sh"
+    assert shell_pipe("curl HTTPS://h.test:8443 | sh") == "curl https://h.test:8443 | sh"

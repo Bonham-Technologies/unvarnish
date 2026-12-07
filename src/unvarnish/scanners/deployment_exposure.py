@@ -36,9 +36,10 @@ from unvarnish.scanners.pipelines import (
     PRIVILEGED_TRIGGERS,
     deploy_action,
     deploy_command,
+    injection_fragment,
     names_pr_head,
-    pipes_to_shell,
-    run_checks_out_pr,
+    pr_checkout_fragment,
+    shell_pipe,
     unpinned_action,
     untrusted_contexts,
 )
@@ -1235,7 +1236,7 @@ class DeploymentExposureScanner:
             label = f"job {code_span(job_id)}"
             uses = get(job, "uses")  # a reusable workflow
             if unpinned_action(_read(uses) or ""):
-                self._hit("gha_unpinned_action", path, *_at(lines, uses),
+                self._hit("gha_unpinned_action", path, *_at("uses", uses),
                           f"{label}: {code_span((_read(uses) or '').strip())}")
             own = get(job, "permissions")
             self._write_all(path, lines, own, label)
@@ -1251,7 +1252,7 @@ class DeploymentExposureScanner:
         uses_node, run_node = get(step, "uses"), get(step, "run")
         uses, run = (_read(uses_node) or "").strip(), _read(run_node)
         if unpinned_action(uses):
-            self._hit("gha_unpinned_action", path, *_at(lines, uses_node),
+            self._hit("gha_unpinned_action", path, *_at("uses", uses_node),
                       f"{label}: {code_span(uses)}")
         self._literal_env("gha_secret_literal", path, lines, get(step, "env"),
                           f"{label}, step `env`")
@@ -1261,33 +1262,38 @@ class DeploymentExposureScanner:
                 for key in ("ref", "repository"):
                     node = get(step, "with", key)
                     if names_pr_head(_read(node) or ""):
-                        self._hit("gha_untrusted_checkout", path, *_at(lines, node),
+                        self._hit("gha_untrusted_checkout", path, *_at(key, node),
                                   f"{label}: a {trigger} workflow checks out "
                                   f"{code_span((_read(node) or '').strip())}")
-            for n in self._located(lines, run_node, run_checks_out_pr):
-                self._hit("gha_untrusted_checkout", path, n, _text(lines, n),
+            for n in self._located(lines, run_node, _is(pr_checkout_fragment)):
+                self._hit("gha_untrusted_checkout", path, n,
+                          _shown(pr_checkout_fragment, _text(lines, n), run),
                           f"{label}: a {trigger} workflow fetches the pull request's code in "
                           "`run`")
+        # A script line can hold credentials no secrets rule knows (`curl -u admin:pw`,
+        # `Authorization: Bearer ...`, `?sig=`): run-line excerpts are the matched fragment
+        # rebuilt by `pipelines`, never the line.
         for n in self._located(lines, run_node, lambda t: bool(untrusted_contexts(t))):
             found = untrusted_contexts(_text(lines, n)) or untrusted_contexts(run or "")
-            self._hit("gha_script_injection", path, n, _text(lines, n),
+            self._hit("gha_script_injection", path, n,
+                      _shown(injection_fragment, _text(lines, n), run),
                       f"{label}: " + ", ".join(code_span(c) for c in found[:NOTE_EXAMPLES])
                       + " in `run`")
         if not open_token:
             return
         why = " with no `permissions` block, so its token has the repository's default"
         if deploy_action(uses):
-            self._hit("gha_token_permissions", path, *_at(lines, uses_node),
+            self._hit("gha_token_permissions", path, *_at("uses", uses_node),
                       f"{label} deploys or publishes ({code_span(uses)}){why}")
-        for n in self._located(lines, run_node, lambda t: deploy_command(t) is not None):
+        for n in self._located(lines, run_node, _is(deploy_command)):
             what = deploy_command(_text(lines, n)) or deploy_command(run or "")
-            self._hit("gha_token_permissions", path, n, _text(lines, n),
+            self._hit("gha_token_permissions", path, n, what or "",
                       f"{label} deploys or publishes ({code_span(what)}){why}")
 
     def _write_all(self, path: str, lines: list[str], node: yaml.Node | None,
                    where: str) -> None:
         if (_read(node) or "").strip().lower() == "write-all":
-            self._hit("gha_token_permissions", path, *_at(lines, node),
+            self._hit("gha_token_permissions", path, *_at("permissions", node),
                       f"{where}: `permissions: write-all`")
 
     def _literal_env(self, rule: str, path: str, lines: list[str], node: yaml.Node | None,
@@ -1323,19 +1329,25 @@ class DeploymentExposureScanner:
                     label: str) -> None:
         if not isinstance(job, yaml.MappingNode):
             return
-        for node in [get(job, "image"), *seq(get(job, "services"))]:
-            named = get(node, "name") if isinstance(node, yaml.MappingNode) else node
+        images = [("image", get(job, "image"))] + [("services", n)
+                                                   for n in seq(get(job, "services"))]
+        for key, node in images:
+            if isinstance(node, yaml.MappingNode):
+                key, named = "name", get(node, "name")
+            else:
+                named = node
             image = _read(named)
             tag = _floating_tag(image or "")
             if named is not None and tag:
-                self._hit("gitlab_unpinned_image", path, *_at(lines, named),
+                self._hit("gitlab_unpinned_image", path, *_at(key, named),
                           f"{label}: {code_span((image or '').strip())}, {tag}")
         self._literal_env("gitlab_secret_literal", path, lines, get(job, "variables"),
                           f"{label} `variables`")
         for key in ("before_script", "script", "after_script"):
             for item in _flatten(get(job, key)):
-                for n in self._located(lines, item, _pipes_to_shell):
-                    self._hit("gitlab_curl_pipe_shell", path, n, _text(lines, n),
+                for n in self._located(lines, item, _is(_shell_pipe)):
+                    self._hit("gitlab_curl_pipe_shell", path, n,
+                              _shown(_shell_pipe, _text(lines, n), _read(item)),
                               f"{label}, `{key}`")
 
     @staticmethod
@@ -1379,9 +1391,10 @@ def _text(lines: list[str], n: int) -> str:
     return lines[n - 1] if 0 < n <= len(lines) else ""
 
 
-def _at(lines: list[str], node: yaml.Node) -> tuple[int, str]:
-    n = line_of(node)
-    return n, _text(lines, n)
+def _at(key: str, node: yaml.Node) -> tuple[int, str]:
+    """A node's line and its excerpt: `key: value` from the parsed scalar, not the source
+    line, which in a flow mapping (`{uses: x@v1, with: {key: ...}}`) holds its siblings."""
+    return line_of(node), f"{key}: {(scalar(node) or '').strip()}"
 
 
 def _triggers(node: yaml.Node | None) -> set[str]:
@@ -1402,8 +1415,19 @@ def _flatten(node: yaml.Node | None, depth: int = 0) -> list[yaml.Node]:
     return [leaf for n in seq(node) for leaf in _flatten(n, depth + 1)]
 
 
-def _pipes_to_shell(text: str) -> bool:
-    return any(pipes_to_shell(line) for line in text.split("\n"))
+def _shell_pipe(text: str) -> str | None:
+    """`shell_pipe` of the first line of `text` that pipes a download to a shell."""
+    return next((f for f in map(shell_pipe, text.split("\n")) if f), None)
+
+
+def _is(fragment: Callable[[str], str | None]) -> Callable[[str], bool]:
+    return lambda text: fragment(text) is not None
+
+
+def _shown(fragment: Callable[[str], str | None], line: str, value: str | None) -> str:
+    """The excerpt for a script-line hit: the fragment of the source line, or of the parsed
+    value when only that matched (escapes or folding), never the line itself."""
+    return fragment(line) or fragment(value or "") or "…"
 
 
 def literal_secrets(path: str, key: str, value: str) -> list[str]:

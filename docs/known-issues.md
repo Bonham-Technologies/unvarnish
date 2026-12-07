@@ -80,6 +80,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   (`gh pr checkout`) is not reported, and `inputs.*`, `steps.*.outputs` and `env.*` are
   not traced back to an untrusted source. A workflow that is not valid YAML is listed as
   not parsed, and architecture.md then says no pipeline files were found among those read.
+  Each script line is judged alone: a `curl ... \` continued onto a `| sh` line is not
+  reported, nor a pipe into `sudo` with an option that takes an argument
+  (`| sudo -u root bash`) or into `sudo env A=1 bash`, nor `|& bash`. The checkout rule
+  matches the dotted form only (`github.event.pull_request.head.sha`, not
+  `github['event']['pull_request']['head']['sha']`), and a ref passed through `env:`
+  (`ref: ${{ env.PR_SHA }}`) is not traced back to the pull request. Script-line excerpts
+  show only what matched (`curl https://host/… | sh`, `${{ github.event.issue.title }}`,
+  `npm publish`, `gh pr checkout …`), so the reader opens the file for the rest of the line.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no

@@ -2142,8 +2142,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   except fields that are numbers, hashes, timestamps or flags (`number`, `id`, `sha`,
   `head_sha`, `before`, `after`, `created_at`, `merged`, ...) and parts only people with
   write access set (`repository`, `inputs`, `organization`, `installation`, `enterprise`).
-  The value through `env:` (the fix) is not reported. High. *Cost if wrong:* a string field
-  an attacker cannot set (a label's colour) is reported.
+  The value through `env:` (the fix) is not reported. The index form
+  (`github['event']['issue']['title']`, `github['head_ref']`) reads the same, and
+  `toJSON(github)`, which dumps the whole event, is reported too. High. *Cost if wrong:* a
+  string field an attacker cannot set (a label's colour) is reported.
 - **Contexts are matched ignoring case, and a push's `commits` is untrusted.** GitHub's
   expressions read `GitHub.Event.Issue.Title` as `github.event.issue.title`, so the
   injection and checkout rules lowercase before comparing. `commits` is exempt only as
@@ -2170,6 +2172,20 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   stage), or `bash <(curl ...)` / `sh -c "$(curl ...)"`. Medium. `||` is not a pipe.
   *Cost if wrong:* a pipe into `python -` or a downloaded script run in a second line is
   missed.
+- **Script-line excerpts are the matched fragment, never the line (QC fix).** A `run:` or
+  `script:` line can carry credentials no secrets rule recognises (`curl -u admin:pw`,
+  `--oauth2-bearer`, an `Authorization: Bearer|Basic|Token` or `Cookie:` header, `-b`,
+  `?key=`/`&sig=` values, a leading `X=value`, a token in a URL path), and masking each
+  shape would always miss the next one. So the four run-line rules show text the scanner
+  rebuilds from its own words: `${{ context }}` for an injection (up to three), the deploy
+  command (`npm publish`), `gh pr checkout …` or `git fetch … refs/pull/…`, and
+  `curl <scheme>://<host>/… | sh` (or `bash <(curl ...)`), whose host is shown only when it
+  is a plain host and port and no `@` appears anywhere in the URL's word; otherwise
+  `https://…`. Hits cited by a YAML node (`uses:`, `ref:`, `permissions:`, `image:`) show
+  `key: value` from the parsed scalar, since a flow mapping's line also holds its siblings
+  (`{uses: x@v1, with: {key: ...}}`). The result still passes `redact_excerpt`. *Cost if
+  wrong:* the excerpt no longer shows the options around the match, so a reader opens the
+  file at the cited line to see them.
 - **Linear on hostile input:** `${{ }}` is found with `str.find` (a `${{` with no `}}` after
   it ends the search), a pipeline is split on `|` once, and every regex run is bounded or
   possessive; a timing test feeds lines where every start fails late. **Aliases charge the

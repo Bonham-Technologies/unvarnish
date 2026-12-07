@@ -5,6 +5,11 @@ node tree and asks these about `uses:`, `run:` and `script:` values.
 Every regex is linear on hostile input: runs are bounded or possessive, expressions are found
 with `str.find` (a `${{` with no `}}` after it ends the search instead of rescanning the rest
 of the line from each start), and pipes are split once rather than matched from each fetch.
+
+A script line can hold credentials no secrets rule recognises (`curl -u admin:pw`, an
+`Authorization` header, a `?sig=` query, `X=value curl ...`), so the run-line rules never
+show the line: each `*_fragment` function (and `shell_pipe`, `deploy_command`) returns what
+matched, rebuilt from the scanner's own words, a context name and at most a URL's host.
 """
 
 from __future__ import annotations
@@ -35,10 +40,17 @@ def unpinned_action(uses: str) -> bool:
 # bounded so a crafted line costs little: up to 20 segments of up to 100 characters.
 # Context and property names are case-insensitive in GitHub's expressions
 # (`GitHub.Event.Issue.Title` reads the same field), so every match ignores case.
+# The index form (`github['event']['issue']['title']`) reads the same fields.
+_INDEX = r"\[[ \t]{{0,10}}['\"]{0}['\"][ \t]{{0,10}}\]"
 EVENT_RE = re.compile(
-    r"(?<![\w.])github\.event(?![\w])((?:\.[\w\-*]{1,100}|\[[^\]\n]{0,100}\]){0,20})",
+    r"(?<![\w.])github(?:\.event(?![\w])|" + _INDEX.format("event") + ")"
+    r"((?:\.[\w\-*]{1,100}|\[[^\]\n]{0,100}\]){0,20})",
     re.IGNORECASE)
-HEAD_REF_RE = re.compile(r"(?<![\w.])github\.head_ref(?![\w])", re.IGNORECASE)
+HEAD_REF_RE = re.compile(
+    r"(?<![\w.])github(?:\.head_ref(?![\w])|" + _INDEX.format("head_ref") + ")",
+    re.IGNORECASE)
+# `toJSON(github)` dumps the whole context, the event with every title and body in it.
+WHOLE_RE = re.compile(r"(?<![\w.])tojson\([ \t]{0,10}github[ \t]{0,10}\)", re.IGNORECASE)
 # `github.event` fields that are numbers, hashes or timestamps, and parts of the event only
 # people with write access set (the repository, a manual run's inputs).
 SAFE_LAST = {"number", "id", "node_id", "sha", "head_sha", "base_sha", "merge_commit_sha",
@@ -89,7 +101,16 @@ def untrusted_contexts(text: str) -> list[str]:
             found[m.group(0)] = None
         for m in HEAD_REF_RE.finditer(expr):
             found[m.group(0)] = None
+        for m in WHOLE_RE.finditer(expr):
+            found[m.group(0)] = None
     return list(found)
+
+
+def injection_fragment(text: str) -> str | None:
+    """What a report shows for an injection: each untrusted context as `${{ context }}`
+    (up to three), never the rest of the line."""
+    found = untrusted_contexts(text)
+    return " … ".join("${{ " + c + " }}" for c in found[:3]) if found else None
 
 
 # --- pull request checkouts ---------------------------------------------------------------------
@@ -100,7 +121,6 @@ PRIVILEGED_TRIGGERS = ("pull_request_target", "workflow_run")
 PR_HEAD_MARKERS = ("github.event.pull_request.head.", "github.head_ref",
                    "github.event.workflow_run.head_", "github.event.workflow_run.pull_requests",
                    "github.event.pull_request.merge_commit_sha", "refs/pull/")
-RUN_CHECKOUT_MARKERS = ("refs/pull/", "pull/${{")
 GH_PR_CHECKOUT_RE = re.compile(r"(?<![\w\-])gh[ \t]++pr[ \t]++checkout(?![\w\-])")
 # A pull request refspec however its number is written (`pull/$PR/head`, `pull/${N}/merge`).
 PULL_REFSPEC_RE = re.compile(r"(?<![\w\-/])pull/[^\s/]{1,100}/(?:head|merge)(?![\w\-])")
@@ -112,13 +132,30 @@ def names_pr_head(text: str) -> bool:
     return any(m in low for m in PR_HEAD_MARKERS)
 
 
-def run_checks_out_pr(text: str) -> bool:
-    """A `run:` that fetches or checks out the pull request's code."""
+GIT_VERB_RE = re.compile(r"(?<![\w\-/])(" + "|".join(GIT_GET_WORDS) + r")(?![\w\-/])")
+
+
+def pr_checkout_fragment(text: str) -> str | None:
+    """Whether a `run:` fetches or checks out the pull request's code, as what a report shows
+    for it (`gh pr checkout …`, `git fetch … refs/pull/…`); None when it does not."""
     low = text.lower()
-    if any(m in low for m in RUN_CHECKOUT_MARKERS) or GH_PR_CHECKOUT_RE.search(low):
-        return True
-    return ("git " in low and any(w in low for w in GIT_GET_WORDS)
-            and (names_pr_head(low) or PULL_REFSPEC_RE.search(low) is not None))
+    if GH_PR_CHECKOUT_RE.search(low):
+        return "gh pr checkout …"
+    verb = GIT_VERB_RE.search(low) if "git " in low else None
+    git = f"git {verb.group(1)} … " if verb else ("git … " if "git " in low else "… ")
+    if "refs/pull/" in low:
+        return git + "refs/pull/…"
+    if "pull/${{" in low:
+        return git + "pull/${{ … }}/…"
+    if "git " not in low or not any(w in low for w in GIT_GET_WORDS):
+        return None
+    marker = next((m for m in PR_HEAD_MARKERS if m in low), None)
+    if marker:
+        return git + marker.rstrip("._") + "…"
+    refspec = PULL_REFSPEC_RE.search(low)
+    if refspec:
+        return git + "pull/…/" + refspec.group(0).rsplit("/", 1)[1]
+    return None
 
 
 # --- deploy and publish steps --------------------------------------------------------------------
@@ -166,23 +203,58 @@ def deploy_action(uses: str) -> bool:
 FETCH_RE = re.compile(r"(?<![\w.\-])(?:curl|wget)(?![\w.\-])")
 PIPE_RE = re.compile(r"(?<!\|)\|(?![|&])")
 SHELL_START_RE = re.compile(
-    r"[ \t]*+(?:sudo(?:[ \t]++-[^\s|]++)*+[ \t]++)?(?:env[ \t]++)?(?:/usr)?(?:/bin/)?"
-    r"(?:ba|z|da|k|a)?sh(?![\w.\-])")
+    r"[ \t]*+(sudo(?:[ \t]++-[^\s|]++)*+[ \t]++)?(?:env[ \t]++)?(?:/usr)?(?:/bin/)?"
+    r"((?:ba|z|da|k|a)?sh)(?![\w.\-])")
 SUBST_RE = re.compile(
-    r"(?<![\w.\-])(?:ba|z|da|k)?sh[ \t]++(?:-c[ \t]++)?[\"']?(?:<\(|\$\()[ \t]*+"
-    r"(?:curl|wget)(?![\w.\-])")
+    r"(?<![\w.\-])((?:ba|z|da|k)?sh)[ \t]++(-c[ \t]++)?[\"']?(<\(|\$\()[ \t]*+"
+    r"(curl|wget)(?![\w.\-])")
+# A download URL's scheme and authority, up to where its path, query or fragment starts. Only
+# a plain host (and port) is shown: an authority with userinfo, a variable or anything else is
+# not, nor any other scheme's (`x://value` in a header is not a host).
+URL_RE = re.compile(r"(?<![\w+.\-])(https?|ftps?)://([^\s/?#\"'()<>|;&`]{0,300})",
+                    re.IGNORECASE)
+HOST_RE = re.compile(r"[a-z0-9](?:[a-z0-9.\-]{0,252})(?::[0-9]{1,5})?", re.IGNORECASE)
+# The rest of the URL's word. An "@" anywhere in it hides the host: a password holding a "/"
+# (`https://u:1234/x@host`) would otherwise pass for a host and port.
+URL_TAIL_RE = re.compile(r"[^\s\"'<>|;&`()]*+")
 
 
-def pipes_to_shell(line: str) -> bool:
-    """Whether a script line runs what curl or wget downloads: `curl ... | sh` (also through
-    `sudo` or another pipe stage), `bash <(curl ...)` or `sh -c "$(curl ...)"`."""
+def _url_host(text: str) -> str:
+    """The first URL in `text` as `scheme://host/…`, its host `…` unless it is a plain host
+    and port, then a bare `…` when there is no URL. Never a path, query, user or password."""
+    m = URL_RE.search(text)
+    if m is None:
+        return "…"
+    authority = m.group(2)
+    tail = URL_TAIL_RE.match(text, m.end())
+    rest = tail.group(0) if tail else ""
+    if "@" in authority or "@" in rest or not HOST_RE.fullmatch(authority):
+        return f"{m.group(1).lower()}://…"
+    return f"{m.group(1).lower()}://{authority}{'/…' if rest else ''}"
+
+
+def shell_pipe(line: str) -> str | None:
+    """Whether a script line runs what curl or wget downloads (`curl ... | sh`, also through
+    `sudo` or another pipe stage, `bash <(curl ...)` or `sh -c "$(curl ...)"`), as what a
+    report shows for it (`curl https://host/… | sh`); None when it does not. Options,
+    headers, variables, users, paths and queries are never shown."""
     if "curl" not in line and "wget" not in line:
-        return False
-    if SUBST_RE.search(line):
-        return True
-    fetched = False
+        return None
+    m = SUBST_RE.search(line)
+    if m:
+        url = _url_host(line[m.end():])
+        c = "-c " if m.group(2) else ""
+        return f"{m.group(1)} {c}{m.group(3)}{m.group(4)} {url})"
+    fetched: re.Match[str] | None = None
+    fetch_part = ""
     for i, part in enumerate(PIPE_RE.split(line)):
-        if i and fetched and SHELL_START_RE.match(part):
-            return True
-        fetched = fetched or bool(FETCH_RE.search(part))
-    return False
+        if i and fetched:
+            shell = SHELL_START_RE.match(part)
+            if shell:
+                sudo = "sudo " if shell.group(1) else ""
+                return (f"{fetched.group(0)} {_url_host(fetch_part[fetched.end():])} | "
+                        f"{sudo}{shell.group(2)}")
+        if fetched is None:
+            fetched = FETCH_RE.search(part)
+            fetch_part = part
+    return None
