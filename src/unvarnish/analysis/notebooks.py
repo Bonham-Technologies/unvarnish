@@ -325,6 +325,38 @@ def notebook_problem(path: Path) -> str | None:
     return str(result) if isinstance(result, NotebookError) else None
 
 
+# A JSON string literal on one line of a notebook's JSON (JSON strings never span lines), and
+# whether a colon follows it (an object key). Only for lines of a file json.loads accepted:
+# there every string closes on its line; an unterminated one full of escapes is quadratic.
+JSON_STRING_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"(?P<key>\s*:)?')
+
+
+def json_line_texts(line: str, keys: bool = True) -> list[str]:
+    """The decoded strings on one line of a notebook's JSON, object keys left out unless
+    `keys`. A string that does not decode is skipped."""
+    out: list[str] = []
+    for m in JSON_STRING_RE.finditer(line):
+        if m.group("key") and not keys:
+            continue
+        literal = m.group(0)[:m.start("key") - m.start()] if m.group("key") else m.group(0)
+        try:
+            decoded = json.loads(literal)
+        except ValueError:
+            continue
+        if isinstance(decoded, str):
+            out.append(decoded)
+    return out
+
+
+def holds_one_line(line: str) -> bool:
+    """Whether a line of a notebook's JSON holds at most one line of cell or output text, as
+    nbformat writes a source or output list one line per string. A source stored as one
+    string, or a minified notebook, holds many on one JSON line (UNVAR-133)."""
+    lines = [part for text in json_line_texts(line, keys=False)
+             for part in text.split("\n") if part.strip()]
+    return len(lines) <= 1
+
+
 def read_source_bytes(path: Path) -> bytes:
     """What the model phases read for a file: a notebook's view, otherwise its bytes."""
     nb = load_notebook(path)

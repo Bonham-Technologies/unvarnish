@@ -29,8 +29,8 @@ Markdown to DOCX, HTML, and PDF.
   templates and context builders), `export/` (pandoc pipeline and bundled style), `ask/`
   (index, tools, loop), `schemas/` (Pydantic artifact models), `util/`.
 - `tests/`: pytest suite; `tests/fake_llm.py` and `tests/stub_backend.py` stand in for models.
-- `docs/`: `decisions.md`, `known-issues.md`, `operations.md`, `site-kit.md`, and
-  `superpowers/` (spec and implementation plans).
+- `docs/`: `decisions.md`, `known-issues.md`, `operations.md`, `site-kit.md`,
+  `research/` (dated research notes), and `superpowers/` (spec and implementation plans).
 - `scripts/`: `smoke.sh` (live end-to-end run), `site-kit.sh` (air-gapped image bundle),
   `build-reference-docx.py` (Word export style).
 - `branding/bonham/`: editable export style. `examples/`: on-prem engagement config.

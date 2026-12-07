@@ -14,6 +14,7 @@ from unvarnish.ask.index import AskIndex
 from unvarnish.engagement import Engagement
 from unvarnish.phases.base import source_missing_reason
 from unvarnish.phases.ingest import load_tool_meta, resolve_source_root
+from unvarnish.scanners.secret_mask import ToolSecrets, load_tool_secrets
 from unvarnish.scanners.secrets import clip_masked, redact_text
 from unvarnish.schemas.analysis import UnitResult
 from unvarnish.schemas.finding import SEVERITY_ORDER, Category, Finding, Severity, Verification
@@ -119,6 +120,14 @@ class AskTools:
         self.eng = eng
         self.index = index
         self.tools = eng.tool_names()
+        self._secrets: dict[str, ToolSecrets] = {}
+
+    def _tool_secrets(self, tool: str, root, census: Census) -> ToolSecrets:
+        """What the secrets scanner found in a tool, loaded once a session (UNVAR-109)."""
+        if tool not in self._secrets:
+            self._secrets[tool] = load_tool_secrets(
+                root, census, self.eng.tool_paths(tool).scanner_findings)
+        return self._secrets[tool]
 
     # --- helpers -----------------------------------------------------------
     def _unknown_tool(self, name: str) -> dict:
@@ -233,6 +242,9 @@ class AskTools:
         if source_missing_reason(root, meta) is not None:  # not "no matches" (UNVAR-31)
             return {"error": f"the source of tool {tool!r} does not exist any more; answer "
                              "from the analysis (get_findings, get_unit, get_module)"}
+        # The pattern runs on the masked text, so a search can neither show a value the
+        # secrets scanner found nor confirm a guess at one (UNVAR-109).
+        secrets = self._tool_secrets(tool, root, census)
         matches: list[dict] = []
         searched = 0
         truncated = slow = False
@@ -246,6 +258,7 @@ class AskTools:
                 nb = load_notebook(root / rec.path) if is_notebook(rec.path) else None
                 text = nb.view if nb is not None else \
                     (root / rec.path).read_text(encoding="utf-8", errors="replace")
+                text = secrets.mask_text(rec.path, text)
             except OSError:
                 continue
             for n, line in enumerate(text.split("\n"), start=1):

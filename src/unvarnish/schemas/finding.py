@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from datetime import date
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -34,6 +35,7 @@ SEVERITY_ORDER: dict[Severity, int] = {s: i for i, s in enumerate(Severity)}
 class Source(StrEnum):
     scanner = "scanner"
     model = "model"
+    reviewer = "reviewer"  # added by the consultant in engagement.yaml (UNVAR-132)
 
 
 class Effort(StrEnum):
@@ -104,6 +106,16 @@ class AdvisoryExploit(BaseModel):
     epss_percentile: float | None = None
 
 
+class FindingTriage(BaseModel):
+    """The reviewer's judgement on a finding (UNVAR-132), set at render and export time from
+    `triage` in engagement.yaml; never stored in the findings artifacts."""
+
+    status: Literal["false_positive", "re_rated", "added"]
+    by: str
+    reason: str | None = None
+    original_severity: Severity | None = None  # re_rated: the severity before the override
+
+
 def evidence_location(e: Evidence, end: bool = True) -> str:
     """Where evidence points, as the documents and exports show it: `path`, `path:12`,
     `path:12-14`; in a notebook cell `path, cell 3`, `path, cell 3, line 2` or
@@ -153,6 +165,8 @@ class Finding(BaseModel):
     # left out of the artifact) without an exploit data bundle (UNVAR-90).
     exploits: list[AdvisoryExploit] | None = Field(default=None,
                                                    exclude_if=lambda v: v is None)
+    # The reviewer's triage (UNVAR-132); None, and left out, everywhere but a render.
+    triage: FindingTriage | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _finalise(self) -> Finding:

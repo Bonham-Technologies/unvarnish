@@ -84,6 +84,9 @@ Findings match by id, then grouped scanner findings by scanner and rule, then by
 {% if numbers.model_findings is not none %}
 Scanner findings: {{ numbers.scanner_findings }}. Model findings: {{ numbers.model_findings }} ({{ numbers.verification.confirmed }} confirmed, {{ numbers.verification.downgraded }} downgraded, {{ numbers.verification.unverified }} unverified; {{ numbers.verification.rejected }} rejected on verification and excluded).
 {% endif %}
+{% if triage %}
+Reviewer's triage (`triage` in `engagement.yaml`): {{ triage.added }} added by the reviewer, {{ triage.rerated }} re-rated, {{ triage.dismissed | length }} dismissed as false positives and not counted{% if triage.dismissed %} (see "Dismissed by the reviewer"){% endif %}.
+{% endif %}
 {% if numbers.critical_or_high %}
 
 **{{ numbers.critical_or_high | plural("finding") }} {{ numbers.critical_or_high | is_are }} critical or high severity and {{ "needs" if numbers.critical_or_high == 1 else "need" }} action before this tool is relied on further.**
@@ -166,20 +169,25 @@ No findings.
 {% if sev in compact_severities %}
 {% set from_scanner = group | selectattr("source", "equalto", "scanner") | list %}
 {% set from_model = group | selectattr("source", "equalto", "model") | list %}
+{% set from_reviewer = group | selectattr("source", "equalto", "reviewer") | list %}
 One row per finding. Impact, remediation, and evidence for each are in
-{% if from_scanner and from_model %}`inventory/scanner-findings.json` (scanner findings) and `analysis/findings.json` (model findings){% elif from_model %}`analysis/findings.json`{% else %}`inventory/scanner-findings.json`{% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
+{% if from_scanner and from_model %}`inventory/scanner-findings.json` (scanner findings) and `analysis/findings.json` (model findings){% elif from_model %}`analysis/findings.json`{% elif from_scanner %}`inventory/scanner-findings.json`{% endif %}{% if from_reviewer %}{% if from_scanner or from_model %}, and {% endif %}`engagement.yaml` (`triage.added`, the reviewer's findings){% endif %}{% if numbers.analysis_mode != "scanners only" %}, and `unvarnish ask` can explain any of them{% endif %}.
 
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|
 {% for f in group %}
-| {{ f.title | cell }} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% else %}model{% endif %} | {{ f.effort or "not estimated" }} | {{ f.evidence[0] | location(false) | code_span | cell }}{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
+| {{ f.title | cell }}{% if f.triage and f.triage.original_severity %} (re-rated from {{ f.triage.original_severity }}){% endif %} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% elif f.source == "reviewer" %}reviewer{% else %}model{% endif %} | {{ f.effort or "not estimated" }} | {{ f.evidence[0] | location(false) | code_span | cell }}{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
 {% endfor %}
 {{ "" }}
 {% else %}
 {% for f in group %}
 #### {{ f.title | cell }}
 
-`{{ f.category }}` · source: {% if f.source == "scanner" %}scanner ({{ f.scanner }}){% else %}model{% if f.verification %} · verification: {{ f.verification }}{% else %} · **unverified**{% endif %}{% endif %} · effort: {{ f.effort or "not estimated" }} · id `{{ f.id }}`
+`{{ f.category }}` · source: {% if f.source == "scanner" %}scanner ({{ f.scanner }}){% elif f.source == "reviewer" %}reviewer ({{ f.triage.by if f.triage else "not named" }}){% else %}model{% if f.verification %} · verification: {{ f.verification }}{% else %} · **unverified**{% endif %}{% endif %} · effort: {{ f.effort or "not estimated" }} · id `{{ f.id }}`
+{% if f.triage and f.triage.original_severity %}
+
+**Re-rated.** {{ f.triage.original_severity }} → {{ f.severity }} by {{ f.triage.by }}: {{ f.triage.reason | inert_block }}
+{% endif %}
 
 {{ f.summary | inert_block }}
 
@@ -203,6 +211,18 @@ One row per finding. Impact, remediation, and evidence for each are in
 {% endfor %}
 {% endif %}
 {% endfor %}
+{% if triage and triage.dismissed %}
+## Dismissed by the reviewer
+
+The reviewer judged {{ "this finding a false positive" if triage.dismissed | length == 1 else "these " ~ (triage.dismissed | length) ~ " findings false positives" }} (`triage.findings` in `engagement.yaml`). {{ "It is" if triage.dismissed | length == 1 else "They are" }} not counted above, in the comparison or in the brief.
+
+| Finding | Severity | Source | Location | Reason | Reviewer | Id |
+|---|---|---|---|---|---|---|
+{% for r in triage.dismissed %}
+| {{ r.title | cell }} | {{ r.severity }} | {{ r.source }} | {{ r.location | code_span | cell }} | {{ r.reason | one_line | cell }} | {{ r.by | cell }} | `{{ r.id }}` |
+{% endfor %}
+
+{% endif %}
 ## Not analysed
 
 {% if not_analysed %}

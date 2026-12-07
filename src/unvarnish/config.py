@@ -4,12 +4,15 @@ import copy
 import functools
 import logging
 import os
+import re
 from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+
+from unvarnish.schemas.finding import Category, Effort, Severity
 
 log = logging.getLogger("unvarnish.config")
 
@@ -288,6 +291,97 @@ class BaselineConfig(BaseModel):
     line_drift: int = Field(default=50, ge=0)
 
 
+class TriageEntry(BaseModel):
+    """The reviewer's judgement on one finding, keyed by its id (UNVAR-132): a dismissal as a
+    false positive or a severity override, each with the reason the documents show."""
+
+    status: Literal["false_positive"] | None = None
+    severity: Severity | None = None
+    reason: str | None = None
+    by: str | None = None  # the reviewer's name; default triage.reviewer, then consultant
+
+    @model_validator(mode="after")
+    def _complete(self) -> TriageEntry:
+        if self.status is None and self.severity is None:
+            raise ValueError("say what the triage does: status: false_positive or a severity")
+        if self.status is not None and self.severity is not None:
+            raise ValueError("a finding is dismissed or re-rated, not both")
+        if not (self.reason and self.reason.strip()):
+            what = "a dismissal" if self.status else "a severity override"
+            raise ValueError(f"{what} needs a reason: the documents show it")
+        return self
+
+
+# "path", "path:12" or "path:12-20"
+_EVIDENCE = re.compile(r"^(?P<path>[^:]+)(?::(?P<start>\d+)(?:-(?P<end>\d+))?)?$")
+
+
+def parse_evidence(text: str) -> tuple[str, int | None, int | None]:
+    """A reviewer's evidence reference as (path, first line, last line)."""
+    m = _EVIDENCE.match(text.strip())
+    if m is None:
+        raise ValueError(f"evidence {text!r} is not file:line, file:start-end or a file")
+    path = m["path"].strip()
+    if not path or path.startswith(("/", "../")) or "\\" in path:
+        raise ValueError(f"evidence {text!r}: the path must be relative to the tool, with /")
+    start = int(m["start"]) if m["start"] else None
+    end = int(m["end"]) if m["end"] else None
+    if start is not None and (start < 1 or (end is not None and end < start)):
+        raise ValueError(f"evidence {text!r}: lines start at 1 and run forwards")
+    return path, start, end
+
+
+class ReviewerFinding(BaseModel):
+    """A finding the reviewer adds, from an interview or a walkthrough (UNVAR-132)."""
+
+    tool: str
+    title: str = Field(min_length=1)
+    severity: Severity
+    summary: str = Field(min_length=1)
+    category: Category = Category.process
+    impact: str | None = None
+    remediation: str | None = None
+    effort: Effort | None = None
+    evidence: list[str] = Field(default_factory=list)  # "path:line", "path:start-end", "path"
+    note: str | None = None  # where it came from, such as "interview with the ops lead"
+    by: str | None = None
+
+    @model_validator(mode="after")
+    def _grounded(self) -> ReviewerFinding:
+        if not self.evidence and not (self.note and self.note.strip()):
+            raise ValueError("a reviewer finding needs at least one file:line in evidence, or "
+                             "a note saying where it came from (such as an interview)")
+        for e in self.evidence:
+            parse_evidence(e)
+        return self
+
+
+class TriageConfig(BaseModel):
+    """The reviewer's triage (UNVAR-132): applied at render and export time, so it survives
+    every rerun and needs no model call."""
+
+    reviewer: str | None = None  # default name for every entry; else `consultant`
+    findings: dict[str, TriageEntry] = Field(default_factory=dict)  # by finding id
+    added: list[ReviewerFinding] = Field(default_factory=list)
+
+    def is_empty(self) -> bool:
+        return not (self.reviewer or self.findings or self.added)
+
+    def does_nothing(self) -> bool:
+        return not (self.findings or self.added)
+
+
+def active_triage(config: EngagementConfig) -> TriageConfig | None:
+    """The triage to apply, with `consultant` as the default reviewer; None when it changes
+    nothing, so an engagement without one renders exactly as before."""
+    t = config.triage
+    if t.does_nothing():
+        return None
+    if t.reviewer or not config.consultant:
+        return t
+    return t.model_copy(update={"reviewer": config.consultant})
+
+
 class EngagementConfig(BaseModel):
     schema_version: int = 1
     client: str | None = None
@@ -304,6 +398,21 @@ class EngagementConfig(BaseModel):
     ask: AskConfig = Field(default_factory=AskConfig)
     consolidation: ConsolidationConstraints = Field(default_factory=ConsolidationConstraints)
     baseline: BaselineConfig = Field(default_factory=BaselineConfig)
+    # Left out of a saved engagement.yaml when empty, so `init` writes what it always did.
+    triage: TriageConfig = Field(default_factory=TriageConfig,
+                                 exclude_if=lambda v: v.is_empty())
+
+    @model_validator(mode="after")
+    def _triage_named(self) -> EngagementConfig:
+        t = self.triage
+        if t.reviewer or self.consultant:
+            return self
+        unnamed = ([i for i, e in t.findings.items() if not e.by]
+                   + [a.title for a in t.added if not a.by])
+        if unnamed:
+            raise ValueError("triage: no reviewer name for " + ", ".join(unnamed) + "; set "
+                             "`by` on each, `triage.reviewer` or `consultant`")
+        return self
 
     @field_validator("scanners", mode="before")
     @classmethod

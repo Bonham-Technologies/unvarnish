@@ -26,6 +26,13 @@ from unvarnish.phases.modelrun import (
     merge_failures,
     run_parallel,
 )
+from unvarnish.scanners.secret_mask import (
+    MASK_MARKER_RE,
+    SECRETS_MASKED,
+    VERIFY_NOTE,
+    ToolSecrets,
+    load_tool_secrets,
+)
 from unvarnish.scanners.secrets import is_placeholder, redact_text
 from unvarnish.schemas.analysis import UnitResult, UnitsIndex
 from unvarnish.schemas.cost import CostEntry, Usage
@@ -37,6 +44,7 @@ from unvarnish.schemas.finding import (
     Source,
     Verification,
 )
+from unvarnish.schemas.inventory import Census
 from unvarnish.schemas.rollup import Module, module_file_id
 from unvarnish.schemas.toolmodel import ToolModel
 from unvarnish.schemas.verify import ModelFindings, Verdict
@@ -124,25 +132,39 @@ def dedupe_findings(findings: list[Finding]) -> list[Finding]:
     return list(by_key.values())
 
 
+def shown_lines(source_root: Path, path: str,
+                secrets: ToolSecrets | None = None) -> tuple[list[str], bool]:
+    """A file's lines as a model is shown them, with what the secrets scanner found masked
+    (UNVAR-109), and whether anything was. Raises OSError when the file is unreadable."""
+    text = read_source_text(source_root / path)  # a notebook's view (UNVAR-133)
+    shown = (secrets or ToolSecrets()).mask_text(path, text)
+    return shown.splitlines(), shown != text
+
+
 def evidence_excerpt(source_root: Path, ev: Evidence, context: int = CONTEXT_LINES,
-                     max_lines: int = MAX_EXCERPT_LINES) -> str:
+                     max_lines: int = MAX_EXCERPT_LINES,
+                     secrets: ToolSecrets | None = None) -> str:
     recorded = f"\nrecorded excerpt: {ev.excerpt}" if ev.excerpt else ""
-    lines = cited_lines(source_root, ev)
-    if lines is None:
+    cited = shown_cited_lines(source_root, ev, secrets)
+    if cited is None:
         return f"{ev.path}: (file not readable){recorded}"
+    lines, masked = cited
     where = ev.path if ev.cell is None else f"{ev.path}, cell {ev.cell}"
     if ev.line_start is None:
         return f"{where}: (whole {'file' if ev.cell is None else 'cell'} cited){recorded}"
     lo = max(1, ev.line_start - context)
     hi = min(len(lines), (ev.line_end or ev.line_start) + context, lo + max_lines - 1)
     body = "\n".join(f"{n:>6}: {lines[n - 1]}" for n in range(lo, hi + 1))
-    return f"{where} lines {lo}-{hi}:\n{body}"
+    shown = f"{where} lines {lo}-{hi}:\n{body}"
+    if masked and any(re.search(MASK_MARKER_RE, lines[n - 1]) for n in range(lo, hi + 1)):
+        shown += f"\n{VERIFY_NOTE}"
+    return shown
 
 
 def cited_lines(source_root: Path, ev: Evidence) -> list[str] | None:
     """The lines evidence counts in: a notebook cell's own lines for evidence in a cell, else
     the file's, a notebook's being its view, never its outputs (UNVAR-133). None when the
-    file, or the cell, cannot be read."""
+    file, or the cell, cannot be read. Unmasked: for checks that never reach a model."""
     path = source_root / ev.path
     try:
         if ev.cell is not None:
@@ -150,6 +172,30 @@ def cited_lines(source_root: Path, ev: Evidence) -> list[str] | None:
             cell = nb.cell(ev.cell) if nb is not None else None
             return cell.source.splitlines() if cell is not None else None
         return read_source_text(path).splitlines()
+    except OSError:
+        return None
+
+
+def shown_cited_lines(source_root: Path, ev: Evidence,
+                      secrets: ToolSecrets | None = None) -> tuple[list[str], bool] | None:
+    """`cited_lines` as a model is shown them, with what the secrets scanner found masked
+    (UNVAR-109), and whether anything in them was. In a notebook the whole view is masked
+    before the cell is cut from it, so the scanner's lines and values line up."""
+    try:
+        if ev.cell is None:
+            return shown_lines(source_root, ev.path, secrets)
+        nb = load_notebook(source_root / ev.path)
+        cell = nb.cell(ev.cell) if nb is not None else None
+        if nb is None or cell is None:
+            return None
+        if not cell.first_line:  # blank: not in the view, nothing to mask
+            return cell.source.splitlines(), False
+        view = (secrets or ToolSecrets()).mask_text(ev.path, nb.view)
+        lo = cell.first_line - 1
+        # The cell's lines and the newline that ends it, so a trailing blank line is kept
+        # as `cited_lines` keeps it.
+        shown = "\n".join(view.split("\n")[lo:lo + cell.lines]) + "\n"
+        return shown.splitlines(), shown != cell.source
     except OSError:
         return None
 
@@ -198,7 +244,8 @@ def _windows(lines: list[str], keywords: set[str]) -> list[tuple[int, int]]:
     return merged
 
 
-def whole_file_evidence(source_root: Path, f: Finding) -> list[str] | None:
+def whole_file_evidence(source_root: Path, f: Finding,
+                        secrets: ToolSecrets | None = None) -> list[str] | None:
     """Evidence for a finding that cites files without lines: small files whole, larger files
     as windows around the lines that match the claim's identifiers and words. None when a file
     is unreadable, a large file has no matching lines, or the total is too long to show."""
@@ -207,7 +254,7 @@ def whole_file_evidence(source_root: Path, f: Finding) -> list[str] | None:
     total = 0
     for path in dict.fromkeys(e.path for e in f.evidence[:MAX_EVIDENCE]):
         try:
-            lines = read_source_text(source_root / path).splitlines()
+            lines, masked = shown_lines(source_root, path, secrets)
         except OSError:
             return None
         if len(lines) <= WHOLE_FILE_MAX_LINES:
@@ -223,16 +270,18 @@ def whole_file_evidence(source_root: Path, f: Finding) -> list[str] | None:
             return None
         body = "\n  ...\n".join("\n".join(f"{n:>6}: {lines[n - 1]}" for n in range(lo, hi + 1))
                                for lo, hi in spans)
-        out.append(f"{label}:\n{body}")
+        out.append(f"{label}:\n{body}" + (f"\n{VERIFY_NOTE}" if masked else ""))
     return out or None
 
 
 # The extract phase stores excerpts redacted ("sk-p…[redacted 38 chars]", a URL's
 # "https://***@host"); a redaction marker stands in for source text the way an elision does.
 URL_MASK = r"(?<=://)\*\*\*(?=@)"  # mask_userinfo's (UNVAR-127)
-REDACTION_RE = re.compile(r"\[redacted \d+ chars\]|\[(?:line|text) redacted\]|" + URL_MASK)
+# And a value masked before a model call (UNVAR-109): "[masked****]", the value's length.
+REDACTION_RE = re.compile(r"\[redacted \d+ chars\]|\[(?:line|text) redacted\]|" + URL_MASK
+                          + "|" + MASK_MARKER_RE)
 ELISION_RE = re.compile(r"…?\[redacted \d+ chars\]|\[(?:line|text) redacted\]|\.\.\.|…|"
-                        + URL_MASK)
+                        + URL_MASK + "|" + MASK_MARKER_RE)
 WHITESPACE_RE = re.compile(r"\s+")
 
 
@@ -398,7 +447,8 @@ class VerifyPhase:
         model_part = f"{ref.backend}|{ref.model}|{ref.effort or ''}" if ref else "no-model"
         return hash_inputs([hash_files([ctx.paths.extract_state, ctx.paths.modules_index,
                                         ctx.paths.tool_model]),
-                            model_part, VERIFY_PROMPT_VERSION, VERIFY_LOGIC_VERSION])
+                            model_part, VERIFY_PROMPT_VERSION, VERIFY_LOGIC_VERSION,
+                            SECRETS_MASKED])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
         return [ctx.paths.model_findings]
@@ -412,6 +462,10 @@ class VerifyPhase:
         effort = ref.effort if ref else None
         budget = ctx.budget or BudgetTracker(ctx.config.budget.max_tokens)
         system = build_verify_system()
+        census = (read_artifact(ctx.paths.census, Census).data
+                  if ctx.paths.census.exists() else None)
+        # Cited lines are shown with what the secrets scanner found masked (UNVAR-109).
+        secrets = load_tool_secrets(ctx.source_root, census, ctx.paths.scanner_findings)
         findings = dedupe_findings(collect_model_findings(ctx))
         ground_evidence(findings, ctx.source_root)
         high = [f for f in findings if f.severity in VERIFY_SEVERITIES]
@@ -428,7 +482,7 @@ class VerifyPhase:
         whole: dict[str, list[str]] = {}
         for f in checked:
             if not has_cited_lines(f):
-                shown = whole_file_evidence(ctx.source_root, f)
+                shown = whole_file_evidence(ctx.source_root, f, secrets)
                 if shown is not None:
                     whole[f.id] = shown
         to_verify = [f for f in checked if has_cited_lines(f) or f.id in whole]
@@ -442,7 +496,7 @@ class VerifyPhase:
                 unverified += 1
 
         def request(f: Finding) -> CompletionRequest:
-            excerpts = whole.get(f.id) or [evidence_excerpt(ctx.source_root, e)
+            excerpts = whole.get(f.id) or [evidence_excerpt(ctx.source_root, e, secrets=secrets)
                                            for e in f.evidence[:MAX_EVIDENCE]]
             return build_verify_request(f, excerpts, effort, system=system)
 

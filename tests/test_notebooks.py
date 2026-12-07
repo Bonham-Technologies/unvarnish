@@ -507,3 +507,206 @@ def test_extract_never_slices_a_notebook_json_with_view_offsets(nb_tool):
     ExtractPhase(backend=stub).run(build_context(eng, tool, budget=BudgetTracker(None)))
     sent = [m.content for r in stub.requests for m in r.messages]
     assert not any(STREAM_MARKER in p or f"File: {NB}" in p for p in sent)
+
+
+# --- secret masking in the view (UNVAR-109 with UNVAR-133) -----------------------------------
+
+NB_KEY = "sk-" + "proj-" + "Q7mX2pL9vR4tW8yZ3bN6cK1dF5gH0jS"
+NB_PASSWORD = "Tr0ub4dor" + "&3xQz"
+NB_GITLEAKS_ONLY = "zq" + "Hx81kQpWm3vT5rYb2nL0dE"  # no built-in rule matches it
+
+
+def _masking_notebook() -> dict:
+    """Cell 1: a key the rules find in source. Cell 2: a value only gitleaks reports. Cell 3:
+    a password the rules find only in the cell's stored output, passed in its source."""
+    cells = [
+        {"cell_type": "code", "execution_count": 1, "id": "k1", "metadata": {}, "outputs": [],
+         "source": ["from openai import OpenAI\n", f'client = OpenAI(api_key="{NB_KEY}")\n',
+                    'print("ready")']},
+        {"cell_type": "markdown", "id": "m2", "metadata": {}, "source": ["# Lookup"]},
+        {"cell_type": "code", "execution_count": 2, "id": "g3", "metadata": {}, "outputs": [],
+         "source": ["def ref():\n", f'    return lookup("{NB_GITLEAKS_ONLY}")\n']},
+        {"cell_type": "code", "execution_count": 3, "id": "p4", "metadata": {},
+         "outputs": [{"output_type": "stream", "name": "stdout",
+                      "text": [f'DB_PASSWORD="{NB_PASSWORD}"\n']}],
+         "source": ["def db():\n", f'    return connect("admin", "{NB_PASSWORD}")\n']},
+    ]
+    return {"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
+
+
+def _gitleaks_at(path: Path, needle: str) -> list[dict]:
+    lines = path.read_text(encoding="utf-8").split("\n")
+    n = next(i for i, t in enumerate(lines, 1) if needle in t)
+    return [{"File": NB, "StartLine": n, "EndLine": n, "RuleID": "generic-api-key",
+             "Fingerprint": f"{NB}:generic-api-key:{n}", "Description": "key",
+             "Secret": "REDACTED", "Match": "REDACTED"}]
+
+
+@pytest.fixture
+def masking_tool(engagement, tmp_path, monkeypatch):
+    import unvarnish.scanners.secrets as secrets
+
+    path = write_notebook(tmp_path / "src" / NB, _masking_notebook())
+    tree = _gitleaks_at(path, NB_GITLEAKS_ONLY)
+    monkeypatch.setattr(secrets, "run_gitleaks", lambda *a, **k: (tree, [], None))
+    ingest_tool(engagement, "m", str(tmp_path / "src"), "files")
+    ctx = build_context(engagement, "m", budget=BudgetTracker(None))
+    ctx.config.scanners.setdefault("secrets", {})["use_gitleaks"] = True
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), SplitPhase()]).run(ctx)
+    return engagement, ctx
+
+
+def test_secrets_are_masked_in_a_notebook_view_before_any_prompt(masking_tool):
+    eng, ctx = masking_tool
+    stub = StubBackend({"UnitExtraction": _unit_reply})
+    assert ExtractPhase(backend=stub).run(ctx).status == "ok"
+    units = [m.content for r in stub.requests for m in r.messages
+             if r.schema_name == "UnitExtraction"]
+    sent = "\n".join(units)
+    assert "client = OpenAI(api_key=" in sent and "connect(\"admin\"" in sent
+    for value in (NB_KEY, NB_PASSWORD, NB_GITLEAKS_ONLY):
+        assert value not in sent, value
+    assert "def ref():" in sent  # the gitleaks line is hidden, not its neighbours
+    assert sent.count("[masked") >= 3
+
+    tools = AskTools(eng, build_index(eng))
+    for value in (NB_KEY, NB_PASSWORD, NB_GITLEAKS_ONLY):
+        assert tools.grep_source(value[:12], tool="m")["matches"] == [], value
+    hits = tools.grep_source("connect", tool="m")["matches"]
+    assert hits and hits[0]["cell"] == 4 and "[masked" in hits[0]["text"]
+
+
+def test_verify_masks_the_view_before_cutting_the_cell(masking_tool):
+    from unvarnish.phases.verify import cited_lines, evidence_excerpt
+    from unvarnish.scanners.secret_mask import load_tool_secrets
+
+    _, ctx = masking_tool
+    census = read_artifact(ctx.paths.census, Census).data
+    secrets = load_tool_secrets(ctx.source_root, census, ctx.paths.scanner_findings)
+    for cell, line, value in ((1, 2, NB_KEY), (3, 2, NB_GITLEAKS_ONLY), (4, 2, NB_PASSWORD)):
+        ev = Evidence(path=NB, cell=cell, line_start=line, line_end=line)
+        shown = evidence_excerpt(ctx.source_root, ev, secrets=secrets)
+        assert value not in shown and "[masked" in shown and "secrets scanner" in shown, cell
+        assert shown.startswith(f"{NB}, cell {cell} lines 1-")
+        # the checks that never reach a model still read the cell as written
+        assert value in "\n".join(cited_lines(ctx.source_root, ev))
+    clean = evidence_excerpt(ctx.source_root, Evidence(path=NB, cell=2, line_start=1),
+                             secrets=secrets)
+    assert "# Lookup" in clean and "secrets scanner" not in clean
+
+
+def test_a_gitleaks_line_in_a_notebook_masks_its_view_line_not_the_json_line(tmp_path):
+    from unvarnish.artifacts import write_artifact
+    from unvarnish.scanners.secret_mask import load_tool_secrets
+    from unvarnish.schemas.finding import Category, Finding, Severity, Source
+
+    doc = _masking_notebook()
+    doc["cells"][3]["outputs"][0]["text"].append(f"cached {NB_GITLEAKS_ONLY[::-1]}\n")
+    path = write_notebook(tmp_path / NB, doc)
+    raw = path.read_text(encoding="utf-8")
+    raw_lines = raw.split("\n")
+    source_line = next(i for i, t in enumerate(raw_lines, 1) if NB_GITLEAKS_ONLY in t)
+    output_line = next(i for i, t in enumerate(raw_lines, 1) if NB_GITLEAKS_ONLY[::-1] in t)
+
+    def finding(line: int) -> Finding:
+        return Finding(tool="t", category=Category.security, severity=Severity.high,
+                       title="Generic API key (gitleaks)", summary="s", impact="i",
+                       remediation="r", source=Source.scanner, scanner="secrets",
+                       tags=["gitleaks", "generic-api-key"],
+                       evidence=[Evidence(path=NB, line_start=line, line_end=line)])
+
+    findings = tmp_path / "scanner-findings.json"
+    write_artifact(findings, ScannerFindings(tool="t", findings=[
+        finding(source_line), finding(output_line)]), produced_by="scan", inputs_hash="h")
+    secrets = load_tool_secrets(tmp_path, None, findings)
+    view = load_notebook(path).view
+    shown = secrets.mask_text(NB, view).split("\n")
+    flagged = [i for i, t in enumerate(view.split("\n")) if NB_GITLEAKS_ONLY in t]
+    assert len(flagged) == 1
+    for i, line in enumerate(shown):
+        if i in flagged:
+            assert line.startswith("    [masked") and NB_GITLEAKS_ONLY not in line
+        elif NB_KEY not in view.split("\n")[i] and NB_PASSWORD not in view.split("\n")[i]:
+            # the output's line hides nothing in the view (the rules' values aside)
+            assert line == view.split("\n")[i], i
+    assert len(shown) == len(view.split("\n"))
+    # The notebook read as text (not cell by cell) still hides the JSON lines themselves.
+    as_json = secrets.mask_text(NB, raw).split("\n")
+    assert NB_GITLEAKS_ONLY not in as_json[source_line - 1]
+    assert NB_GITLEAKS_ONLY[::-1] not in as_json[output_line - 1]
+
+
+@pytest.mark.parametrize("source", [
+    ["x = 1\n", "\n"],                       # a trailing blank line
+    ["a\rb\n", "\u2028\n"],                  # breaks splitlines honours inside the cell
+    ["y = 2\r\n", "\x0c\n", "\n"],
+    ["z = 3"],                               # no trailing newline
+])
+def test_a_masked_cell_keeps_every_line_cited_lines_reads(tmp_path, source):
+    from unvarnish.phases.verify import cited_lines, shown_cited_lines
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    doc = {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+        {"cell_type": "code", "source": ["   \n"], "metadata": {}, "outputs": [],
+         "execution_count": None},  # blank: not in the view
+        {"cell_type": "code", "source": [f'api_key = "{LEAKED_KEY}"\n'], "metadata": {},
+         "outputs": [], "execution_count": None},
+        {"cell_type": "code", "source": source, "metadata": {}, "outputs": [],
+         "execution_count": None}]}
+    write_notebook(tmp_path / "n.ipynb", doc)
+    for cell in (1, 2, 3):
+        ev = Evidence(path="n.ipynb", cell=cell, line_start=1)
+        raw = cited_lines(tmp_path, ev)
+        shown, masked = shown_cited_lines(tmp_path, ev, ToolSecrets())
+        assert [len(line) for line in shown] == [len(line) for line in raw], cell
+        assert masked == (cell == 2) and LEAKED_KEY not in "\n".join(shown)
+
+
+def _string_source_notebook() -> dict:
+    """A cell whose source is stored as one JSON string: the key the rules find and a value
+    only gitleaks finds share one JSON line."""
+    doc = _masking_notebook()
+    doc["cells"][0]["source"] = (f'client = OpenAI(api_key="{NB_KEY}")\n'
+                                 f'ref = lookup("{NB_GITLEAKS_ONLY}")\n')
+    doc["cells"][2]["source"] = "x = 1\n"
+    return doc
+
+
+@pytest.mark.parametrize("form", ["string-source", "minified"])
+def test_a_gitleaks_result_sharing_a_json_line_with_other_text_is_kept_and_masked(
+        engagement, tmp_path, monkeypatch, form):
+    """A JSON line holding several lines of text is not a duplicate of the built-in match on
+    it: gitleaks' result is reported, and its value is masked in the view (UNVAR-133)."""
+    import unvarnish.scanners.secrets as secrets
+    from unvarnish.scanners.secret_mask import load_tool_secrets
+
+    path = tmp_path / "src" / NB
+    path.parent.mkdir(parents=True)
+    if form == "minified":  # the built-in match is only in cell 4's output and source
+        path.write_text(json.dumps(_masking_notebook()), encoding="utf-8")
+    else:
+        write_notebook(path, _string_source_notebook())
+    tree = _gitleaks_at(path, NB_GITLEAKS_ONLY)
+    monkeypatch.setattr(secrets, "run_gitleaks", lambda *a, **k: (tree, [], None))
+    ingest_tool(engagement, "s", str(tmp_path / "src"), "files")
+    ctx = build_context(engagement, "s")
+    ctx.config.scanners.setdefault("secrets", {})["use_gitleaks"] = True
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase()]).run(ctx)
+    gl = [f for f in _findings(ctx) if "gitleaks" in f.tags]
+    assert [e.line_start for f in gl for e in f.evidence] == [tree[0]["StartLine"]]
+    census = read_artifact(ctx.paths.census, Census).data
+    masker = load_tool_secrets(ctx.source_root, census, ctx.paths.scanner_findings)
+    view = load_notebook(ctx.source_root / NB).view
+    shown = masker.mask_text(NB, view)
+    for value in (NB_KEY, NB_PASSWORD, NB_GITLEAKS_ONLY):
+        assert value not in shown, value
+    assert len(shown) == len(view)
+
+
+def test_a_gitleaks_result_on_a_one_line_json_line_with_a_built_in_match_is_a_duplicate():
+    from unvarnish.analysis.notebooks import holds_one_line
+
+    assert holds_one_line('    "client = OpenAI(api_key=\\"x\\")\\n",')
+    assert holds_one_line('   "text": "DB_PASSWORD=\\"y\\"\\n"')  # a key, then one line
+    assert not holds_one_line('   "source": "a = 1\\nb = 2\\n"')
+    assert not holds_one_line('{"cells": [{"source": ["a\\n", "b\\n"]}]}')
