@@ -1539,6 +1539,13 @@ O1, O2, O3, O_SHORT = _odd("o1"), _odd("o2"), _odd("o3"), _odd("short", 6)
      True),
     (f"ENV A=x NOTE DB_URL=postgres://u:{O1}@h/db\n", (O1,), "dockerfile_secret_literal", 3,
      True),
+    # ...nor a bare secret name after it, the value word it may carry included.
+    (f"ENV A=x B DB_PASSWORD {O1}\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f'ENV A=x B DB_PASSWORD "{O1}"\n', (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f"ENV A=x B \\\n  DB_PASSWORD {O1}\n", (O1,), "dockerfile_secret_build_arg", 4, True),
+    (f"ENV A=x NOTE hello API_TOKEN {O1}\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f"ENV A=x B C=1 API_TOKEN {O1} DB_PASSWORD={O2}\n", (O1, O2),
+     "dockerfile_secret_build_arg", 3, True),
     # A legacy secret value holding a URL: the words before the URL are the secret too.
     (f"ENV DB_PASSWORD {O1} postgres://u:{O2}@h/db\n", (O1, O2),
      "dockerfile_secret_literal", 3, False),
@@ -1547,7 +1554,10 @@ O1, O2, O3, O_SHORT = _odd("o1"), _odd("o2"), _odd("o3"), _odd("short", 6)
         "arg-continued-quoted", "arg-glued-dollar", "arg-bare-then-word", "arg-bare-then-pair",
         "arg-empty-then-word", "escaped-space-cut", "escaped-tab-cut", "arg-escaped-space-cut",
         "nbsp-cut", "vt-cut", "ff-cut", "bare-word-then-pair", "bare-words-then-pair",
-        "bare-word-continued-then-pair", "bare-word-then-url", "legacy-url-after-words"])
+        "bare-word-continued-then-pair", "bare-word-then-url", "bare-word-then-bare-name",
+        "bare-word-then-bare-name-quoted", "bare-word-continued-then-bare-name",
+        "bare-words-then-bare-name", "bare-word-then-bare-name-and-pair",
+        "legacy-url-after-words"])
 def test_no_fragment_of_a_dockerfile_env_value_survives(tmp_path: Path, text: str,
                                                         secrets: tuple[str, ...], rule: str,
                                                         line: int, withheld: bool):
@@ -1571,6 +1581,15 @@ def test_no_fragment_of_a_dockerfile_env_value_survives(tmp_path: Path, text: st
         windows = [secret[i:i + 4] for i in range(len(secret) - 3)]
         assert not [w for w in windows if w in shown], shown
         assert not [w for w in windows if w in blob]
+
+
+def test_a_bare_word_after_a_pair_keeps_every_secret_found(tmp_path: Path):
+    """A stray bare word after `KEY=value` hides neither the secret-named pairs nor the bare
+    secret names after it: each is still reported, as on a plain parse (UNVAR-156)."""
+    findings, _ = _scan(tmp_path, {"Dockerfile": (
+        f"FROM a\nUSER b\nENV A=x B C=1 API_TOKEN {O1} DB_PASSWORD={O2}\n")})
+    rules = _by_rule(findings)
+    assert "dockerfile_secret_build_arg" in rules and "dockerfile_secret_literal" in rules
 
 
 def test_a_secret_named_value_word_is_not_a_key(tmp_path: Path):

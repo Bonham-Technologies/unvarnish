@@ -1033,12 +1033,17 @@ class DeploymentExposureScanner:
                 if not sep and word == "ENV":
                     # Docker refuses a bare word after `KEY=value`; read it as the legacy
                     # form, so the words after a bare key are its value. A later `K=V` that
-                    # names a secret or holds a URL password is reported too, all withheld.
+                    # names a secret or holds a URL password is reported too, and so is a
+                    # later bare secret name when the bare key is not itself secret-named
+                    # (after a secret-named key, its words are that key's value): all
+                    # withheld.
                     pairs.append((k, " ".join(tokens[i + 1:])))
                     for later in tokens[i + 1:]:
                         lk, lsep, lv = later.partition("=")
                         if lsep and (is_secret_name(lk) or any(url_passwords(lv))):
                             pairs.append((lk, lv))
+                        elif not lsep and not is_secret_name(k) and is_secret_name(lk):
+                            pairs.append((lk, None))
                     withheld = True
                     break
                 if not sep and i and (tokens[i - 1].endswith("=")
