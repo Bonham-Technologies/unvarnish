@@ -381,10 +381,13 @@ def test_batch_on_an_openai_compatible_backend_is_one_error_line(tmp_path, monke
     from unvarnish.engagement import Engagement
 
     eng = Engagement.create(tmp_path / "e", client="Acme")
-    text = eng.config_file.read_text(encoding="utf-8")
-    eng.config_file.write_text(text + "backends:\n  local:\n    type: openai_compatible\n"
-                               "    base_url: http://127.0.0.1:1/v1\n    batch: true\n",
-                               encoding="utf-8")
+    import yaml
+
+    data = yaml.safe_load(eng.config_file.read_text(encoding="utf-8"))
+    # merged into the existing `backends` block: a second one is a duplicate key (UNVAR-149)
+    data.setdefault("backends", {})["local"] = {
+        "type": "openai_compatible", "base_url": "http://127.0.0.1:1/v1", "batch": True}
+    eng.config_file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     r = runner.invoke(app, ["config", "check", "--no-probe", "-e", str(eng.root)])
     assert r.exit_code == 2, r.output
     errors = [line for line in r.output.splitlines() if line.startswith("error:")]
