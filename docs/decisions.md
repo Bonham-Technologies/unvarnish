@@ -2116,6 +2116,24 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   notes use the same mask. *Cost if wrong:* a password with both a raw "@" and a raw "/" (not
   a URL any client accepts) keeps its part after the "@".
 
+- **An ambiguous Dockerfile `ENV` or `ARG` parse withholds the line (UNVAR-156).** The
+  excerpt is cut after the key on the key's own line, which is safe only when the value read
+  and the text on that line agree. A mixed form (`ENV A=x DB_PASSWORD value`) read every
+  word as a key, so the value showed after a value-less key; a value continued across lines
+  was not on the line cut. Docker refuses the mixed form, so the words after its first bare
+  key are read as that key's value (the legacy form's reading), which reports the value as a
+  literal; a later `K=V` among those words whose key names a secret or whose value holds a
+  URL password is reported as well, so a stray word never hides one (`ENV A=x B
+  DB_PASSWORD=...`). Continued lines are joined as Docker joins them, and when any word
+  crosses a line start (only an unescaped, unquoted space, tab, CR or LF breaks a word, as
+  for shlex; an escaped space, NBSP, `\v` or `\f` does not), or the instruction is in the
+  mixed form, every
+  hit from it shows `[line redacted]`, as the YAML paths do; so does an `ARG` with a word
+  after a bare secret name or an empty `X=` (`ARG DB_PASSWORD value`), which Docker reads
+  as another name but whose writer likely meant a value. The crossing check is one pass
+  over the instruction. *Cost if wrong:* a continued `ENV` with an unrelated multi-line value
+  loses its excerpts; the file and line still say where to look.
+
 ## CI pipeline rules in deployment_exposure (UNVAR-137)
 
 - **New rules in `deployment_exposure`, not a new scanner or binary (owner's choice, option

@@ -424,6 +424,23 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   U+034F, U+115F/U+1160/U+3164 Hangul fillers, U+180E) are neither reported nor escaped, and
   a path or file name with a hidden character is escaped in documents and exports but kept
   raw in the JSON artifacts, which need it to open the file.
+- [UNVAR-156] `deployment_exposure` withholds the whole line (`[line redacted]`) of every
+  Dockerfile `ENV` or `ARG` hit whose parse is ambiguous: a bare word after `KEY=value` in
+  an `ENV` (which Docker refuses; the words after the first bare key are read as its value,
+  and a secret-named or URL-password `K=V` among them is reported too),
+  a word after a bare secret-named `ARG` name or an empty `X=` (Docker reads it as another
+  name, but it may be the value meant),
+  a word, quoted value or legacy-form value that runs across a continued line (an escaped
+  space or tab, NBSP, `\v` or `\f` at the line break joins the words), and an
+  instruction with a quote or backslash that is read without shlex (over 64 KB, or an
+  unclosed quote). The whole
+  instruction is withheld, so a hit on a continued instruction whose secret is on another
+  line loses its excerpt too, and the reader opens the file for the line. Continued lines are
+  joined as Docker joins them (no space added), so a fingerprint of a value continued across
+  lines differs from earlier scans. An empty line inside a continuation still ends the
+  instruction, where Docker skips it. A `# escape=` parser directive is not read, so a
+  Dockerfile continued with a backtick is split at each line and a secret on a continuation
+  line is not reported (never shown).
 - [UNVAR-155] The quoted secret rule (`password = "..."`) reads a backslash as escaping the
   next character in every quoted value, as JSON, YAML double quotes and most languages do,
   and a doubled opening quote (`'it''s'`) as part of the value. A YAML or shell
