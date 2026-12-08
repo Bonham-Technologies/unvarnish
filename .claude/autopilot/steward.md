@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v70. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -150,7 +150,7 @@ The digest covers:
     other: behind, pending, failing, stacked, or a `keep-fresh-conflict` comment naming
     its head), and any closed without merging;
   - open PRs whose merge was refused (a `<!-- autopilot:merge-refused -->` comment),
-    each as "merge refused: #n";
+    each as "merge refused: #n"; each open ticket with a `<!-- autopilot:merged-off-main -->` comment and no merged carry PR, as "merged off main: #n";
   - watch triggers that fired, and watch pages that couldn't be reached;
   - external PRs (**External PRs**), each with its agent: the `needs-review` PRs open more than 2 days,
     every one whose review comment says `Verdict: block`, one that names no ticket, and each

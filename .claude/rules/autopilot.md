@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v70. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -161,9 +161,10 @@ At the start of every run, after **Main must stay green**:
 - Find the tickets waiting on an owner merge or on auto-merge:
   `project = UNVAR AND labels in (needs-owner, needs-review, ap-merging) AND statusCategory != Done`.
 - For each one, read the PR linked in its comments:
-  `gh api repos/{owner}/{repo}/pulls/{n} --jq '{state, merged_at, auto_merge}'`.
-  - **Merged:** remove the Jira label `needs-owner`, `needs-review` or `ap-merging`, comment that the PR
+  `gh api repos/{owner}/{repo}/pulls/{n} --jq '{state, merged_at, auto_merge, base: .base.ref}'`.
+  - **Merged** into `main`: remove the Jira label `needs-owner`, `needs-review` or `ap-merging`, comment that the PR
     merged, and move the ticket to Done.
+  - **Merged off main** (BORG-196): merged into another branch, a stacked base. Read that branch's own PRs (`gh api 'repos/{owner}/{repo}/pulls?state=all&head={owner}:<base>'`). While one is open, leave the ticket as **Still open**: its merge carries this one. If one merged into `main` after this one merged, this one counts as merged. Otherwise its change never reached `main`: the ticket keeps its labels and stays open, never moves to Done on that merge, and gets, once per PR, a comment with first line `<!-- autopilot:merged-off-main -->`, then "#n merged into `<base>`, not main". The builder carries it (`builder.md`).
   - **Closed without merging:** comment that once on the ticket. A `needs-review` one loses
     that label, so it is ready again; any other is left for the owner, and the steward lists it under **Waiting on you**.
   - **Still open:** leave it; the builder checks `ap-merging` ones (**Auto-merge pending**).
