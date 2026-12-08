@@ -65,6 +65,7 @@ MAX_EXCERPT = 200
 # replaced on the whole line: a minified or one-line file must not make redaction slow.
 MAX_REDACT_INPUT = 4 * MAX_EXCERPT
 MAX_SHLEX = 65_536  # longer ENV or ARG arguments are split on whitespace
+SHLEX_SPACE = " \t\r\n"  # the only characters that end a word for shlex
 NOTE_EXAMPLES = 5
 REDACTED = "…[redacted]"
 
@@ -1031,8 +1032,13 @@ class DeploymentExposureScanner:
                 k, sep, v = t.partition("=")
                 if not sep and word == "ENV":
                     # Docker refuses a bare word after `KEY=value`; read it as the legacy
-                    # form, so the words after a bare key are its value, never keys.
+                    # form, so the words after a bare key are its value. A later `K=V` that
+                    # names a secret or holds a URL password is reported too, all withheld.
                     pairs.append((k, " ".join(tokens[i + 1:])))
+                    for later in tokens[i + 1:]:
+                        lk, lsep, lv = later.partition("=")
+                        if lsep and (is_secret_name(lk) or any(url_passwords(lv))):
+                            pairs.append((lk, lv))
                     withheld = True
                     break
                 if not sep and i and (tokens[i - 1].endswith("=")
@@ -1072,7 +1078,8 @@ class DeploymentExposureScanner:
                 n = line_of_key(key)
                 self._hit("dockerfile_secret_literal", path, n, lines[n - 1],
                           f"{word} {code_span(key)}",
-                          raw=raw, key=key if kind == "literal" else None, withheld=withheld)
+                          raw=raw, key=key if kind == "literal" or is_secret_name(key) else None,
+                          withheld=withheld)
 
     def _final_user(self, path: str, lines: list[str], stage: dict[str, Any]) -> None:
         def effective(s: dict[str, Any] | None, depth: int = 0) -> tuple[str | None, int]:
@@ -1606,15 +1613,19 @@ def _continued_args(lines: list[str], span: list[int]) -> tuple[str, list[int]]:
 
 def _crosses(args: str, cuts: list[int]) -> bool:
     """Whether a word of `args` (unquoted, quoted or escaped, as a shell reads it) runs
-    across one of the line starts in `cuts`. One pass, so a long line costs little."""
+    across one of the line starts in `cuts`. Only shlex's own whitespace, unescaped and
+    unquoted, breaks a word: an escaped space or tab, NBSP, `\\v` or `\\f` does not. One pass,
+    so a long line costs little."""
     if not cuts:
         return False
     at = set(cuts)
     quote: str | None = None
     escaped = False
+    gap = False  # the previous character was an unescaped, unquoted word break
     for i, ch in enumerate(args):
-        if i in at and (quote or escaped or not (ch.isspace() or args[i - 1].isspace())):
+        if i in at and (quote or escaped or not (gap or ch in SHLEX_SPACE)):
             return True
+        gap = False
         if escaped:
             escaped = False
         elif quote == "'":
@@ -1625,6 +1636,8 @@ def _crosses(args: str, cuts: list[int]) -> bool:
             quote = None if ch == '"' else quote
         elif ch in "\"'":
             quote = ch
+        else:
+            gap = ch in SHLEX_SPACE
     return False
 
 

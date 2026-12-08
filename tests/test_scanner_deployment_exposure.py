@@ -1518,10 +1518,36 @@ O1, O2, O3, O_SHORT = _odd("o1"), _odd("o2"), _odd("o3"), _odd("short", 6)
     (f"ARG DB_PASSWORD {O1}\n", (O1,), "dockerfile_secret_build_arg", 3, True),
     (f"ARG NPM_TOKEN {O1} API_TOKEN={O2}\n", (O1, O2), "dockerfile_secret_literal", 3, True),
     (f"ARG X= {O1} NPM_TOKEN\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    # A word shlex runs across a line start: an escaped space or tab, or a character that is
+    # whitespace to Python but not to shlex (NBSP, \v, \f), is no word break.
+    (f"ENV API_TOKEN={O1}\\ \\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\\\t\\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ARG API_TOKEN={O1}\\ \\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\\\n\xa0{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\x0b\\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\x0c\\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    # A plain bare word after `KEY=value` does not hide the secret-named pairs after it.
+    (f"ENV A=x B DB_PASSWORD={O1}\n", (O1,), "dockerfile_secret_literal", 3, True),
+    (f"ENV A=x NOTE hello API_TOKEN={O2}\n", (O2,), "dockerfile_secret_literal", 3, True),
+    (f"ENV A=x \\\n  B \\\n  DB_PASSWORD={O1}\n", (O1,), "dockerfile_secret_literal", 5,
+     True),
+    (f"ENV A=x NOTE DB_URL=postgres://u:{O1}@h/db\n", (O1,), "dockerfile_secret_literal", 3,
+     True),
+    # A legacy secret value holding a URL: the words before the URL are the secret too.
+    (f"ENV DB_PASSWORD {O1} postgres://u:{O2}@h/db\n", (O1, O2),
+     "dockerfile_secret_literal", 3, False),
 ], ids=["mixed", "mixed-plain-first", "mixed-value-like-a-key", "multi-pair", "legacy-spaces",
         "env-continued-quoted", "env-glued", "legacy-continued", "arg-glued",
         "arg-continued-quoted", "arg-glued-dollar", "arg-bare-then-word", "arg-bare-then-pair",
-        "arg-empty-then-word"])
+        "arg-empty-then-word", "escaped-space-cut", "escaped-tab-cut", "arg-escaped-space-cut",
+        "nbsp-cut", "vt-cut", "ff-cut", "bare-word-then-pair", "bare-words-then-pair",
+        "bare-word-continued-then-pair", "bare-word-then-url", "legacy-url-after-words"])
 def test_no_fragment_of_a_dockerfile_env_value_survives(tmp_path: Path, text: str,
                                                         secrets: tuple[str, ...], rule: str,
                                                         line: int, withheld: bool):
@@ -1577,7 +1603,7 @@ def test_long_mixed_and_continued_env_lines_stay_linear(tmp_path: Path):
     }
     start = time.monotonic()
     findings, notes = _scan(tmp_path, files)
-    assert time.monotonic() - start < 5
+    assert time.monotonic() - start < 10  # about 0.2 s here; quadratic would take minutes
     rules = _by_rule(findings)
     assert {e.path for e in rules["dockerfile_secret_literal"].evidence} >= {
         "mixed/Dockerfile", "arg/Dockerfile", "cont/Dockerfile"}

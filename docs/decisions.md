@@ -2122,8 +2122,12 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   word as a key, so the value showed after a value-less key; a value continued across lines
   was not on the line cut. Docker refuses the mixed form, so the words after its first bare
   key are read as that key's value (the legacy form's reading), which reports the value as a
-  literal and never takes a value word for a key; continued lines are joined as Docker joins
-  them, and when any word crosses a line start, or the instruction is in the mixed form, every
+  literal; a later `K=V` among those words whose key names a secret or whose value holds a
+  URL password is reported as well, so a stray word never hides one (`ENV A=x B
+  DB_PASSWORD=...`). Continued lines are joined as Docker joins them, and when any word
+  crosses a line start (only an unescaped, unquoted space, tab, CR or LF breaks a word, as
+  for shlex; an escaped space, NBSP, `\v` or `\f` does not), or the instruction is in the
+  mixed form, every
   hit from it shows `[line redacted]`, as the YAML paths do; so does an `ARG` with a word
   after a bare secret name or an empty `X=` (`ARG DB_PASSWORD value`), which Docker reads
   as another name but whose writer likely meant a value. The crossing check is one pass
