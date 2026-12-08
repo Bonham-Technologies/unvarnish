@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v72. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: builder role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -132,7 +132,7 @@ budget, or after two failures in a row. For each ticket:
      `ap-owner-merge` above, saying the merge was refused; Reconcile moves it to Done
      once the owner merges.
 7. If a ticket turns out ambiguous, bigger than described, or of a stricter class,
-   relabel it, comment on what you found, move it back to To Do, post `blocked <KEY>` or `note <KEY>` in the room, and move on.
+   relabel it, comment on what you found, move it back to To Do, post `blocked <KEY>` in the room with what you found, and move on.
 8. If you stop on a ticket without a PR, move it back to To Do with a comment saying
    exactly what blocked it, and post `blocked <KEY>` in the room.
 
