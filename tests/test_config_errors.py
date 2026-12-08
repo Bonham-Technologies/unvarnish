@@ -339,3 +339,22 @@ def test_merge_keys_and_valid_files_load_like_safe_load(tmp_path):
     f = tmp_path / "c.yaml"
     f.write_text("base: &b {a: 1, b: 2}\nx:\n  <<: *b\n  a: 5\ny: [1, 2]\n", encoding="utf-8")
     assert read_yaml(f, "c.yaml") == yaml.safe_load(f.read_text(encoding="utf-8"))
+
+
+def test_a_merge_source_that_merges_and_overrides_is_not_a_duplicate(tmp_path):
+    # `inner` is flattened while `x` merges it, before `inner` itself is constructed: the key
+    # its own merge brought in must not count against its own `k`.
+    f = tmp_path / "c.yaml"
+    f.write_text("c: &c {k: 0}\na:\n  inner: &b {<<: *c, k: 1}\nx: {<<: *b, j: 3}\n",
+                 encoding="utf-8")
+    assert read_yaml(f, "c.yaml") == yaml.safe_load(f.read_text(encoding="utf-8"))
+
+
+def test_odd_keys_keep_their_yaml_errors_and_name_scalar_duplicates(tmp_path):
+    f = tmp_path / "c.yaml"
+    f.write_text("? {a: 1, a: 2}\n: x\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unhashable key"):
+        read_yaml(f, "c.yaml")
+    f.write_text("yes: 1\non: 2\n", encoding="utf-8")  # both are True in YAML 1.1
+    with pytest.raises(ConfigError, match=r"duplicate key True at line 2 \(first at line 1\)"):
+        read_yaml(f, "c.yaml")

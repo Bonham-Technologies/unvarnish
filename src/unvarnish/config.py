@@ -126,27 +126,32 @@ class DuplicateKeyError(yaml.MarkedYAMLError):
 
 class _StrictLoader(yaml.SafeLoader):
     """SafeLoader that rejects a key repeated in one mapping, at any depth, instead of keeping
-    the last. Keys that arrive through a merge key (`<<:`) may repeat and are overridden."""
+    the last. Keys that arrive through a merge key (`<<:`) may repeat and are overridden.
 
-    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
-        if isinstance(node, yaml.MappingNode):
+    The check runs in `flatten_mapping`, the first thing done to a mapping node and done to
+    each merge source before its merged keys are inlined into it: a merge source can be
+    flattened (mutated) before it is itself constructed, so checking in `construct_mapping`
+    would count keys its own merge brought in. Only scalar keys are checked: a mapping or
+    sequence key is unhashable and the base class reports it."""
+
+    def flatten_mapping(self, node: Any) -> None:
+        checked: set[int] = self.__dict__.setdefault("_checked_mappings", set())
+        if id(node) not in checked:
+            checked.add(id(node))
             first: dict[Any, int] = {}
             for key_node, _ in node.value:
-                if key_node.tag == "tag:yaml.org,2002:merge":
+                if (not isinstance(key_node, yaml.ScalarNode)
+                        or key_node.tag == "tag:yaml.org,2002:merge"):
                     continue
-                try:
-                    key = self.construct_object(key_node, deep=True)
-                    hash(key)
-                except Exception:  # let the base class report an unhashable or bad key
-                    continue
+                key = self.construct_object(key_node)
                 line = key_node.start_mark.line + 1
                 if key in first:
                     raise DuplicateKeyError(
-                        problem=f"duplicate key {key!r} at line {line} "
+                        problem=f"duplicate key {shown_value(key)} at line {line} "
                                 f"(first at line {first[key]})",
                         problem_mark=key_node.start_mark)
                 first[key] = line
-        return super().construct_mapping(node, deep=deep)
+        super().flatten_mapping(node)
 
 
 def read_yaml(path: Path, label: str) -> Any:
