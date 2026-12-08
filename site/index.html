@@ -137,7 +137,7 @@
                         <tr><td><code>hidden_text</code></td><td>Characters that display as nothing: bidirectional controls that reorder code on screen, zero-width and tag characters that hide text, and long encoded runs, in source and in AI rule files such as <code>.cursorrules</code> and <code>CLAUDE.md</code>; bidirectional control, tag and zero-width characters in file and directory names; and MCP configs that start an unpinned server. Shown as <code>[U+XXXX]</code> escapes, never raw, in reports and model prompts.</td></tr>
                         <tr><td><code>sast</code></td><td>Code-level flaws such as SQL injection or <code>eval</code> of request input, from Opengrep with a rule set you supply, when it is installed. Optional; one finding per rule, excerpts redacted.</td></tr>
                         <tr><td><code>ai_usage</code></td><td>How the tool itself uses AI: each model provider and model it calls, where, and whether it is hosted or local; request input built into a prompt, model output reaching code execution, a shell or SQL, calls with no token limit or timeout, and model-callable tools beside commands, code execution or data writes. Values redacted.</td></tr>
-                        <tr><td><code>deployment_exposure</code></td><td>How the tool is exposed once deployed, from its Compose files, Dockerfiles, Kubernetes manifests and Terraform: ports and database ports published on all interfaces, privileged containers, host networking, mounted Docker sockets, containers running as root, unverified downloads, literal passwords and baked-in secrets, missing resource limits, <code>latest</code> images, ingress open to the internet and public storage buckets. It also reads CI pipelines: in GitHub Actions workflows, actions not pinned to a commit, pull-request code checked out by privileged triggers, script injection, over-broad token permissions and literal secrets; in <code>.gitlab-ci.yml</code>, unpinned images, literal secrets and <code>curl</code> or <code>wget</code> piped to a shell. Offline, values redacted.</td></tr>
+                        <tr><td><code>deployment_exposure</code></td><td>How the tool is exposed once deployed, from its Compose files, Dockerfiles, Kubernetes manifests and Terraform: ports and database ports published on all interfaces, privileged containers, host networking, mounted Docker sockets, containers running as root, unverified downloads, literal passwords and baked-in secrets, missing resource limits, <code>latest</code> images, ingress open to the internet and public storage buckets. It also reads CI pipelines: in GitHub Actions workflows, actions not pinned to a commit, pull-request code checked out by privileged triggers, script injection, over-broad token permissions and literal secrets; in <code>.gitlab-ci.yml</code>, images tagged <code>latest</code> or with no tag, literal secrets and <code>curl</code> or <code>wget</code> piped to a shell. Offline, values redacted.</td></tr>
                         <tr><td><code>sensitive_data</code></td><td>Where the tool keeps sensitive data, judged by name alone: columns, model fields and type properties whose names suggest identity, contact details, government identifiers, payment, health, credentials, location or minors, each with its file and line, and the external systems and AI providers the same tool reaches. No data values are read; the pattern set is yours to extend.</td></tr>
                     </tbody>
                 </table>
@@ -192,7 +192,8 @@
                         totals, one line per tool, the ten most severe findings and an action
                         plan, every number counted from the results. Each tool also gets a
                         rule-based candidate verdict (keep, fix, replace, retire or merge, or "not
-                        enough evidence" without a model analysis), listed with the facts that
+                        enough evidence" when there is no complete model analysis and the scanners
+                        found nothing critical or high), listed with the facts that
                         drove it, as a starting point for your own judgment.</p>
                 </article>
                 <article class="card">
@@ -241,9 +242,9 @@
                         Graphviz and dated offline advisory databases, plus checksums and a
                         runbook, to a network with no internet access. Before you go,
                         <code>unvarnish doctor</code> checks, without touching the network, which
-                        offline data sets and tools a run needs are present, how old each data set
-                        is and what each is needed for, and prints the command that refreshes or
-                        installs it.</p>
+                        offline data sets and tools a run needs are present, how old the dated
+                        data sets are and what each is needed for, and says how to refresh or
+                        install each one.</p>
                 </article>
             </div>
             <pre class="term" tabindex="0" aria-label="Example commands"><code><span class="prompt">$</span> unvarnish init acme-2026-10 --client "Acme Corp" --consultant "Your Firm"
