@@ -7,7 +7,7 @@ Practical notes for running Unvarnish on an engagement, from the live runs so fa
 1. `unvarnish config check` probes every configured backend with the real extraction schema.
    It also reports unknown keys and built-in scanner options of the wrong type; any command
    names an invalid value in `engagement.yaml` or a `tool.yaml` by file and dotted key and
-   exits 2.
+   exits 2. A key repeated in one mapping is also an error, naming both line numbers.
 2. `unvarnish model selftest` checks that the model can do the analysis, not only answer:
    see "Model self-test" below. Run it before a billed run on any model you have not used
    before, above all a client's on-prem one.
