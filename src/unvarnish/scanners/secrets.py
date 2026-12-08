@@ -236,13 +236,41 @@ ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn
 ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr
 ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi
 yo za zh zu""".split())
-LOCALE_TAG_RE = re.compile(r"([A-Za-z]{2})(?:[-_](?:[A-Za-z]{2}|[0-9]{3}|[A-Za-z]{4}))*")
+# ISO 3166-1 alpha-2 regions and the common ISO 15924 scripts: a subtag after the language
+# must be one of these (or a 3-digit UN M.49 region), so `my_db` or `no_auth` is not a tag.
+REGION_CODES = frozenset("""
+ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq
+br bs bt bv bw by bz ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm
+do dz ec ee eg eh er es et fi fj fk fm fo fr ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs
+gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ke kg kh ki km kn
+kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mf mg mh mk ml mm mn mo mp mq
+mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm
+pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sj sk sl sm sn so sr ss st sv
+sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug um us uy uz va vc ve vg vi
+vn vu wf ws ye yt za zm zw eu""".split())
+SCRIPT_CODES = frozenset("""arab armn beng cyrl deva ethi geor grek gujr guru hang hani hans
+hant hebr hira jpan kana khmr knda kore laoo latn mlym mong mymr orya sinh taml telu thaa
+thai tibt""".split())
+LOCALE_TAG_RE = re.compile(r"([A-Za-z]{2})((?:[-_][A-Za-z0-9]{2,4})*)")
+LOCALE_SUBTAG_RE = re.compile(r"[A-Za-z]{2}|[0-9]{3}|[A-Za-z]{4}")
 LOCALE_BUNDLES = {"messages", "translations", "translation", "strings"}
 
 
+def _is_locale_subtag(sub: str) -> bool:
+    if LOCALE_SUBTAG_RE.fullmatch(sub) is None:
+        return False
+    if sub.isdigit():
+        return True
+    return sub.lower() in (REGION_CODES if len(sub) == 2 else SCRIPT_CODES)
+
+
 def is_locale_tag(word: str) -> bool:
+    """A BCP 47 style tag: an ISO 639-1 language, then optional known region or script
+    subtags (`de`, `pt_BR`, `zh-Hans`, `es-419`)."""
     m = LOCALE_TAG_RE.fullmatch(word)
-    return m is not None and m.group(1).lower() in LANGUAGE_CODES
+    if m is None or m.group(1).lower() not in LANGUAGE_CODES:
+        return False
+    return all(_is_locale_subtag(sub) for sub in re.split(r"[-_]", m.group(2))[1:])
 
 
 def names_a_translation(p: PurePosixPath) -> bool:

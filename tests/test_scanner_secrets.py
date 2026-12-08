@@ -1141,6 +1141,15 @@ def test_an_unreadable_block_key_makes_the_parent_unknown(opener: str):
     ("lang/group_vars/all.yml", f"password: {CTRL_PW}\n"),
     ("i18n/appsettings.json", f'{{"ConnectionStrings": {{"password": "{CTRL_PW}"}}}}\n'),
     ("po/settings.yml", f"password: {CTRL_PW}\n"),
+    # a language code followed by a word that is no region or script is not a locale tag
+    ("i18n/my_keys.yml", f"password: {CTRL_PW}\n"),
+    ("lang/my_db.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/no_auth.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/to_prod.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/is-prod.yml", f"password: {CTRL_PW}\n"),
+    ("lang/id_keys.yml", f"password: {CTRL_PW}\n"),
+    ("services/i18n/db_my_keys.yml", f"password: {CTRL_PW}\n"),
+    ("po/my_keys.yml", f"password: {CTRL_PW}\n"),
 ])
 def test_deployment_config_and_deep_files_are_not_translations(path: str, text: str):
     po = {"po"}
@@ -1152,7 +1161,8 @@ def test_deployment_config_and_deep_files_are_not_translations(path: str, text: 
                                   "config/locales/de.yml", "app/i18n/fr/common.json",
                                   "Lang/de.properties", "config/locales/devise.de.yml",
                                   "i18n/pt_BR.json", "locales/zh-Hans/strings.yml",
-                                  "i18n/translations.yml", "locale/app_de.properties"])
+                                  "i18n/translations.yml", "locale/app_de.properties",
+                                  "locales/es-419.yml", "locales/en-us.json"])
 def test_a_locale_directory_counts_as_the_parent_or_grandparent(path: str):
     assert secrets_mod.is_locale_path(path), path
     assert scan_text(path, LOCALE_DE) == [], path

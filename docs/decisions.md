@@ -2871,10 +2871,12 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   or properties file whose parent or grandparent directory is `locales/`, `locale/`,
   `i18n/`, `l10n/` or `lang/` (`locales/de.yml`, `locales/de/messages.yml`), or whose
   directory holds a `.po` file (from the census, for the tree and history alike), and whose
-  name or folder shows it is a translation (a locale tag such as `de`, `pt_BR` or `zh-Hans`
-  as the name, its last `.`, `_` or `-` part or the folder, or a bundle name: `messages`,
-  `translations`, `translation`, `strings`), or a `messages_*.properties` bundle, is not read by `config_assignment` or `kubernetes_env`, so
-  `password: Passwort` is a label again. Every other rule still reads it, so a key with a
+  name or folder shows it is a translation (a locale tag such as `de`, `pt_BR`, `zh-Hans` or
+  `es-419`, an ISO 639-1 language with only known ISO 3166 region or ISO 15924 script
+  subtags, as the name, its last `.`, `_` or `-` part or the folder, or a bundle name:
+  `messages`, `translations`, `translation`, `strings`), or a `messages_*.properties`
+  bundle, is not read by `config_assignment` or `kubernetes_env`, so `password: Passwort`
+  is a label again. Every other rule still reads it, so a key with a
   known shape or a quoted credential is still reported, and an `.env`, INI, `.conf` or
   `.npmrc` file in such a directory is config, read as before (review). A locale directory
   deeper up (`services/i18n/src/main/resources/`) does not count, and deployment or
@@ -2885,12 +2887,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   service named `i18n` or a `lang/docker-compose.yml` lost its real secrets). That list
   alone was not enough (second QC: `services/i18n/config.yml`, `lang/secrets.yml`,
   `i18n/configmap.yaml`, `i18n/appsettings.json` and a dozen more lost their secrets), so a
-  file must also show positive evidence that it holds translations; a dotfile never does.
-  *Cost if
+  file must also show positive evidence that it holds translations; a dotfile never does
+  (third QC: unchecked subtags made `my_keys.yml` and `no_auth.yml` read as tags). *Cost if
   wrong:* an unquoted secret committed in a translation file is reported only if gitleaks or
   another rule finds it; translations nested three or more levels under a locale directory
-  (`config/locales/views/users/de.yml`) are read as config again, so their labels are
-  noise.
+  (`config/locales/views/users/de.yml`) or with another name are read as config again, so
+  their labels are noise; and a config file in a locale directory that is named, suffixed or
+  foldered like a language (`config.de.yml`, `tls-ca.yml`, `lang/cs/config.yml`) loses its
+  unquoted secrets, since `config.de.yml` and `devise.de.yml` look the same.
 - **A Helm or Kubernetes key ending in `Secret`, `secretName` or `secretRef` whose value
   reads as a Kubernetes object name is a reference, not a secret.** The key is camelCase
   (`adminPasswordSecret`, `imagePullSecret`) or a dotted or bare lowercase `secret`
