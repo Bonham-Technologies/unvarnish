@@ -2116,6 +2116,18 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   notes use the same mask. *Cost if wrong:* a password with both a raw "@" and a raw "/" (not
   a URL any client accepts) keeps its part after the "@".
 
+- **An ambiguous Dockerfile `ENV` or `ARG` parse withholds the line (UNVAR-156).** The
+  excerpt is cut after the key on the key's own line, which is safe only when the value read
+  and the text on that line agree. A mixed form (`ENV A=x DB_PASSWORD value`) read every
+  word as a key, so the value showed after a value-less key; a value continued across lines
+  was not on the line cut. Docker refuses the mixed form, so the words after its first bare
+  key are read as that key's value (the legacy form's reading), which reports the value as a
+  literal and never takes a value word for a key; continued lines are joined as Docker joins
+  them, and when any word crosses a line start, or the instruction is in the mixed form, every
+  hit from it shows `[line redacted]`, as the YAML paths do. The crossing check is one pass
+  over the instruction. *Cost if wrong:* a continued `ENV` with an unrelated multi-line value
+  loses its excerpts; the file and line still say where to look.
+
 ## CI pipeline rules in deployment_exposure (UNVAR-137)
 
 - **New rules in `deployment_exposure`, not a new scanner or binary (owner's choice, option

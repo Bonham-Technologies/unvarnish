@@ -694,13 +694,18 @@ class _Hit:
     notes: list[str] = field(default_factory=list)
     fingerprint: str | None = None
     start: int | None = None  # the YAML key node's column; None outside YAML
+    withheld: bool = False  # the line's parse is ambiguous: it is never shown (UNVAR-156)
 
     def evidence(self, raws: Iterable[str]) -> Evidence:
         """The hit's evidence, with every credential value found in its file redacted, not
         only its own: one line can hold several (`{DB_PASS: a, API_TOKEN: b}`)."""
         raws = list(raws)
-        excerpt = (cut_after(self.text, self.key, self.raw, raws, self.start) if self.key
-                   else redact_excerpt(self.text, raws))
+        if self.withheld:
+            excerpt = "[line redacted]"
+        elif self.key:
+            excerpt = cut_after(self.text, self.key, self.raw, raws, self.start)
+        else:
+            excerpt = redact_excerpt(self.text, raws)
         # Notes are built from names (service, key, container, resource) and, in the pipeline
         # rules, from the value a rule cites: an action or image reference, a checkout `ref`
         # or `repository`, a deploy command, an expression's context. They are not searched
@@ -852,7 +857,8 @@ class DeploymentExposureScanner:
                 for rid, hits in self._hits.items() if hits and rid not in ignored]
 
     def _hit(self, rule: str, path: str, line: int, text: str, note: str | None = None,
-             raw: str | None = None, key: str | None = None, start: int | None = None) -> None:
+             raw: str | None = None, key: str | None = None, start: int | None = None,
+             withheld: bool = False) -> None:
         fp = fingerprint(raw) if raw else None
         if raw:
             self._raws.setdefault(path, set()).add(raw)
@@ -861,6 +867,7 @@ class DeploymentExposureScanner:
             self._hits[rule][slot] = _Hit(path=path, line=line, text=text, key=key, raw=raw,
                                           fingerprint=fp, start=start)
         hit = self._hits[rule][slot]
+        hit.withheld = hit.withheld or withheld
         if note:
             hit.notes.append(note)
         if fp:
@@ -999,11 +1006,19 @@ class DeploymentExposureScanner:
 
     def _env(self, path: str, lines: list[str], span: list[int], word: str,
              args: str) -> None:
+        """The secret-named pairs of an `ENV` or `ARG`. Where the parse is ambiguous (a bare
+        word after `KEY=value`, a word or value running across a continued line, quotes read
+        without shlex) every hit is withheld: the value read and the text redacted could
+        disagree and leave part of a value in the excerpt (UNVAR-156)."""
         pairs: list[tuple[str, str | None]] = []
+        cuts: list[int] = []
+        if len(span) > 1:
+            args, cuts = _continued_args(lines, span)
         first = args.split(None, 1)
         if not first:
             return
         if word == "ARG" or "=" in first[0]:
+            withheld = _crosses(args, cuts)
             try:
                 # shlex slows down sharply on long input; an ENV of that size is not real.
                 if len(args) > MAX_SHLEX:
@@ -1011,11 +1026,19 @@ class DeploymentExposureScanner:
                 tokens = shlex.split(args, posix=True)
             except ValueError:
                 tokens = args.split()
-            for t in tokens:
+                withheld = withheld or any(q in args for q in "\"'\\")
+            for i, t in enumerate(tokens):
                 k, sep, v = t.partition("=")
+                if not sep and word == "ENV":
+                    # Docker refuses a bare word after `KEY=value`; read it as the legacy
+                    # form, so the words after a bare key are its value, never keys.
+                    pairs.append((k, " ".join(tokens[i + 1:])))
+                    withheld = True
+                    break
                 pairs.append((k, v if sep else None))
         else:  # legacy `ENV KEY value with spaces`
             pairs.append((first[0], first[1].strip() if len(first) > 1 else ""))
+            withheld = bool(cuts)  # the key and its value do not sit on one line
         index: dict[str, int] | None = None
 
         def line_of_key(key: str) -> int:
@@ -1036,13 +1059,14 @@ class DeploymentExposureScanner:
                     n = line_of_key(key)
                     # The value (`Pa$$word`, `${X:-fallback}`) may hold a literal: cut it.
                     self._hit("dockerfile_secret_build_arg", path, n, lines[n - 1],
-                              f"{word} {code_span(key)}", key=key if value else None)
+                              f"{word} {code_span(key)}", key=key if value else None,
+                              withheld=withheld)
                 continue
             for kind, raw in _secret_values(key, value, defaults=False):
                 n = line_of_key(key)
                 self._hit("dockerfile_secret_literal", path, n, lines[n - 1],
                           f"{word} {code_span(key)}",
-                          raw=raw, key=key if kind == "literal" else None)
+                          raw=raw, key=key if kind == "literal" else None, withheld=withheld)
 
     def _final_user(self, path: str, lines: list[str], stage: dict[str, Any]) -> None:
         def effective(s: dict[str, Any] | None, depth: int = 0) -> tuple[str | None, int]:
@@ -1555,6 +1579,47 @@ def _instructions(lines: list[str]) -> Iterator[tuple[int, list[int], str]]:
                 i += 1
             i += 1
         yield start, span, text
+
+
+def _continued_args(lines: list[str], span: list[int]) -> tuple[str, list[int]]:
+    """The arguments of an instruction continued over the lines `span`, joined as Docker
+    joins them (each continuation backslash dropped, nothing added, so `A=x\\` then `y` is
+    one word), and the offsets in them where a line after the first begins."""
+    pieces = [lines[n - 1].rstrip() for n in span]
+    pieces[:-1] = [p[:-1] if p.endswith("\\") else p for p in pieces[:-1]]
+    joined = "".join(pieces)
+    starts, at = [], 0
+    for p in pieces[:-1]:
+        at += len(p)
+        starts.append(at)
+    head = re.match(r"\s*\S+\s*", joined)  # the instruction word
+    skip = head.end() if head else 0
+    args = joined[skip:].rstrip()
+    return args, [s - skip for s in starts if 0 < s - skip < len(args)]
+
+
+def _crosses(args: str, cuts: list[int]) -> bool:
+    """Whether a word of `args` (unquoted, quoted or escaped, as a shell reads it) runs
+    across one of the line starts in `cuts`. One pass, so a long line costs little."""
+    if not cuts:
+        return False
+    at = set(cuts)
+    quote: str | None = None
+    escaped = False
+    for i, ch in enumerate(args):
+        if i in at and (quote or escaped or not (ch.isspace() or args[i - 1].isspace())):
+            return True
+        if escaped:
+            escaped = False
+        elif quote == "'":
+            quote = None if ch == "'" else quote
+        elif ch == "\\":
+            escaped = True
+        elif quote:
+            quote = None if ch == '"' else quote
+        elif ch in "\"'":
+            quote = ch
+    return False
 
 
 # --- HCL ----------------------------------------------------------------------------------------

@@ -1,0 +1,1 @@
+- `deployment_exposure` no longer shows part of a Dockerfile secret when an `ENV` mixes `KEY=value` with the legacy `KEY value` form or a value runs across a continued `ENV` or `ARG` line: the value is read as Docker reads it, still reported, and the line is withheld (`[line redacted]`) where the parse is ambiguous. Cached scans rerun once. (UNVAR-156)
