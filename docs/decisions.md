@@ -2870,8 +2870,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Translation files are skipped by path for the unquoted-value rules only.** A YAML, JSON
   or properties file whose parent or grandparent directory is `locales/`, `locale/`,
   `i18n/`, `l10n/` or `lang/` (`locales/de.yml`, `locales/de/messages.yml`), or whose
-  directory holds a `.po` file (from the census, for the tree and history alike), or a
-  `messages_*.properties` bundle, is not read by `config_assignment` or `kubernetes_env`, so
+  directory holds a `.po` file (from the census, for the tree and history alike), and whose
+  name or folder shows it is a translation (a locale tag such as `de`, `pt_BR` or `zh-Hans`
+  as the name, its last `.`, `_` or `-` part or the folder, or a bundle name: `messages`,
+  `translations`, `translation`, `strings`), or a `messages_*.properties` bundle, is not read by `config_assignment` or `kubernetes_env`, so
   `password: Passwort` is a label again. Every other rule still reads it, so a key with a
   known shape or a quoted credential is still reported, and an `.env`, INI, `.conf` or
   `.npmrc` file in such a directory is config, read as before (review). A locale directory
@@ -2880,7 +2882,11 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `compose*.yml`, `application*` and `bootstrap*` properties or YAML, `values*.yaml`,
   `deployment*`, `Chart.yaml`, `kustomization.yaml`, `helmfile*`, and anything under a
   `k8s/`, `kubernetes/`, `helm/`, `charts/`, `deploy/` or `.github/` directory (QC: a
-  service named `i18n` or a `lang/docker-compose.yml` lost its real secrets). *Cost if
+  service named `i18n` or a `lang/docker-compose.yml` lost its real secrets). That list
+  alone was not enough (second QC: `services/i18n/config.yml`, `lang/secrets.yml`,
+  `i18n/configmap.yaml`, `i18n/appsettings.json` and a dozen more lost their secrets), so a
+  file must also show positive evidence that it holds translations; a dotfile never does.
+  *Cost if
   wrong:* an unquoted secret committed in a translation file is reported only if gitleaks or
   another rule finds it; translations nested three or more levels under a locale directory
   (`config/locales/views/users/de.yml`) are read as config again, so their labels are

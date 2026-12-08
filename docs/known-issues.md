@@ -459,12 +459,16 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   line counts once in the "more occurrences" note.
 - [UNVAR-157] The unquoted secret rules skip translation files by path only: a YAML, JSON
   or properties file whose parent or grandparent directory is `locales`, `locale`, `i18n`,
-  `l10n` or `lang`, or whose directory holds a `.po` file in the working tree, or a
-  `messages_*.properties` bundle; deployment and application config (`docker-compose*`,
+  `l10n` or `lang`, or whose directory holds a `.po` file in the working tree, and whose
+  name or folder is a locale tag or a bundle name (`messages`, `translations`, `strings`),
+  or a `messages_*.properties` bundle; deployment and application config (`docker-compose*`,
   `application*`, `values*.yaml`, `deployment*`, `Chart.yaml`, anything under `k8s/`,
   `helm/`, `charts/` or `deploy/`) never counts. A real secret in such a file is reported
   only by the other rules (quoted values, known key shapes, gitleaks), and a translation
-  file anywhere else, or three or more levels under a locale directory, is still read. In
+  file anywhere else, or three or more levels under a locale directory, or with any other
+  name (`locales/common.yml`, `i18n/errors.json`), is still read, so its labels are noise.
+  A config file named with a two-letter language code (`i18n/it.yml`, `lang/id.yml`)
+  counts as a translation. In
   a YAML file only, a camelCase key
   ending in `Secret` (`clientSecret` included) or a dotted or bare `secret` key whose value
   reads as a Kubernetes object name (lowercase words joined by `-` or `.`, none a run of 8

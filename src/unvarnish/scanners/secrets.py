@@ -226,11 +226,51 @@ def is_deploy_config_path(path: str) -> bool:
             or any(part.lower() in DEPLOY_DIRS for part in p.parts[:-1]))
 
 
+# ISO 639-1 language codes: a file or folder named for one (`de`, `pt_BR`, `zh-Hans`,
+# `devise.en`) is what marks a translation inside a locale directory.
+LANGUAGE_CODES = frozenset("""
+aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv
+cy da de dv dz ee el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr
+ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw
+ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv
+ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr
+ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi
+yo za zh zu""".split())
+LOCALE_TAG_RE = re.compile(r"([A-Za-z]{2})(?:[-_](?:[A-Za-z]{2}|[0-9]{3}|[A-Za-z]{4}))*")
+LOCALE_BUNDLES = {"messages", "translations", "translation", "strings"}
+
+
+def is_locale_tag(word: str) -> bool:
+    m = LOCALE_TAG_RE.fullmatch(word)
+    return m is not None and m.group(1).lower() in LANGUAGE_CODES
+
+
+def names_a_translation(p: PurePosixPath) -> bool:
+    """Positive evidence a file holds translated strings: its name, or the last `.`, `_` or
+    `-` part of it, is a locale tag (`de.yml`, `devise.en.yml`, `app_de.properties`,
+    `pt_BR.json`), its folder is one (`de/messages.yml`), or it is a string bundle
+    (`messages.yml`, `translations.yml`). A dotfile never is."""
+    if p.name.startswith("."):
+        return False
+    stem = p.stem
+    if is_locale_tag(stem) or stem.lower() in LOCALE_BUNDLES:
+        return True
+    for sep in "._-":
+        head, _, tail = stem.rpartition(sep)
+        if head and is_locale_tag(tail):
+            return True
+    if "_" in stem and is_locale_tag(stem.split(".")[-1].partition("_")[2]):
+        return True
+    return is_locale_tag(p.parent.name)
+
+
 def is_locale_path(path: str, po_dirs: Collection[str] = ()) -> bool:
     """A file of translated strings: a YAML, JSON or properties file whose parent or
     grandparent is a locale directory (`locales/de.yml`, `locales/de/messages.yml`) or whose
-    directory holds `.po` files, or a Java `messages_*.properties` bundle. Deployment and
-    application config (`is_deploy_config_path`) never is."""
+    directory holds `.po` files, and whose name or folder shows it is a translation
+    (`names_a_translation`), or a Java `messages_*.properties` bundle. Deployment and
+    application config (`is_deploy_config_path`) never is, and nor is any other file in a
+    service or module that merely happens to be called `i18n` or `lang`."""
     p = PurePosixPath(path)
     name = p.name.lower()
     if is_deploy_config_path(path):
@@ -241,8 +281,9 @@ def is_locale_path(path: str, po_dirs: Collection[str] = ()) -> bool:
     # wherever it sits
     if p.suffix.lower() not in LOCALE_SUFFIXES:
         return False
-    return (any(part.lower() in LOCALE_DIRS for part in p.parts[-3:-1])
-            or str(p.parent) in po_dirs)
+    in_locale_dir = (any(part.lower() in LOCALE_DIRS for part in p.parts[-3:-1])
+                     or str(p.parent) in po_dirs)
+    return in_locale_dir and names_a_translation(p)
 
 
 def po_directories(paths: Iterable[str]) -> set[str]:

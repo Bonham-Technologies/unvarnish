@@ -1127,6 +1127,20 @@ def test_an_unreadable_block_key_makes_the_parent_unknown(opener: str):
     ("charts/app/locales/de.yaml", f"password: {CTRL_PW}\n"),
     ("i18n/a/b/c.yml", f"password: {CTRL_PW}\n"),
     ("po/docker-compose.yml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    # a service or module named i18n or lang holds config too: only a file that shows it is
+    # a translation (a locale-tag name or folder, or a bundle name) is skipped
+    ("services/i18n/config.yml", f"password: {CTRL_PW}\n"),
+    ("lang/secrets.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/secret.yaml", f"stringData:\n  password: {CTRL_PW}\n"),
+    ("i18n/configmap.yaml", f"env:\n  - name: DB_PASSWORD\n    value: {CTRL_PW}\n"),
+    ("lang/.gitlab-ci.yml", f"variables:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("packages/i18n/serverless.yml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("i18n/config/database.yml", f"password: {CTRL_PW}\n"),
+    ("services/lang/gradle.properties", f"db.password={CTRL_PW}\n"),
+    ("i18n/statefulset.yaml", f"env:\n  - name: DB_PASSWORD\n    value: {CTRL_PW}\n"),
+    ("lang/group_vars/all.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/appsettings.json", f'{{"ConnectionStrings": {{"password": "{CTRL_PW}"}}}}\n'),
+    ("po/settings.yml", f"password: {CTRL_PW}\n"),
 ])
 def test_deployment_config_and_deep_files_are_not_translations(path: str, text: str):
     po = {"po"}
@@ -1136,7 +1150,9 @@ def test_deployment_config_and_deep_files_are_not_translations(path: str, text: 
 
 @pytest.mark.parametrize("path", ["locales/de.yml", "locales/de/messages.yml",
                                   "config/locales/de.yml", "app/i18n/fr/common.json",
-                                  "Lang/de.properties"])
+                                  "Lang/de.properties", "config/locales/devise.de.yml",
+                                  "i18n/pt_BR.json", "locales/zh-Hans/strings.yml",
+                                  "i18n/translations.yml", "locale/app_de.properties"])
 def test_a_locale_directory_counts_as_the_parent_or_grandparent(path: str):
     assert secrets_mod.is_locale_path(path), path
     assert scan_text(path, LOCALE_DE) == [], path
