@@ -294,6 +294,6 @@ def test_the_home_page_names_doctor_selftest_verdicts_and_the_newer_checks():
         assert m, scanner
         return m.group(1)
 
-    assert "file names" in row("hidden_text")
+    assert "file and directory names" in row("hidden_text")
     assert "GitHub Actions" in row("deployment_exposure")
     assert ".gitlab-ci.yml" in row("deployment_exposure")
