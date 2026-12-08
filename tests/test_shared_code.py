@@ -3,6 +3,7 @@ model call, comparison.md shows the table, and a merge verdict cites it as evide
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pytest
@@ -11,6 +12,7 @@ from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_verdicts import SHARED, _inp, _one
 from unvarnish.analysis.verdict import SHARED_CODE_CITE_SHARE, VERDICT_RULES_VERSION, tool_verdicts
 from unvarnish.artifacts import read_artifact
+from unvarnish.config import ToolBusinessContext
 from unvarnish.phases.base import PhaseStatus
 from unvarnish.phases.compare import run_comparison
 from unvarnish.schemas.comparison import Comparison, SharedCode
@@ -35,6 +37,18 @@ def test_a_merge_verdict_cites_shared_code_above_the_threshold():
     assert "420 lines of code, 35% of `a`, are in both tools" in cited.why
     assert "420 lines of code also in `b` (35% of `a`)" in cited.facts
     assert not any(";" in f for f in cited.facts)
+
+
+def test_shared_code_comes_before_the_bus_factor_and_business_context_stays_last():
+    # UNVAR-135 appends the business context fact after the bus factor; the shared-code fact
+    # still goes in before the bus factor
+    a = dataclasses.replace(_inp("a", high=2), context=ToolBusinessContext(criticality="high"))
+    v = _one(tool_verdicts([a, _inp("b")], SHARED, None, normalised=True,
+                           shared_code=_pair(420, 0.35)), "a")
+    assert (v.verdict, v.rule) == ("merge", 2)
+    assert v.facts[-3] == "420 lines of code also in `b` (35% of `a`)"
+    assert v.facts[-2].startswith("bus factor")
+    assert v.facts[-1].startswith("business context:")
 
 
 @pytest.mark.parametrize("rows", [_pair(30, 0.05), _pair(None, None), [], None])
