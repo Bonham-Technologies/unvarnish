@@ -77,7 +77,7 @@ Deterministic, no model needed; options live under `scanners:` in `engagement.ya
 
 | Scanner | Finds | Options |
 |---|---|---|
-| `secrets` | keys, tokens, passwords, connection strings, passwords in any scheme URL, unquoted secret values in YAML, INI, `.npmrc` and `.env`-style files, Kubernetes `env` literals, private keys, in the working tree (notebook cells and their stored outputs too, which the note marks "in cell output") and the full git history; adds gitleaks results when gitleaks is on PATH (always redacted) | `use_gitleaks` |
+| `secrets` | keys, tokens, passwords, connection strings, passwords in any scheme URL (low when the host is a reserved example host such as `example.com` in a README or docs file), unquoted secret values in YAML, INI, `.npmrc` and `.env`-style files, Kubernetes `env` literals (not in translation files, not a value that names a Kubernetes Secret, a `classpath:` or `file:` reference, or a key `client_exposure`'s `public_names` marks public), private keys, in the working tree (notebook cells and their stored outputs too, which the note marks "in cell output") and the full git history; adds gitleaks results when gitleaks is on PATH (always redacted) | `use_gitleaks` |
 | `oversized_files` | files and functions over size thresholds, HTML inline script | `file_lines`, `function_lines`, `html_script_lines` |
 | `hygiene` | missing tests, CI, README, license, linter config; TODO density; swallowed errors | |
 | `bus_factor` | single-author concentration | `single_author_share` |

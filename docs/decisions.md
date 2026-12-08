@@ -2864,3 +2864,46 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   records times lengths, not records times patterns (8000 x 8000 took 9.7 s before, outside
   the 300-second budget). *Cost if wrong:* none known; a prefix still matches as
   `startswith` did.
+
+## Less noise from unquoted secret values (UNVAR-157)
+
+- **Translation files are skipped by path for the unquoted-value rules only.** A file under
+  `locales/`, `locale/`, `i18n/`, `l10n/` or `lang/`, a `messages_*.properties` bundle, or a
+  YAML, JSON or properties file in a directory that holds a `.po` file (from the census, for
+  the tree and history alike) is not read by `config_assignment` or `kubernetes_env`, so
+  `password: Passwort` is a label again. Every other rule still reads it, so a key with a
+  known shape or a quoted credential is still reported. *Cost if wrong:* an unquoted secret
+  committed in a translation file is reported only if gitleaks or another rule finds it.
+- **A key ending in `secret`, `secretName` or `secretRef` (any case) whose value reads as a
+  Kubernetes object name is a reference, not a secret.** The value must be DNS-1123
+  (lowercase letters, digits, `-` and `.`, at most 253 characters), have at least two parts
+  joined by `-` or `.`, and no part of 8 or more characters that mixes letters and digits:
+  `grafana-admin` and `my-tls-cert-name` are names, `k8x2m9q4w7e1r5t3`, lowercase hex and a
+  UUID are not. *Cost if wrong:* a passphrase of lowercase words joined by `-` under
+  `client_secret` or `jwt_secret` is missed.
+- **Names public by design come from `client_exposure`'s `public_names` default, imported,
+  not copied.** `secrets.PUBLIC_NAMES` is that list and `is_public_name` the one test both
+  scanners use; a key holding one is never reported by the unquoted rules. The secrets
+  scanner has no context in `redact_text`, so it reads the default, not an engagement's own
+  list. *Cost if wrong:* a name added to `public_names` in `engagement.yaml` still shows as a
+  secrets finding; a real secret under a key holding `PUBLIC_KEY` or `ANON_KEY` is missed.
+- **`classpath:`, `classpath*:` and `file:` values are resource references.** *Cost if
+  wrong:* a secret that happens to start with one of them is missed.
+- **The two-line Kubernetes `env` form needs an env parent.** The tracker keeps the open block
+  keys (a list item may sit at its parent's column) and reports a `name:`/`value:` pair only
+  when the nearest parent key holds `env`, or when no parent is known (a file that is the
+  list, a history hunk that starts inside it; context lines in a hunk count). *Cost if
+  wrong:* a literal secret in a helmfile `set:`, an Azure Pipelines `variables:` or an Argo
+  `parameters:` list is missed.
+- **A URL password on a reserved example host in documentation is low, not dropped.** A
+  README, a Markdown, reStructuredText or AsciiDoc file, or a file under `docs/` or `doc/`,
+  with a host under `example.com`, `.net` or `.org`, or the `.example`, `.test`, `.invalid`
+  or `.localhost` names (RFC 2606), or `localhost`; both URL rules. A value found also
+  outside such a file keeps its severity, and the note says why it is low. *Cost if wrong:* a
+  real password reused in a README example is ranked low.
+- **A flow-mapping value ends before `,` or `}` whatever the blanks after `{` or `,`.** The
+  rule now consumes the `{` or `,` and any blanks instead of looking back one blank, so an
+  aligned map (`{a: 1,  password: x}`) is reported, with the same fingerprint as the value
+  elsewhere, and no fallback can take the closing `}` into the value. The run of blanks is
+  possessive, so a 200 KB line stays linear. `SCANNER_TEXT_VERSION` is 2026-12-08.2.
+  *Cost if wrong:* none known.

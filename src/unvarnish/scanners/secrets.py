@@ -8,12 +8,13 @@ import logging
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis.languages import Classification, tool_cache_dir
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
+from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.gitleaks import DISABLE_ENV as GITLEAKS_DISABLE_ENV
@@ -146,6 +147,9 @@ NOT_A_LITERAL_PREFIXES = ("*", "&", "!", "|", ">", "/", "./", "../", "~/", "ENC[
 
 
 MIN_UNQUOTED_CHARS, MAX_UNQUOTED_CHARS = 8, 1024
+# A Spring-style resource reference (`classpath:token.txt`, `file:/etc/app/key`) names where
+# the value is read from, not the value (UNVAR-157).
+RESOURCE_PREFIXES = ("classpath:", "classpath*:", "file:")
 
 
 def _plausible_unquoted_value(raw: str) -> bool:
@@ -153,7 +157,95 @@ def _plausible_unquoted_value(raw: str) -> bool:
         return False
     if "://" in raw and "@" in raw:  # a URL's password is the URL rules' (one finding)
         return False
+    if raw.lower().startswith(RESOURCE_PREFIXES):
+        return False
     return not raw.startswith(NOT_A_LITERAL_PREFIXES) and _plausible_generic_value(raw)
+
+
+# The unquoted-value rules (UNVAR-142), which read a key's value with no quotes to mark it.
+UNQUOTED_RULES = frozenset({"config_assignment", "kubernetes_env"})
+# Names public by design (a Firebase web API key, a Supabase anon key): the one list
+# client_exposure reads, so both scanners agree on what is public (UNVAR-157).
+PUBLIC_NAMES: list[str] = DEFAULT_SCANNER_OPTIONS["client_exposure"]["public_names"]
+
+
+def is_public_name(name: str, public_names: Iterable[str] = PUBLIC_NAMES) -> bool:
+    """True when `name` holds a name public by design, in any case."""
+    upper = name.upper()
+    return any(p.upper() in upper for p in public_names)
+
+
+# A key that names a Kubernetes Secret object (`adminPasswordSecret`, `tls.secret`,
+# `imagePullSecret`, `secretName`, `secretRef`), and a value shaped like an object name
+# (DNS-1123: lowercase letters, digits, "-" and ".", at most 253 characters).
+SECRET_REF_KEY_RE = re.compile(r"(?i)secret(?:name|ref)?$")
+DNS1123_NAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+NAME_PART_RE = re.compile(r"[.-]")
+MIN_RANDOM_PART = 8
+
+
+def names_a_secret_object(key: str, raw: str) -> bool:
+    """`adminPasswordSecret: grafana-admin` names a Secret, it does not hold one (UNVAR-157).
+    The value must read as a name: words joined by "-" or ".", none of them a long run that
+    mixes letters and digits, so `client_secret: 3f9a...` (lowercase hex) is still a secret."""
+    if not SECRET_REF_KEY_RE.search(key) or not DNS1123_NAME_RE.fullmatch(raw):
+        return False
+    parts = NAME_PART_RE.split(raw)
+    if len(parts) < 2:
+        return False
+    return not any(len(p) >= MIN_RANDOM_PART and any(c.isdigit() for c in p)
+                   and any(c.isalpha() for c in p) for p in parts)
+
+
+def unquoted_noise(key: str, raw: str) -> bool:
+    """True when an unquoted value under `key` is no secret: a public-by-design name, or a
+    reference to a Kubernetes Secret by its name."""
+    return is_public_name(key) or names_a_secret_object(key, raw)
+
+
+# Translation files (UNVAR-157): `password: Passwort` there is a label, not a credential.
+LOCALE_DIRS = {"locales", "locale", "i18n", "l10n", "lang"}
+LOCALE_SUFFIXES = {".yaml", ".yml", ".json", ".properties"}
+
+
+def is_locale_path(path: str, po_dirs: Collection[str] = ()) -> bool:
+    """A file of translated strings: under a locale directory, a Java `messages_*.properties`
+    bundle, or a YAML, JSON or properties file in a directory that holds `.po` files."""
+    p = PurePosixPath(path)
+    name = p.name.lower()
+    if any(part.lower() in LOCALE_DIRS for part in p.parts[:-1]):
+        return True
+    if name.startswith("messages_") and name.endswith(".properties"):
+        return True
+    return p.suffix.lower() in LOCALE_SUFFIXES and str(p.parent) in po_dirs
+
+
+def po_directories(paths: Iterable[str]) -> set[str]:
+    """The directories that hold a gettext `.po` file, as `is_locale_path` reads them."""
+    return {str(PurePosixPath(p).parent) for p in paths if p.lower().endswith(".po")}
+
+
+# Documentation (UNVAR-157): a URL password on a host reserved for examples (RFC 2606) in a
+# README or docs file is a sample, reported at low severity rather than critical.
+DOC_DIRS = {"docs", "doc", "documentation"}
+DOC_SUFFIXES = {".md", ".markdown", ".mdx", ".rst", ".adoc"}
+URL_RULES = frozenset({"connection_string", "url_password"})
+URL_HOST_RE = re.compile(r"@\[?([^\s/?#:@'\"`<>\[\]]{1,253})")
+EXAMPLE_HOST_RE = re.compile(
+    r"(?i)(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|(?:example|test|invalid|localhost))")
+
+
+def is_docs_path(path: str) -> bool:
+    p = PurePosixPath(path)
+    return (p.name.lower().startswith("readme") or p.suffix.lower() in DOC_SUFFIXES
+            or any(part.lower() in DOC_DIRS for part in p.parts[:-1]))
+
+
+def is_example_host(host: str) -> bool:
+    return EXAMPLE_HOST_RE.fullmatch(host.rstrip(".")) is not None
+
+
+DOC_EXAMPLE_NOTE = "a documentation example on a reserved example host"
 
 
 def _plausible_openai_key(raw: str) -> bool:
@@ -280,16 +372,19 @@ RULES: list[SecretRule] = [
     # the end of the line or a " #" comment, or, after "{" or ", " (a YAML flow mapping), to
     # the next "," or "}": a match never ends inside a value, so no tail of it is left in the
     # excerpt, and a value with spaces is not reported. The run is possessive and bounded, so
-    # a long line of failed starts (`pwd:pwd:... x`) costs at most 1 KB each.
+    # a long line of failed starts (`pwd:pwd:... x`) costs at most 1 KB each. Any number of
+    # blanks may follow the "{" or "," (an aligned flow map), and the value still ends
+    # before the next "," or "}" (UNVAR-157).
     SecretRule(
         "config_assignment",
         re.compile(
-            rf"(?i)((?<=[{{,])|(?<=[{{,][ \t]))?(?<![\w.-])['\"]?[\w.-]{{0,64}}"
-            rf"(?<!existing)(?<!existing[_-])(?:{_CONFIG_KEYS})['\"]?[ \t]*[:=][ \t]*"
+            rf"(?i)(?:([{{,])[ \t]*+)?(?<![\w.-])['\"]?"
+            rf"(?P<key>[\w.-]{{0,64}}(?<!existing)(?<!existing[_-])(?:{_CONFIG_KEYS}))"
+            r"['\"]?[ \t]*[:=][ \t]*"
             r"((?(1)[^\s,}'\"`][^\s,}]{0,1023}+|[^\s'\"`]\S{0,1023}+))"
             r"(?(1)(?=[ \t]*[,}])|(?=[ \t\r]*$|[ \t]+#))"
         ),
-        Severity.critical, "Hardcoded credential in a configuration file", value_group=2,
+        Severity.critical, "Hardcoded credential in a configuration file", value_group=3,
         validate=_plausible_unquoted_value, applies=is_config_path,
     ),
     # A Kubernetes `env` entry with a secret name and a literal value (UNVAR-142): this
@@ -300,12 +395,12 @@ RULES: list[SecretRule] = [
     SecretRule(
         "kubernetes_env",
         re.compile(
-            rf"(?i)\{{[ \t]*name:[ \t]*['\"]?[\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]?[ \t]*,"
-            r"[ \t]*value:[ \t]*(?:(\")|(')|)"
-            r"((?(1)(?:[^\"\\\r\n]|\\.)*+|(?(2)(?:[^'\r\n]|'')*+|[^\s,}'\"][^\s,}]*+)))"
-            r"(?(1)\"|(?(2)'|))(?=[ \t]*[,}])"
+            rf"(?i)\{{[ \t]*name:[ \t]*['\"]?(?P<key>[\w.-]{{0,64}}(?:{_CONFIG_KEYS}))['\"]?"
+            r"[ \t]*,[ \t]*value:[ \t]*(?:(?P<dq>\")|(?P<sq>')|)"
+            r"((?(dq)(?:[^\"\\\r\n]|\\.)*+|(?(sq)(?:[^'\r\n]|'')*+|[^\s,}'\"][^\s,}]*+)))"
+            r"(?(dq)\"|(?(sq)'|))(?=[ \t]*[,}])"
         ),
-        Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=3,
+        Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=4,
         validate=_plausible_unquoted_value, applies=is_yaml_path,
     ),
 ]
@@ -334,21 +429,53 @@ def _yaml_scalar(text: str) -> str:
     return text.split(" #", 1)[0].strip()
 
 
+# A block key with no value on its line (`env:`, `- env:`), which opens a nested block.
+BLOCK_KEY_RE = re.compile(
+    r"^([ \t]*)(-[ \t]+)?['\"]?([\w.-]{1,128})['\"]?[ \t]*:(?:[ \t]+[&!]\S{0,128})?"
+    r"[ \t\r]*(?:#.*)?$")
+ITEM_RE = re.compile(r"^[ \t]*-(?:[ \t]|$)")
+ENV_KEY_RE = re.compile(r"(?i)env")  # env, extraEnv, extraEnvVars, environment
+
+
 class KubeEnvTracker:
     """Kubernetes `env` entries span two lines, `- name: DB_PASSWORD` then `value: <literal>`
-    at the same key column; `feed` returns the value when a line completes a secret one."""
+    at the same key column; `feed` returns the value when a line completes a secret one, and
+    leaves the entry's name in `name`. An entry counts only in an env list: one whose parent
+    block key holds "env", or whose parent is not known (a file that is the list, a history
+    hunk that starts inside it). Any other `name:`/`value:` list (parameters, settings) is
+    not one (UNVAR-157)."""
 
     def __init__(self) -> None:
         self.column: int | None = None
+        self.name = ""
+        self.parents: list[tuple[int, str]] = []  # open block keys: (column, key)
+
+    def observe(self, line: str) -> None:
+        """Track the block keys open at `line`, whether or not it is an added line."""
+        if not line.strip() or line.lstrip().startswith("#"):
+            return
+        column = len(line) - len(line.lstrip(" \t"))
+        item = ITEM_RE.match(line) is not None
+        # a list item may sit at its parent key's column (`env:` then `- name: x`)
+        while self.parents and (self.parents[-1][0] > column
+                                or (self.parents[-1][0] == column and not item)):
+            self.parents.pop()
+        if m := BLOCK_KEY_RE.match(line):
+            self.parents.append((len(m.group(1)) + len(m.group(2) or ""), m.group(3)))
+
+    def in_env_list(self) -> bool:
+        return not self.parents or ENV_KEY_RE.search(self.parents[-1][1]) is not None
 
     def feed(self, line: str) -> str | None:
         column, self.column = self.column, None
         if not line.strip() or line.lstrip().startswith("#"):
             self.column = column  # a blank or comment line keeps the entry open
             return None
+        self.observe(line)
         if "name:" in line and (m := K8S_NAME_RE.match(line)):
-            if SECRET_NAME_RE.fullmatch(m.group(2)):
+            if SECRET_NAME_RE.fullmatch(m.group(2)) and self.in_env_list():
                 self.column = len(m.group(1))
+                self.name = m.group(2)
             return None
         if column is not None and "value:" in line and (m := K8S_VALUE_RE.match(line)):
             if len(m.group(1)) == column:
@@ -440,6 +567,8 @@ class SecretMatch:
     # the match is in the cell's stored output (`line` then counts in that output's text).
     cell: int | None = None
     output: bool = False
+    # A URL password on an example host in a README or docs file (UNVAR-157).
+    doc_example: bool = False
 
 
 def fingerprint_of(m: SecretMatch) -> str:
@@ -632,19 +761,33 @@ def _accepts(rule: SecretRule, raw: str) -> bool:
     return rule.validate is None or rule.validate(raw)
 
 
+def _doc_example(rule: SecretRule, path: str, m: re.Match[str]) -> bool:
+    """A URL password on an example host (RFC 2606) in a README or docs file (UNVAR-157)."""
+    if rule.name not in URL_RULES or not is_docs_path(path):
+        return False
+    host = URL_HOST_RE.match(m.string, m.end(rule.value_group))
+    return host is not None and is_example_host(host.group(1))
+
+
 def _match_line(
-    rule: SecretRule, path: str, lineno: int | None, text: str, commit: str | None
+    rule: SecretRule, path: str, lineno: int | None, text: str, commit: str | None,
+    locale: bool = False,
 ) -> list[SecretMatch]:
     out = []
     if rule.applies is not None and not rule.applies(path):
+        return out
+    if locale and rule.name in UNQUOTED_RULES:  # a translation file (UNVAR-157)
         return out
     if not line_may_match(rule, text):
         return out
     for m in rule.pattern.finditer(text):
         raw = m.group(rule.value_group) if rule.value_group else m.group(0)
+        if rule.name in UNQUOTED_RULES and unquoted_noise(m.group("key"), raw):
+            continue
         if _accepts(rule, raw):
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
-                                   line_text=text, commit=commit))
+                                   line_text=text, commit=commit,
+                                   doc_example=_doc_example(rule, path, m)))
     return out
 
 
@@ -662,6 +805,8 @@ def _kube_env_match(tracker: KubeEnvTracker | None, path: str, lineno: int | Non
     rule = _rule("kubernetes_env")
     if raw is None or len(raw) < 8 or not _accepts(rule, raw) or raw not in text:
         return []
+    if unquoted_noise(tracker.name, raw):
+        return []
     return [SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw, line_text=text,
                         commit=commit)]
 
@@ -677,14 +822,18 @@ def _new_values(found: list[SecretMatch], seen: set[str]) -> list[SecretMatch]:
     return out
 
 
-def scan_text(path: str, text: str, commit: str | None = None) -> list[SecretMatch]:
+def scan_text(path: str, text: str, commit: str | None = None, *,
+              po_dirs: Collection[str] = ()) -> list[SecretMatch]:
+    """Matches in a file's text. `po_dirs` are the directories that hold `.po` files, so a
+    translation file beside them is read as one (`is_locale_path`)."""
     matches: list[SecretMatch] = []
     lines = text.split("\n")
-    kube = KubeEnvTracker() if is_yaml_path(path) else None
+    locale = is_locale_path(path, po_dirs)
+    kube = KubeEnvTracker() if is_yaml_path(path) and not locale else None
     for lineno, line in enumerate(lines, start=1):
         seen: set[str] = set()
         for rule in RULES:
-            found = _match_line(rule, path, lineno, line, commit)
+            found = _match_line(rule, path, lineno, line, commit, locale)
             if rule.name == "private_key" and found:
                 inline = _pem_inline_body(line, found[0].raw)
                 body = inline or (lines[lineno].strip() if lineno < len(lines) else "")
@@ -713,11 +862,13 @@ def _diff_target_path(header: str) -> str | None:
     return None
 
 
-def scan_history_lines(lines: Iterable[str]) -> list[SecretMatch]:
+def scan_history_lines(lines: Iterable[str],
+                       po_dirs: Collection[str] = ()) -> list[SecretMatch]:
     """Consume a `git log -p --format=%x1e%H` stream; return matches on added lines."""
     matches: list[SecretMatch] = []
     commit: str | None = None
     path: str | None = None
+    locale = False
     pending_keys: list[SecretMatch] = []  # PEM headers waiting for their first body line
     kube: KubeEnvTracker | None = None  # added lines are consecutive within a hunk
     for line in lines:
@@ -729,9 +880,15 @@ def scan_history_lines(lines: Iterable[str]) -> list[SecretMatch]:
         elif line.startswith("+++ "):
             path = _diff_target_path(line)
             pending_keys = []
-            kube = KubeEnvTracker() if path is not None and is_yaml_path(path) else None
+            locale = path is not None and is_locale_path(path, po_dirs)
+            kube = (KubeEnvTracker() if path is not None and is_yaml_path(path) and not locale
+                    else None)
+        elif line.startswith("@@") and kube is not None:
+            kube = KubeEnvTracker()  # a new hunk: its parents are not known yet
         elif not line.startswith("+") and kube is not None:
-            kube.column = None  # a hunk header or a removed line ends the entry
+            kube.column = None  # a removed or context line ends the entry
+            if line.startswith(" "):
+                kube.observe(line[1:])  # a context line still shows the parent keys
         if line.startswith("+") and not line.startswith("+++") and path is not None:
             content = line[1:]
             for m in pending_keys:
@@ -741,7 +898,7 @@ def scan_history_lines(lines: Iterable[str]) -> list[SecretMatch]:
             pending_keys = []
             seen: set[str] = set()
             for rule in RULES:
-                found = _match_line(rule, path, None, content, commit)
+                found = _match_line(rule, path, None, content, commit, locale)
                 if rule.name == "private_key" and found:
                     inline = _pem_inline_body(content, found[0].raw)
                     if inline and pem_body_is_placeholder(inline):
@@ -824,6 +981,7 @@ class SecretsScanner:
         line_groups: dict[tuple, list[SecretMatch]] = {}
         tree_seen: set[tuple[str, int | None]] = set()
         history_seen: set[tuple[str, str]] = set()
+        po_dirs = po_directories(r.path for r in ctx.census.files)
         for rec in ctx.census.files:
             reason = tree_skip_reason(rec)
             # A notebook is read cell by cell up to its own limit: most of a large one is
@@ -840,7 +998,7 @@ class SecretsScanner:
             else:
                 text = (ctx.source_root / rec.path).read_text(errors="replace",
                                                               encoding="utf-8")
-                matches = scan_text(rec.path, text)
+                matches = scan_text(rec.path, text, po_dirs=po_dirs)
                 tree_seen.update((m.path, m.line) for m in matches)
             for m in matches:
                 current.setdefault(fingerprint_of(m), []).append(m)
@@ -851,7 +1009,7 @@ class SecretsScanner:
         if is_git_repo(ctx.source_root):
             try:
                 stream = git_lines(HISTORY_LOG_ARGS, ctx.source_root)
-                for m in scan_history_lines(stream):
+                for m in scan_history_lines(stream, po_dirs):
                     history_seen.add(((m.commit or "")[:12], m.path))
                     fp = fingerprint_of(m)
                     history.setdefault(fp, m)
@@ -872,7 +1030,11 @@ class SecretsScanner:
             if fp in history_counts:
                 note += f"; also appears in {plural(history_counts[fp], 'commit')} in git history"
             excerpt = redact_line(m.line_text, line_groups[_line_key(m)])
-            findings.append(self._finding(ctx, rule, m, fp, rule.severity, rule.title,
+            severity = rule.severity
+            if all(o.doc_example for o in ms):
+                severity = Severity.low
+                note += f"; {DOC_EXAMPLE_NOTE}"
+            findings.append(self._finding(ctx, rule, m, fp, severity, rule.title,
                                           note, excerpt, extra=len(ms) - 1))
 
         skipped = {r.path: tree_skip_reason(r) for r in ctx.census.files if tree_skip_reason(r)}
@@ -882,8 +1044,11 @@ class SecretsScanner:
             rule = _rule(m.rule)
             sha = (m.commit or "unknown")[:12]
             note = f"fingerprint {fp}; " + history_note(sha, m.path, skipped.get(m.path))
+            if m.doc_example:
+                note += f"; {DOC_EXAMPLE_NOTE}"
             excerpt = redact_line(m.line_text, line_groups[(m.commit, m.path, m.line_text)])
-            findings.append(self._finding(ctx, rule, m, fp, Severity.high,
+            findings.append(self._finding(ctx, rule, m, fp,
+                                          Severity.low if m.doc_example else Severity.high,
                                           f"{rule.title} in git history", note, excerpt,
                                           history=True))
         if ctx.options.get("use_gitleaks", True) is not False:
