@@ -10,7 +10,6 @@ from functools import partial
 from pathlib import Path
 
 import typer
-import yaml
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Column, Table
@@ -1280,7 +1279,7 @@ def config_check(
 ) -> None:
     """Validate engagement.yaml and probe the configured model backends."""
     eng = _load_engagement(engagement)
-    raw = yaml.safe_load(eng.config_file.read_text(encoding="utf-8")) or {}
+    raw = read_yaml(eng.config_file, eng.config_file.name) or {}
     for key in unknown_keys(raw):
         err_console.print(f"[yellow]warning:[/yellow] unknown setting "
                           f"{escape(redact_secrets(repr(key)))} is ignored", highlight=False)

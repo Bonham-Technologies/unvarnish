@@ -120,11 +120,42 @@ def shown_value(value: Any) -> str:
     return shown if len(shown) <= 60 else shown[:57] + "..."
 
 
+class DuplicateKeyError(yaml.MarkedYAMLError):
+    """A mapping key repeated within one mapping (UNVAR-149)."""
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that rejects a key repeated in one mapping, at any depth, instead of keeping
+    the last. Keys that arrive through a merge key (`<<:`) may repeat and are overridden."""
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
+        if isinstance(node, yaml.MappingNode):
+            first: dict[Any, int] = {}
+            for key_node, _ in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    continue
+                try:
+                    key = self.construct_object(key_node, deep=True)
+                    hash(key)
+                except Exception:  # let the base class report an unhashable or bad key
+                    continue
+                line = key_node.start_mark.line + 1
+                if key in first:
+                    raise DuplicateKeyError(
+                        problem=f"duplicate key {key!r} at line {line} "
+                                f"(first at line {first[key]})",
+                        problem_mark=key_node.start_mark)
+                first[key] = line
+        return super().construct_mapping(node, deep=deep)
+
+
 def read_yaml(path: Path, label: str) -> Any:
     """Parse a YAML file, turning a syntax error, a file that is not UTF-8 or one that cannot
     be read into a ConfigError naming `label`."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
+    except DuplicateKeyError as exc:
+        raise ConfigError([f"{label}: {exc.problem}"]) from exc
     except yaml.YAMLError as exc:
         raise ConfigError([yaml_problem(label, exc)]) from exc
     except UnicodeDecodeError as exc:  # UTF-16 from Notepad or PowerShell, say
