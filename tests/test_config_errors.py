@@ -9,8 +9,9 @@ import yaml
 from typer.testing import CliRunner
 
 from unvarnish.cli import app
+from unvarnish.config import ConfigError, read_yaml
 from unvarnish.engagement import Engagement
-from unvarnish.phases.ingest import ingest_tool
+from unvarnish.phases.ingest import ingest_tool, load_tool_meta
 
 runner = CliRunner()
 
@@ -292,3 +293,68 @@ def test_a_tool_yaml_that_cannot_be_read_is_one_error_line(eng):
     assert r.exit_code == 2, r.output
     assert isinstance(r.exception, SystemExit), r.exception
     assert "error: tools/t1/tool.yaml: cannot be read" in r.output
+
+
+# UNVAR-149: a repeated key is an error, not a silently dropped first block.
+def test_duplicate_top_level_key_names_both_lines(eng):
+    text = eng.config_file.read_text(encoding="utf-8")
+    eng.config_file.write_text(
+        "scanners:\n  oversized_files:\n    file_lines: 3\n" + text + "scanners:\n  sast: {}\n",
+        encoding="utf-8")
+    lines = eng.config_file.read_text(encoding="utf-8").splitlines()
+    last = [i for i, ln in enumerate(lines, 1) if ln == "scanners:"][1]
+    with pytest.raises(ConfigError) as exc:
+        read_yaml(eng.config_file, "engagement.yaml")
+    assert exc.value.problems == [
+        f"engagement.yaml: duplicate key 'scanners' at line {last} (first at line 1)"]
+
+
+def test_duplicate_nested_key_errors(tmp_path):
+    f = tmp_path / "c.yaml"
+    f.write_text("scanners:\n  oversized_files:\n    file_lines: 3\n    file_lines: 9\n",
+                 encoding="utf-8")
+    with pytest.raises(ConfigError) as exc:
+        read_yaml(f, "c.yaml")
+    assert "duplicate key 'file_lines' at line 4 (first at line 3)" in exc.value.problems[0]
+
+
+def test_duplicate_key_in_tool_yaml_errors(eng):
+    meta = eng.tool_paths("t1").meta_file
+    with meta.open("a", encoding="utf-8") as fh:
+        fh.write("name: again\nname: twice\n")
+    with pytest.raises(ConfigError) as exc:
+        load_tool_meta(eng.tool_paths("t1"))
+    assert "tools/t1/tool.yaml: duplicate key 'name'" in exc.value.problems[-1]
+
+
+def test_config_check_rejects_a_duplicate_key(eng):
+    with eng.config_file.open("a", encoding="utf-8") as fh:
+        fh.write("scanners:\n  sast: {}\n")
+    r = runner.invoke(app, ["config", "check", "--no-probe", "-e", str(eng.root)])
+    assert r.exit_code == 2, r.output
+    assert "duplicate key 'scanners'" in r.output and "first at line" in r.output
+
+
+def test_merge_keys_and_valid_files_load_like_safe_load(tmp_path):
+    f = tmp_path / "c.yaml"
+    f.write_text("base: &b {a: 1, b: 2}\nx:\n  <<: *b\n  a: 5\ny: [1, 2]\n", encoding="utf-8")
+    assert read_yaml(f, "c.yaml") == yaml.safe_load(f.read_text(encoding="utf-8"))
+
+
+def test_a_merge_source_that_merges_and_overrides_is_not_a_duplicate(tmp_path):
+    # `inner` is flattened while `x` merges it, before `inner` itself is constructed: the key
+    # its own merge brought in must not count against its own `k`.
+    f = tmp_path / "c.yaml"
+    f.write_text("c: &c {k: 0}\na:\n  inner: &b {<<: *c, k: 1}\nx: {<<: *b, j: 3}\n",
+                 encoding="utf-8")
+    assert read_yaml(f, "c.yaml") == yaml.safe_load(f.read_text(encoding="utf-8"))
+
+
+def test_odd_keys_keep_their_yaml_errors_and_name_scalar_duplicates(tmp_path):
+    f = tmp_path / "c.yaml"
+    f.write_text("? {a: 1, a: 2}\n: x\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unhashable key"):
+        read_yaml(f, "c.yaml")
+    f.write_text("yes: 1\non: 2\n", encoding="utf-8")  # both are True in YAML 1.1
+    with pytest.raises(ConfigError, match=r"duplicate key True at line 2 \(first at line 1\)"):
+        read_yaml(f, "c.yaml")

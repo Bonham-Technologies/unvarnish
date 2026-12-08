@@ -13,6 +13,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from unvarnish.analysis.comparison import risk_row
+from unvarnish.analysis.context import (
+    criticality_rank,
+    prompt_facts,
+    show_columns,
+    table_cells,
+)
 from unvarnish.analysis.effort import (
     NOT_ESTIMATED,
     day_range,
@@ -107,9 +113,11 @@ def _checked_total(values: list[int | None], tools: int) -> dict | None:
 
 def _tool_row(i: ToolInputs, days: EffortDays | None) -> tuple[dict, list[Finding]]:
     findings = live_findings(i.tool, i.scan.findings,
-                             i.model_findings.findings if i.model_findings else [], i.triage)
+                             i.model_findings.findings if i.model_findings else [], i.triage,
+                             i.extra)
     risk = risk_row(i.tool, i.census, i.metrics, i.git, i.scan, i.model_findings, i.deps,
-                    model_analysed=i.model_findings is not None, triage=i.triage)
+                    model_analysed=i.model_findings is not None, triage=i.triage,
+                    extra=i.extra)
     by_sev = {s: sum(1 for f in findings if f.severity == s) for s in SEVERITIES}
     effort = effort_counts(findings)
     eol, kev = exposure_checks(i.scan, i.deps, i.triage)
@@ -127,6 +135,8 @@ def _tool_row(i: ToolInputs, days: EffortDays | None) -> tuple[dict, list[Findin
         "effort": effort, "effort_text": days_cell(effort, days) or effort_text(effort),
         "buckets": buckets,
         "bucket_effort": {k: effort_counts(v) for k, v in bucket_effort.items()},
+        "context": table_cells(i.context),
+        "criticality": criticality_rank(i.context.criticality if i.context else None),
     }
     return row, findings
 
@@ -191,11 +201,15 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
            for _, tool, f in pooled[:TOP_FINDINGS]]
 
     plan = []
+    # Within a bucket, tools by criticality, high first, then in engagement order: without
+    # any criticality recorded the order is the engagement's, as before (UNVAR-135).
+    by_criticality = sorted(rows, key=lambda r: r["criticality"])
     for b in ACTION_BUCKETS:
         counts = _sum([r["bucket_effort"][b.key] for r in rows])
         plan.append({
             "label": b.label, "rule": b.rule, "count": sum(r["buckets"][b.key] for r in rows),
-            "by_tool": [(r["tool"], r["buckets"][b.key]) for r in rows if r["buckets"][b.key]],
+            "by_tool": [(r["tool"], r["buckets"][b.key]) for r in by_criticality
+                        if r["buckets"][b.key]],
             "effort": days_cell(counts, days) or effort_text(counts)})
 
     scanner_only = [r["tool"] for r in rows if not r["model_analysed"]]
@@ -206,7 +220,11 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
         "tools": [{"tool": r["tool"], "critical_or_high":
                    r["by_severity"]["critical"] + r["by_severity"]["high"],
                    "model_analysed": r["model_analysed"], "effort_to_fix": r["effort_text"],
-                   "trend": r["trend"]} for r in rows],
+                   "trend": r["trend"],
+                   # Facts only, and only when recorded: the payload is otherwise as before.
+                   **({"business_context": facts} if (facts := prompt_facts(i.context))
+                      else {})}
+                  for r, i in zip(rows, inputs, strict=True)],
         "credential_like_values": {"working_tree": totals["secrets_current"],
                                    "git_history_only": totals["secrets_history"]},
         "end_of_life_runtimes": (totals["eol_past"] or {}).get("count"),
@@ -221,4 +239,5 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
         "rows": rows, "trends": bool(trends), "top": top, "plan": plan,
         "days": days is not None, "prose_facts": prose_facts,
         "verdicts": [v for v in comparison_verdicts(eng) if v.tool in tools],
+        "context_columns": show_columns(eng.config),
     }

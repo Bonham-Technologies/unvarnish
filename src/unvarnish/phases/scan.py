@@ -23,8 +23,8 @@ from unvarnish.util.plural import plural
 # earlier version reruns once (deterministic, no model calls) instead of rendering the old
 # text or findings (UNVAR-57, UNVAR-67, UNVAR-81, UNVAR-82, UNVAR-90, UNVAR-91, UNVAR-92,
 # UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-136,
-# UNVAR-137, UNVAR-142, UNVAR-144).
-SCANNER_TEXT_VERSION = "2026-12-07.5"
+# UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157).
+SCANNER_TEXT_VERSION = "2026-12-08.3"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+from unvarnish.analysis.context import prompt_facts, table_cells
 from unvarnish.analysis.effort import days_text, effort_text
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import EffortDays
@@ -131,12 +132,17 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
         "cells": ["; ".join(c.labels) if c.labels else "—" for c in r.cells],
     } for r in cmp.capability_matrix]
     analysis_mode = f"{cmp.backend}/{cmp.model}" if cmp.backend else "scanners only"
+    contexts = cmp.contexts or {}
+    tools_reviewed: dict = {
+        "client": eng.config.client,
+        "tools": [s.model_dump() for s in cmp.summaries],
+        "risk": [r.model_dump() for r in cmp.risk_table],
+    }
+    if contexts:  # facts only, and only when recorded: the payload is otherwise as before
+        tools_reviewed["business_context"] = {
+            s.tool: prompt_facts(contexts.get(s.tool)) for s in cmp.summaries}
     prose_facts = {
-        "tools_reviewed": {
-            "client": eng.config.client,
-            "tools": [s.model_dump() for s in cmp.summaries],
-            "risk": [r.model_dump() for r in cmp.risk_table],
-        },
+        "tools_reviewed": tools_reviewed,
         "consolidation_proposal": {
             "tools": [s.tool for s in cmp.summaries],
             "consolidation": cmp.consolidation.model_dump() if cmp.consolidation else None,
@@ -157,4 +163,11 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
         "analysis_mode": analysis_mode, "prose_facts": prose_facts,
         "trends": tool_trends(eng, cmp.tools),
         "shared_code_rows": shared_code_rows(cmp),
+        # The business context (UNVAR-135), from comparison.json: Owner, Users and
+        # Criticality columns when any tool has one, and the status and notes below them.
+        "context_columns": any(c.owner or c.team or c.users is not None or c.criticality
+                               for c in contexts.values()),
+        "context_cells": {s.tool: table_cells(contexts.get(s.tool)) for s in cmp.summaries},
+        "context_notes": [{"tool": t, "status": c.status, "notes": c.notes}
+                          for t, c in contexts.items() if c.status or c.notes],
     }

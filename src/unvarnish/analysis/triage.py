@@ -8,9 +8,11 @@ to the findings artifacts, so it survives every rerun and changes no model phase
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from unvarnish.analysis.context import context_findings
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import ReviewerFinding, TriageConfig, parse_evidence
 from unvarnish.render.findings import finding_order, merged_findings
@@ -99,10 +101,13 @@ def reviewer_finding(a: ReviewerFinding, triage: TriageConfig) -> Finding:
 
 
 def triage_findings(tool: str, scan: list[Finding], model: list[Finding],
-                    triage: TriageConfig | None) -> Triaged:
+                    triage: TriageConfig | None,
+                    extra: Sequence[Finding] = ()) -> Triaged:
     """The tool's findings as the documents count them: scanner and live model findings,
-    re-rated, with the reviewer's own added and the dismissed set apart, by severity."""
-    merged = merged_findings(scan, model)
+    re-rated, with the reviewer's own added and the dismissed set apart, by severity.
+    `extra` are findings no artifact holds, from the business context (UNVAR-135); the
+    reviewer can dismiss or re-rate them like any other."""
+    merged = merged_findings([*scan, *extra], model)
     t = active(triage)
     if t is None:
         return Triaged(merged)
@@ -116,8 +121,8 @@ def triage_findings(tool: str, scan: list[Finding], model: list[Finding],
 
 
 def live_findings(tool: str, scan: list[Finding], model: list[Finding],
-                  triage: TriageConfig | None) -> list[Finding]:
-    return triage_findings(tool, scan, model, triage).findings
+                  triage: TriageConfig | None, extra: Sequence[Finding] = ()) -> list[Finding]:
+    return triage_findings(tool, scan, model, triage, extra).findings
 
 
 def _ids(path, cls) -> set[str]:
@@ -141,7 +146,8 @@ def triage_warnings(eng: Engagement) -> list[str]:
     for tool in names:
         p = eng.tool_paths(tool)
         known |= (_ids(p.scanner_findings, ScannerFindings) | _ids(p.model_findings, ModelFindings)
-                  | _ids(p.baseline, BaselineSnapshot))
+                  | _ids(p.baseline, BaselineSnapshot)
+                  | {f.id for f in context_findings(tool, eng.config)})
     out = []
     unknown = sorted(i for i in t.findings if i not in known)
     if unknown:

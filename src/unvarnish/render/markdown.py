@@ -180,6 +180,24 @@ def cap_headings(text: str, top: int = 3) -> str:
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
+# Inline Markdown a consultant's free text must not open (UNVAR-135): emphasis, code, links,
+# images, raw HTML, entities, table borders, strikethrough, headings and `$` TeX math (pandoc's
+# gfm reader and GitHub both read it), and `:` and `@` so no URL or e-mail address becomes a
+# GFM autolink.
+PLAIN_ESCAPE_RE = re.compile(r"([\\`*_\[\]<>|~&#:@!$])")
+WWW_RE = re.compile(r"(?i)\b(www)\.")
+
+
+def plain_text(v: object) -> str:
+    """Free text the consultant typed (an owner, a team, interview notes) as literal text on
+    one line: every character that could start Markdown markup gets a backslash, so a value
+    cannot add a link, an image, HTML, emphasis or a table cell, and reads as typed."""
+    if v is None:
+        return ""
+    text = " ".join(str(v).split())
+    return WWW_RE.sub(r"\1\\.", PLAIN_ESCAPE_RE.sub(r"\\\1", text))
+
+
 def code_span(v: object) -> str:
     """Model text as an inline code span; backticks inside would end the span early."""
     if v is None or v == "":
@@ -204,6 +222,7 @@ def make_env(override_dirs: Sequence[Path] = ()) -> Environment:
     env.filters["cell"] = cell
     env.filters["inert_block"] = inert_block
     env.filters["one_line"] = one_line
+    env.filters["plain"] = plain_text
     env.filters["first_sentence"] = first_sentence
     env.filters["cap"] = lambda seq, n=LIST_CAP: list(seq)[:n]
     env.globals["more"] = more

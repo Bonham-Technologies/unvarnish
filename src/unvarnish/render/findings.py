@@ -298,7 +298,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     )
 
     mf = inp.model_findings
-    triaged = triage_findings(ctx.tool, scan.findings, mf.findings if mf else [], inp.triage)
+    triaged = triage_findings(ctx.tool, scan.findings, mf.findings if mf else [], inp.triage,
+                              inp.extra_findings)
     all_findings = triaged.findings
     # Scanner findings in the artifact's order, less those the reviewer dismissed (UNVAR-132).
     scan_live = without_dismissed(scan.findings, inp.triage)
@@ -335,7 +336,9 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "by_severity": by_sev,
         "critical_or_high": sum(1 for f in all_findings
                                 if f.severity in (Severity.critical, Severity.high)),
-        "scanner_findings": len(scan_live),
+        # The business context's findings are scanner-sourced too (UNVAR-135).
+        "scanner_findings": len(scan_live) + len(without_dismissed(inp.extra_findings,
+                                                                   inp.triage)),
         "model_findings": None if mf is None else len(model_live),
         "verification": None if mf is None else {
             "confirmed": mf.confirmed, "downgraded": mf.downgraded,
@@ -377,7 +380,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
                  "largest_file": {"path": largest[0].path, "lines": largest[0].lines}
                  if largest else None},
         "findings": {"total": len(all_findings), "by_severity": dict(by_sev),
-                     "scanner": len(scan_live),
+                     "scanner": numbers["scanner_findings"],
                      "model": numbers["model_findings"],
                      "verification": numbers["verification"]},
         "headline_findings": [{

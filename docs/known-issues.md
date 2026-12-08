@@ -15,6 +15,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   pair is checked against the eight nearest earlier matches only, so heavily nested repeats
   can add an overlapping group.
   The re-audit delta compares the number of clone groups, not the duplicated share.
+- [UNVAR-135] Business context: `unvarnish ask` reads the findings artifacts and the tool
+  model, not `context` in `engagement.yaml`, so it does not know a tool's owner, users or
+  criticality and does not list the "No named owner recorded" finding. That finding is not
+  compared by `run --baseline` (no run stores it), so it never shows as new or resolved. The
+  per-tool documents (findings, architecture, requirements) do not show the context beyond
+  that finding, and the highest-severity table in the brief keeps its order (only the action
+  plan is ordered by criticality).
 - [UNVAR-134] Dependency trust: Gemfile, Gemfile.lock, composer.json, composer.lock, go.mod
   and go.sum are not read for sources or integrity hashes, and yarn berry records no install
   scripts, so neither does the scanner. A requirements file's `--index-url` makes every
@@ -428,6 +435,23 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   U+034F, U+115F/U+1160/U+3164 Hangul fillers, U+180E) are neither reported nor escaped, and
   a path or file name with a hidden character is escaped in documents and exports but kept
   raw in the JSON artifacts, which need it to open the file.
+- [UNVAR-156] `deployment_exposure` withholds the whole line (`[line redacted]`) of every
+  Dockerfile `ENV` or `ARG` hit whose parse is ambiguous: a bare word after `KEY=value` in
+  an `ENV` (which Docker refuses; the words after the first bare key are read as its value,
+  and a secret-named or URL-password `K=V` among them is reported too),
+  a word after a bare secret-named `ARG` name or an empty `X=` (Docker reads it as another
+  name, but it may be the value meant),
+  a word, quoted value or legacy-form value that runs across a continued line (an escaped
+  space or tab, NBSP, `\v` or `\f` at the line break joins the words), and an
+  instruction with a quote or backslash that is read without shlex (over 64 KB, or an
+  unclosed quote). The whole
+  instruction is withheld, so a hit on a continued instruction whose secret is on another
+  line loses its excerpt too, and the reader opens the file for the line. Continued lines are
+  joined as Docker joins them (no space added), so a fingerprint of a value continued across
+  lines differs from earlier scans. An empty line inside a continuation still ends the
+  instruction, where Docker skips it. A `# escape=` parser directive is not read, so a
+  Dockerfile continued with a backtick is split at each line and a secret on a continuation
+  line is not reported (never shown).
 - [UNVAR-155] The quoted secret rule (`password = "..."`) reads a backslash as escaping the
   next character in every quoted value, as JSON, YAML double quotes and most languages do,
   and a doubled opening quote (`'it''s'`) as part of the value. A YAML or shell
@@ -448,8 +472,7 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   else (a value with spaces, `S3cret more words`, or a properties `\ ` escape) is not
   reported, so a match never leaves part of a value in the excerpt. Text after ` #` is read
   as a comment in every format, though an INI parser without inline comments reads it as
-  part of the value, so it is not shown. In a YAML flow mapping only one blank may follow
-  the `{` or `,`, so an aligned map (`{a: 1,  password: x}`) is not reported. On a
+  part of the value, so it is not shown. On a
   config-file line with any finding, everything after the first secret-named key or
   Kubernetes `value:` is shown as `…[redacted]` unless it is the one redacted value, so a
   value the rule declines (spaces, a bare CR) never shows beside one it reports. A key with
@@ -462,6 +485,41 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   start of that long one shows in the excerpt.
   Two rules matching the same value on one line make one match, so a value repeated on one
   line counts once in the "more occurrences" note.
+- [UNVAR-157] The unquoted secret rules skip translation files by path only: a YAML, JSON
+  or properties file whose parent or grandparent directory is `locales`, `locale`, `i18n`,
+  `l10n` or `lang`, or whose directory holds a `.po` file in the working tree, and whose
+  name, last `.`, `_` or `-` part or folder is a locale tag (an ISO 639-1 language with
+  known region or script subtags) or a bundle name (`messages`, `translations`,
+  `translation`, `strings`),
+  or a `messages_*.properties` bundle; deployment and application config (`docker-compose*`,
+  `application*`, `values*.yaml`, `deployment*`, `Chart.yaml`, anything under `k8s/`,
+  `helm/`, `charts/` or `deploy/`) never counts. A real secret in such a file is reported
+  only by the other rules (quoted values, known key shapes, gitleaks), and a translation
+  file anywhere else, or three or more levels under a locale directory, or with any other
+  name (`locales/common.yml`, `i18n/errors.json`), is still read, so its labels are noise.
+  Three-letter languages (`locales/fil.yml`) and variant tags (`de-DE-1996`) are read as
+  config too. The other way, a config file in such a directory counts as a translation when
+  it is named with a language code (`i18n/it.yml`), ends in one (`config.de.yml`,
+  `config-eu.yml`, `tls-ca.yml`), or sits in a folder named like one, which includes a
+  `lang/` tree of programming languages (`lang/cs/config.yml`, `lang/pl/secrets.yml`);
+  its unquoted secrets are then missed. In
+  a YAML file only, a camelCase key
+  ending in `Secret` (`clientSecret` included) or a dotted or bare `secret` key whose value
+  reads as a Kubernetes object name (lowercase words joined by `-` or `.`, none a run of 8
+  or more characters mixing letters and digits) is not reported, so a passphrase such as
+  `correct-horse-battery` under such a key is missed; `JWT_SECRET` and `client_secret` are
+  read as before. A key holding a `public_names` entry
+  (`ANON_KEY`, `PUBLISHABLE`, `FIREBASE_API_KEY`, ...) is never reported by these rules;
+  the list is `client_exposure`'s default, and a list set in `engagement.yaml` does not
+  change it. The two-line Kubernetes `env` form is reported only in a list whose parent
+  key holds `env` (`env`, `extraEnv`, `environment`) or whose parent is not known, so a
+  literal password in a helmfile `set:`, an Azure Pipelines `variables:` or an Argo
+  `parameters:` list is missed, and a list under a key the tracker cannot read (quoted
+  with spaces, templated) is read as an env list; the one-line flow form is read wherever
+  it is. A URL password on a reserved example host (`example.com`, `.example`, `.test`,
+  `.invalid`, `localhost`) in a README, a Markdown, reStructuredText or AsciiDoc file or a
+  `docs/`, `doc/` or `documentation/` directory is low severity, unless the same value is
+  also found outside one, in the working tree or in git history.
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through
   the files in it: an empty directory with a hidden character in its name is not reported.
   Gitignored files and tool caches are not checked, and runs of variation selectors or

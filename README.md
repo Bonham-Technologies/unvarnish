@@ -77,7 +77,7 @@ Deterministic, no model needed; options live under `scanners:` in `engagement.ya
 
 | Scanner | Finds | Options |
 |---|---|---|
-| `secrets` | keys, tokens, passwords, connection strings, passwords in any scheme URL, unquoted secret values in YAML, INI, `.npmrc` and `.env`-style files, Kubernetes `env` literals, private keys, in the working tree (notebook cells and their stored outputs too, which the note marks "in cell output") and the full git history; adds gitleaks results when gitleaks is on PATH (always redacted) | `use_gitleaks` |
+| `secrets` | keys, tokens, passwords, connection strings, passwords in any scheme URL (low when the host is a reserved example host such as `example.com` in a README or docs file), unquoted secret values in YAML, INI, `.npmrc` and `.env`-style files, Kubernetes `env` literals (not in translation files, not a value that names a Kubernetes Secret, a `classpath:` or `file:` reference, or a key `client_exposure`'s `public_names` marks public), private keys, in the working tree (notebook cells and their stored outputs too, which the note marks "in cell output") and the full git history; adds gitleaks results when gitleaks is on PATH (always redacted) | `use_gitleaks` |
 | `oversized_files` | files and functions over size thresholds, HTML inline script | `file_lines`, `function_lines`, `html_script_lines` |
 | `duplication` | duplicated code: the share of a tool's lines of code in clone groups (runs of at least `min_tokens` identical tree-sitter tokens, comments and whitespace ignored; at least `min_lines` normalised lines in a language without a grammar, labelled as such) and its largest groups with `file:line` ranges, as one maintainability finding, medium from `medium_share` (default 5%), low below; source files only, tests with `include_tests`, inline scripts of HTML and notebook code cells included. Its hash set (`inventory/duplication.json`, hashes and line ranges, no code) gives the comparison its shared-code table | `min_tokens`, `min_lines`, `medium_share`, `max_evidence`, `include_tests` |
 | `hygiene` | missing tests, CI, README, license, linter config; TODO density; swallowed errors | |
@@ -239,6 +239,37 @@ as justification); CSV lists it last, and its last column, `Triage`, says what t
 did to each finding. With `--baseline`, a finding dismissed now is neither resolved nor new.
 Changing `triage` reruns only `render`, `compare`, `render_comparison` and `render_brief`.
 Triage lives in `engagement.yaml` only, one block for every tool.
+
+## Business context
+
+Record what interviews tell you about each tool under `context` in `engagement.yaml`, keyed
+by tool name. Every field is optional:
+
+```yaml
+context:
+  expense-bot:
+    owner: D. Ruiz                   # the person accountable for the tool
+    team: Finance operations
+    users: 10-50                     # a number (40) or a band (10-50, 500+)
+    criticality: high                # low, medium or high
+    status: production               # production, pilot or abandoned
+    notes: Used for the month-end close; nobody else can change it.
+```
+
+When any tool has an owner, team, users or criticality, the brief's "By tool" table and the
+comparison's "Tools reviewed" table gain Owner, Users and Criticality columns ("not recorded"
+where a tool has none); status and notes are listed below the comparison's table. Once any
+tool has context, a tool with no `owner` gets a low process finding, "No named owner
+recorded". Criticality and status feed the candidate verdicts (rule 7 in
+`docs/operations.md`: a low-criticality or abandoned tool with a critical finding is a
+candidate to retire; a high-criticality tool is never retired by rule), and the brief's action
+plan lists the tools in each bucket by criticality, high first. The context goes to the model
+only as facts beside the consolidation proposal and the prose summaries, never the owner's
+name, and no model output changes it. A bad value stops the command naming the key
+(`engagement.yaml: context.expense-bot.criticality: ...`); context for a tool the engagement
+does not have is a warning. Changing it reruns only `compare`, `render_comparison` and
+`render_brief`, and `render` for a tool whose owner finding comes or goes. With no context set,
+every document is unchanged.
 
 ## Comparing tools
 

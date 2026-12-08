@@ -123,11 +123,47 @@ def shown_value(value: Any) -> str:
     return shown if len(shown) <= 60 else shown[:57] + "..."
 
 
+class DuplicateKeyError(yaml.MarkedYAMLError):
+    """A mapping key repeated within one mapping (UNVAR-149)."""
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that rejects a key repeated in one mapping, at any depth, instead of keeping
+    the last. Keys that arrive through a merge key (`<<:`) may repeat and are overridden.
+
+    The check runs in `flatten_mapping`, the first thing done to a mapping node and done to
+    each merge source before its merged keys are inlined into it: a merge source can be
+    flattened (mutated) before it is itself constructed, so checking in `construct_mapping`
+    would count keys its own merge brought in. Only scalar keys are checked: a mapping or
+    sequence key is unhashable and the base class reports it."""
+
+    def flatten_mapping(self, node: Any) -> None:
+        checked: set[int] = self.__dict__.setdefault("_checked_mappings", set())
+        if id(node) not in checked:
+            checked.add(id(node))
+            first: dict[Any, int] = {}
+            for key_node, _ in node.value:
+                if (not isinstance(key_node, yaml.ScalarNode)
+                        or key_node.tag == "tag:yaml.org,2002:merge"):
+                    continue
+                key = self.construct_object(key_node)
+                line = key_node.start_mark.line + 1
+                if key in first:
+                    raise DuplicateKeyError(
+                        problem=f"duplicate key {shown_value(key)} at line {line} "
+                                f"(first at line {first[key]})",
+                        problem_mark=key_node.start_mark)
+                first[key] = line
+        super().flatten_mapping(node)
+
+
 def read_yaml(path: Path, label: str) -> Any:
     """Parse a YAML file, turning a syntax error, a file that is not UTF-8 or one that cannot
     be read into a ConfigError naming `label`."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=_StrictLoader)  # noqa: S506
+    except DuplicateKeyError as exc:
+        raise ConfigError([f"{label}: {exc.problem}"]) from exc
     except yaml.YAMLError as exc:
         raise ConfigError([yaml_problem(label, exc)]) from exc
     except UnicodeDecodeError as exc:  # UTF-16 from Notepad or PowerShell, say
@@ -288,6 +324,67 @@ class ConsolidationConstraints(BaseModel):
                     or self.retire or self.notes)
 
 
+Criticality = Literal["low", "medium", "high"]
+ToolStatus = Literal["production", "pilot", "abandoned"]
+# "40", "10-50" or "500+": a head count or a band, as an interview gives it.
+USERS_RE = re.compile(r"^(\d{1,9})(?:\s*-\s*(\d{1,9})|(\+))?$")
+USERS_HINT = "a number of users (such as 40) or a band (such as 10-50 or 500+)"
+
+
+def _absent(v: Any) -> Any:
+    """Blank free text is not recorded: None, so it changes nothing."""
+    if isinstance(v, str):
+        v = v.strip()
+        return v or None
+    return v
+
+
+def _no_none(v: Any) -> bool:
+    return v is None
+
+
+class ToolBusinessContext(BaseModel):
+    """What the consultant's interviews say about one tool (UNVAR-135), under
+    `context.<tool>` in engagement.yaml. Every field is optional; an unset field is left out
+    of a saved engagement.yaml. Never written or changed by a model."""
+
+    owner: str | None = Field(default=None, exclude_if=_no_none)
+    team: str | None = Field(default=None, exclude_if=_no_none)
+    users: int | str | None = Field(default=None, exclude_if=_no_none)
+    criticality: Criticality | None = Field(default=None, exclude_if=_no_none)
+    status: ToolStatus | None = Field(default=None, exclude_if=_no_none)
+    notes: str | None = Field(default=None, exclude_if=_no_none)
+
+    @field_validator("owner", "team", "notes", mode="before")
+    @classmethod
+    def _text(cls, v: Any) -> Any:
+        return _absent(v)
+
+    @field_validator("criticality", "status", mode="before")
+    @classmethod
+    def _choice(cls, v: Any) -> Any:
+        v = _absent(v)
+        return v.lower() if isinstance(v, str) else v
+
+    @field_validator("users", mode="before")
+    @classmethod
+    def _users(cls, v: Any) -> int | str | None:
+        v = _absent(v)
+        if v is None:
+            return None
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            return v
+        m = USERS_RE.match(v) if isinstance(v, str) else None
+        if m is None or (m[2] is not None and int(m[2]) < int(m[1])):
+            raise ValueError(f"expected {USERS_HINT}")
+        if m[2] is not None:
+            return f"{int(m[1])}-{int(m[2])}"
+        return f"{int(m[1])}+" if m[3] else int(m[1])
+
+    def is_empty(self) -> bool:
+        return all(getattr(self, f) is None for f in type(self).model_fields)
+
+
 class BaselineConfig(BaseModel):
     """The re-audit delta (`run --baseline`, UNVAR-40)."""
 
@@ -408,6 +505,9 @@ class EngagementConfig(BaseModel):
     # Left out of a saved engagement.yaml when empty, so `init` writes what it always did.
     triage: TriageConfig = Field(default_factory=TriageConfig,
                                  exclude_if=lambda v: v.is_empty())
+    # Business context per tool, by tool name (UNVAR-135); left out of a saved file when empty.
+    context: dict[str, ToolBusinessContext] = Field(default_factory=dict,
+                                                    exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _triage_named(self) -> EngagementConfig:
@@ -420,6 +520,16 @@ class EngagementConfig(BaseModel):
             raise ValueError("triage: no reviewer name for " + ", ".join(unnamed) + "; set "
                              "`by` on each, `triage.reviewer` or `consultant`")
         return self
+
+    @field_validator("context", mode="before")
+    @classmethod
+    def _bare_tool_names(cls, v: Any) -> Any:
+        """`context: {alpha: }` (a tool named with nothing under it) records nothing."""
+        if v is None:
+            return {}
+        if isinstance(v, dict):
+            return {k: ({} if x is None else x) for k, x in v.items()}
+        return v
 
     @field_validator("scanners", mode="before")
     @classmethod

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from unvarnish.analysis.effort import effort_counts
 from unvarnish.analysis.languages import Classification
@@ -20,7 +21,7 @@ from unvarnish.schemas.comparison import (
     RiskRow,
     ToolSummary,
 )
-from unvarnish.schemas.finding import Severity
+from unvarnish.schemas.finding import Finding, Severity
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.scan import ScannerFindings
@@ -137,12 +138,12 @@ def integration_map(models: dict[str, ToolModel],
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
              model_findings: ModelFindings | None, deps: Dependencies, *,
              model_analysed: bool | None = None, ai_usage: AIUsage | None = None,
-             triage: TriageConfig | None = None) -> RiskRow:
+             triage: TriageConfig | None = None, extra: Sequence[Finding] = ()) -> RiskRow:
     """One tool's "by the numbers" row. `model_analysed` means a tool model exists (the same
     gate the matrix and proposal use); it defaults to whether model findings exist."""
     live = [f for f in census.files if not f.excluded]
     findings = live_findings(tool, scan.findings,
-                             model_findings.findings if model_findings else [], triage)
+                             model_findings.findings if model_findings else [], triage, extra)
     by_sev = {sev.value: n for sev in Severity
               if (n := sum(1 for f in findings if f.severity == sev))}
     scan_live = without_dismissed(scan.findings, triage)  # the reviewer's dismissals (UNVAR-132)

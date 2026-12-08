@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v70. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -120,7 +120,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 **Prototypes**), then **Policy findings filed this run**, linked, or "none".
 
 - **Waiting on you**, every lane, grouped by project, every item linked: each project's waiting
-  tickets and `needs-owner` PRs with its **mergeable now** count (from its digest, else
+  tickets, merged-off-main PRs and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
   policy ticket under the project it concerns, and this repo's external
   PRs (**Weekly digest**). This is the owner's inbox.

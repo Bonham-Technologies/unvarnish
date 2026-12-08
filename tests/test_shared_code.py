@@ -21,7 +21,7 @@ def _pair(lines: int | None, share: float | None) -> list[SharedCode]:
 
 
 def test_the_rules_version_moved():
-    assert VERDICT_RULES_VERSION == "2026-12-07.2"
+    assert VERDICT_RULES_VERSION == "2026-12-08.1"
     assert SHARED_CODE_CITE_SHARE == 0.10
 
 

@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from unvarnish.analysis.context import context_findings
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import BrandingConfig, active_triage
 from unvarnish.engagement import Engagement
@@ -275,7 +276,8 @@ def _export_findings_data(eng: Engagement, tool: str, fmt: str, stamp: str) -> l
                                   "does not exist")]
     written: list[Path] = []
     try:
-        findings = load_findings(p, active_triage(eng.config))
+        findings = load_findings(p, active_triage(eng.config),
+                                 context_findings(tool, eng.config))
         if fmt == "csv":
             payloads = [csv_text(findings)]
         else:

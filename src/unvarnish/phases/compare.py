@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,11 +14,12 @@ from unvarnish.analysis.comparison import (
     risk_row,
     tool_summary,
 )
+from unvarnish.analysis.context import context_findings, context_part, recorded_context
 from unvarnish.analysis.duplication import shared_code
 from unvarnish.analysis.effort import effort_days_part
 from unvarnish.analysis.verdict import VERDICT_RULES_VERSION, tool_verdicts, verdict_inputs
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
-from unvarnish.config import EngagementConfig, TriageConfig, active_triage
+from unvarnish.config import EngagementConfig, ToolBusinessContext, TriageConfig, active_triage
 from unvarnish.engagement import Engagement
 from unvarnish.model.base import Backend
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, record_cost
@@ -52,6 +53,7 @@ from unvarnish.schemas.comparison import (
 from unvarnish.schemas.cost import CostEntry, Usage
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.duplication import DuplicationInventory
+from unvarnish.schemas.finding import Finding
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.render import RenderState
@@ -89,6 +91,9 @@ class ToolInputs:
     triage: TriageConfig | None = None  # the reviewer's triage (UNVAR-132)
     # The duplication hash set; None when the scanner did not run (UNVAR-136)
     duplication: DuplicationInventory | None = None
+    # The tool's business context and the findings it implies (UNVAR-135).
+    context: ToolBusinessContext | None = None
+    extra: list[Finding] = field(default_factory=list)
 
 
 def _optional[T](path: Path, cls: type[T], errors: list[str]) -> T | None:
@@ -121,6 +126,8 @@ def load_tool_inputs(eng: Engagement, tool: str) -> ToolInputs | None:
         ai_usage=_optional(p.ai_usage, AIUsage, errors),
         triage=active_triage(eng.config),
         duplication=_optional(p.duplication, DuplicationInventory, errors),
+        context=recorded_context(eng.config).get(tool),
+        extra=context_findings(tool, eng.config),
     )
 
 
@@ -166,7 +173,7 @@ class ComparePhase:
                             model_part, COMPARE_PROMPT_VERSION,
                             eng.config.consolidation.model_dump_json(),
                             *effort_days_part(eng.config), VERDICT_RULES_VERSION,
-                            *triage_part(eng.config)])
+                            *triage_part(eng.config), *context_part(eng.config)])
 
     def outputs(self, ectx: EngagementContext) -> list[Path]:
         return [ectx.engagement.comparison_file]
@@ -244,14 +251,14 @@ class ComparePhase:
         summaries = [tool_summary(i.tool, i.tool_model, i.census) for i in inputs]
         risk = [risk_row(i.tool, i.census, i.metrics, i.git, i.scan, i.model_findings, i.deps,
                          model_analysed=i.tool_model is not None, ai_usage=i.ai_usage,
-                         triage=i.triage)
+                         triage=i.triage, extra=i.extra)
                 for i in inputs]
 
         if len(models) >= 2 and backend is not None and not stopped:
             # The proposal's cost-to-fix input is the analysis's own counts, before the
             # reviewer's triage: a dismissal or override changes no model request, so the
             # response cache answers it and the proposal stays as it was (UNVAR-132).
-            model_risk = (risk if all(i.triage is None for i in inputs) else
+            model_risk = (risk if all(i.triage is None and not i.extra for i in inputs) else
                           [risk_row(i.tool, i.census, i.metrics, i.git, i.scan,
                                     i.model_findings, i.deps,
                                     model_analysed=i.tool_model is not None,
@@ -259,7 +266,8 @@ class ComparePhase:
             consolidation = call(
                 build_consolidate_request(summaries, matrix, integration, effort,
                                           constraints=eng.config.consolidation, risk=model_risk,
-                                          effort_days=eng.config.report.effort_days),
+                                          effort_days=eng.config.report.effort_days,
+                                          contexts=recorded_context(eng.config)),
                 Consolidation, "consolidation")
             if consolidation is None and not stopped:
                 skipped.append("consolidation proposal failed: see comparison/failures.json")
@@ -284,6 +292,7 @@ class ComparePhase:
             skipped_reason="; ".join(skipped) or None,
             constraints=(None if eng.config.consolidation.is_empty()
                          else eng.config.consolidation),
+            contexts=recorded_context(eng.config) or None,
             normalised=norm is not None,
             backend=backend.name if backend else None, model=backend.model if backend else None,
             usage=usage, prompt_version=COMPARE_PROMPT_VERSION, stopped_for_budget=stopped,
@@ -415,7 +424,8 @@ class RenderBriefPhase(RenderComparisonPhase):
                             template_source_hash(self._env(eng), self.TEMPLATE),
                             eng.config.client or "", eng.config.consultant or "",
                             eng.config.report.tone, PROSE_PROMPT_VERSION, model_part,
-                            *effort_days_part(eng.config), *triage_part(eng.config)])
+                            *effort_days_part(eng.config), *triage_part(eng.config),
+                            *context_part(eng.config)])
 
     def outputs(self, ectx: EngagementContext) -> list[Path]:
         return [ectx.engagement.brief_render_state, ectx.engagement.brief_doc]

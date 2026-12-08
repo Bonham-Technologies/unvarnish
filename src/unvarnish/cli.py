@@ -10,11 +10,11 @@ from functools import partial
 from pathlib import Path
 
 import typer
-import yaml
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Column, Table
 
+from unvarnish.analysis.context import context_warnings
 from unvarnish.analysis.delta import BaselineError, load_baseline
 from unvarnish.analysis.triage import triage_warnings
 from unvarnish.artifacts import read_artifact, write_artifact
@@ -578,9 +578,10 @@ def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase:
 
 
 def _warn_triage(eng: Engagement) -> None:
-    """Triage entries that match nothing (UNVAR-132): a warning each, never a failure."""
+    """Triage entries that match nothing (UNVAR-132) and business context for a tool the
+    engagement does not have (UNVAR-135): a warning each, never a failure."""
     try:
-        warnings = triage_warnings(eng)
+        warnings = triage_warnings(eng) + context_warnings(eng)
     except Exception:  # noqa: BLE001 - a hint must never fail the command
         warnings = []
     for w in warnings:
@@ -1278,7 +1279,7 @@ def config_check(
 ) -> None:
     """Validate engagement.yaml and probe the configured model backends."""
     eng = _load_engagement(engagement)
-    raw = yaml.safe_load(eng.config_file.read_text(encoding="utf-8")) or {}
+    raw = read_yaml(eng.config_file, eng.config_file.name) or {}
     for key in unknown_keys(raw):
         err_console.print(f"[yellow]warning:[/yellow] unknown setting "
                           f"{escape(redact_secrets(repr(key)))} is ignored", highlight=False)

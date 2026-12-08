@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from unvarnish.analysis.context import owner_part
 from unvarnish.analysis.delta import MATCH_VERSION, compute_delta
 from unvarnish.analysis.effort import effort_days_part
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
@@ -127,6 +128,7 @@ class RenderPhase:
             ctx.config.report.detail_from,  # the findings template compacts below it (UNVAR-51)
             PROSE_PROMPT_VERSION, model_part, *baseline_part, *selftest_part,
             *effort_days_part(ctx.config), *triage_part(ctx.config),
+            *owner_part(ctx.config, ctx.tool),
         ])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:

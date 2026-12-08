@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel
 
+from unvarnish.analysis.context import context_findings
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import TriageConfig, active_triage
 from unvarnish.phases.base import ToolContext
 from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.analysis import ExtractState, Failures, UnitsIndex
 from unvarnish.schemas.delta import Delta
+from unvarnish.schemas.finding import Finding
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.rollup import ModulesIndex
@@ -44,6 +46,8 @@ class RenderInputs:
     delta: Delta | None = None  # set by the render phase when there is a baseline (UNVAR-40)
     model_selftest: ModelSelftest | None = None  # the engagement's latest (UNVAR-103)
     triage: TriageConfig | None = None  # the reviewer's triage; None without any (UNVAR-132)
+    # Findings the business context implies, such as "No named owner recorded" (UNVAR-135).
+    extra_findings: list[Finding] = field(default_factory=list)
 
 
 def _optional[T: BaseModel](path: Path, cls: type[T]) -> T | None:
@@ -75,4 +79,5 @@ def load_render_inputs(ctx: ToolContext) -> RenderInputs:
         sensitive_data=_optional(p.sensitive_data, SensitiveData),
         model_selftest=_optional(ctx.engagement.model_selftest_file, ModelSelftest),
         triage=active_triage(ctx.config),
+        extra_findings=context_findings(ctx.tool, ctx.config),
     )
