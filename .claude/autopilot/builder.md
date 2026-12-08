@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v70. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: builder role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -148,6 +148,8 @@ A refused merge goes as step 6's **Merge refused**.
 Refresh PRs are the only `.claude/rules/` and `.claude/autopilot/` changes that aren't
 owner-merged: the owner approved them when they merged in bonham-ops.
 
+**Merged off main** (BORG-196). After **Reconcile**, outside the budget: for each ticket Reconcile found whose last linked PR #n a `<!-- autopilot:merged-off-main -->` comment names, and with no `<!-- autopilot:carry-stuck -->` comment: carry it only once its base PR merged into `main` (a base that closed unmerged or merged off main itself makes it stuck, below), and cut `claude/<KEY>-carry` from #n's final head (`git fetch origin pull/<n>/head`), then merge in its base PR's final head and `main` as **Auto-merge pending** does after a squash-merged base. If it has no diff against `main`, comment that, remove the ticket's `needs-owner` or `ap-merging` label and move it to Done. Otherwise run steps 3 and 4, open it against `main` with first body line `Carries #<n> to main`, take it through step 6 by the ticket's class, and comment its link on the ticket: Reconcile then follows the carry PR. A conflict anywhere else, or steps 3 and 4 failing, gets one comment on the ticket, first line `<!-- autopilot:carry-stuck -->`, and the ticket is left for the owner. Also read the PRs merged in the last 30 days (`pulls?state=closed&sort=updated&direction=desc&per_page=100`, paging until `updated_at` is 30 days old) that Reconcile's test finds merged off main. For one whose ticket (in its branch or title) has no such comment and no later linked PR merged into `main`, comment as Reconcile does and give the ticket back `needs-owner` (`ap-owner-merge`) or `ap-merging` (`ap-auto`), moving it to In Progress if Done, so Reconcile follows it; never to To Do, where it would be built again.
+
 **External PRs** (BORG-167). After refresh PRs and before tickets, run **External PR review** (`.claude/autopilot/external-prs.md`): a Duet, ChatGPT or other external PR merges only after it.
 
 **Keep fresh** (BORG-98, BORG-135). Last in every run, after its final merge, unless `Builder
@@ -156,7 +158,7 @@ PRs labelled `needs-owner`, oldest first:
 `gh api 'repos/{owner}/{repo}/issues?labels=needs-owner&state=open&sort=created&direction=asc&per_page=100' --jq '.[] | select(.pull_request) | .number'`.
 Skip one from a fork, one not by the owner on a public repo (`public-repos.md`), one whose head sha a keep-fresh conflict comment names, and a
 stacked one ("Merge after #N") until #N has merged; then, if it still targets #N's
-branch, retarget it first (`gh api -X PATCH repos/{owner}/{repo}/pulls/{n} -f base=main`).
+branch, retarget it first (`gh api -X PATCH repos/{owner}/{repo}/pulls/{n} -f base=main`) and comment on the PR, first line `<!-- autopilot:retargeted -->`, that it now targets `main` and its merge decision is unchanged.
 **Armed first.** A `needs-owner` PR with `auto_merge` set was armed by the owner, and that click is their merge decision: no run arms or merges a `needs-owner` PR, and a run that labels an armed PR `needs-owner` turns its auto-merge off first (`disable_pr_auto_merge`; policy, **Always**). Take armed ones oldest first, one at a time, at most 3 in the run: if `behind_by` is above 0, call update-branch, wait for its `ci-status`, and go to the next only once it has merged or is stuck (the update conflicts or `ci-status` fails: comment as below). If after 30 minutes it is still pending, behind again, or green but unmerged, leave it uncommented for the next run and go to the next.
 Then, for each unarmed one whose `compare/main...<head sha>` has `behind_by` above 0, call update-branch,
 not waiting for its CI, until 10 have updated in the run. On a conflict, a
