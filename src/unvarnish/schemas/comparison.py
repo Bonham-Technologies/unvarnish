@@ -140,6 +140,15 @@ class ToolVerdict(BaseModel):
     merge_into: str | None = None
 
 
+class SharedCode(BaseModel):
+    """Code two tools share (UNVAR-136): a join of their duplication hash sets, no model."""
+
+    tools: list[str]  # the pair, in engagement order
+    smaller: str  # the tool with fewer lines compared, whose lines are counted
+    lines: int | None = None  # its lines also in the other tool; None: not comparable
+    share: float | None = None  # those lines over its lines compared
+
+
 class ToolSummary(BaseModel):
     tool: str
     purpose: str | None
@@ -164,6 +173,10 @@ class Comparison(BaseModel):
     consolidation: Consolidation | None = None
     # Empty in a comparison written before the verdicts existed (UNVAR-102).
     verdicts: list[ToolVerdict] = Field(default_factory=list)
+    # Every pair of tools the duplication scanner ran for (UNVAR-136); None when it ran for
+    # fewer than two. The tools it did not run for are listed.
+    shared_code: list[SharedCode] | None = None
+    shared_code_unchecked: list[str] = Field(default_factory=list)
     constraints: ConsolidationConstraints | None = None
     # The business context recorded per tool (UNVAR-135), copied from engagement.yaml, never
     # from a model; left out of the artifact when none is recorded.

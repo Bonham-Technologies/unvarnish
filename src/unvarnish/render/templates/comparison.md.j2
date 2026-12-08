@@ -81,6 +81,24 @@ No capability matrix{% if cmp.skipped_reason %} ({{ cmp.skipped_reason }}){% end
 | {{ m.label }} | {% for v in m.cells %}{{ v }} | {% endfor %}{{ "" }}
 {% endfor %}
 
+### Shared code
+
+{% if cmp.shared_code is none %}
+Not checked: the `duplication` scanner ran for fewer than two tools.
+{% else %}
+Lines of code each pair of tools has in common, counted in the smaller tool (fewer lines of code compared): a join of the `duplication` scanner's hashes of runs of identical tokens (normalised lines where a language has no grammar), comments and whitespace ignored. No model is involved, and shared code changes no verdict.
+
+| Tools | Smaller tool | Shared lines | Share of the smaller tool |
+|---|---|---:|---:|
+{% for r in shared_code_rows %}
+| {% for t in r.tools %}{{ t | code_span | cell }}{{ " and " if not loop.last }}{% endfor %} | {{ r.smaller | code_span | cell }} | {{ r.lines }} | {{ r.share }} |
+{% endfor %}
+{% endif %}
+{% if cmp.shared_code_unchecked and cmp.shared_code is not none %}
+
+Not checked for shared code (the `duplication` scanner did not run): {% for t in cmp.shared_code_unchecked %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}.
+{% endif %}
+
 ## 5. Consolidation proposal
 
 > This proposal is a starting point for the consultant's architecture work, generated from the

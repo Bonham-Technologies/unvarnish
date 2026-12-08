@@ -2713,6 +2713,83 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   finds them. *Cost if wrong:* a finding fixed after the reviewer dismissed it does not show
   as resolved.
 
+## Duplicated code (UNVAR-136)
+
+- **Built in, no new dependency (the owner's option A): a token-window hash over tree-sitter
+  tokens, within each tool and across tools.** The grammars are already loaded for metrics,
+  and the scanner uses only those on disk, never downloading one (air-gapped sites);
+  a Karp-Rabin rolling hash with winnowing (Schleimer, Wilkerson and Aiken, 2003) is a few
+  dozen lines of standard library (`analysis/duplication.py`). jscpd or PMD CPD would add a
+  Node or Java runtime to the image and site kit. *Cost if wrong:* the built-in finds fewer
+  clone kinds than those tools (below); swapping one in changes the scanner, not the
+  artifacts compare reads, if it can emit the same fingerprints.
+- **Exact token clones (type 1): comments and whitespace ignored, identifiers and literals
+  compared as written.** Normalising identifiers (type 2) finds renamed copies but also
+  reports every run of similarly shaped code, such as long assignment lists and generated
+  tables, as clones; exact tokens are CPD's default and stay explainable from the cited
+  lines. *Cost if wrong:* a copy whose variables were renamed is not reported; a later
+  option could hash identifiers by kind.
+- **`min_tokens` 100, `min_lines` 10 for languages without a grammar.** 100 tokens is the
+  minimum commonly configured for CPD, about 10 to 15 lines of code; jscpd's 50 reports
+  short boilerplate (imports, argument checks) that is not worth extracting. Normalised
+  lines average about ten tokens, so 10 lines is the same size. Values below 20 tokens or 3
+  lines are refused: nearly every file then repeats itself. *Cost if wrong:* clones of 50 to
+  99 tokens are not reported; lower `min_tokens` per engagement.
+- **The share is duplicated lines of code over lines of code compared, where a line of code
+  holds at least one token (or is a non-blank line).** Blank and comment-only lines would
+  otherwise dilute the share differently in each tool. Lines are counted once however many
+  groups hold them. The shared-code count across tools uses the same unit: the scan records
+  each file's lines without code (`gaps`) and the join subtracts those inside shared spans, so
+  the share cannot mix physical lines over lines of code. *Cost if wrong:* the share is higher
+  than a share of physical lines; the operations guide says which.
+- **Medium from 5% (`medium_share` 0.05), low below, never high.** SonarQube's default
+  quality gate fails new code above 3% duplicated lines; 5% over a whole code base is a
+  common target. Duplication slows change and spreads defects but is not itself a defect,
+  so it never outranks the oversized-file finding. Effort band M: extracting a clone group is
+  a refactor with tests, rarely a redesign. *Cost if wrong:* a tool with 4% duplication is
+  listed low; override the band or threshold in engagement.yaml.
+- **One grouped finding (`group:clones`, `count:<groups>`), like oversized files.** The
+  re-audit delta matches it by scanner and rule and reports "count N → M" when the number of
+  clone groups changes; a different share at the same group count shows as persistent unless
+  the severity moved. *Cost if wrong:* a clone that grew without a new group is not called
+  out in the delta; the finding's summary shows the current share.
+- **Winnowing window `min(32, min_tokens // 3)`, grams of `min_tokens - window + 1`.** Every
+  run of `min_tokens` identical tokens then shares a fingerprint, and each fingerprint is
+  paired with its first occurrence and extended to the maximal identical run, so within a
+  tool nearly every clone of at least `min_tokens` is found: a clone of up to about 160
+  tokens whose fingerprints all sit in a shorter core that also appears earlier elsewhere can
+  be missed (large clones are unaffected, and the share is slightly understated); about one
+  position in 16 is kept, so the hash set is small (a
+  1 MB artifact for 120,000 lines). Across tools only fingerprints are compared, so shared
+  code counts runs from the gram length (69 tokens at the default). *Cost if wrong:* the
+  shared-code count includes runs of 69 to 99 tokens that the within-tool finding would not
+  report; it is labelled an estimate of shared lines.
+- **Shared code is counted in the smaller tool, and its share is of the smaller tool.** The
+  question a merge raises is how much of the smaller tool already exists in the other; a
+  share of the larger tool would hide a small tool copied whole. Lines under a shared
+  fingerprint are capped at the file's lines of code. *Cost if wrong:* a large tool that
+  copied a small one reads as 100% shared with it, which is what the merge question needs.
+- **A merge verdict cites shared code from 10% of the smaller tool; no verdict changes on
+  duplication alone.** The owner has not approved a rule on shared code, so it is evidence
+  beside the capability matrix, never a reason: rule 2 still needs the matrix, and a keep or
+  fix tool that shares code with another stays keep or fix. 10% is well above the 69-token
+  coincidences two unrelated tools in one language share (licence headers are comments,
+  ignored). `VERDICT_RULES_VERSION` moved to 2026-12-08.1, past UNVAR-135's rule 7.
+  *Cost if wrong:* two copied tools whose capabilities the model did not group are not
+  proposed as a merge; the shared code table shows them.
+- **HTML is compared by its inline scripts, as JavaScript; markup and styles are not.**
+  Repeated markup is how HTML is written, and the oversized-file scanner already reads the
+  scripts this way. Notebooks are compared cell by cell and cited by cell. *Cost if wrong:*
+  a copied stylesheet block in two pages is not reported.
+- **A repeated pattern is one group whose two places overlap.** A run that repeats a short
+  sequence (the same statement many times) matches itself shifted by one period; the
+  extension skips every other alignment of it, which keeps the scan linear, and reports the
+  run once. A pair is checked against the eight earlier matches nearest by position, not all
+  of them, so thousands of copies of one block stay linear too. *Cost if wrong:* the evidence shows two overlapping ranges in one file.
+- **Reruns.** The scan text version moved to 2026-12-08.3 (past UNVAR-157's .2), so every
+  scan reruns once (deterministic) and writes the hash set; `compare` reads
+  `inventory/duplication.json` as an input.
+
 ## Business context per tool (UNVAR-135)
 
 - **The context lives in `engagement.yaml` under `context.<tool>`, not in `tool.yaml`.**

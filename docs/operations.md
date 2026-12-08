@@ -574,6 +574,40 @@ configuration error.
   `terms: []` turns a class off. `unvarnish config check` reports a malformed set.
 - Test code is skipped; set `scanners.sensitive_data.include_tests: true` to include it.
 
+## Duplication
+
+- `duplication` hashes every source file (test files too with
+  `scanners.duplication.include_tests: true`) as a sequence of tree-sitter tokens, comments
+  and whitespace left out; HTML is compared by its inline scripts (as JavaScript), a notebook
+  cell by cell. Vendored, generated and excluded files are never compared. A language whose
+  grammar is not available (`census.grammars_unavailable`, none in the pack, or not on disk:
+  the scanner never downloads one) is compared by normalised lines instead (whitespace collapsed, blank lines dropped), and the finding's
+  summary and evidence notes say so.
+- A clone is a run of at least `min_tokens` (default 100) identical tokens, or `min_lines`
+  (default 10) normalised lines, in two or more places; places with the same run form a clone
+  group. One finding, "Duplicated code", gives the share of the tool's lines of code (lines
+  holding a token) inside any clone, the number of groups and the largest groups' `file:line`
+  ranges, at most `max_evidence` (default 25) places, largest first; never the code. It is
+  medium from `medium_share` (default 0.05, 5%) of the lines, low below, effort M
+  (`scanners.duplication.effort.clones` changes the band). No clone, no finding.
+- The scan writes `inventory/duplication.json`: the lines compared, the duplicated lines and,
+  per file, the winnowed fingerprints as `<hash>:<first line>-<last line>` (about one in 16
+  token positions at the defaults) and the line numbers between its first and last line of
+  code that hold none (`gaps`), no code.
+- `compare` joins two tools' fingerprints into the "Shared code" table in section 4 of
+  comparison.md: the smaller tool's (fewer lines of code compared) lines of code under a
+  fingerprint the other tool also has (blank and comment lines among them not counted), and
+  their share of its lines of code. No model call. A fingerprint covers
+  `min_tokens` minus the winnowing window (69 tokens at the default 100), so the table counts
+  identical runs from that length and always finds runs of `min_tokens`. Two tools scanned
+  with different thresholds show "not comparable"; a tool without the hash set (the scanner
+  did not run, or a scan from before it) is listed as not checked. A merge verdict cites the
+  share when it is at least 10% (see "Candidate verdicts").
+- On the 70,000-line HTML fixture and a copy of it (`tests/test_scanner_duplication.py`) the
+  scanner takes about 2 s; the test fails past 30 s. Time is linear in tokens, also for
+  thousands of copies of one block (20,000 copies take about 3 s); memory is a few arrays of
+  8 bytes per token of the tool, plus the fingerprints.
+
 ## Notebooks
 
 - A `.ipynb` file (nbformat 4) is read cell by cell: each code cell is a unit in the
@@ -757,6 +791,9 @@ rules run in order and the first that matches wins:
 - **Known-exploited advisories and end-of-life runtimes** are already critical and high
   findings (a KEV-listed advisory is raised to critical; a runtime past end of life is high),
   so they reach rule 4 through the severity count; the facts list them, or "not checked".
+- **Shared code** (UNVAR-136) is cited, not a rule: a merge verdict whose tool and partner
+  share at least 10% of the smaller tool's lines (the "Shared code" table) adds a sentence to
+  its why line and a fact. Shared code alone never makes, blocks or changes a verdict.
 - **Business context** (UNVAR-135, `context` in `engagement.yaml`, see "Business context"
   below). Rule 7 runs after rule 2 and before rule 3, in the table's order; it is numbered 7
   so that rules 1 to 6 keep their numbers. A high-criticality tool is never retired by a
@@ -774,9 +811,10 @@ rules run in order and the first that matches wins:
 - **Facts.** The constraint the tool is named in (first, when it is named), critical and high
   counts (and how many critical findings are L or XL), known-exploited advisories and past
   end-of-life runtimes, capability overlap with the merge partner (or, with none, the tool it
-  shares the most rows with, a tie going to the tool listed first), and the bus factor; when
-  the engagement records business context, a last line with the tool's criticality, status,
-  users and whether an owner is recorded ("business context not recorded" for a tool without).
+  shares the most rows with, a tie going to the tool listed first), the code shared with the
+  merge partner when cited, and the bus factor; when the engagement records business
+  context, a last line with the tool's criticality, status, users and whether an owner is
+  recorded ("business context not recorded" for a tool without).
 
 To change a verdict, change its inputs: the constraints or business context in
 `engagement.yaml`, a finding's severity or band, or (for a "not enough evidence" tool) run the

@@ -134,7 +134,8 @@ def test_saved_config_leaves_out_empty_context_and_unset_fields(engagement):
 def test_documents_are_byte_identical_with_empty_context(engagement, synthetic_repo,
                                                          monkeypatch):
     """With no context field set every document is what it was before UNVAR-135 (the
-    findings and comparison goldens predate it; brief.md was written by main before it),
+    findings and comparison goldens predate it; brief.md was written by main before it, plus
+    UNVAR-136's shared-code sentence on the merge verdict),
     and nothing reruns when an empty context is added."""
     _freeze(monkeypatch)
     stub = _compare_stub()
@@ -275,7 +276,7 @@ def test_owner_finding_reaches_findings_doc_brief_comparison_and_exports(engagem
 
 
 def test_verdict_rules_version_is_bumped():
-    assert VERDICT_RULES_VERSION == "2026-12-07.1"
+    assert VERDICT_RULES_VERSION == "2026-12-08.1"
 
 
 def _ctx(**kw) -> ToolBusinessContext:

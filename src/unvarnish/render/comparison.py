@@ -85,6 +85,19 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
     return [{"label": label, "cells": values} for label, values in measures]
 
 
+def shared_code_rows(cmp: Comparison) -> list[dict]:
+    """The shared-code table (UNVAR-136), the pairs sharing the most first; pairs scanned
+    with different thresholds last."""
+    order = {t: n for n, t in enumerate(cmp.tools)}
+    rows = sorted(cmp.shared_code or [],
+                  key=lambda r: (r.share is None, -(r.share or 0.0),
+                                 [order.get(t, 0) for t in r.tools]))
+    return [{"tools": r.tools, "smaller": r.smaller,
+             "lines": "not comparable" if r.lines is None else f"{r.lines:,}",
+             "share": "different thresholds" if r.share is None else f"{r.share:.0%}"}
+            for r in rows]
+
+
 def trend_text(delta: Delta) -> str:
     """One tool's trend since the previous review, for the comparison's tools table."""
     c = delta.counts()
@@ -149,6 +162,7 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
         "integration_mermaid": to_mermaid(integration), "diagrams": {"integration": integration},
         "analysis_mode": analysis_mode, "prose_facts": prose_facts,
         "trends": tool_trends(eng, cmp.tools),
+        "shared_code_rows": shared_code_rows(cmp),
         # The business context (UNVAR-135), from comparison.json: Owner, Users and
         # Criticality columns when any tool has one, and the status and notes below them.
         "context_columns": any(c.owner or c.team or c.users is not None or c.criticality

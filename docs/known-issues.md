@@ -4,6 +4,17 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-136] The `duplication` scanner finds exact token clones only: a copy with renamed
+  variables or reordered statements is not reported. HTML markup and styles are not
+  compared, only inline scripts. The cross-tool shared-code table is an estimate from
+  winnowed fingerprints: it counts identical runs from 69 tokens (at `min_tokens` 100),
+  shorter than the within-tool threshold, and may miss up to a window (32 tokens) at each end
+  of a shared run. A language compared by normalised lines in one tool and by tokens in
+  another (a grammar missing on one machine) shares nothing across them. Overlapping groups
+  (a run shared by two places, a shorter part of it by a third) are listed separately, and a
+  pair is checked against the eight nearest earlier matches only, so heavily nested repeats
+  can add an overlapping group.
+  The re-audit delta compares the number of clone groups, not the duplicated share.
 - [UNVAR-135] Business context: `unvarnish ask` reads the findings artifacts and the tool
   model, not `context` in `engagement.yaml`, so it does not know a tool's owner, users or
   criticality and does not list the "No named owner recorded" finding. That finding is not

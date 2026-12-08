@@ -29,6 +29,9 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "function": (M, "extract cohesive steps into tested functions"),
         "very_large_function": (L, "restructure a function far beyond any reviewable size"),
     },
+    "duplication": {
+        "clones": (M, "extract each clone group into one shared function or module"),
+    },
     "hygiene": {
         "no_tests": (XL, "add a test suite and cover the main paths"),
         "no_ci": (M, "add a pipeline that runs tests and linting"),

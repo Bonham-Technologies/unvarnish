@@ -10,6 +10,7 @@ from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.ai_usage import NAME as AI_USAGE
 from unvarnish.scanners.base import ScanContext, Scanner
+from unvarnish.scanners.duplication import NAME as DUPLICATION
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.scanners.sensitive_data import NAME as SENSITIVE_DATA
 from unvarnish.schemas.finding import SEVERITY_ORDER, Finding
@@ -21,13 +22,15 @@ from unvarnish.util.plural import plural
 # Bump when scanner summaries, notes or detection rules change, so a scan written by an
 # earlier version reruns once (deterministic, no model calls) instead of rendering the old
 # text or findings (UNVAR-57, UNVAR-67, UNVAR-81, UNVAR-82, UNVAR-90, UNVAR-91, UNVAR-92,
-# UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-137, UNVAR-142,
-# UNVAR-144, UNVAR-156, UNVAR-157).
-SCANNER_TEXT_VERSION = "2026-12-08.2"
+# UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-136,
+# UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157).
+SCANNER_TEXT_VERSION = "2026-12-08.3"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
-# (UNVAR-91, UNVAR-100): scanner name -> ToolPaths attribute.
-INVENTORIES = {AI_USAGE: "ai_usage", SENSITIVE_DATA: "sensitive_data"}
+# (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
+# name -> ToolPaths attribute.
+INVENTORIES = {AI_USAGE: "ai_usage", SENSITIVE_DATA: "sensitive_data",
+               DUPLICATION: "duplication"}
 
 
 def sort_findings(findings: list[Finding]) -> list[Finding]:

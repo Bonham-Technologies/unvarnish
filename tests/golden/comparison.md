@@ -65,6 +65,14 @@ flowchart LR
 | AI tooling indicators | 2 | 2 | 
 | Dependency vulnerabilities | not checked | not checked | 
 
+### Shared code
+
+Lines of code each pair of tools has in common, counted in the smaller tool (fewer lines of code compared): a join of the `duplication` scanner's hashes of runs of identical tokens (normalised lines where a language has no grammar), comments and whitespace ignored. No model is involved, and shared code changes no verdict.
+
+| Tools | Smaller tool | Shared lines | Share of the smaller tool |
+|---|---|---:|---:|
+| `alpha` and `beta` | `alpha` | 3,003 | 100% |
+
 ## 5. Consolidation proposal
 
 > This proposal is a starting point for the consultant's architecture work, generated from the
@@ -104,4 +112,4 @@ The consultant's starting point, not a decision: each verdict comes from fixed r
 | Tool | Candidate verdict | Why | Facts |
 |---|---|---|---|
 | `alpha` | **fix** (rule 4) | It has critical or high findings to fix before it can be relied on. | 0 critical, 11 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `beta`; bus factor 1 |
-| `beta` | **merge** into `alpha` (rule 2) | Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there. | 0 critical, 11 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `alpha`; bus factor 1 |
+| `beta` | **merge** into `alpha` (rule 2) | Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there. The duplication scanner backs it: 3,003 lines of code, 100% of `alpha`, are in both tools. | 0 critical, 11 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `alpha`; 3,003 lines of code also in `alpha` (100% of `alpha`); bus factor 1 |

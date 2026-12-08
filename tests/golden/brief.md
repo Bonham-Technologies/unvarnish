@@ -38,7 +38,7 @@ Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks. No
 The consultant's starting point, not a decision: fixed rules over the findings, the capabilities the tools share and the consultant's constraints. The comparison document lists the facts behind each.
 
 - `alpha`: **fix**. It has critical or high findings to fix before it can be relied on.
-- `beta`: **merge** into `alpha`. Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there.
+- `beta`: **merge** into `alpha`. Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there. The duplication scanner backs it: 3,003 lines of code, 100% of `alpha`, are in both tools.
 
 ## Highest-severity findings
 
