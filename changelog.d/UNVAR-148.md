@@ -1,0 +1,1 @@
+- unvarnish.tech now names `unvarnish doctor`, `unvarnish model selftest`, the candidate verdicts, file and directory names in the `hidden_text` scanner and CI pipelines in the `deployment_exposure` scanner (UNVAR-148)

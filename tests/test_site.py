@@ -279,3 +279,21 @@ def test_the_home_page_names_this_weeks_features():
     html = (SITE / "index.html").read_text(encoding="utf-8")
     for term in ("leadership brief", "CycloneDX", "KEV", "EPSS", "ai_usage", "hidden_text"):
         assert term in html, term
+
+
+def test_the_home_page_names_doctor_selftest_verdicts_and_the_newer_checks():
+    """UNVAR-148: the air-gapped preflight, the model self-test, the candidate verdicts, file
+    names in hidden_text and CI pipelines in deployment_exposure are named on the home page."""
+    html = (SITE / "index.html").read_text(encoding="utf-8")
+    text = re.sub(r"<[^>]+>", "", html)
+    for term in ("unvarnish doctor", "model selftest", "verdict"):
+        assert term in text, term
+
+    def row(scanner: str) -> str:
+        m = re.search(rf"<tr><td><code>{scanner}</code></td><td>(.*?)</td></tr>", html, re.S)
+        assert m, scanner
+        return m.group(1)
+
+    assert "file names" in row("hidden_text")
+    assert "GitHub Actions" in row("deployment_exposure")
+    assert ".gitlab-ci.yml" in row("deployment_exposure")
