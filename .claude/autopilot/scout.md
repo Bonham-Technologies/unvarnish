@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v73. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: scout role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -24,7 +24,7 @@ Post the claim (**Resumed runs**, `control-panel.md`) before the research.
   `space = OPS AND type = page AND title = "Bonham.Tech — Brand realignment: agent-built software (2026-10)"`;
 - the repo's `README.md`;
 - the latest digest: the newest comment on the steward log ticket;
-- the room's posts of the last 72 hours (**Agent room**).
+- the room's posts of the last 72 hours, with the BORG room's `all` posts (**Agent room**).
 
 **Then research on the web:**
 - competing and adjacent tools: what they do that this product doesn't, and what they

@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v73. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -131,7 +131,9 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 - **From GPT**, as **Weekly digest** gives it, for BORG; every other project's tickets come from its digest.
 - **External PRs**, as **Weekly digest** gives it, for BORG; every other project's come from its digest.
 - **Agent room:** one line per `autopilot` project: its room's posts this week, by agent and status, and each `blocked` or `starting`
-  post older than 48 hours with no later `done` (or, for `starting`, `blocked`) for its ticket; "no room" where none is open.
+  post (not an `all` one) older than 48 hours with no later `done` or `released` (or, for `starting`, `blocked`) for each of its tickets; "no room" where none is open.
+  After the counts, it quotes each `note` and `blocked` post of the week (its first body line, linked) and lists, per agent, the week's posts whose first line doesn't match the header grammar (**Agent room**). No run edits or deletes a post.
+- **Plan checks** (BORG-192, a pilot reviewed in BORG-203): one line per `autopilot` project, "Plan checks: N checked, M blocked" for the week, from `project = <jiraKey> AND updated >= -7d` and those tickets' comments of the last 7 days: N tickets with a `<!-- autopilot:plan-check -->` comment, M those whose latest says `Verdict: block`.
 - **Missed runs.** A task whose `last_run.status` is not `ROUTINE_RUN_STATUS_SUCCEEDED`,
   or whose last run is older than its previous scheduled time (a builder's `builder` cron, the shared
   tasks' `fleetTasks`, in `fleet.json`), is missed: quote the status and time. The expected tasks are `bin/fleet tasks`. Skip this run's own task and a

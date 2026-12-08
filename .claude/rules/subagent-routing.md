@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v73. Edit there and re-run bin/vendor-claude-setup. -->
 ## Subagent model routing
 Always pass an explicit `model` when spawning a subagent. Choose by how novel the task is, what a failure would cost, and whether success can be checked mechanically.
 
@@ -7,6 +7,8 @@ Always pass an explicit `model` when spawning a subagent. Choose by how novel th
 - **fable**: architecture and interface decisions; novel algorithms; debugging that opus already failed; final QC on substantial or high-risk changes.
 
 When unsure, pick the higher tier for work that writes code and the lower tier for read-only work.
+
+**Critics:** a plan or design critique runs on a different model from its author's (opus's goes to fable, any other's to opus; never the author's own, even as a fallback), so two runs of one model don't simply agree.
 
 **Escalation:** a sonnet failure goes to opus with the failure details, never a second sonnet attempt. If opus fails twice, handle it in the main session. Mention every escalation in your summary.
 

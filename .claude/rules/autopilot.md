@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v73. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -160,7 +160,7 @@ At the start of every run, after **Main must stay green**:
 
 - Find the tickets waiting on an owner merge or on auto-merge:
   `project = UNVAR AND labels in (needs-owner, needs-review, ap-merging) AND statusCategory != Done`.
-- For each one, read the PR linked in its comments:
+- For each one, read the PR linked in its comments (a To Do one **Plan check** blocked has none: leave it):
   `gh api repos/{owner}/{repo}/pulls/{n} --jq '{state, merged_at, auto_merge, base: .base.ref}'`.
   - **Merged** into `main`: remove the Jira label `needs-owner`, `needs-review` or `ap-merging`, comment that the PR
     merged, and move the ticket to Done.
@@ -183,7 +183,7 @@ model `fable`, read-only plus web):
 
 Either way, the session itself files the tickets and writes to Jira and Confluence: the
 analyst only reads. The builder's subagents follow `.claude/rules/subagent-routing.md`:
-`builder` sonnet, `reviewer` opus, `qc` fable.
+`builder` sonnet, `reviewer` opus, `qc` fable, the **Plan check** critic a model other than the plan's author's.
 
 **Fallback.** When the Agent tool doesn't offer a vendored type (`analyst`, `builder`,
 `reviewer`, `qc`), use the built-in `general-purpose` type with the model the vendored
