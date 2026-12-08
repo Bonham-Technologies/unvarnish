@@ -860,7 +860,6 @@ def test_locale_files_keep_the_other_rules():
 @pytest.mark.parametrize("line", ["adminPasswordSecret: grafana-admin",
                                   "tls.secret: my-tls-cert-name",
                                   "imagePullSecret: regcred-private",
-                                  "IMAGE_PULL_SECRET=regcred-private",
                                   "tls:\n  secret: app.creds-v2"])
 def test_a_key_naming_a_kubernetes_secret_object_is_not_a_secret(line: str):
     path = ".env" if "=" in line else "values.yaml"
@@ -875,10 +874,10 @@ def test_a_secret_named_key_with_a_random_looking_value_is_still_reported(value:
 
 
 def test_a_secret_name_reference_in_a_kubernetes_env_entry():
-    k8s = "env:\n  - name: TLS_SECRET\n    value: my-tls-cert-name\n"
+    k8s = "env:\n  - name: tlsSecret\n    value: my-tls-cert-name\n"
     assert scan_text("deploy.yaml", k8s) == []
-    assert scan_text("w.yaml", "env: [{name: TLS_SECRET, value: my-tls-cert-name}]\n") == []
-    k8s = f"env:\n  - name: TLS_SECRET\n    value: {CTRL_RANDOM}\n"
+    assert scan_text("w.yaml", "env: [{name: tlsSecret, value: my-tls-cert-name}]\n") == []
+    k8s = f"env:\n  - name: tlsSecret\n    value: {CTRL_RANDOM}\n"
     assert [m.raw for m in scan_text("deploy.yaml", k8s)] == [CTRL_RANDOM]
 
 
@@ -985,3 +984,78 @@ def test_example_hosts_and_docs_paths():
         assert secrets_mod.is_docs_path(path), path
     for path in ("app.py", "config.yaml", "requirements.txt"):
         assert not secrets_mod.is_docs_path(path), path
+
+
+# --- UNVAR-157 review: what the exclusions must not drop -----------------------------------
+@pytest.mark.parametrize("path, line", [
+    (".env", "JWT_SECRET=super-long-jwt-signing-secret"),
+    (".env", "SESSION_SECRET=keyboard-cat-session"),
+    (".env", "IMAGE_PULL_SECRET=regcred-private"),
+    ("config.yml", "client_secret: correct-horse-battery-staple"),
+    ("config.yml", "jwt-secret: correct-horse-battery-staple"),
+    ("config.yml", "clientsecret: correct-horse-battery-staple"),
+])
+def test_a_snake_or_upper_case_secret_key_holds_its_value(path: str, line: str):
+    # Only a camelCase `...Secret` or a dotted or bare `secret` key names a Secret object: a
+    # `.env` JWT_SECRET of words joined by "-" is the hardcoded secret it looks like.
+    value = line.split("=", 1)[-1].split(": ", 1)[-1]
+    assert [m.raw for m in scan_text(path, line + "\n")] == [value], line
+
+
+def test_a_snake_case_secret_in_a_kubernetes_env_entry_is_reported():
+    value = "jwt-signing-key-dev"
+    k8s = f"env:\n  - name: JWT_SECRET\n    value: {value}\n"
+    assert [m.raw for m in scan_text("deploy.yaml", k8s)] == [value]
+    flow = f"env: [{{name: JWT_SECRET, value: {value}}}]\n"
+    assert [m.raw for m in scan_text("w.yaml", flow)] == [value]
+
+
+@pytest.mark.parametrize("path", ["lang/.env", "i18n/settings.ini", "locales/app.conf",
+                                  "config/locale/.npmrc", "i18n/deploy.cfg"])
+def test_a_config_file_in_a_locale_directory_is_still_read(path: str):
+    # a translation is YAML, JSON or properties; an .env, INI or .npmrc file is config
+    assert [m.raw for m in scan_text(path, f"password = {CTRL_PW}\n")] == [CTRL_PW], path
+
+
+def test_a_documentation_example_reused_outside_docs_in_history_keeps_its_severity(
+    engagement: Engagement, tmp_path: Path
+):
+    pw = "Rq7Lm2" + "Xv9Tz4"
+    root = tmp_path / "hist"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    (root / "README.md").write_text(f"Clone https://admin:{pw}@example.com/repo.git\n")
+    (root / "app.py").write_text(f"DB = 'postgres://admin:{pw}@db.prod.lan/app'\n")
+    _commit(root, "leak", "Alice", "alice@example.com", "2026-01-05T10:00:00+00:00")
+    (root / "app.py").write_text("DB = None\n")
+    _commit(root, "scrub", "Alice", "alice@example.com", "2026-01-06T10:00:00+00:00")
+    ingest_tool(engagement, "hist", str(root), "repo")
+    out = _scan(engagement, "hist")
+    # the README still holds it, so the working-tree finding is the one reported
+    found = [f for f in out.findings if f.evidence[0].path == "README.md"]
+    assert len(found) == 1 and found[0].severity == Severity.critical
+    assert "example host" not in (found[0].evidence[0].note or "")
+
+
+def test_a_history_only_documentation_example_reused_in_code_is_high(
+    engagement: Engagement, tmp_path: Path
+):
+    pw = "Rq7Lm2" + "Xv9Tz4"
+    repo = _history_repo(tmp_path, {
+        "README.md": f"Clone https://admin:{pw}@example.com/repo.git\n",
+        "app.py": f"DB = 'postgres://admin:{pw}@db.prod.lan/app'\n",
+    })
+    ingest_tool(engagement, "hist", str(repo), "repo")
+    out = _scan(engagement, "hist")
+    found = [f for f in out.findings if f.title.endswith("in git history")]
+    assert len(found) == 1 and found[0].severity == Severity.high
+    assert "example host" not in (found[0].evidence[0].note or "")
+    # a documentation example alone in history is still low
+    pw2 = "Hb3Nc8" + "Wd5Kp1"
+    (tmp_path / "two").mkdir()
+    repo2 = _history_repo(tmp_path / "two", {
+        "README.md": f"Clone https://admin:{pw2}@example.com/repo.git\n"})
+    ingest_tool(engagement, "hist2", str(repo2), "repo")
+    out2 = _scan(engagement, "hist2")
+    low = [f for f in out2.findings if f.title.endswith("in git history")]
+    assert len(low) == 1 and low[0].severity == Severity.low

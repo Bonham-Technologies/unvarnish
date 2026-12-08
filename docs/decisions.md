@@ -2867,20 +2867,27 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 
 ## Less noise from unquoted secret values (UNVAR-157)
 
-- **Translation files are skipped by path for the unquoted-value rules only.** A file under
-  `locales/`, `locale/`, `i18n/`, `l10n/` or `lang/`, a `messages_*.properties` bundle, or a
-  YAML, JSON or properties file in a directory that holds a `.po` file (from the census, for
-  the tree and history alike) is not read by `config_assignment` or `kubernetes_env`, so
+- **Translation files are skipped by path for the unquoted-value rules only.** A YAML, JSON
+  or properties file under `locales/`, `locale/`, `i18n/`, `l10n/` or `lang/` or in a
+  directory that holds a `.po` file (from the census, for the tree and history alike), or a
+  `messages_*.properties` bundle, is not read by `config_assignment` or `kubernetes_env`, so
   `password: Passwort` is a label again. Every other rule still reads it, so a key with a
-  known shape or a quoted credential is still reported. *Cost if wrong:* an unquoted secret
-  committed in a translation file is reported only if gitleaks or another rule finds it.
-- **A key ending in `secret`, `secretName` or `secretRef` (any case) whose value reads as a
-  Kubernetes object name is a reference, not a secret.** The value must be DNS-1123
+  known shape or a quoted credential is still reported, and an `.env`, INI, `.conf` or
+  `.npmrc` file in such a directory is config, read as before (review). *Cost if wrong:* an
+  unquoted secret committed in a translation file is reported only if gitleaks or another
+  rule finds it.
+- **A Helm or Kubernetes key ending in `Secret`, `secretName` or `secretRef` whose value
+  reads as a Kubernetes object name is a reference, not a secret.** The key is camelCase
+  (`adminPasswordSecret`, `imagePullSecret`) or a dotted or bare lowercase `secret`
+  (`tls.secret`); a snake, kebab or upper case key (`JWT_SECRET`, `client_secret`,
+  `jwt-secret`) holds its value, since `JWT_SECRET=keyboard-cat-session` in an `.env` file is
+  the hardcoded secret it looks like (review: any case dropped it). The value must be DNS-1123
   (lowercase letters, digits, `-` and `.`, at most 253 characters), have at least two parts
   joined by `-` or `.`, and no part of 8 or more characters that mixes letters and digits:
   `grafana-admin` and `my-tls-cert-name` are names, `k8x2m9q4w7e1r5t3`, lowercase hex and a
-  UUID are not. *Cost if wrong:* a passphrase of lowercase words joined by `-` under
-  `client_secret` or `jwt_secret` is missed.
+  UUID are not. *Cost if wrong:* a passphrase of lowercase words joined by `-` under a
+  camelCase `clientSecret` or a bare `secret:` is missed, and an upper case
+  `IMAGE_PULL_SECRET=regcred-private` is reported.
 - **Names public by design come from `client_exposure`'s `public_names` default, imported,
   not copied.** `secrets.PUBLIC_NAMES` is that list and `is_public_name` the one test both
   scanners use; a key holding one is never reported by the unquoted rules. The secrets
@@ -2899,7 +2906,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   README, a Markdown, reStructuredText or AsciiDoc file, or a file under `docs/` or `doc/`,
   with a host under `example.com`, `.net` or `.org`, or the `.example`, `.test`, `.invalid`
   or `.localhost` names (RFC 2606), or `localhost`; both URL rules. A value found also
-  outside such a file keeps its severity, and the note says why it is low. *Cost if wrong:* a
+  outside such a file, in the working tree or in any commit, keeps its severity, and the
+  note says why it is low. *Cost if wrong:* a
   real password reused in a README example is ranked low.
 - **A flow-mapping value ends before `,` or `}` whatever the blanks after `{` or `,`.** The
   rule now consumes the `{` or `,` and any blanks instead of looking back one blank, so an

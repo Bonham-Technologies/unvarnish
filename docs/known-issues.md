@@ -457,15 +457,16 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   start of that long one shows in the excerpt.
   Two rules matching the same value on one line make one match, so a value repeated on one
   line counts once in the "more occurrences" note.
-- [UNVAR-157] The unquoted secret rules skip translation files by path only: a directory
-  named `locales`, `locale`, `i18n`, `l10n` or `lang`, a `messages_*.properties` bundle, or a
-  YAML, JSON or properties file in a directory holding a `.po` file in the working tree. A
-  real secret in such a file is reported only by the other rules (quoted values, known key
-  shapes, gitleaks), and a translation file anywhere else is still read. A key ending in
-  `secret` (any case, `client_secret` and `jwt_secret` included) whose value reads as a
-  Kubernetes object name (lowercase words joined by `-` or `.`, none a run of 8 or more
-  characters mixing letters and digits) is not reported, so a passphrase such as
-  `correct-horse-battery` under such a key is missed. A key holding a `public_names` entry
+- [UNVAR-157] The unquoted secret rules skip translation files by path only: a YAML, JSON
+  or properties file in a directory named `locales`, `locale`, `i18n`, `l10n` or `lang` or
+  holding a `.po` file in the working tree, or a `messages_*.properties` bundle. A real
+  secret in such a file is reported only by the other rules (quoted values, known key
+  shapes, gitleaks), and a translation file anywhere else is still read. A camelCase key
+  ending in `Secret` (`clientSecret` included) or a dotted or bare `secret` key whose value
+  reads as a Kubernetes object name (lowercase words joined by `-` or `.`, none a run of 8
+  or more characters mixing letters and digits) is not reported, so a passphrase such as
+  `correct-horse-battery` under such a key is missed; `JWT_SECRET` and `client_secret` are
+  read as before. A key holding a `public_names` entry
   (`ANON_KEY`, `PUBLISHABLE`, `FIREBASE_API_KEY`, ...) is never reported by these rules;
   the list is `client_exposure`'s default, and a list set in `engagement.yaml` does not
   change it. The two-line Kubernetes `env` form is reported only in a list whose parent
@@ -474,8 +475,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `parameters:` list is missed; the one-line flow form is read wherever it is. A URL
   password on a reserved example host (`example.com`, `.example`, `.test`, `.invalid`,
   `localhost`) in a README, a Markdown, reStructuredText or AsciiDoc file or a `docs/`
-  directory is low severity, unless the same value is also found outside one in the working
-  tree.
+  directory is low severity, unless the same value is also found outside one, in the
+  working tree or in git history.
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through
   the files in it: an empty directory with a hidden character in its name is not reported.
   Gitignored files and tool caches are not checked, and runs of variation selectors or

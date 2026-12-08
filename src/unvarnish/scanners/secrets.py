@@ -177,8 +177,11 @@ def is_public_name(name: str, public_names: Iterable[str] = PUBLIC_NAMES) -> boo
 
 # A key that names a Kubernetes Secret object (`adminPasswordSecret`, `tls.secret`,
 # `imagePullSecret`, `secretName`, `secretRef`), and a value shaped like an object name
-# (DNS-1123: lowercase letters, digits, "-" and ".", at most 253 characters).
-SECRET_REF_KEY_RE = re.compile(r"(?i)secret(?:name|ref)?$")
+# (DNS-1123: lowercase letters, digits, "-" and ".", at most 253 characters). Only the Helm
+# and Kubernetes spellings: a camelCase `...Secret`, or a dotted or bare lowercase `secret`.
+# A snake, kebab or upper case `JWT_SECRET`, `client_secret` or `jwt-secret` holds its value,
+# and in an `.env` file words joined by "-" are the hardcoded secret they look like.
+SECRET_REF_KEY_RE = re.compile(r"(?:(?<=[a-z0-9])Secret|(?<![^.])secret)(?:Name|Ref)?$")
 DNS1123_NAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 NAME_PART_RE = re.compile(r"[.-]")
 MIN_RANDOM_PART = 8
@@ -209,15 +212,19 @@ LOCALE_SUFFIXES = {".yaml", ".yml", ".json", ".properties"}
 
 
 def is_locale_path(path: str, po_dirs: Collection[str] = ()) -> bool:
-    """A file of translated strings: under a locale directory, a Java `messages_*.properties`
-    bundle, or a YAML, JSON or properties file in a directory that holds `.po` files."""
+    """A file of translated strings: a YAML, JSON or properties file under a locale
+    directory or in a directory that holds `.po` files, or a Java `messages_*.properties`
+    bundle."""
     p = PurePosixPath(path)
     name = p.name.lower()
-    if any(part.lower() in LOCALE_DIRS for part in p.parts[:-1]):
-        return True
     if name.startswith("messages_") and name.endswith(".properties"):
         return True
-    return p.suffix.lower() in LOCALE_SUFFIXES and str(p.parent) in po_dirs
+    # translations are YAML, JSON or properties: an .env, INI or .npmrc file is config
+    # wherever it sits
+    if p.suffix.lower() not in LOCALE_SUFFIXES:
+        return False
+    return (any(part.lower() in LOCALE_DIRS for part in p.parts[:-1])
+            or str(p.parent) in po_dirs)
 
 
 def po_directories(paths: Iterable[str]) -> set[str]:
@@ -1006,6 +1013,7 @@ class SecretsScanner:
 
         history: dict[str, SecretMatch] = {}
         history_counts: dict[str, int] = {}
+        history_real: set[str] = set()  # values found in history outside a docs example
         if is_git_repo(ctx.source_root):
             try:
                 stream = git_lines(HISTORY_LOG_ARGS, ctx.source_root)
@@ -1014,6 +1022,8 @@ class SecretsScanner:
                     fp = fingerprint_of(m)
                     history.setdefault(fp, m)
                     history_counts[fp] = history_counts.get(fp, 0) + 1
+                    if not m.doc_example:
+                        history_real.add(fp)
                     line_groups.setdefault((m.commit, m.path, m.line_text), []).append(m)
             except GitError:
                 pass  # history unavailable; working-tree findings still stand
@@ -1031,7 +1041,7 @@ class SecretsScanner:
                 note += f"; also appears in {plural(history_counts[fp], 'commit')} in git history"
             excerpt = redact_line(m.line_text, line_groups[_line_key(m)])
             severity = rule.severity
-            if all(o.doc_example for o in ms):
+            if all(o.doc_example for o in ms) and fp not in history_real:
                 severity = Severity.low
                 note += f"; {DOC_EXAMPLE_NOTE}"
             findings.append(self._finding(ctx, rule, m, fp, severity, rule.title,
@@ -1044,11 +1054,12 @@ class SecretsScanner:
             rule = _rule(m.rule)
             sha = (m.commit or "unknown")[:12]
             note = f"fingerprint {fp}; " + history_note(sha, m.path, skipped.get(m.path))
-            if m.doc_example:
+            doc_example = fp not in history_real  # every occurrence is a docs example
+            if doc_example:
                 note += f"; {DOC_EXAMPLE_NOTE}"
             excerpt = redact_line(m.line_text, line_groups[(m.commit, m.path, m.line_text)])
             findings.append(self._finding(ctx, rule, m, fp,
-                                          Severity.low if m.doc_example else Severity.high,
+                                          Severity.low if doc_example else Severity.high,
                                           f"{rule.title} in git history", note, excerpt,
                                           history=True))
         if ctx.options.get("use_gitleaks", True) is not False:
