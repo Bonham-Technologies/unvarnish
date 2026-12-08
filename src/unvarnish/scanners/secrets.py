@@ -200,30 +200,48 @@ def names_a_secret_object(key: str, raw: str) -> bool:
                    and any(c.isalpha() for c in p) for p in parts)
 
 
-def unquoted_noise(key: str, raw: str) -> bool:
-    """True when an unquoted value under `key` is no secret: a public-by-design name, or a
-    reference to a Kubernetes Secret by its name."""
-    return is_public_name(key) or names_a_secret_object(key, raw)
+def unquoted_noise(path: str, key: str, raw: str) -> bool:
+    """True when an unquoted value under `key` is no secret: a public-by-design name, or, in
+    a YAML file, a reference to a Kubernetes Secret by its name. A Secret is named only in a
+    manifest or values file: in a properties, `.env` or INI file (or free text, `path` "")
+    `jwt.secret=acme-portal-signing-key` is the hardcoded secret it looks like."""
+    return is_public_name(key) or (is_yaml_path(path) and names_a_secret_object(key, raw))
 
 
 # Translation files (UNVAR-157): `password: Passwort` there is a label, not a credential.
 LOCALE_DIRS = {"locales", "locale", "i18n", "l10n", "lang"}
 LOCALE_SUFFIXES = {".yaml", ".yml", ".json", ".properties"}
+# Deployment and application config is never a translation, wherever it sits: a compose
+# file, Spring `application*`/`bootstrap*` config, Helm values and charts, Kubernetes
+# manifests, and anything under a deployment directory (UNVAR-157 QC).
+DEPLOY_DIRS = {"k8s", "kubernetes", "helm", "charts", "deploy", ".github"}
+DEPLOY_NAME_RE = re.compile(
+    r"(?i)docker-compose.*|compose.*\.ya?ml|(?:application|bootstrap).*\.(?:properties|ya?ml)"
+    r"|values.*\.ya?ml|deployment.*|chart\.ya?ml|kustomization\.ya?ml|helmfile.*")
+
+
+def is_deploy_config_path(path: str) -> bool:
+    p = PurePosixPath(path)
+    return (DEPLOY_NAME_RE.fullmatch(p.name) is not None
+            or any(part.lower() in DEPLOY_DIRS for part in p.parts[:-1]))
 
 
 def is_locale_path(path: str, po_dirs: Collection[str] = ()) -> bool:
-    """A file of translated strings: a YAML, JSON or properties file under a locale
-    directory or in a directory that holds `.po` files, or a Java `messages_*.properties`
-    bundle."""
+    """A file of translated strings: a YAML, JSON or properties file whose parent or
+    grandparent is a locale directory (`locales/de.yml`, `locales/de/messages.yml`) or whose
+    directory holds `.po` files, or a Java `messages_*.properties` bundle. Deployment and
+    application config (`is_deploy_config_path`) never is."""
     p = PurePosixPath(path)
     name = p.name.lower()
+    if is_deploy_config_path(path):
+        return False
     if name.startswith("messages_") and name.endswith(".properties"):
         return True
     # translations are YAML, JSON or properties: an .env, INI or .npmrc file is config
     # wherever it sits
     if p.suffix.lower() not in LOCALE_SUFFIXES:
         return False
-    return (any(part.lower() in LOCALE_DIRS for part in p.parts[:-1])
+    return (any(part.lower() in LOCALE_DIRS for part in p.parts[-3:-1])
             or str(p.parent) in po_dirs)
 
 
@@ -436,12 +454,32 @@ def _yaml_scalar(text: str) -> str:
     return text.split(" #", 1)[0].strip()
 
 
-# A block key with no value on its line (`env:`, `- env:`), which opens a nested block.
+# A block key with no value on its line (`env:`, `- env:`), which opens a nested block: at
+# most an anchor and a tag (`&env`, `!!str`), then a block-scalar indicator (`|`, `>-`,
+# `|2+`) whose text a Helm `tpl` renders as YAML (`extraEnv: |`), then a comment.
 BLOCK_KEY_RE = re.compile(
-    r"^([ \t]*)(-[ \t]+)?['\"]?([\w.-]{1,128})['\"]?[ \t]*:(?:[ \t]+[&!]\S{0,128})?"
-    r"[ \t\r]*(?:#.*)?$")
+    r"^([ \t]*)(-[ \t]+)?['\"]?([\w.-]{1,128})['\"]?[ \t]*:(?:[ \t]+[&!]\S{0,128}){0,2}"
+    r"(?:[ \t]+[|>][+-]?\d?[+-]?)?[ \t\r]*(?:#.*)?$")
+# The start of a line's key, after its indent and any "- ".
+KEY_START_RE = re.compile(r"[ \t]*(?:-[ \t]+)?")
 ITEM_RE = re.compile(r"^[ \t]*-(?:[ \t]|$)")
 ENV_KEY_RE = re.compile(r"(?i)env")  # env, extraEnv, extraEnvVars, environment
+
+
+BLOCK_PROPERTY_CHARS = ("&", "!", "|", ">")
+
+
+def _opens_block(line: str) -> bool:
+    """A line that ends in a key with no value (`"my key":`, `{{ .Values.k }}: |`), read or
+    not: its comment, then up to three anchors, tags and block indicators, come off, and what
+    is left ends in ":". Plain string operations, so a long line stays linear."""
+    text = line.split(" #", 1)[0].split("\t#", 1)[0].rstrip()
+    for _ in range(3):
+        head, _sep, last = text.rpartition(" ")
+        if not head or not last.startswith(BLOCK_PROPERTY_CHARS):
+            break
+        text = head.rstrip()
+    return text.endswith(":")
 
 
 class KubeEnvTracker:
@@ -455,7 +493,8 @@ class KubeEnvTracker:
     def __init__(self) -> None:
         self.column: int | None = None
         self.name = ""
-        self.parents: list[tuple[int, str]] = []  # open block keys: (column, key)
+        # open block keys: (column, key), the key None when it could not be read
+        self.parents: list[tuple[int, str | None]] = []
 
     def observe(self, line: str) -> None:
         """Track the block keys open at `line`, whether or not it is an added line."""
@@ -469,9 +508,13 @@ class KubeEnvTracker:
             self.parents.pop()
         if m := BLOCK_KEY_RE.match(line):
             self.parents.append((len(m.group(1)) + len(m.group(2) or ""), m.group(3)))
+        elif _opens_block(line):  # a key it cannot read: the parent is not known (fail safe)
+            self.parents.append((KEY_START_RE.match(line).end(), None))  # type: ignore[union-attr]
 
     def in_env_list(self) -> bool:
-        return not self.parents or ENV_KEY_RE.search(self.parents[-1][1]) is not None
+        if not self.parents or self.parents[-1][1] is None:
+            return True
+        return ENV_KEY_RE.search(self.parents[-1][1]) is not None
 
     def feed(self, line: str) -> str | None:
         column, self.column = self.column, None
@@ -789,7 +832,7 @@ def _match_line(
         return out
     for m in rule.pattern.finditer(text):
         raw = m.group(rule.value_group) if rule.value_group else m.group(0)
-        if rule.name in UNQUOTED_RULES and unquoted_noise(m.group("key"), raw):
+        if rule.name in UNQUOTED_RULES and unquoted_noise(path, m.group("key"), raw):
             continue
         if _accepts(rule, raw):
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
@@ -812,7 +855,7 @@ def _kube_env_match(tracker: KubeEnvTracker | None, path: str, lineno: int | Non
     rule = _rule("kubernetes_env")
     if raw is None or len(raw) < 8 or not _accepts(rule, raw) or raw not in text:
         return []
-    if unquoted_noise(tracker.name, raw):
+    if unquoted_noise(path, tracker.name, raw):
         return []
     return [SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw, line_text=text,
                         commit=commit)]

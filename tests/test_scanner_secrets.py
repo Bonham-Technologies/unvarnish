@@ -922,12 +922,19 @@ def test_public_by_design_names_are_shared_with_client_exposure():
     from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 
     assert secrets_mod.PUBLIC_NAMES is DEFAULT_SCANNER_OPTIONS["client_exposure"]["public_names"]
-    for path, line in ((".env", f"NEXT_PUBLIC_FIREBASE_API_KEY={FIREBASE_KEY}"),
-                       (".env", f"VITE_SUPABASE_ANON_KEY={CTRL_RANDOM}"),
-                       ("app.yaml", f"stripe_publishable_key: {CTRL_RANDOM}"),
-                       ("w.yaml", f"env: [{{name: MAPBOX_TOKEN, value: {CTRL_RANDOM}}}]"),
-                       ("d.yaml", f"env:\n  - name: RECAPTCHA_SITE_KEY\n    value: {CTRL_RANDOM}")):
+    # each name was reported before UNVAR-157, and its control (the public part swapped for
+    # a private one) still is, so no case passes for a reason other than the public name
+    for path, line, control in (
+            (".env", f"NEXT_PUBLIC_FIREBASE_API_KEY={FIREBASE_KEY}", "FIREBASE_API_KEY"),
+            ("app.yaml", f"stripe_publishable_api_key: {CTRL_RANDOM}", "publishable"),
+            ("w.yaml", f"env: [{{name: MAPBOX_TOKEN, value: {CTRL_RANDOM}}}]", "MAPBOX"),
+            ("d.yaml", f"env:\n  - name: STRIPE_PUBLISHABLE_API_KEY\n    value: {CTRL_RANDOM}",
+             "PUBLISHABLE"),
+            ("d.yaml", f"env:\n  - name: POSTHOG_KEY_TOKEN\n    value: {CTRL_RANDOM}",
+             "POSTHOG_KEY")):
         assert scan_text(path, line + "\n") == [], line
+        private = line.replace(control, "PRIVATE_API_KEY" if "_KEY" in control else "private")
+        assert scan_text(path, private + "\n") != [], private
     assert [m.raw for m in scan_text(".env", f"FIREBASE_ADMIN_API_KEY={FIREBASE_KEY}\n")] \
         == [FIREBASE_KEY]
 
@@ -951,7 +958,11 @@ def test_unquoted_rules_stay_linear_on_a_long_aligned_flow_line():
     size = 200_000
     for line in ("{" + " " * size + "x", ", " * (size // 2) + "token: x y",
                  "{a: 1," + " " * size + "password: x y}", "{ password: " * (size // 12),
-                 "- name: x\n" * 1000 + "  value: y"):
+                 "- name: x\n" * 1000 + "  value: y",
+                 # block keys with indicators, and keys the tracker cannot read (QC)
+                 "env:" + " " * size + "x", "env:" + "\t" * size + "|x",
+                 "env:" + " &a" * (size // 3) + " x", " " * size + "env:",
+                 "a: " + "!x " * (size // 3) + ":", ":a" * (size // 2)):
         start = time.perf_counter()
         scan_text("c.yaml", line + "\n")
         assert time.perf_counter() - start < 1, line[:20]
@@ -1059,3 +1070,73 @@ def test_a_history_only_documentation_example_reused_in_code_is_high(
     out2 = _scan(engagement, "hist2")
     low = [f for f in out2.findings if f.title.endswith("in git history")]
     assert len(low) == 1 and low[0].severity == Severity.low
+
+
+# --- UNVAR-157 QC: what the exclusions must not drop, second pass --------------------------
+@pytest.mark.parametrize("path, line, value", [
+    ("src/main/resources/application.properties",
+     "jwt.secret=acme-portal-jwt-signing-secret", "acme-portal-jwt-signing-secret"),
+    (".env", "secret=prod-db-pass-2024", "prod-db-pass-2024"),
+    ("settings.ini", "app.secret = prod-db-pass-2024", "prod-db-pass-2024"),
+    ("app.conf", "clientSecret=prod-db-pass-2024", "prod-db-pass-2024"),
+])
+def test_a_secret_object_name_is_read_only_in_yaml(path: str, line: str, value: str):
+    # A Kubernetes Secret is named in a YAML manifest or values file; in a properties, .env
+    # or INI file the same words joined by "-" are the hardcoded secret they look like.
+    assert [m.raw for m in scan_text(path, line + "\n")] == [value], path
+    # the masking of model prompts reads the same rules, by the file's path
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    assert value not in ToolSecrets().mask_text(path, line + "\n")
+
+
+@pytest.mark.parametrize("opener", ["extraEnv: |", "extraEnv: |-", "extraEnv: >+2",
+                                    "extraEnv: &env |", "extraEnv: !!str |",
+                                    "extraEnv: |  # rendered by tpl"])
+def test_an_env_list_in_a_helm_block_scalar_is_read(opener: str):
+    text = f"grafana:\n  {opener}\n    - name: DB_PASSWORD\n      value: {CTRL_PW}\n"
+    assert [m.raw for m in scan_text("values.yaml", text)] == [CTRL_PW], opener
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, "+++ b/values.yaml",
+                                       *("+" + t for t in text.splitlines())]))
+    assert [m.raw for m in history] == [CTRL_PW], opener
+
+
+@pytest.mark.parametrize("opener", ['"extra env vars":', "app/config:", "{{ .Values.k }}:",
+                                    "x" * 200 + ":"])
+def test_an_unreadable_block_key_makes_the_parent_unknown(opener: str):
+    # a key the tracker cannot read could be an env list: fail safe, as with no parent
+    text = f"params:\n  {opener}\n    - name: DB_PASSWORD\n      value: {CTRL_PW}\n"
+    assert [m.raw for m in scan_text("values.yaml", text)] == [CTRL_PW], opener
+    # a readable non-env parent still ends it
+    text = f"params:\n  settings:\n    - name: DB_PASSWORD\n      value: {CTRL_PW}\n"
+    assert scan_text("values.yaml", text) == []
+
+
+@pytest.mark.parametrize("path, text", [
+    ("lang/docker-compose.yml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("i18n/compose.yaml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("services/i18n/src/main/resources/application.properties",
+     f"spring.datasource.password={CTRL_PW}\n"),
+    ("i18n/application-prod.yml", f"password: {CTRL_PW}\n"),
+    ("services/i18n/k8s/deployment.yaml",
+     f"env:\n  - name: DB_PASSWORD\n    value: {CTRL_PW}\n"),
+    ("locales/values.yaml", f"password: {CTRL_PW}\n"),
+    ("locale/Chart.yaml", f"password: {CTRL_PW}\n"),
+    ("lang/helm/de.yaml", f"password: {CTRL_PW}\n"),
+    ("i18n/deploy/de.yml", f"password: {CTRL_PW}\n"),
+    ("charts/app/locales/de.yaml", f"password: {CTRL_PW}\n"),
+    ("i18n/a/b/c.yml", f"password: {CTRL_PW}\n"),
+    ("po/docker-compose.yml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+])
+def test_deployment_config_and_deep_files_are_not_translations(path: str, text: str):
+    po = {"po"}
+    assert [m.raw for m in scan_text(path, text, po_dirs=po)] == [CTRL_PW], path
+    assert not secrets_mod.is_locale_path(path, po), path
+
+
+@pytest.mark.parametrize("path", ["locales/de.yml", "locales/de/messages.yml",
+                                  "config/locales/de.yml", "app/i18n/fr/common.json",
+                                  "Lang/de.properties"])
+def test_a_locale_directory_counts_as_the_parent_or_grandparent(path: str):
+    assert secrets_mod.is_locale_path(path), path
+    assert scan_text(path, LOCALE_DE) == [], path

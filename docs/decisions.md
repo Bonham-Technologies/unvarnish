@@ -2868,20 +2868,31 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 ## Less noise from unquoted secret values (UNVAR-157)
 
 - **Translation files are skipped by path for the unquoted-value rules only.** A YAML, JSON
-  or properties file under `locales/`, `locale/`, `i18n/`, `l10n/` or `lang/` or in a
-  directory that holds a `.po` file (from the census, for the tree and history alike), or a
+  or properties file whose parent or grandparent directory is `locales/`, `locale/`,
+  `i18n/`, `l10n/` or `lang/` (`locales/de.yml`, `locales/de/messages.yml`), or whose
+  directory holds a `.po` file (from the census, for the tree and history alike), or a
   `messages_*.properties` bundle, is not read by `config_assignment` or `kubernetes_env`, so
   `password: Passwort` is a label again. Every other rule still reads it, so a key with a
   known shape or a quoted credential is still reported, and an `.env`, INI, `.conf` or
-  `.npmrc` file in such a directory is config, read as before (review). *Cost if wrong:* an
-  unquoted secret committed in a translation file is reported only if gitleaks or another
-  rule finds it.
+  `.npmrc` file in such a directory is config, read as before (review). A locale directory
+  deeper up (`services/i18n/src/main/resources/`) does not count, and deployment or
+  application config is never a translation wherever it sits: `docker-compose*`,
+  `compose*.yml`, `application*` and `bootstrap*` properties or YAML, `values*.yaml`,
+  `deployment*`, `Chart.yaml`, `kustomization.yaml`, `helmfile*`, and anything under a
+  `k8s/`, `kubernetes/`, `helm/`, `charts/`, `deploy/` or `.github/` directory (QC: a
+  service named `i18n` or a `lang/docker-compose.yml` lost its real secrets). *Cost if
+  wrong:* an unquoted secret committed in a translation file is reported only if gitleaks or
+  another rule finds it; translations nested three or more levels under a locale directory
+  (`config/locales/views/users/de.yml`) are read as config again, so their labels are
+  noise.
 - **A Helm or Kubernetes key ending in `Secret`, `secretName` or `secretRef` whose value
   reads as a Kubernetes object name is a reference, not a secret.** The key is camelCase
   (`adminPasswordSecret`, `imagePullSecret`) or a dotted or bare lowercase `secret`
   (`tls.secret`); a snake, kebab or upper case key (`JWT_SECRET`, `client_secret`,
   `jwt-secret`) holds its value, since `JWT_SECRET=keyboard-cat-session` in an `.env` file is
-  the hardcoded secret it looks like (review: any case dropped it). The value must be DNS-1123
+  the hardcoded secret it looks like (review: any case dropped it). Only in a YAML file: a
+  Secret is named in a manifest or values file, so `jwt.secret=acme-portal-signing-key` in a
+  properties, `.env` or INI file is reported (QC). The value must be DNS-1123
   (lowercase letters, digits, `-` and `.`, at most 253 characters), have at least two parts
   joined by `-` or `.`, and no part of 8 or more characters that mixes letters and digits:
   `grafana-admin` and `my-tls-cert-name` are names, `k8x2m9q4w7e1r5t3`, lowercase hex and a
@@ -2899,11 +2910,16 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **The two-line Kubernetes `env` form needs an env parent.** The tracker keeps the open block
   keys (a list item may sit at its parent's column) and reports a `name:`/`value:` pair only
   when the nearest parent key holds `env`, or when no parent is known (a file that is the
-  list, a history hunk that starts inside it; context lines in a hunk count). *Cost if
+  list, a history hunk that starts inside it; context lines in a hunk count). A block key
+  may carry an anchor, a tag and a block-scalar indicator (`extraEnv: |`, `|-`, `>2`), so a
+  Helm env list rendered by `tpl` is read; a line that ends in a key the tracker cannot
+  read (`"extra env":`, `{{ .Values.k }}:`, a key over 128 characters) makes the parent
+  unknown, so its list is read rather than taking the outer parent's verdict (QC). *Cost if
   wrong:* a literal secret in a helmfile `set:`, an Azure Pipelines `variables:` or an Argo
-  `parameters:` list is missed.
+  `parameters:` list is missed; a `name:`/`value:` list under an unreadable key is noise.
 - **A URL password on a reserved example host in documentation is low, not dropped.** A
-  README, a Markdown, reStructuredText or AsciiDoc file, or a file under `docs/` or `doc/`,
+  README, a Markdown, reStructuredText or AsciiDoc file, or a file under `docs/`, `doc/` or
+  `documentation/`,
   with a host under `example.com`, `.net` or `.org`, or the `.example`, `.test`, `.invalid`
   or `.localhost` names (RFC 2606), or `localhost`; both URL rules. A value found also
   outside such a file, in the working tree or in any commit, keeps its severity, and the
