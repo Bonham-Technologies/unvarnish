@@ -1478,3 +1478,152 @@ def test_redaction_never_cuts_a_name_out_of_its_code_span(tmp_path):
         assert note.count("`") % 2 == 0, note
         assert "](" not in re.sub(r"`[^`]*`", "", note), note
         assert "hunter2xyz" not in note, note
+
+
+# --- UNVAR-156: mixed-form, multi-pair and continued ENV and ARG lines ------------------------
+
+def _odd(seed: str, n: int = 16) -> str:
+    """A value with no hex digit, vowel or `s`, so none of its 4-character windows can turn up
+    in a fingerprint or in the scanner's own wording."""
+    alphabet = "GHJKMNPQRTVWXYZghjkmnpqrtvwxyz"
+    return "".join(alphabet[b % len(alphabet)] for b in hashlib.sha256(seed.encode()).digest()[:n])
+
+
+O1, O2, O3, O_SHORT = _odd("o1"), _odd("o2"), _odd("o3"), _odd("short", 6)
+
+
+@pytest.mark.parametrize("text, secrets, rule, line, withheld", [
+    # Docker refuses a bare word after `KEY=value`; read from it on as the legacy form.
+    (f"ENV API_TOKEN={O1} DB_PASSWORD {O2}\n", (O1, O2), "dockerfile_secret_literal", 3, True),
+    (f"ENV A=x DB_PASSWORD {O1} {O2}\n", (O1, O2), "dockerfile_secret_literal", 3, True),
+    # A value word that looks like a secret-named key is not reported as a key.
+    (f"ENV A=x DB_PASSWORD {O1}_TOKEN\n", (O1,), "dockerfile_secret_literal", 3, True),
+    (f'ENV A=1 PASSWORD={O_SHORT} TOKEN="{O1} {O2}"\n', (O_SHORT, O1, O2),
+     "dockerfile_secret_literal", 3, False),
+    (f"ENV DB_PASSWORD {O1} {O2}  {O3}\n", (O1, O2, O3), "dockerfile_secret_literal", 3,
+     False),
+    # Continued lines: a value split over two lines, quoted, glued or in the legacy form.
+    (f'ENV A=1 \\\n    DB_PASSWORD={O1} \\\n    API_TOKEN="{O2} \\\n    {O3}"\n',
+     (O1, O2, O3), "dockerfile_secret_literal", 5, True),
+    (f"ENV API_TOKEN={O1}\\\n{O2} B=2\n", (O1, O2), "dockerfile_secret_literal", 3, True),
+    (f"ENV DB_PASSWORD {O1} \\\n    {O2}\n", (O1, O2), "dockerfile_secret_literal", 3, True),
+    (f"ARG X=1 \\\n    NPM_TOKEN={O1}\\\n{O2}\n", (O1, O2), "dockerfile_secret_literal", 4,
+     True),
+    (f'ARG NPM_TOKEN="{O1} \\\n  {O2}" B=1\n', (O1, O2), "dockerfile_secret_literal", 3,
+     True),
+    (f"ARG X=1 \\\n    NPM_TOKEN=$X{O1}\\\n{O2}_TOKEN\n", (O1, O2),
+     "dockerfile_secret_build_arg", 4, True),
+    # ARG has no legacy form: a word after a bare secret name, or after an empty `X=`, is
+    # read by Docker as another name, but may be the value its writer meant.
+    (f"ARG DB_PASSWORD {O1}\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f"ARG NPM_TOKEN {O1} API_TOKEN={O2}\n", (O1, O2), "dockerfile_secret_literal", 3, True),
+    (f"ARG X= {O1} NPM_TOKEN\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    # A word shlex runs across a line start: an escaped space or tab, or a character that is
+    # whitespace to Python but not to shlex (NBSP, \v, \f), is no word break.
+    (f"ENV API_TOKEN={O1}\\ \\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\\\t\\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ARG API_TOKEN={O1}\\ \\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\\\n\xa0{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\x0b\\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    (f"ENV API_TOKEN={O1}\x0c\\\n{O3} DB_PASSWORD={O2}\n", (O1, O2, O3),
+     "dockerfile_secret_literal", 4, True),
+    # A plain bare word after `KEY=value` does not hide the secret-named pairs after it.
+    (f"ENV A=x B DB_PASSWORD={O1}\n", (O1,), "dockerfile_secret_literal", 3, True),
+    (f"ENV A=x NOTE hello API_TOKEN={O2}\n", (O2,), "dockerfile_secret_literal", 3, True),
+    (f"ENV A=x \\\n  B \\\n  DB_PASSWORD={O1}\n", (O1,), "dockerfile_secret_literal", 5,
+     True),
+    (f"ENV A=x NOTE DB_URL=postgres://u:{O1}@h/db\n", (O1,), "dockerfile_secret_literal", 3,
+     True),
+    # ...nor a bare secret name after it, the value word it may carry included.
+    (f"ENV A=x B DB_PASSWORD {O1}\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f'ENV A=x B DB_PASSWORD "{O1}"\n', (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f"ENV A=x B \\\n  DB_PASSWORD {O1}\n", (O1,), "dockerfile_secret_build_arg", 4, True),
+    (f"ENV A=x NOTE hello API_TOKEN {O1}\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f"ENV A=x B C=1 API_TOKEN {O1} DB_PASSWORD={O2}\n", (O1, O2),
+     "dockerfile_secret_build_arg", 3, True),
+    # A legacy secret value holding a URL: the words before the URL are the secret too.
+    (f"ENV DB_PASSWORD {O1} postgres://u:{O2}@h/db\n", (O1, O2),
+     "dockerfile_secret_literal", 3, False),
+], ids=["mixed", "mixed-plain-first", "mixed-value-like-a-key", "multi-pair", "legacy-spaces",
+        "env-continued-quoted", "env-glued", "legacy-continued", "arg-glued",
+        "arg-continued-quoted", "arg-glued-dollar", "arg-bare-then-word", "arg-bare-then-pair",
+        "arg-empty-then-word", "escaped-space-cut", "escaped-tab-cut", "arg-escaped-space-cut",
+        "nbsp-cut", "vt-cut", "ff-cut", "bare-word-then-pair", "bare-words-then-pair",
+        "bare-word-continued-then-pair", "bare-word-then-url", "bare-word-then-bare-name",
+        "bare-word-then-bare-name-quoted", "bare-word-continued-then-bare-name",
+        "bare-words-then-bare-name", "bare-word-then-bare-name-and-pair",
+        "legacy-url-after-words"])
+def test_no_fragment_of_a_dockerfile_env_value_survives(tmp_path: Path, text: str,
+                                                        secrets: tuple[str, ...], rule: str,
+                                                        line: int, withheld: bool):
+    """UNVAR-156: the value Docker reads and the span redacted agree, and where the parse is
+    ambiguous (mixed forms, a value crossing a continued line) the line is withheld."""
+    findings, notes = _scan(tmp_path, {"Dockerfile": "FROM a\nUSER b\n" + text})
+    rules = _by_rule(findings)
+    assert rule in rules, rules
+    hits = [e for e in rules[rule].evidence if e.line_start == line]
+    assert hits, [(e.line_start, e.excerpt) for e in rules[rule].evidence]
+    if withheld:
+        secret_rules = [f for f in findings if _rule(f).startswith("dockerfile_secret")]
+        assert all(e.excerpt == "[line redacted]" for f in secret_rules for e in f.evidence), \
+            [e.excerpt for f in secret_rules for e in f.evidence]
+    else:
+        assert all("redacted" in e.excerpt and e.excerpt != "[line redacted]" for e in hits)
+    shown = "\n".join([f.summary for f in findings] + notes + [
+        f"{e.excerpt}\n{e.note}" for f in findings for e in f.evidence])
+    blob = _blob(findings, notes)
+    for secret in secrets:
+        windows = [secret[i:i + 4] for i in range(len(secret) - 3)]
+        assert not [w for w in windows if w in shown], shown
+        assert not [w for w in windows if w in blob]
+
+
+def test_a_bare_word_after_a_pair_keeps_every_secret_found(tmp_path: Path):
+    """A stray bare word after `KEY=value` hides neither the secret-named pairs nor the bare
+    secret names after it: each is still reported, as on a plain parse (UNVAR-156)."""
+    findings, _ = _scan(tmp_path, {"Dockerfile": (
+        f"FROM a\nUSER b\nENV A=x B C=1 API_TOKEN {O1} DB_PASSWORD={O2}\n")})
+    rules = _by_rule(findings)
+    assert "dockerfile_secret_build_arg" in rules and "dockerfile_secret_literal" in rules
+
+
+def test_a_secret_named_value_word_is_not_a_key(tmp_path: Path):
+    findings, _ = _scan(tmp_path, {"Dockerfile": (
+        f"FROM a\nUSER b\nENV API_TOKEN=x DB_PASSWORD {O1}_TOKEN\n")})
+    assert "dockerfile_secret_build_arg" not in _by_rule(findings)
+    assert all(O1 not in n for n in _all_notes(findings))
+
+
+def test_continued_lines_still_show_a_clean_excerpt(tmp_path: Path):
+    """Pairs that each sit on their own line are not ambiguous: each keeps its excerpt."""
+    findings, _ = _scan(tmp_path, {"Dockerfile": (
+        f"FROM a\nUSER b\nENV A=1 \\\n    DB_PASSWORD={O1} \\\n    B=2\n")})
+    (e,) = _by_rule(findings)["dockerfile_secret_literal"].evidence
+    assert e.line_start == 4 and e.excerpt.startswith("DB_PASSWORD=…[redacted")
+
+
+def test_long_mixed_and_continued_env_lines_stay_linear(tmp_path: Path):
+    import time
+
+    pad = "a" * 200_000
+    files = {
+        "mixed/Dockerfile": f"FROM a\nUSER b\nENV API_TOKEN=x DB_PASSWORD {O1} {pad}\n",
+        "quotes/Dockerfile": 'FROM a\nUSER b\nENV DB_PASSWORD="' + '\\" ' * 70_000 + '"\n',
+        "arg/Dockerfile": f'FROM a\nUSER b\nARG NPM_TOKEN="{O1} {pad}" B\n',
+        "cont/Dockerfile": (f'FROM a\nUSER b\nENV DB_PASSWORD="{O1} {pad} \\\n'
+                            + "".join(f"  {pad[:40]} \\\n" for _ in range(5000)) + '  x"\n'),
+        "glued/Dockerfile": "FROM a\nUSER b\nENV " + "\\\n".join("K_TOKEN=v" for _ in range(20_000))
+                            + "\n",
+    }
+    start = time.monotonic()
+    findings, notes = _scan(tmp_path, files)
+    assert time.monotonic() - start < 10  # about 0.2 s here; quadratic would take minutes
+    rules = _by_rule(findings)
+    assert {e.path for e in rules["dockerfile_secret_literal"].evidence} >= {
+        "mixed/Dockerfile", "arg/Dockerfile", "cont/Dockerfile"}
+    assert O1[:8] not in _blob(findings, notes)
