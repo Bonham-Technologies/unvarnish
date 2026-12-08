@@ -1,0 +1,1 @@
+- Loading `engagement.yaml` or a `tool.yaml` with a key repeated in one mapping, at any depth, is now an error naming the key and both line numbers (`config check` exits 2), instead of silently keeping the last block. (UNVAR-149)
