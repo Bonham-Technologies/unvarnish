@@ -12,6 +12,7 @@ import csv
 import hashlib
 import io
 import re
+from collections.abc import Sequence
 from urllib.parse import quote
 
 from unvarnish import __version__
@@ -51,13 +52,15 @@ CSV_COLUMNS = ("Summary", "Description", "Severity", "Tool", "Category", "Source
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet would evaluate these
 
 
-def load_findings(paths: ToolPaths, triage: TriageConfig | None = None) -> list[Finding]:
+def load_findings(paths: ToolPaths, triage: TriageConfig | None = None,
+                  extra: Sequence[Finding] = ()) -> list[Finding]:
     """The tool's findings as the findings document lists them, by severity, then those the
     reviewer dismissed, redacted. The id is kept from the unredacted finding, so it still
-    matches findings.json."""
+    matches findings.json. `extra`: the business context's findings (UNVAR-135)."""
     scan = read_artifact(paths.scanner_findings, ScannerFindings).data
     model = _optional(paths.model_findings, ModelFindings)
-    t = triage_findings(scan.tool, scan.findings, model.findings if model else [], triage)
+    t = triage_findings(scan.tool, scan.findings, model.findings if model else [], triage,
+                        extra)
     return [redact_model_text(f) for f in (*t.findings, *t.dismissed)]
 
 

@@ -4,6 +4,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-135] Business context: `unvarnish ask` reads the findings artifacts and the tool
+  model, not `context` in `engagement.yaml`, so it does not know a tool's owner, users or
+  criticality and does not list the "No named owner recorded" finding. That finding is not
+  compared by `run --baseline` (no run stores it), so it never shows as new or resolved. The
+  per-tool documents (findings, architecture, requirements) do not show the context beyond
+  that finding, and the highest-severity table in the brief keeps its order (only the action
+  plan is ordered by criticality).
 - [UNVAR-134] Dependency trust: Gemfile, Gemfile.lock, composer.json, composer.lock, go.mod
   and go.sum are not read for sources or integrity hashes, and yarn berry records no install
   scripts, so neither does the scanner. A requirements file's `--index-url` makes every

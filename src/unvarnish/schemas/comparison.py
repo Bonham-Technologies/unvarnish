@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from unvarnish.config import ConsolidationConstraints
+from unvarnish.config import ConsolidationConstraints, ToolBusinessContext
 from unvarnish.schemas.cost import Usage
 
 
@@ -165,6 +165,10 @@ class Comparison(BaseModel):
     # Empty in a comparison written before the verdicts existed (UNVAR-102).
     verdicts: list[ToolVerdict] = Field(default_factory=list)
     constraints: ConsolidationConstraints | None = None
+    # The business context recorded per tool (UNVAR-135), copied from engagement.yaml, never
+    # from a model; left out of the artifact when none is recorded.
+    contexts: dict[str, ToolBusinessContext] | None = Field(default=None,
+                                                            exclude_if=lambda v: v is None)
     normalised: bool = True  # False when capability matching did not run or failed
     skipped_reason: str | None = None
     backend: str | None = None

@@ -43,12 +43,12 @@ Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks.{% 
 
 ## By tool
 
-| Tool | Files | {% for sev in severities %}{{ sev | capitalize }} | {% endfor %}Effort to fix |{% if trends %} Since the previous review |{% endif %}{{ "" }}
-|---|---:|{% for sev in severities %}---:|{% endfor %}---|{% if trends %}---|{% endif %}{{ "" }}
+| Tool | {% if context_columns %}Owner | Users | Criticality | {% endif %}Files | {% for sev in severities %}{{ sev | capitalize }} | {% endfor %}Effort to fix |{% if trends %} Since the previous review |{% endif %}{{ "" }}
+|---|{% if context_columns %}---|---:|---|{% endif %}---:|{% for sev in severities %}---:|{% endfor %}---|{% if trends %}---|{% endif %}{{ "" }}
 {% for r in rows %}
-| {{ r.tool | code_span | cell }} | {{ r.files | fmt_int }} | {% for sev in severities %}{{ r.by_severity[sev] }} | {% endfor %}{{ r.effort_text }} |{% if trends %} {{ r.trend or "—" }} |{% endif %}{{ "" }}
+| {{ r.tool | code_span | cell }} | {% if context_columns %}{{ r.context.owner | plain }} | {{ r.context.users | plain }} | {{ r.context.criticality }} | {% endif %}{{ r.files | fmt_int }} | {% for sev in severities %}{{ r.by_severity[sev] }} | {% endfor %}{{ r.effort_text }} |{% if trends %} {{ r.trend or "—" }} |{% endif %}{{ "" }}
 {% endfor %}
-| **Total** | {{ totals.files | fmt_int }} | {% for sev in severities %}{{ totals.by_severity.get(sev, 0) }} | {% endfor %}{{ totals.effort_days or totals.effort_bands }} |{% if trends %} |{% endif %}{{ "" }}
+| **Total** | {% if context_columns %}| | | {% endif %}{{ totals.files | fmt_int }} | {% for sev in severities %}{{ totals.by_severity.get(sev, 0) }} | {% endfor %}{{ totals.effort_days or totals.effort_bands }} |{% if trends %} |{% endif %}{{ "" }}
 {% if verdicts %}
 
 ## Candidate verdicts
