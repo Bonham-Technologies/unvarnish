@@ -489,7 +489,7 @@ def test_architecture_says_no_pipeline_files_when_nothing_was_found(engagement):
 def test_scan_text_version_is_bumped():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
-    assert SCANNER_TEXT_VERSION == "2026-12-08.1"
+    assert SCANNER_TEXT_VERSION == "2026-12-08.2"
 
 
 # --- rarer shapes -------------------------------------------------------------------------------

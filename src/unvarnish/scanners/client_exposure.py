@@ -23,6 +23,7 @@ from unvarnish.scanners.secrets import (
     fingerprint,
     has_url_password,
     is_placeholder,
+    is_public_name,
     redact_text,
     shannon_entropy,
     tree_skip_reason,
@@ -142,7 +143,7 @@ def jwt_role(token: str) -> str | None:
 
 
 def is_secret_name(name: str, public_names: list[str]) -> bool:
-    if any(p.upper() in name for p in public_names):
+    if is_public_name(name, public_names):
         return False
     return any(t in SECRET_TOKENS for t in name.split("_"))
 
@@ -371,7 +372,7 @@ class ClientExposureScanner:
             hits = [(key, value) for key, value in pairs
                     if ((CREDENTIAL_KEY_RE.search(key) and plausible_value(value))
                         or has_url_password(value))
-                    and not any(p.upper() in key.upper() for p in public_names)]
+                    and not is_public_name(key, public_names)]
             raws = [value for _, value in hits]  # minified JSON: one line, several values
             for key, value in hits:
                 fp = fingerprint(value)
