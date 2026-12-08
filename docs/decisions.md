@@ -2116,6 +2116,24 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   notes use the same mask. *Cost if wrong:* a password with both a raw "@" and a raw "/" (not
   a URL any client accepts) keeps its part after the "@".
 
+- **An ambiguous Dockerfile `ENV` or `ARG` parse withholds the line (UNVAR-156).** The
+  excerpt is cut after the key on the key's own line, which is safe only when the value read
+  and the text on that line agree. A mixed form (`ENV A=x DB_PASSWORD value`) read every
+  word as a key, so the value showed after a value-less key; a value continued across lines
+  was not on the line cut. Docker refuses the mixed form, so the words after its first bare
+  key are read as that key's value (the legacy form's reading), which reports the value as a
+  literal; a later `K=V` among those words whose key names a secret or whose value holds a
+  URL password is reported as well, so a stray word never hides one (`ENV A=x B
+  DB_PASSWORD=...`). Continued lines are joined as Docker joins them, and when any word
+  crosses a line start (only an unescaped, unquoted space, tab, CR or LF breaks a word, as
+  for shlex; an escaped space, NBSP, `\v` or `\f` does not), or the instruction is in the
+  mixed form, every
+  hit from it shows `[line redacted]`, as the YAML paths do; so does an `ARG` with a word
+  after a bare secret name or an empty `X=` (`ARG DB_PASSWORD value`), which Docker reads
+  as another name but whose writer likely meant a value. The crossing check is one pass
+  over the instruction. *Cost if wrong:* a continued `ENV` with an unrelated multi-line value
+  loses its excerpts; the file and line still say where to look.
+
 ## CI pipeline rules in deployment_exposure (UNVAR-137)
 
 - **New rules in `deployment_exposure`, not a new scanner or binary (owner's choice, option
@@ -2864,3 +2882,80 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   records times lengths, not records times patterns (8000 x 8000 took 9.7 s before, outside
   the 300-second budget). *Cost if wrong:* none known; a prefix still matches as
   `startswith` did.
+
+## Less noise from unquoted secret values (UNVAR-157)
+
+- **Translation files are skipped by path for the unquoted-value rules only.** A YAML, JSON
+  or properties file whose parent or grandparent directory is `locales/`, `locale/`,
+  `i18n/`, `l10n/` or `lang/` (`locales/de.yml`, `locales/de/messages.yml`), or whose
+  directory holds a `.po` file (from the census, for the tree and history alike), and whose
+  name or folder shows it is a translation (a locale tag such as `de`, `pt_BR`, `zh-Hans` or
+  `es-419`, an ISO 639-1 language with only known ISO 3166 region or ISO 15924 script
+  subtags, as the name, its last `.`, `_` or `-` part or the folder, or a bundle name:
+  `messages`, `translations`, `translation`, `strings`), or a `messages_*.properties`
+  bundle, is not read by `config_assignment` or `kubernetes_env`, so `password: Passwort`
+  is a label again. Every other rule still reads it, so a key with a
+  known shape or a quoted credential is still reported, and an `.env`, INI, `.conf` or
+  `.npmrc` file in such a directory is config, read as before (review). A locale directory
+  deeper up (`services/i18n/src/main/resources/`) does not count, and deployment or
+  application config is never a translation wherever it sits: `docker-compose*`,
+  `compose*.yml`, `application*` and `bootstrap*` properties or YAML, `values*.yaml`,
+  `deployment*`, `Chart.yaml`, `kustomization.yaml`, `helmfile*`, and anything under a
+  `k8s/`, `kubernetes/`, `helm/`, `charts/`, `deploy/` or `.github/` directory (QC: a
+  service named `i18n` or a `lang/docker-compose.yml` lost its real secrets). That list
+  alone was not enough (second QC: `services/i18n/config.yml`, `lang/secrets.yml`,
+  `i18n/configmap.yaml`, `i18n/appsettings.json` and a dozen more lost their secrets), so a
+  file must also show positive evidence that it holds translations; a dotfile never does
+  (third QC: unchecked subtags made `my_keys.yml` and `no_auth.yml` read as tags). *Cost if
+  wrong:* an unquoted secret committed in a translation file is reported only if gitleaks or
+  another rule finds it; translations nested three or more levels under a locale directory
+  (`config/locales/views/users/de.yml`) or with another name are read as config again, so
+  their labels are noise; and a config file in a locale directory that is named, suffixed or
+  foldered like a language (`config.de.yml`, `tls-ca.yml`, `lang/cs/config.yml`) loses its
+  unquoted secrets, since `config.de.yml` and `devise.de.yml` look the same.
+- **A Helm or Kubernetes key ending in `Secret`, `secretName` or `secretRef` whose value
+  reads as a Kubernetes object name is a reference, not a secret.** The key is camelCase
+  (`adminPasswordSecret`, `imagePullSecret`) or a dotted or bare lowercase `secret`
+  (`tls.secret`); a snake, kebab or upper case key (`JWT_SECRET`, `client_secret`,
+  `jwt-secret`) holds its value, since `JWT_SECRET=keyboard-cat-session` in an `.env` file is
+  the hardcoded secret it looks like (review: any case dropped it). Only in a YAML file: a
+  Secret is named in a manifest or values file, so `jwt.secret=acme-portal-signing-key` in a
+  properties, `.env` or INI file is reported (QC). The value must be DNS-1123
+  (lowercase letters, digits, `-` and `.`, at most 253 characters), have at least two parts
+  joined by `-` or `.`, and no part of 8 or more characters that mixes letters and digits:
+  `grafana-admin` and `my-tls-cert-name` are names, `k8x2m9q4w7e1r5t3`, lowercase hex and a
+  UUID are not. *Cost if wrong:* a passphrase of lowercase words joined by `-` under a
+  camelCase `clientSecret` or a bare `secret:` is missed, and an upper case
+  `IMAGE_PULL_SECRET=regcred-private` is reported.
+- **Names public by design come from `client_exposure`'s `public_names` default, imported,
+  not copied.** `secrets.PUBLIC_NAMES` is that list and `is_public_name` the one test both
+  scanners use; a key holding one is never reported by the unquoted rules. The secrets
+  scanner has no context in `redact_text`, so it reads the default, not an engagement's own
+  list. *Cost if wrong:* a name added to `public_names` in `engagement.yaml` still shows as a
+  secrets finding; a real secret under a key holding `PUBLIC_KEY` or `ANON_KEY` is missed.
+- **`classpath:`, `classpath*:` and `file:` values are resource references.** *Cost if
+  wrong:* a secret that happens to start with one of them is missed.
+- **The two-line Kubernetes `env` form needs an env parent.** The tracker keeps the open block
+  keys (a list item may sit at its parent's column) and reports a `name:`/`value:` pair only
+  when the nearest parent key holds `env`, or when no parent is known (a file that is the
+  list, a history hunk that starts inside it; context lines in a hunk count). A block key
+  may carry an anchor, a tag and a block-scalar indicator (`extraEnv: |`, `|-`, `>2`), so a
+  Helm env list rendered by `tpl` is read; a line that ends in a key the tracker cannot
+  read (`"extra env":`, `{{ .Values.k }}:`, a key over 128 characters) makes the parent
+  unknown, so its list is read rather than taking the outer parent's verdict (QC). *Cost if
+  wrong:* a literal secret in a helmfile `set:`, an Azure Pipelines `variables:` or an Argo
+  `parameters:` list is missed; a `name:`/`value:` list under an unreadable key is noise.
+- **A URL password on a reserved example host in documentation is low, not dropped.** A
+  README, a Markdown, reStructuredText or AsciiDoc file, or a file under `docs/`, `doc/` or
+  `documentation/`,
+  with a host under `example.com`, `.net` or `.org`, or the `.example`, `.test`, `.invalid`
+  or `.localhost` names (RFC 2606), or `localhost`; both URL rules. A value found also
+  outside such a file, in the working tree or in any commit, keeps its severity, and the
+  note says why it is low. *Cost if wrong:* a
+  real password reused in a README example is ranked low.
+- **A flow-mapping value ends before `,` or `}` whatever the blanks after `{` or `,`.** The
+  rule now consumes the `{` or `,` and any blanks instead of looking back one blank, so an
+  aligned map (`{a: 1,  password: x}`) is reported, with the same fingerprint as the value
+  elsewhere, and no fallback can take the closing `}` into the value. The run of blanks is
+  possessive, so a 200 KB line stays linear. `SCANNER_TEXT_VERSION` is 2026-12-08.2.
+  *Cost if wrong:* none known.

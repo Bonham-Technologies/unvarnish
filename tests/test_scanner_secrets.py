@@ -815,3 +815,354 @@ def test_no_fragment_of_an_escaped_value_survives_in_the_excerpt(path: str, text
                 assert fragment not in excerpt, (fragment, excerpt)
     for fragment in (QC_S, QC_S2, QC_T):
         assert fragment not in secrets_mod.redact_text(text), fragment
+
+
+# --- UNVAR-157: translations, secret-name references and public keys are not secrets ---------
+# Each exclusion sits beside a control that is still reported.
+CTRL_PW = "Xk9$" + "mQ2!vR"
+CTRL_RANDOM = "k8x2m9q4" + "w7e1r5t3"
+CTRL_HEX = "3f9a1c7e" + "5b2d8f04a6c1e9b7d3f5a2c8"
+FIREBASE_KEY = "AIza" + "SyA1234567890abcdefghijklmnopqrstu"
+LOCALE_DE = "de:\n  password: Passwort\n  reset_password: Zurücksetzen\n  token: Zugangscode\n"
+
+
+@pytest.mark.parametrize("path", ["config/locales/de.yml", "config/locale/de.yml",
+                                  "app/i18n/de.yaml", "src/l10n/de.yml", "lang/de.yml",
+                                  "res/I18N/de.properties"])
+def test_locale_files_are_not_read_for_unquoted_values(path: str):
+    assert scan_text(path, LOCALE_DE) == []
+    # the same lines in an ordinary config file are reported, and so is a real secret
+    assert [m.raw for m in scan_text("config/app.yml", LOCALE_DE)] \
+        == ["Passwort", "Zurücksetzen", "Zugangscode"]
+    assert [m.raw for m in scan_text("config/app.yml", f"password: {CTRL_PW}\n")] == [CTRL_PW]
+
+
+def test_message_bundles_and_translations_beside_po_files_are_locale_files():
+    line = "label.password=Motdepasse\n"
+    assert scan_text("src/main/resources/messages_fr.properties", line) == []
+    assert [m.raw for m in scan_text("src/main/resources/app.properties", line)] \
+        == ["Motdepasse"]
+    assert scan_text("po/fr.yml", "password: Motdepasse\n", po_dirs={"po"}) == []
+    assert [m.raw for m in scan_text("po/fr.yml", "password: Motdepasse\n")] == ["Motdepasse"]
+    assert [m.raw for m in scan_text("conf/fr.yml", "password: Motdepasse\n",
+                                     po_dirs={"po"})] == ["Motdepasse"]
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, "+++ b/messages_de.properties",
+                                       "+label.password=Passwort1"]))
+    assert history == []
+
+
+def test_locale_files_keep_the_other_rules():
+    key = "sk-ant-" + "api03-Wq8Lz3Nx7Rv2Tk5Pm9Hb4Jc"
+    assert [m.rule for m in scan_text("config/locales/de.yml", f"api_key: {key}\n")] \
+        == ["anthropic_key"]
+
+
+@pytest.mark.parametrize("line", ["adminPasswordSecret: grafana-admin",
+                                  "tls.secret: my-tls-cert-name",
+                                  "imagePullSecret: regcred-private",
+                                  "tls:\n  secret: app.creds-v2"])
+def test_a_key_naming_a_kubernetes_secret_object_is_not_a_secret(line: str):
+    path = ".env" if "=" in line else "values.yaml"
+    assert scan_text(path, line + "\n") == [], line
+
+
+@pytest.mark.parametrize("value", [CTRL_RANDOM, CTRL_HEX, f"app-{CTRL_RANDOM}", "Grafana-Admin1",
+                                   "grafana_admin-x1", "uuid-" + "3f9a1c7e-5b2d-4f6a-8c3d"])
+def test_a_secret_named_key_with_a_random_looking_value_is_still_reported(value: str):
+    for key in ("adminPasswordSecret", "client_secret", "tls.secret"):
+        assert [m.raw for m in scan_text("values.yaml", f"{key}: {value}\n")] == [value], key
+
+
+def test_a_secret_name_reference_in_a_kubernetes_env_entry():
+    k8s = "env:\n  - name: tlsSecret\n    value: my-tls-cert-name\n"
+    assert scan_text("deploy.yaml", k8s) == []
+    assert scan_text("w.yaml", "env: [{name: tlsSecret, value: my-tls-cert-name}]\n") == []
+    k8s = f"env:\n  - name: tlsSecret\n    value: {CTRL_RANDOM}\n"
+    assert [m.raw for m in scan_text("deploy.yaml", k8s)] == [CTRL_RANDOM]
+
+
+def test_resource_references_are_not_secrets():
+    for line in ("security.token=classpath:token.txt", "jwt.secret=classpath*:keys/jwt.pem",
+                 "app.api_key=file:/etc/app/api.key", "ssl.password=FILE:./keystore.pw"):
+        assert scan_text("application.properties", line + "\n") == [], line
+    assert [m.raw for m in scan_text("application.properties",
+                                     f"security.token={CTRL_PW}\n")] == [CTRL_PW]
+
+
+def test_name_value_lists_outside_an_env_list_are_not_kubernetes_env():
+    for parent in ("params", "parameters", "settings"):
+        text = f"{parent}:\n  - name: db-password\n    value: {CTRL_PW}\n"
+        assert scan_text("x.yaml", text) == [], parent
+    nested = (f"spec:\n  template:\n    env:\n      - name: A\n        valueFrom:\n"
+              f"          secretKeyRef:\n            name: s\n            key: k\n"
+              f"      - name: DB_PASSWORD\n        value: {CTRL_PW}\n"
+              f"  args:\n  - name: db-password\n    value: {CTRL_RANDOM}\n")
+    assert [m.raw for m in scan_text("deploy.yaml", nested)] == [CTRL_PW]
+    for parent in ("env", "extraEnv", "extraEnvVars", "environment", "- env"):
+        text = f"{parent}:\n- name: DB_PASSWORD\n  value: {CTRL_PW}\n"
+        assert [m.raw for m in scan_text("values.yaml", text)] == [CTRL_PW], parent
+    # a file that is the list, with no parent key, is still read as one
+    assert [m.raw for m in scan_text("env.yaml", f"- name: DB_PASSWORD\n  value: {CTRL_PW}\n")] \
+        == [CTRL_PW]
+
+
+def test_name_value_lists_in_history_follow_the_hunk_context():
+    head = ["\x1e" + "c" * 40, "+++ b/x.yaml", "@@ -1,2 +1,4 @@"]
+    added = ["+  - name: db-password", f"+    value: {CTRL_PW}"]
+    assert scan_history_lines(iter([*head, " params:", *added])) == []
+    assert [m.raw for m in scan_history_lines(iter([*head, " env:", *added]))] == [CTRL_PW]
+    # a hunk that starts inside the list does not show its parent: still reported
+    assert [m.raw for m in scan_history_lines(iter([*head, *added]))] == [CTRL_PW]
+    later = ["@@ -9,1 +9,2 @@", *added]
+    assert [m.raw for m in scan_history_lines(iter([*head, " params:", "+  x: 1", *later]))] \
+        == [CTRL_PW]
+
+
+def test_public_by_design_names_are_shared_with_client_exposure():
+    from unvarnish.config import DEFAULT_SCANNER_OPTIONS
+
+    assert secrets_mod.PUBLIC_NAMES is DEFAULT_SCANNER_OPTIONS["client_exposure"]["public_names"]
+    # each name was reported before UNVAR-157, and its control (the public part swapped for
+    # a private one) still is, so no case passes for a reason other than the public name
+    for path, line, control in (
+            (".env", f"NEXT_PUBLIC_FIREBASE_API_KEY={FIREBASE_KEY}", "FIREBASE_API_KEY"),
+            ("app.yaml", f"stripe_publishable_api_key: {CTRL_RANDOM}", "publishable"),
+            ("w.yaml", f"env: [{{name: MAPBOX_TOKEN, value: {CTRL_RANDOM}}}]", "MAPBOX"),
+            ("d.yaml", f"env:\n  - name: STRIPE_PUBLISHABLE_API_KEY\n    value: {CTRL_RANDOM}",
+             "PUBLISHABLE"),
+            ("d.yaml", f"env:\n  - name: POSTHOG_KEY_TOKEN\n    value: {CTRL_RANDOM}",
+             "POSTHOG_KEY")):
+        assert scan_text(path, line + "\n") == [], line
+        private = line.replace(control, "PRIVATE_API_KEY" if "_KEY" in control else "private")
+        assert scan_text(path, private + "\n") != [], private
+    assert [m.raw for m in scan_text(".env", f"FIREBASE_ADMIN_API_KEY={FIREBASE_KEY}\n")] \
+        == [FIREBASE_KEY]
+
+
+def test_flow_mapping_values_end_before_a_comma_or_brace():
+    pw2 = "Yk9$" + "mQ2!vR"
+    for text in (f"{{password: {CTRL_PW}, token: {pw2}}}\n",
+                 f"{{a: 1,  password: {CTRL_PW},   token: {pw2}}}\n",
+                 f"creds: {{  password: {CTRL_PW},\ttoken: {pw2} }}\n"):
+        assert [m.raw for m in scan_text("c.yaml", text)] == [CTRL_PW, pw2], text
+    # the same value elsewhere has the same fingerprint
+    block = scan_text("c.yaml", f"password: {CTRL_PW}\n")
+    flow = scan_text("c.yaml", f"{{user: admin,   password: {CTRL_PW}}}\n")
+    assert [secrets_mod.fingerprint_of(m) for m in flow] \
+        == [secrets_mod.fingerprint_of(m) for m in block]
+
+
+def test_unquoted_rules_stay_linear_on_a_long_aligned_flow_line():
+    import time
+
+    size = 200_000
+    for line in ("{" + " " * size + "x", ", " * (size // 2) + "token: x y",
+                 "{a: 1," + " " * size + "password: x y}", "{ password: " * (size // 12),
+                 "- name: x\n" * 1000 + "  value: y",
+                 # block keys with indicators, and keys the tracker cannot read (QC)
+                 "env:" + " " * size + "x", "env:" + "\t" * size + "|x",
+                 "env:" + " &a" * (size // 3) + " x", " " * size + "env:",
+                 "a: " + "!x " * (size // 3) + ":", ":a" * (size // 2)):
+        start = time.perf_counter()
+        scan_text("c.yaml", line + "\n")
+        assert time.perf_counter() - start < 1, line[:20]
+
+
+def test_documentation_example_urls_are_low_severity(engagement: Engagement, tmp_path: Path):
+    example = "https://myuser:mypassword@example.com"
+    real = f"https://svc:{URL_PW_CODE}@git.internal.lan/v1"
+    out = _scan_pile(engagement, tmp_path, {
+        "README.md": f"Clone with {example}/repo.git\n",
+        "notes.rst": "postgres://app:" + "Lq8Zr3Wn" + "@db.test/app\n",
+        "GUIDE.md": f"Use {real}\n",
+        "app.py": "U = 'https://u:" + "Mn4Kp9Qx" + "@example.com/x'\n",
+    })
+    by_path = {f.evidence[0].path: f for f in out.findings}
+    assert by_path["README.md"].severity == Severity.low
+    assert "example host" in (by_path["README.md"].evidence[0].note or "")
+    assert by_path["notes.rst"].severity == Severity.low
+    assert by_path["GUIDE.md"].severity == Severity.critical  # not a reserved example host
+    assert by_path["app.py"].severity == Severity.critical  # not documentation
+
+
+def test_example_hosts_and_docs_paths():
+    for host in ("example.com", "api.example.org", "h.example", "db.test", "localhost",
+                 "x.invalid"):
+        assert secrets_mod.is_example_host(host), host
+    for host in ("example.com.evil.io", "myexample.com", "github.com", "testing.io"):
+        assert not secrets_mod.is_example_host(host), host
+    for path in ("README", "readme.txt", "docs/setup.py", "a/b/guide.md", "doc/x.yaml"):
+        assert secrets_mod.is_docs_path(path), path
+    for path in ("app.py", "config.yaml", "requirements.txt"):
+        assert not secrets_mod.is_docs_path(path), path
+
+
+# --- UNVAR-157 review: what the exclusions must not drop -----------------------------------
+@pytest.mark.parametrize("path, line", [
+    (".env", "JWT_SECRET=super-long-jwt-signing-secret"),
+    (".env", "SESSION_SECRET=keyboard-cat-session"),
+    (".env", "IMAGE_PULL_SECRET=regcred-private"),
+    ("config.yml", "client_secret: correct-horse-battery-staple"),
+    ("config.yml", "jwt-secret: correct-horse-battery-staple"),
+    ("config.yml", "clientsecret: correct-horse-battery-staple"),
+])
+def test_a_snake_or_upper_case_secret_key_holds_its_value(path: str, line: str):
+    # Only a camelCase `...Secret` or a dotted or bare `secret` key names a Secret object: a
+    # `.env` JWT_SECRET of words joined by "-" is the hardcoded secret it looks like.
+    value = line.split("=", 1)[-1].split(": ", 1)[-1]
+    assert [m.raw for m in scan_text(path, line + "\n")] == [value], line
+
+
+def test_a_snake_case_secret_in_a_kubernetes_env_entry_is_reported():
+    value = "jwt-signing-key-dev"
+    k8s = f"env:\n  - name: JWT_SECRET\n    value: {value}\n"
+    assert [m.raw for m in scan_text("deploy.yaml", k8s)] == [value]
+    flow = f"env: [{{name: JWT_SECRET, value: {value}}}]\n"
+    assert [m.raw for m in scan_text("w.yaml", flow)] == [value]
+
+
+@pytest.mark.parametrize("path", ["lang/.env", "i18n/settings.ini", "locales/app.conf",
+                                  "config/locale/.npmrc", "i18n/deploy.cfg"])
+def test_a_config_file_in_a_locale_directory_is_still_read(path: str):
+    # a translation is YAML, JSON or properties; an .env, INI or .npmrc file is config
+    assert [m.raw for m in scan_text(path, f"password = {CTRL_PW}\n")] == [CTRL_PW], path
+
+
+def test_a_documentation_example_reused_outside_docs_in_history_keeps_its_severity(
+    engagement: Engagement, tmp_path: Path
+):
+    pw = "Rq7Lm2" + "Xv9Tz4"
+    root = tmp_path / "hist"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    (root / "README.md").write_text(f"Clone https://admin:{pw}@example.com/repo.git\n")
+    (root / "app.py").write_text(f"DB = 'postgres://admin:{pw}@db.prod.lan/app'\n")
+    _commit(root, "leak", "Alice", "alice@example.com", "2026-01-05T10:00:00+00:00")
+    (root / "app.py").write_text("DB = None\n")
+    _commit(root, "scrub", "Alice", "alice@example.com", "2026-01-06T10:00:00+00:00")
+    ingest_tool(engagement, "hist", str(root), "repo")
+    out = _scan(engagement, "hist")
+    # the README still holds it, so the working-tree finding is the one reported
+    found = [f for f in out.findings if f.evidence[0].path == "README.md"]
+    assert len(found) == 1 and found[0].severity == Severity.critical
+    assert "example host" not in (found[0].evidence[0].note or "")
+
+
+def test_a_history_only_documentation_example_reused_in_code_is_high(
+    engagement: Engagement, tmp_path: Path
+):
+    pw = "Rq7Lm2" + "Xv9Tz4"
+    repo = _history_repo(tmp_path, {
+        "README.md": f"Clone https://admin:{pw}@example.com/repo.git\n",
+        "app.py": f"DB = 'postgres://admin:{pw}@db.prod.lan/app'\n",
+    })
+    ingest_tool(engagement, "hist", str(repo), "repo")
+    out = _scan(engagement, "hist")
+    found = [f for f in out.findings if f.title.endswith("in git history")]
+    assert len(found) == 1 and found[0].severity == Severity.high
+    assert "example host" not in (found[0].evidence[0].note or "")
+    # a documentation example alone in history is still low
+    pw2 = "Hb3Nc8" + "Wd5Kp1"
+    (tmp_path / "two").mkdir()
+    repo2 = _history_repo(tmp_path / "two", {
+        "README.md": f"Clone https://admin:{pw2}@example.com/repo.git\n"})
+    ingest_tool(engagement, "hist2", str(repo2), "repo")
+    out2 = _scan(engagement, "hist2")
+    low = [f for f in out2.findings if f.title.endswith("in git history")]
+    assert len(low) == 1 and low[0].severity == Severity.low
+
+
+# --- UNVAR-157 QC: what the exclusions must not drop, second pass --------------------------
+@pytest.mark.parametrize("path, line, value", [
+    ("src/main/resources/application.properties",
+     "jwt.secret=acme-portal-jwt-signing-secret", "acme-portal-jwt-signing-secret"),
+    (".env", "secret=prod-db-pass-2024", "prod-db-pass-2024"),
+    ("settings.ini", "app.secret = prod-db-pass-2024", "prod-db-pass-2024"),
+    ("app.conf", "clientSecret=prod-db-pass-2024", "prod-db-pass-2024"),
+])
+def test_a_secret_object_name_is_read_only_in_yaml(path: str, line: str, value: str):
+    # A Kubernetes Secret is named in a YAML manifest or values file; in a properties, .env
+    # or INI file the same words joined by "-" are the hardcoded secret they look like.
+    assert [m.raw for m in scan_text(path, line + "\n")] == [value], path
+    # the masking of model prompts reads the same rules, by the file's path
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    assert value not in ToolSecrets().mask_text(path, line + "\n")
+
+
+@pytest.mark.parametrize("opener", ["extraEnv: |", "extraEnv: |-", "extraEnv: >+2",
+                                    "extraEnv: &env |", "extraEnv: !!str |",
+                                    "extraEnv: |  # rendered by tpl"])
+def test_an_env_list_in_a_helm_block_scalar_is_read(opener: str):
+    text = f"grafana:\n  {opener}\n    - name: DB_PASSWORD\n      value: {CTRL_PW}\n"
+    assert [m.raw for m in scan_text("values.yaml", text)] == [CTRL_PW], opener
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, "+++ b/values.yaml",
+                                       *("+" + t for t in text.splitlines())]))
+    assert [m.raw for m in history] == [CTRL_PW], opener
+
+
+@pytest.mark.parametrize("opener", ['"extra env vars":', "app/config:", "{{ .Values.k }}:",
+                                    "x" * 200 + ":"])
+def test_an_unreadable_block_key_makes_the_parent_unknown(opener: str):
+    # a key the tracker cannot read could be an env list: fail safe, as with no parent
+    text = f"params:\n  {opener}\n    - name: DB_PASSWORD\n      value: {CTRL_PW}\n"
+    assert [m.raw for m in scan_text("values.yaml", text)] == [CTRL_PW], opener
+    # a readable non-env parent still ends it
+    text = f"params:\n  settings:\n    - name: DB_PASSWORD\n      value: {CTRL_PW}\n"
+    assert scan_text("values.yaml", text) == []
+
+
+@pytest.mark.parametrize("path, text", [
+    ("lang/docker-compose.yml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("i18n/compose.yaml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("services/i18n/src/main/resources/application.properties",
+     f"spring.datasource.password={CTRL_PW}\n"),
+    ("i18n/application-prod.yml", f"password: {CTRL_PW}\n"),
+    ("services/i18n/k8s/deployment.yaml",
+     f"env:\n  - name: DB_PASSWORD\n    value: {CTRL_PW}\n"),
+    ("locales/values.yaml", f"password: {CTRL_PW}\n"),
+    ("locale/Chart.yaml", f"password: {CTRL_PW}\n"),
+    ("lang/helm/de.yaml", f"password: {CTRL_PW}\n"),
+    ("i18n/deploy/de.yml", f"password: {CTRL_PW}\n"),
+    ("charts/app/locales/de.yaml", f"password: {CTRL_PW}\n"),
+    ("i18n/a/b/c.yml", f"password: {CTRL_PW}\n"),
+    ("po/docker-compose.yml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    # a service or module named i18n or lang holds config too: only a file that shows it is
+    # a translation (a locale-tag name or folder, or a bundle name) is skipped
+    ("services/i18n/config.yml", f"password: {CTRL_PW}\n"),
+    ("lang/secrets.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/secret.yaml", f"stringData:\n  password: {CTRL_PW}\n"),
+    ("i18n/configmap.yaml", f"env:\n  - name: DB_PASSWORD\n    value: {CTRL_PW}\n"),
+    ("lang/.gitlab-ci.yml", f"variables:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("packages/i18n/serverless.yml", f"environment:\n  DB_PASSWORD: {CTRL_PW}\n"),
+    ("i18n/config/database.yml", f"password: {CTRL_PW}\n"),
+    ("services/lang/gradle.properties", f"db.password={CTRL_PW}\n"),
+    ("i18n/statefulset.yaml", f"env:\n  - name: DB_PASSWORD\n    value: {CTRL_PW}\n"),
+    ("lang/group_vars/all.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/appsettings.json", f'{{"ConnectionStrings": {{"password": "{CTRL_PW}"}}}}\n'),
+    ("po/settings.yml", f"password: {CTRL_PW}\n"),
+    # a language code followed by a word that is no region or script is not a locale tag
+    ("i18n/my_keys.yml", f"password: {CTRL_PW}\n"),
+    ("lang/my_db.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/no_auth.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/to_prod.yml", f"password: {CTRL_PW}\n"),
+    ("i18n/is-prod.yml", f"password: {CTRL_PW}\n"),
+    ("lang/id_keys.yml", f"password: {CTRL_PW}\n"),
+    ("services/i18n/db_my_keys.yml", f"password: {CTRL_PW}\n"),
+    ("po/my_keys.yml", f"password: {CTRL_PW}\n"),
+])
+def test_deployment_config_and_deep_files_are_not_translations(path: str, text: str):
+    po = {"po"}
+    assert [m.raw for m in scan_text(path, text, po_dirs=po)] == [CTRL_PW], path
+    assert not secrets_mod.is_locale_path(path, po), path
+
+
+@pytest.mark.parametrize("path", ["locales/de.yml", "locales/de/messages.yml",
+                                  "config/locales/de.yml", "app/i18n/fr/common.json",
+                                  "Lang/de.properties", "config/locales/devise.de.yml",
+                                  "i18n/pt_BR.json", "locales/zh-Hans/strings.yml",
+                                  "i18n/translations.yml", "locale/app_de.properties",
+                                  "locales/es-419.yml", "locales/en-us.json"])
+def test_a_locale_directory_counts_as_the_parent_or_grandparent(path: str):
+    assert secrets_mod.is_locale_path(path), path
+    assert scan_text(path, LOCALE_DE) == [], path
