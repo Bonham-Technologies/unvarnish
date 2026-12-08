@@ -1035,6 +1035,12 @@ class DeploymentExposureScanner:
                     pairs.append((k, " ".join(tokens[i + 1:])))
                     withheld = True
                     break
+                if not sep and i and (tokens[i - 1].endswith("=")
+                                      or "=" not in tokens[i - 1]
+                                      and is_secret_name(tokens[i - 1])):
+                    # An ARG word after a bare secret name or an empty `X=` is a name to
+                    # Docker, but may be the value its writer meant: never show it.
+                    withheld = True
                 pairs.append((k, v if sep else None))
         else:  # legacy `ENV KEY value with spaces`
             pairs.append((first[0], first[1].strip() if len(first) > 1 else ""))

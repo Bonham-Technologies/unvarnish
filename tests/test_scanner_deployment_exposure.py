@@ -1513,9 +1513,15 @@ O1, O2, O3, O_SHORT = _odd("o1"), _odd("o2"), _odd("o3"), _odd("short", 6)
      True),
     (f"ARG X=1 \\\n    NPM_TOKEN=$X{O1}\\\n{O2}_TOKEN\n", (O1, O2),
      "dockerfile_secret_build_arg", 4, True),
+    # ARG has no legacy form: a word after a bare secret name, or after an empty `X=`, is
+    # read by Docker as another name, but may be the value its writer meant.
+    (f"ARG DB_PASSWORD {O1}\n", (O1,), "dockerfile_secret_build_arg", 3, True),
+    (f"ARG NPM_TOKEN {O1} API_TOKEN={O2}\n", (O1, O2), "dockerfile_secret_literal", 3, True),
+    (f"ARG X= {O1} NPM_TOKEN\n", (O1,), "dockerfile_secret_build_arg", 3, True),
 ], ids=["mixed", "mixed-plain-first", "mixed-value-like-a-key", "multi-pair", "legacy-spaces",
         "env-continued-quoted", "env-glued", "legacy-continued", "arg-glued",
-        "arg-continued-quoted", "arg-glued-dollar"])
+        "arg-continued-quoted", "arg-glued-dollar", "arg-bare-then-word", "arg-bare-then-pair",
+        "arg-empty-then-word"])
 def test_no_fragment_of_a_dockerfile_env_value_survives(tmp_path: Path, text: str,
                                                         secrets: tuple[str, ...], rule: str,
                                                         line: int, withheld: bool):

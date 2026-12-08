@@ -2124,7 +2124,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   key are read as that key's value (the legacy form's reading), which reports the value as a
   literal and never takes a value word for a key; continued lines are joined as Docker joins
   them, and when any word crosses a line start, or the instruction is in the mixed form, every
-  hit from it shows `[line redacted]`, as the YAML paths do. The crossing check is one pass
+  hit from it shows `[line redacted]`, as the YAML paths do; so does an `ARG` with a word
+  after a bare secret name or an empty `X=` (`ARG DB_PASSWORD value`), which Docker reads
+  as another name but whose writer likely meant a value. The crossing check is one pass
   over the instruction. *Cost if wrong:* a continued `ENV` with an unrelated multi-line value
   loses its excerpts; the file and line still say where to look.
 

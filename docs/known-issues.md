@@ -427,6 +427,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-156] `deployment_exposure` withholds the whole line (`[line redacted]`) of every
   Dockerfile `ENV` or `ARG` hit whose parse is ambiguous: a bare word after `KEY=value` in
   an `ENV` (which Docker refuses; the words after the first bare key are read as its value),
+  a word after a bare secret-named `ARG` name or an empty `X=` (Docker reads it as another
+  name, but it may be the value meant),
   a word, quoted value or legacy-form value that runs across a continued line, and an
   instruction with a quote or backslash that is read without shlex (over 64 KB, or an
   unclosed quote). The whole
@@ -434,7 +436,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   line loses its excerpt too, and the reader opens the file for the line. Continued lines are
   joined as Docker joins them (no space added), so a fingerprint of a value continued across
   lines differs from earlier scans. An empty line inside a continuation still ends the
-  instruction, where Docker skips it.
+  instruction, where Docker skips it. A `# escape=` parser directive is not read, so a
+  Dockerfile continued with a backtick is split at each line and a secret on a continuation
+  line is not reported (never shown).
 - [UNVAR-155] The quoted secret rule (`password = "..."`) reads a backslash as escaping the
   next character in every quoted value, as JSON, YAML double quotes and most languages do,
   and a doubled opening quote (`'it''s'`) as part of the value. A YAML or shell
