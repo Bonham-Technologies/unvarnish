@@ -46,12 +46,13 @@ from unvarnish.util.plural import plural
 # an extras list with a comma or space cut a requirement's version (UNVAR-143); a scheme-less
 # git spec kept its user and password (`github:user:password@org/repo`, then an scp-style
 # `user:password@host:path`), and a pnpm v9 key that is a URL or git spec was dropped
-# (UNVAR-134).
+# (UNVAR-134); a `file://` or `ftp://` URL line or a local path line became a junk record
+# (UNVAR-139).
 # Bump it when what the inventory reads from manifests or lockfiles, or how it masks them,
 # changes. A lockfile added or edited later changes the tree's hash.
 DEPENDENCY_RECORDS = (
     "url-userinfo-masked.2;lockfile-versions;markers-hashes;http-names;extras-list;"
-    "git-spec-masked.2"
+    "git-spec-masked.2;local-paths"
 )
 # Mixed into the inputs hash of a tool that holds notebooks; bump when how they are read
 # changes (UNVAR-133).
