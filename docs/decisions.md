@@ -3179,3 +3179,55 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `skipped_at_ingest` (UNVAR-8). Tracked directories are always copied, and the census
   judges them by their contents. *Cost if wrong:* an untracked source folder named `build`
   under a source root is not analysed.
+
+## CWE ids on findings (UNVAR-95)
+
+- **One table per scanner rule, complete for the weakness scanners.** `CWE_RULES` in
+  `scanners/cwe.py` gives each rule its CWE ids, with the same keys as the effort bands, and
+  `rule_effort` adds them to every finding of the rule. Every rule of a scanner whose
+  category is security, data_handling or dependency has ids or a reason in `NO_CWE`, and a
+  test fails when a new rule has neither. Other scanners' rules are exempt, except
+  hardcoded_infra's `email` (CWE-200). `NO_CWE` holds the two suppression rules (they
+  report a suppression, not a weakness), sast's `rule` (its ids come from each Opengrep
+  rule's metadata), dependency licences (a legal matter) and ai_usage's `unbounded_calls`
+  (a missing cost and time limit, which no CWE names without overstating it). The mappings
+  follow the nearest CWE in MITRE's view, preferring a specific base weakness over a class:
+  credentials CWE-798, untrusted sources and unpinned code CWE-829, downloads without a
+  checksum CWE-494, privileged containers and broad token permissions CWE-250, exposed ports
+  and host namespaces CWE-668, open RLS tables CWE-862 and permissive policies CWE-863,
+  end-of-life software CWE-1104, known-vulnerable dependencies CWE-1395, prompt injection
+  CWE-1427 and unsafe model output CWE-1426. *Cost if wrong:* a dashboard groups a finding
+  under a neighbouring weakness; the table is one edit, and the scan reruns once because the
+  table is in its inputs hash.
+- **A model chooses from a closed list.** `CWE_IDS` (`util/cwe.py`) is MITRE's 2024 CWE Top
+  25 plus every id the rule table uses; the extract and rollup schemas offer it as an enum,
+  and an id outside it is dropped with a log warning while the finding is kept. A model
+  guessing freely invents plausible ids (CWE-1234 for anything), which would put wrong tags
+  in a client's code-scanning dashboard. Refresh the list when MITRE publishes a new Top 25
+  (each autumn): add the new entries and keep the old ones, so stored candidates still
+  load, then bump the extract and rollup prompt versions. *Cost if wrong:* a model finding
+  whose right id is outside the list carries none, and the consultant adds it by hand.
+- **sast keeps any well-formed id.** An Opengrep rule's `metadata.cwe` is the rule author's
+  own claim, so no closed list applies; the ids are normalised, deduplicated, sorted by
+  number and capped at 5, and read from the first result's metadata like the category.
+  *Cost if wrong:* a rule set with a wrong id puts it in the SARIF tags.
+- **Additive everywhere.** `Finding.cwe` defaults empty and is left out of the artifact when
+  empty, so a finding without one dumps as before; it is not part of the finding id, so
+  baselines still match and the delta does not call a finding changed because it gained one.
+  A validator reads `798`, `cwe-798` and `"CWE-89: ..."` alike and drops anything else, so
+  no artifact fails to load over it. findings.md shows the ids on each finding's meta line,
+  the CSV appends a `CWE` column after `Triage` (ids joined with "; "), SARIF rules carry
+  GitHub's `external/cwe/cwe-<n>` tags (the union over the rule's findings), and `ask`'s
+  `get_findings` takes a `cwe` filter. *Cost if wrong:* none to existing data.
+- **Dependency findings rank as security alerts in SARIF.** Rules of category `dependency`
+  now carry `security-severity` from the existing severity mapping and a `security` tag, so
+  GitHub lists known-vulnerable and end-of-life packages as Critical/High/Medium/Low
+  security alerts. An `info` dependency finding gets no score. *Cost if wrong:* a
+  maintenance-flavoured dependency finding (an unpinned range) shows as a security alert.
+- **Rerunning an existing engagement re-extracts every unit.** The CWE field changes the
+  extract and rollup schemas, so `PROMPT_VERSION`, `ROLLUP_PROMPT_VERSION` and
+  `TOOL_ROLLUP_PROMPT_VERSION` are bumped, and the next `unvarnish run` on an engagement
+  analysed before this change re-extracts and re-rolls up every tool at full model cost
+  (the ask prompt's version is bumped too; it caches nothing across runs). The merge itself
+  spends nothing. *Cost if wrong:* one full model pass per engagement rerun; skipping the
+  bump would leave cached extractions without CWE ids and their cache keys stale.

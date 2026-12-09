@@ -4,6 +4,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25 and
+  the ids the scanner rules use), so a model finding whose right id is outside it carries
+  none. sast reads only the first matched result's rule metadata, the same block for every
+  result of one rule. Findings the reviewer adds in `triage` carry no CWE, and the comparison
+  and brief do not show CWE ids. Rerunning an engagement analysed before UNVAR-95
+  re-extracts every unit once (the extract and rollup prompt versions changed).
 - [UNVAR-136] The `duplication` scanner finds exact token clones only: a copy with renamed
   variables or reordered statements is not reported. HTML markup and styles are not
   compared, only inline scripts. The cross-tool shared-code table is an estimate from
@@ -202,9 +208,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   near 25,000 findings with long excerpts can exceed it.
 - [UNVAR-41] Azure DevOps' CSV import expects `Title` and `Work Item Type` columns: rename
   `Summary` and add the type before importing there.
-- [UNVAR-41] Only `security` findings carry GitHub's `security-severity`. Known-vulnerable
-  dependency findings are category `dependency`, so GitHub lists them by level (error,
-  warning, note) rather than as Critical/High/Medium/Low security alerts.
+- [UNVAR-95] An `info` finding carries no `security-severity` in SARIF, security or
+  dependency alike (an advisory without a score, for one), so GitHub lists it by its level
+  (note) rather than as a security alert of some severity.
 
 - [UNVAR-43] Rails is in the end-of-life bundle, but no manifest the inventory reads names
   it (the end-of-life scanner reads only the Gemfile's `ruby` line, and nothing parses its
