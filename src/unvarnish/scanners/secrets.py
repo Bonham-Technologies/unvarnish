@@ -396,6 +396,8 @@ def is_test_credential(m: SecretMatch) -> bool:
 # Stripe test mode (UNVAR-172): a test-mode key reaches the account's test data only.
 STRIPE_TEST_RE = re.compile(r"(sk|rk|cs)_test_")
 STRIPE_CLIENT_SECRET_RE = re.compile(r"pi_[A-Za-z0-9]{1,64}_secret_")
+STRIPE_CLIENT_SECRET_NOTE = ("Stripe PaymentIntent client secret in a test file: read as test "
+                             "mode, which reaches test data only")
 
 
 def stripe_test_note(m: SecretMatch) -> str | None:
@@ -405,8 +407,7 @@ def stripe_test_note(m: SecretMatch) -> str | None:
         return (f"Stripe test-mode key ({prefix.group(0)}): reaches test data only; live keys "
                 f"start {prefix.group(1)}_live_")
     if is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw):
-        return ("Stripe PaymentIntent client secret in a test file: read as test mode, which "
-                "reaches test data only")
+        return STRIPE_CLIENT_SECRET_NOTE
     return None
 
 
@@ -1319,6 +1320,18 @@ STRIPE_TEST_MODE = Rating(
                  "it."),
     summary=" It is a Stripe test-mode credential, so it is rated no higher than medium.",
     tags=("stripe-test-mode",))
+# A client secret is not a key: it opens one PaymentIntent and cannot be rolled.
+STRIPE_CLIENT_SECRET = Rating(
+    impact=("A Stripe PaymentIntent client secret lets whoever holds it confirm or read that "
+            "one payment, nothing else on the account. In a test file it is read as test "
+            "data."),
+    remediation=("Treat it as test data and do not ship it: create the PaymentIntent in the "
+                 "test (test mode) instead of hardcoding its client secret, and keep the value "
+                 "out of shipped code and logs. A client secret cannot be rolled; if it belongs "
+                 "to a live payment, cancel that PaymentIntent."),
+    summary=(" It is a Stripe PaymentIntent client secret in a test file, read as test mode, "
+             "so it is rated no higher than medium."),
+    tags=("stripe-test-mode", "stripe-client-secret"))
 
 
 def _rate(severity: Severity, note: str, test_cred: bool,
@@ -1330,14 +1343,14 @@ def _rate(severity: Severity, note: str, test_cred: bool,
         if SEVERITY_ORDER[severity] < SEVERITY_ORDER[Severity.medium]:
             severity = Severity.medium
         note += f"; {stripe}"
-        rating = STRIPE_TEST_MODE
+        rating = (STRIPE_CLIENT_SECRET if stripe == STRIPE_CLIENT_SECRET_NOTE
+                  else STRIPE_TEST_MODE)
     if test_cred:
         severity = Severity.low
         note += f"; {TEST_CREDENTIAL_NOTE}"
         rating = (TEST_CREDENTIAL if rating is None
                   else Rating(TEST_CREDENTIAL.impact, TEST_CREDENTIAL.remediation,
-                              TEST_CREDENTIAL.summary, (*TEST_CREDENTIAL.tags,
-                                                        *STRIPE_TEST_MODE.tags)))
+                              TEST_CREDENTIAL.summary, (*TEST_CREDENTIAL.tags, *rating.tags)))
     return severity, note, rating
 
 

@@ -3064,7 +3064,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `rk_test_` or `cs_test_`, or a PaymentIntent client secret (`pi_..._secret_`) in a test
   file, is capped at medium (low when it is also a test credential), with the reason in the
   note ("Stripe test-mode key (sk_test_): reaches test data only; live keys start sk_live_")
-  and the tag `stripe-test-mode`; `sk_live_` and `rk_live_` keep their severity. There is no
+  and the tag `stripe-test-mode`; `sk_live_` and `rk_live_` keep their severity. A client
+  secret is not a key and cannot be rolled, so it gets its own impact and remediation (it
+  lets a holder confirm or read that one payment; treat it as test data and do not ship it)
+  and the extra tag `stripe-client-secret`. There is no
   built-in Stripe rule: the prefix is read on a value found after a secret-named key.
   gitleaks' `stripe-access-token` hits are redacted, so their mode cannot be seen and they
   stay critical or high. *Cost if wrong:* a test-mode key that reaches real customer test
@@ -3074,7 +3077,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   gitleaks runs on an absolute root, so a repo-relative entry (`path:rule:line`) rarely
   matches its hits and gitleaks reports them anyway. Unvarnish reads the scanned root's
   `.gitleaksignore` (at most 1 MB; a link out of the root is not followed; `#` lines are
-  comments; `commit:path:rule:line` entries are history entries) and matches path, rule and
+  comments; `commit:path:rule:line` entries are history entries; an entry whose line is not
+  1 to 9 digits is skipped, so a huge number cannot fail the scanner) and matches path, rule and
   line, and for a history hit the same commit; a tree hit matches only commitless entries.
   A leading `./` is dropped, and an absolute entry names the longest path the scan knows
   (a working-tree file or a gitleaks hit) that it ends with at a `/` boundary, so

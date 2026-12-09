@@ -257,9 +257,17 @@ def test_stripe_test_mode_keys_are_medium_and_live_keys_critical(engagement: Eng
     assert test_key.title == "Hardcoded credential assignment"
     assert live_key.severity == Severity.critical
     assert "Stripe" not in (live_key.evidence[0].note or "")
+    assert "Roll the test-mode key" in test_key.remediation
     (client,) = _at(found, "src/checkout.test.ts")
     assert client.severity == Severity.medium
-    assert "Stripe" in (client.evidence[0].note or "")
+    assert "Stripe PaymentIntent client secret" in (client.evidence[0].note or "")
+    # a client secret opens one payment and cannot be rolled: its own impact and remediation
+    assert "that one payment" in client.impact and "test data" in client.impact
+    assert "cannot be rolled" in client.remediation and "do not ship it" in client.remediation
+    assert "Roll the" not in client.remediation and "Stripe dashboard" not in client.remediation
+    assert "PaymentIntent client secret" in client.summary
+    assert {"stripe-test-mode", "stripe-client-secret"} <= set(client.tags)
+    assert "stripe-client-secret" not in test_key.tags
     (app,) = _at(found, "src/checkout.ts")  # outside a test file, the mode is unknown
     assert app.severity == Severity.critical
 
