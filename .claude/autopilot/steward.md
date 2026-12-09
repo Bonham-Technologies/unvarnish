@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v75. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -182,7 +182,7 @@ The digest covers:
   `.claude/rules/autopilot.md` and the commit on the `source-commit:` line of
   `.claude/.vendored-manifest`; the instructions version is the `Instructions v<M>.` that
   opens the Project instructions (task prompts carry none since BORG-188), or `unknown`; the model is the one this run can tell it is on, or
-  `unknown`; `analyst:` says where the sweep's judgment ran: `vendored fable`, `general-purpose fable` or `none` (no Fable agent was available; the session's own model, per `model:`, did it); `agents: vendored` or `agents: fallback` says which path the run's
+  `unknown`; `analyst:` says where the sweep's judgment ran: `vendored fable`, `general-purpose fable`, `none` (no Fable agent was available; the session's own model, per `model:`, did it) or `none (limit)` (one was offered but stopped at a usage limit, **Fallback**); `agents: vendored` or `agents: fallback` says which path the run's
   subagents took (**Models**);
 - scores and their trend;
 - backlog size by priority.
