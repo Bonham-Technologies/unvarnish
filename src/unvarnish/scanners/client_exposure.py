@@ -17,6 +17,7 @@ from typing import Any
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.secrets import (
@@ -324,9 +325,9 @@ class ClientExposureScanner:
                     key = m.group(1)
                     s.findings.append(self._finding(
                         "firebase_config", Severity.low, "Firebase web config in client code",
-                        f"{path} ships a Firebase web configuration. Its apiKey identifies the "
-                        "project and is public by design; the data is protected only by "
-                        "Firebase Security Rules and App Check.",
+                        f"{code_span(path)} ships a Firebase web configuration. Its apiKey "
+                        "identifies the project and is public by design; the data is protected "
+                        "only by Firebase Security Rules and App Check.",
                         "If the Security Rules allow open reads or writes, anyone with this "
                         "config can use the database directly from a browser.",
                         "Review the Firestore, Realtime Database and Storage rules for this "
@@ -383,7 +384,7 @@ class ClientExposureScanner:
         kind = "committed .env file" if dotenv else "agent configuration file"
         s.findings.append(self._finding(
             "credentials_file", Severity.critical, f"Credentials in {kind}",
-            f"{path} holds {plural(len(located), 'credential-like value')}. "
+            f"{code_span(path)} holds {plural(len(located), 'credential-like value')}. "
             f"{'The value is' if len(located) == 1 else 'The values are'} redacted here and "
             "identified by fingerprint.",
             ("Anyone who can read the repository holds these credentials; agent configs give "
@@ -463,8 +464,8 @@ class ClientExposureScanner:
             if CORS_ORIGIN_RE.search(line) and any(abs(c - n) <= window for c in cred_lines):
                 s.findings.append(self._finding(
                     "cors_any_origin", Severity.high, "CORS allows any origin with credentials",
-                    f"{path} accepts cross-origin requests from any origin (`*` or a reflected "
-                    "origin) and allows credentials.",
+                    f"{code_span(path)} accepts cross-origin requests from any origin (`*` or "
+                    "a reflected origin) and allows credentials.",
                     "Any website a signed-in user visits can call this API with the user's "
                     "cookies or tokens and read the responses.",
                     "List the allowed origins explicitly, or drop credentials for public "
@@ -510,7 +511,7 @@ class ClientExposureScanner:
             out.append(self._finding(
                 "service_role_key", Severity.critical, "Supabase service-role key in client code",
                 f"A Supabase secret (service-role) key is in browser-facing code at "
-                f"{located[0].path}{more}. It bypasses row level security; the value is "
+                f"{code_span(located[0].path)}{more}. It bypasses row level security; the value is "
                 "redacted here and identified by fingerprint.",
                 "Anyone who loads the app can read, change or delete every row in the "
                 "database, whatever the policies say.",
