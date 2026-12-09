@@ -69,7 +69,9 @@ def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
     if not line or line.startswith(("-", "git+")) or PY_NOT_NAME_RE.match(line):
         return None
     m = PY_SPLIT_RE.match(line)
-    if not m:
+    # A name never runs into ":", "/" or "\\": `file:/x.whl`, `wheels/x.whl` and `C:x.whl` are
+    # a URL or a path, not a requirement (UNVAR-139).
+    if not m or m.group(2)[:1] in (":", "/", "\\"):
         return None
     name = m.group(1).lower()
     # An environment marker (`; python_version >= "3.8"`) and pip options (`--hash=...`) are not

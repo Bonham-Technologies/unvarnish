@@ -1,6 +1,6 @@
-"""UNVAR-139: a requirements.txt line that is a URL with any scheme (`file://`, `ftp://`) or a
-local path (`./pkgs/foo.whl`, `../lib`, `/opt/x`, `~/x`, `C:\\x`) is not a package name, so
-it declares no dependency."""
+"""UNVAR-139: a requirements.txt line that is a URL with any scheme (`file://`, `file:/`,
+`ftp://`) or a local path (`./pkgs/foo.whl`, `../lib`, `wheels/x.whl`, `/opt/x`, `~/x`, `C:\\x`)
+is not a package name, so it declares no dependency."""
 
 from __future__ import annotations
 
@@ -25,6 +25,10 @@ svn+ssh://host/repo
 ~/src/baz
 C:\\wheels\\qux.whl
 D:/wheels/quux.whl
+file:/tmp/single-slash.whl
+wheels/corge-1.0-py3-none-any.whl
+vendor\\grault
+E:wheels\\garply.whl
 """
 
 
