@@ -13,6 +13,7 @@ from unvarnish.analysis.languages import (
     Excluder,
     classify,
     detect_language,
+    has_source_build_dir,
     is_binary,
 )
 from unvarnish.analysis.licences import attach_licences
@@ -57,6 +58,10 @@ DEPENDENCY_RECORDS = (
 # Mixed into the inputs hash of a tool that holds notebooks; bump when how they are read
 # changes (UNVAR-133).
 NOTEBOOK_READER = "notebook-cells.1"
+# Mixed into the inputs hash of a tool with a `build` directory under a source root
+# (src/build, lib/build, apps/x/src/build), whose own code is now analysed (UNVAR-173); bump
+# when how such a directory is judged changes. Without one nothing is added.
+SOURCE_BUILD_DIRS = "source-build.1"
 # `scanners.dependencies` options only the scanner reads: changing one reruns the scan, never
 # the inventory's osv-scanner lookup (UNVAR-93, UNVAR-134).
 SCANNER_ONLY_OPTIONS = frozenset({"licences", "ignore_rules", "max_evidence"})
@@ -172,8 +177,11 @@ class InventoryPhase:
         parts.append(DEPENDENCY_RECORDS)
         # A tool with notebooks reruns once when they are read cell by cell (UNVAR-133): its
         # census lines, metrics and notes change. Without one nothing is added.
-        if any(is_notebook(rel) for _, rel in walk_files(ctx.source_root)[0]):
+        rels = [rel for _, rel in walk_files(ctx.source_root)[0]]
+        if any(is_notebook(rel) for rel in rels):
             parts.append(NOTEBOOK_READER)
+        if has_source_build_dir(rels):
+            parts.append(SOURCE_BUILD_DIRS)
         return hash_inputs(parts)
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
