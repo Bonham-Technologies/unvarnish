@@ -425,6 +425,10 @@ configuration error.
   runs it in an empty temp folder of its own: a `.gitleaksignore` in the folder you start
   Unvarnish from has no effect (UNVAR-66).
   Look for the "Scanner suppression files in the source" finding and review its entries.
+  gitleaks runs on an absolute path, so a repo-relative entry rarely matches its hits: Unvarnish
+  reads the scanned root's `.gitleaksignore` itself, and a hit it lists (same path, rule and
+  line, and the same commit for a history hit) is shown at low severity, tagged `suppressed`,
+  with "suppressed by the repository" in its note (UNVAR-172).
 - This repository's `.gitleaksignore` lists one fingerprint (UNVAR-105): the AI-usage
   scanner's fake `curl -u` credential in its tests, which the owner confirmed is a fixture. Check the repo with
   `gitleaks git . --redact` and `gitleaks dir . --redact`; both should say "no leaks found" (a
