@@ -66,6 +66,12 @@ class Verification(StrEnum):
     not_required = "not_required"
 
 
+def is_evidence_path(path: str) -> bool:
+    """Whether evidence can cite this path: relative, POSIX and inside the tool. A file whose
+    name holds a backslash cannot be cited, so the scan leaves it out with a note (UNVAR-131)."""
+    return not (path.startswith("/") or "\\" in path or path.startswith("../"))
+
+
 class Evidence(BaseModel):
     path: str
     # A notebook cell (UNVAR-133): its 1-based position among the notebook's cells, as
@@ -82,7 +88,7 @@ class Evidence(BaseModel):
     @field_validator("path")
     @classmethod
     def _relative_posix(cls, v: str) -> str:
-        if v.startswith("/") or "\\" in v or v.startswith("../"):
+        if not is_evidence_path(v):
             raise ValueError("evidence path must be a relative POSIX path inside the tool")
         return v
 

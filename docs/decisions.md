@@ -2790,6 +2790,23 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   scan reruns once (deterministic) and writes the hash set; `compare` reads
   `inventory/duplication.json` as an input.
 
+## Merge partners and merge chains (UNVAR-128)
+
+- **A tool without a complete model analysis is never a merge partner.** Its rank counts only
+  its scanner findings, so a tool whose `verify` did not finish could rank ahead of a fully
+  analysed one and be named as its target while its own line reads "not enough evidence". It
+  may still merge into a fully analysed tool: its capabilities come from the tool model.
+  *Cost if wrong:* a real duplicate of a half-analysed tool reads fix or keep instead of
+  merge until `verify` finishes; the facts still name the tool it shares the most rows with.
+- **Merge chains are stated, not collapsed.** When the partner is itself merge or replace,
+  the merging tool's overlap fact adds the partner's own verdict ("whose own verdict is merge
+  into `c`"); `merge_into` stays the partner. Collapsing to the final target would name a
+  tool the merging one may share no capability with, so the overlap fact, the why line and
+  the shared-code citation would no longer match it. The ranks fall strictly along a chain,
+  so it always ends. *Cost if wrong:* the reader follows the chain by hand, one fact per
+  step, and the brief's one line shows only the first step. `VERDICT_RULES_VERSION` moved to
+  2026-12-09.1, so `compare` reruns once.
+
 ## Business context per tool (UNVAR-135)
 
 - **The context lives in `engagement.yaml` under `context.<tool>`, not in `tool.yaml`.**
@@ -3037,6 +3054,25 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   possessive, so a 200 KB line stays linear. `SCANNER_TEXT_VERSION` is 2026-12-08.2.
   *Cost if wrong:* none known.
 
+## File names in scanner finding text (UNVAR-131)
+
+- **A path a scanner writes into a finding's summary goes through `code_span`.** Oversized
+  files and functions, large binaries and vendored directories, hidden characters, client
+  exposure, secrets and gitleaks, duplicated code, dependency manifests and end-of-life
+  declarations. A name like ``we`ird|na[me](x).py`` then opens no link, emphasis or stray
+  code span; its backtick is written as an apostrophe, as everywhere else. Titles, impacts
+  and remediations hold no path. The deployment-exposure note naming files it could not
+  parse writes them as code spans too, since Scanner notes render in the same document.
+  `SCANNER_TEXT_VERSION` is 2026-12-09.1. *Cost if wrong:* a name with a backtick reads with
+  an apostrophe in a summary.
+- **A file whose name holds a backslash is left out of the scan, with a note.** Evidence
+  must be a relative POSIX path, and that check stays (a model's `dir\app.py` is still
+  refused). The scan phase drops such files from the census, metrics and dependency
+  records the scanners read and says so under "Scanner notes"; the secrets scanner does
+  the same for its git history and gitleaks matches. Before, one such file failed every
+  scanner that reported it. *Cost if wrong:* a large file, or a secret, in a file named
+  with a backslash goes unreported, though the note names the file.
+
 ## Test fixtures and placeholders are not critical credentials (UNVAR-172)
 
 - **A fixture value in a test file is a low "test credential".** A file is a test by its path
@@ -3100,3 +3136,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   absolute entry for a file the scan does not know (deleted, never in history) may name a
   same-named shallower file, and one for a file more than 64 directories deep names a
   shallower one or nothing.
+- **The scan reruns once, and backslash names stay out of the suppression index.**
+  `SCANNER_TEXT_VERSION` is 2026-12-09.3 (after UNVAR-131's 2026-12-09.1), so a scan written
+  before reruns once. A gitleaks hit whose path holds a backslash is left out with UNVAR-131's
+  note before the `.gitleaksignore` index reads it, so it is neither indexed nor reported.
+  *Cost if wrong:* none known.

@@ -17,6 +17,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.metrics import SCRIPT_RE
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, grammar_cached
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.schemas.duplication import DuplicationInventory, FileFingerprints
@@ -137,7 +138,7 @@ class DuplicationScanner:
                         + (f"; {LINES_NOTE}" if g.method == "lines" else ""))
                 rows.append(evidence(p, note))
         top = groups[0]
-        shown = ", ".join(evidence_location(evidence(p, "")) for p in top.places[:3])
+        shown = ", ".join(code_span(evidence_location(evidence(p, ""))) for p in top.places[:3])
         more = len(top.places) - 3
         summary = (f"{share:.1%} of the {clones.lines:,} lines of code compared "
                    f"({clones.duplicated_lines:,} lines) are duplicated, in "

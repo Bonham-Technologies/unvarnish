@@ -24,6 +24,8 @@ PY_COMMENT_RE = re.compile(r"(^|\s)#")  # pip's comment start; a "#" inside a UR
 # name, an optional PEP 508 extras list (commas and spaces allowed, UNVAR-143), then the rest.
 # Possessive: a pyproject.toml string may hold a newline, and backtracking on it was cubic.
 PY_SPLIT_RE = re.compile(r"^\s*+([A-Za-z0-9_.\-]++)\s*+(?:\[[^\]]*+\])?+\s*+(.*+)$")
+# A requirement line that is a URL (any scheme) or a local path, not a package name (UNVAR-139).
+PY_NOT_NAME_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://|[./~]|[A-Za-z]:[\\/])")
 GO_REQ_RE = re.compile(r"^\s*([\w./\-~]+)\s+(v[\w.+\-]+)")
 POM_BLOCK_RE = re.compile(r"<dependency>(.*?)</dependency>", re.DOTALL)
 POM_EXCLUSIONS_RE = re.compile(r"<exclusions>.*?</exclusions>", re.DOTALL)
@@ -63,12 +65,13 @@ def _py_requirement(line: str, manifest: str) -> DependencyRecord | None:
     # password and leave its first part in the record (UNVAR-127).
     line = mask_userinfo(line).split("#", 1)[0].strip()
     # A bare URL line is skipped by its scheme alone, so a package named httpx or httplib2 is
-    # still declared (UNVAR-129).
-    if not line or line.startswith(("-", "git+")) or line.lower().startswith(
-            ("http://", "https://")):
+    # still declared (UNVAR-129); so is a local path line (UNVAR-139).
+    if not line or line.startswith(("-", "git+")) or PY_NOT_NAME_RE.match(line):
         return None
     m = PY_SPLIT_RE.match(line)
-    if not m:
+    # A name never runs into ":", "/" or "\\": `file:/x.whl`, `wheels/x.whl` and `C:x.whl` are
+    # a URL or a path, not a requirement (UNVAR-139).
+    if not m or m.group(2)[:1] in (":", "/", "\\"):
         return None
     name = m.group(1).lower()
     # An environment marker (`; python_version >= "3.8"`) and pip options (`--hash=...`) are not

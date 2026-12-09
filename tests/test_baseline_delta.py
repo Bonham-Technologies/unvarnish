@@ -60,8 +60,8 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     """Without a baseline the documents are byte-identical to the output before UNVAR-40.
 
     The golden files were written by the code on main before the delta existed, then
-    regenerated for the effort bands (UNVAR-42), the candidate verdicts (UNVAR-102) and the
-    shared code (UNVAR-136).
+    regenerated for the effort bands (UNVAR-42), the candidate verdicts (UNVAR-102), the
+    shared code (UNVAR-136) and the code spans around file names in summaries (UNVAR-131).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()

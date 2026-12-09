@@ -732,6 +732,14 @@ def test_unparsable_yaml_is_noted_not_fatal(tmp_path: Path):
     assert "could not be parsed" in note and "chart/templates/pod.yaml" in note
 
 
+def test_unparsable_file_names_in_the_note_are_code_spans(tmp_path: Path):
+    """A file name in the note is a code span (UNVAR-131): ``na[me](x)`` opens no link in
+    the Scanner notes, and its backtick cannot pair with another one."""
+    _, notes = _scan(tmp_path, {"we`ird|na[me](x)/docker-compose.yml": "services: [\n"})
+    (note,) = notes
+    assert "`we'ird|na[me](x)/docker-compose.yml`" in note
+
+
 def test_deployment_files_by_family(tmp_path: Path):
     root = _write(tmp_path, FILES)
     census = Census(tool="t", files=census_files(root), totals=CensusTotals())

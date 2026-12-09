@@ -785,10 +785,17 @@ rules run in order and the first that matches wins:
   half of its capabilities are candidates (exactly half is not a merge), never a tool named in
   `consolidation.retire` nor one that rule 7 retires (a critical finding, criticality `low`
   or status `abandoned`, criticality not `high`, not in `consolidation.must_keep`), so no tool
-  is told to merge into a tool the brief proposes to retire; its partner is the candidate it shares the most matrix rows with, a
+  is told to merge into a tool the brief proposes to retire, and never a tool without a
+  complete model analysis (see "Model evidence"), whose rank counts only its scanner
+  findings; its partner is the candidate it shares the most matrix rows with, a
   tie going to the better-ranked one. So of two overlapping tools only the weaker one merges
   and the other goes on down the rules. Merge needs the capability matrix, so it never fires
   without a model, for a tool without a tool model, or when capability grouping failed.
+- **Merge chains are not collapsed.** A partner goes down the rules itself, so it can be
+  merge (into a third tool that ranks ahead of it) or replace. The merging tool still names
+  its own partner, and its overlap fact adds the partner's verdict: "2 of 3 capabilities also
+  in `b`, whose own verdict is merge into `c`" or "..., whose own verdict is replace". The
+  reader follows the chain; a partner that is fix or keep adds nothing.
 - **Effort.** L and XL are the brief's large bands. A critical finding with no band is not
   evidence of a large job, so it is fix, not replace. Engineer-days (`report.effort_days`) do
   not change a verdict.
@@ -809,9 +816,12 @@ rules run in order and the first that matches wins:
   concentration as a high finding and a low bus factor as a medium one.
 - **Model evidence.** A tool counts as model-analysed only when both its tool model and its
   model findings exist. With a tool model but no model findings (`verify` failed or stopped
-  on the budget), its critical and high counts are the scanners' alone, so it is fix when
-  those find something and "not enough evidence" otherwise, never keep; its severity fact
-  starts "model findings missing (`verify` did not finish), scanners only".
+  on the budget), its critical and high counts are the scanners' alone. It still goes down
+  the rules, so it can be retire (rule 1 or 7), merge into a fully analysed tool (its
+  capabilities come from the tool model), replace (a scanner critical sized L or XL) or fix,
+  and is "not enough evidence" when none of those match, never keep. It is never a merge
+  partner for another tool. Its severity fact starts "model findings missing (`verify` did
+  not finish), scanners only".
 - **Facts.** The constraint the tool is named in (first, when it is named), critical and high
   counts (and how many critical findings are L or XL), known-exploited advisories and past
   end-of-life runtimes, capability overlap with the merge partner (or, with none, the tool it

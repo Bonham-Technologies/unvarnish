@@ -349,7 +349,8 @@ class DependenciesScanner:
             out.append(Finding(
                 tool=ctx.tool, category=Category.security, severity=Severity.high,
                 title="Declared package not found on the registry",
-                summary=(f"{plural(n, 'package')} declared in {manifest} {is_are(n)} not on "
+                summary=(f"{plural(n, 'package')} declared in {code_span(manifest)} "
+                         f"{is_are(n)} not on "
                          f"{REGISTRY_NAMES.get(eco, eco)} (ecosystem {eco}), as deps.dev "
                          f"indexes it: {listed}{extra}."),
                 impact=("An install looks the name up on the public registry. While nobody has "
@@ -477,7 +478,7 @@ class DependenciesScanner:
                 tool=ctx.tool, category=Category.compliance,
                 severity=Severity.medium if strong else Severity.low,
                 title=title,
-                summary=(f"{pkgs} resolved from {manifest} {what} "
+                summary=(f"{pkgs} resolved from {code_span(manifest)} {what} "
                          f"(scanners.dependencies.licences): {listed}{extra}."),
                 impact=impact,
                 remediation=("Have legal clear the licence for how the tool is used and "
@@ -558,7 +559,8 @@ class DependenciesScanner:
             out.append(Finding(
                 tool=ctx.tool, category=self.category, severity=sev,
                 title=f"Known vulnerabilities in {pkg} {ver}",
-                summary=f"{count} {pkg} {ver} ({eco}), declared in {manifest}: {listed}{more}.",
+                summary=(f"{count} {pkg} {ver} ({eco}), declared in {code_span(manifest)}: "
+                         f"{listed}{more}."),
                 impact=impact,
                 remediation=(f"Upgrade {pkg} to a release that fixes these advisories, then "
                              "re-run the scan. Check the advisories for configuration "

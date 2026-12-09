@@ -7,24 +7,25 @@ from pathlib import Path
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.ai_usage import NAME as AI_USAGE
 from unvarnish.scanners.base import ScanContext, Scanner
 from unvarnish.scanners.duplication import NAME as DUPLICATION
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.scanners.sensitive_data import NAME as SENSITIVE_DATA
-from unvarnish.schemas.finding import SEVERITY_ORDER, Finding
+from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, is_evidence_path
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.scan import ScannerFindings, SkippedScanner
-from unvarnish.util.plural import plural
+from unvarnish.util.plural import is_are, plural
 
 # Bump when scanner summaries, notes or detection rules change, so a scan written by an
 # earlier version reruns once (deterministic, no model calls) instead of rendering the old
 # text or findings (UNVAR-57, UNVAR-67, UNVAR-81, UNVAR-82, UNVAR-90, UNVAR-91, UNVAR-92,
 # UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-136,
-# UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172).
-SCANNER_TEXT_VERSION = "2026-12-09.2"
+# UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172).
+SCANNER_TEXT_VERSION = "2026-12-09.3"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -59,6 +60,35 @@ def hide_notebook_json_excerpts(findings: list[Finding], source_root: Path) -> N
                 parsed[e.path] = load_notebook(source_root / e.path) is not None
             if parsed[e.path]:
                 e.excerpt = None
+
+
+def without_uncitable_paths(census: Census, metrics: Metrics, deps: Dependencies
+                            ) -> tuple[Census, Metrics, Dependencies, str | None]:
+    """The scanners' inputs less the files evidence cannot cite (a name with a backslash),
+    and a note naming them, or None when there are none (UNVAR-131). Without this, one such
+    file failed every scanner that reported it."""
+    dropped = [r.path for r in census.files if not is_evidence_path(r.path)]
+    if not dropped:
+        return census, metrics, deps, None
+
+    def ok(path: str | None) -> bool:
+        return path is None or is_evidence_path(path)
+
+    census = census.model_copy(update={"files": [r for r in census.files if ok(r.path)]})
+    metrics = metrics.model_copy(update={"files": [m for m in metrics.files if ok(m.path)]})
+    deps = deps.model_copy(update={
+        "dependencies": [d for d in deps.dependencies if ok(d.manifest) and ok(d.lockfile)],
+        "advisories": [a for a in deps.advisories if ok(a.get("manifest"))],
+        "packages": [p for p in deps.packages if ok(p.manifest)],
+        "registry_missing": [m for m in deps.registry_missing if ok(m.manifest)],
+        "lockfiles": [p for p in deps.lockfiles if ok(p)],
+    })
+    shown = ", ".join(code_span(p) for p in dropped[:10])
+    more = f", and {len(dropped) - 10} more" if len(dropped) > 10 else ""
+    return census, metrics, deps, (
+        f"scan: {plural(len(dropped), 'file')} whose name holds a backslash "
+        f"{is_are(len(dropped))} not scanned, because a finding cannot cite such a path: "
+        f"{shown}{more}.")
 
 
 class ScanPhase:
@@ -99,10 +129,11 @@ class ScanPhase:
         metrics = read_artifact(ctx.paths.metrics, Metrics).data
         git = read_artifact(ctx.paths.git, GitStats).data
         deps = read_artifact(ctx.paths.dependencies, Dependencies).data
+        census, metrics, deps, uncitable = without_uncitable_paths(census, metrics, deps)
 
         findings: list[Finding] = []
         skipped: list[SkippedScanner] = []
-        notes: list[str] = []
+        notes: list[str] = [uncitable] if uncitable else []
         coverage: dict[str, dict[str, int]] = {}
         coverage_files: dict[str, dict[str, list[str]]] = {}
         run_names: list[str] = []

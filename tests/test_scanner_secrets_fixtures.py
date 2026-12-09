@@ -487,3 +487,37 @@ def test_an_unreadable_gitleaksignore_line_number_does_not_skip_the_scanner(
     (builtin,) = _at(found, "src/conf.py")
     assert builtin.severity == Severity.critical
     assert _gl(found, "src/other.ts", 3, "generic-api-key").severity == Severity.critical
+
+
+def test_a_backslash_gitleaks_path_is_noted_not_indexed_or_reported(
+    engagement: Engagement, tmp_path: Path, monkeypatch, gitleaks_on
+):
+    """UNVAR-131 leaves a backslash name out with a note; the .gitleaksignore index never
+    sees it, and a listed hit beside it is still low."""
+    name = "src/back\\slash.ts"
+    root = tmp_path / "glbs"
+    _write(root, {"src/other.ts": "const y = 2\n" * 5, name: "const z = 3\n" * 5,
+                  ".gitleaksignore": f"{name}:generic-api-key:3\nsrc/other.ts:generic-api-key:3\n"})
+    ingest_tool(engagement, "glbs", str(root), "files")
+    ctx = build_context(engagement, "glbs")
+    bindir = fake_gitleaks(tmp_path, tree=[item(name, 3, rule="generic-api-key"),
+                                           item("src/other.ts", 3, rule="generic-api-key")],
+                           history=[])
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    known: list[str] = []
+    real_index = secrets_mod.GitleaksIgnore
+
+    def spy(entries, paths):
+        paths = list(paths)
+        known.extend(paths)
+        return real_index(entries, paths)
+
+    monkeypatch.setattr(secrets_mod, "GitleaksIgnore", spy)
+    found = _run(ctx)
+    scan = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+    assert scan.skipped == []
+    assert not any(f.evidence and "\\" in f.evidence[0].path for f in found)
+    assert any(n.startswith("secrets:") and "`src/back\\slash.ts`" in n for n in scan.notes)
+    assert "src/other.ts" in known and not any("\\" in p for p in known)
+    listed = _gl(found, "src/other.ts", 3, "generic-api-key")
+    assert listed.severity == Severity.low and "suppressed" in listed.tags

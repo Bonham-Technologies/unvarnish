@@ -276,7 +276,7 @@ def test_owner_finding_reaches_findings_doc_brief_comparison_and_exports(engagem
 
 
 def test_verdict_rules_version_is_bumped():
-    assert VERDICT_RULES_VERSION == "2026-12-08.1"
+    assert VERDICT_RULES_VERSION == "2026-12-09.1"
 
 
 def _ctx(**kw) -> ToolBusinessContext:

@@ -658,7 +658,7 @@ def test_declaration_line_finds_the_name_as_a_whole_word():
 def test_scanner_text_version_is_bumped_for_the_trust_findings():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
-    assert SCANNER_TEXT_VERSION == "2026-12-09.2"
+    assert SCANNER_TEXT_VERSION == "2026-12-09.3"
 
 
 # --- the other readers ---------------------------------------------------------------------------
