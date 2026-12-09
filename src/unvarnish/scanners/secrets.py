@@ -1090,7 +1090,8 @@ def _match_line(
         raw = m.group(rule.value_group) if rule.value_group else m.group(0)
         if rule.name in UNQUOTED_RULES and unquoted_noise(path, m.group("key"), raw):
             continue
-        if _env_template_placeholder(path, text, raw):  # `# KEY=sk_test_xxx` (UNVAR-172)
+        # `# KEY=sk_test_xxx` (UNVAR-172); a vendor-shaped key is read as in any other file
+        if rule.name not in VENDOR_RULES and _env_template_placeholder(path, text, raw):
             continue
         if _accepts(rule, raw):
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,

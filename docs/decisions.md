@@ -3051,15 +3051,22 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   with the note "test credential: a fixture value in a test file" and the tag
   `test-credential`; the title, and so the finding id, is unchanged, and the finding still
   names the file and line. *Cost if wrong:* a real credential whose value happens to contain
-  `test` or `mock`, committed in a test file, is rated low rather than critical or high; and a
-  fixture named otherwise (`bypass-value-1`) is still critical.
+  `test` or `mock`, committed in a test file, is rated low rather than critical or high; config
+  files under test directories count as test paths (`src/test/resources/application-prod.yml`,
+  `deploy/fixtures/prod.env`), so a real credential with such a value there is rated low too;
+  and a fixture named otherwise (`bypass-value-1`) is still critical.
 - **Commented placeholders in `.env.example`, `.env.sample` and `.env.template` are not
   credentials.** A line starting with `#` whose value, after a vendor prefix (`sk_test_`,
   `sk_live_`, `rk_`/`pk_` likewise, `whsec_`, `cs_test_`, `cs_live_`) comes off, is a
   placeholder (`xxx`, `<...>`, `changeme`, `your-...`) is dropped, in the tree and in
-  history. An uncommented line, a commented real-looking value, and any `.env` that is not a
-  template are read as before. *Cost if wrong:* a template that documents a real key's
-  vendor prefix with a placeholder hides nothing; one with a real value is still reported.
+  history. That includes a commented live-prefixed value whose body starts with a fixture
+  word (`# STRIPE_SECRET_KEY=sk_live_test...`): the prefix comes off first. The drop applies
+  only to rules outside the vendor rules: a commented Anthropic, OpenAI, AWS, GitHub, Slack or
+  private-key match is read exactly as in any other file. An uncommented line, a commented
+  real-looking value, and any `.env` that is not a template are read as before. *Cost if
+  wrong:* a template that documents a real key's vendor prefix with a placeholder hides
+  nothing; one with a real value is still reported; a real live key commented out in a
+  template with a body like `sk_live_test...` is dropped.
 - **Stripe test-mode credentials are rated at most medium.** A value starting `sk_test_`,
   `rk_test_` or `cs_test_`, or a PaymentIntent client secret (`pi_..._secret_`) in a test
   file, is capped at medium (low when it is also a test credential), with the reason in the

@@ -233,6 +233,24 @@ def test_real_values_in_env_templates_are_still_found():
     assert scan_text("apps/plan/.env.example", "STRIPE_SECRET_KEY=sk_test_xxx\n")
 
 
+def test_commented_vendor_keys_in_env_templates_are_read_as_before():
+    """The placeholder drop is for values found after a secret-named key: a vendor-shaped key
+    (OpenAI, Slack, GitHub...) is read exactly as it is in any other file."""
+    openai = "sk-" + "your-placeholder-key-0123456789"
+    slack = "xoxb-" + "your-team-token-0123"
+    gh = "ghp_" + "placeholder" + "x" * 25
+    text = (f"# OPENAI_API_KEY={openai}\n"
+            f"# SLACK_BOT_TOKEN={slack}\n"
+            f"# GITHUB_TOKEN={gh}\n"
+            "# AWS_ACCESS_KEY_ID=AKIA" + "IOSFODNN7EXAMPLE\n")
+    found = scan_text("apps/plan/.env.example", text)
+    assert sorted((m.line, m.rule) for m in found) == [
+        (1, "openai_key"), (2, "slack_token"), (3, "github_token")]
+    as_elsewhere = scan_text("apps/plan/settings.txt", text)
+    assert ([(m.line, m.rule, m.raw) for m in found]
+            == [(m.line, m.rule, m.raw) for m in as_elsewhere])
+
+
 def test_env_template_placeholders_in_history_are_not_findings(engagement: Engagement,
                                                                tmp_path: Path):
     found = _history(engagement, tmp_path, {"apps/plan/.env.example": ENV_TEMPLATE})
