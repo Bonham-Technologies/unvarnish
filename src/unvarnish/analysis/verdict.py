@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 # Joins compare's inputs hash: a change to the rules reruns compare (its model calls come
 # from the cache) so every comparison carries verdicts from the current rules.
-VERDICT_RULES_VERSION = "2026-12-08.1"
+VERDICT_RULES_VERSION = "2026-12-09.1"
 LARGE_BANDS = (Effort.L, Effort.XL)  # the brief's "large" bands (UNVAR-99)
 # A merge verdict cites the code it shares with its partner from this share of the smaller
 # tool's lines (UNVAR-136). Cited evidence only: shared code never changes a verdict.
@@ -130,23 +130,28 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
     # merge partner: a tool is never told to merge into one the brief proposes to retire.
     unrelied = {i.tool for i in inputs if i.by_severity.get("critical", 0) and unrelied_on(i)
                 and not _named(i.tool, c.must_keep)}
+    # Nor is a tool without a complete model analysis (UNVAR-128): its rank counts only its
+    # scanner findings, so it can look healthier than it is.
+    incomplete = {i.tool for i in inputs if not (i.model_analysed and i.model_findings)}
+    no_partner = unrelied | incomplete
 
     out: list[ToolVerdict] = []
+    overlap_fact: dict[str, int] = {}  # a merging tool's overlap fact, by its index in facts
     for i in inputs:
         keep, retire = _named(i.tool, c.must_keep), _named(i.tool, c.retire)
         mine = caps.get(i.tool, set())
-        # Merge partners: tools ahead of it sharing more than half its capabilities, neither
-        # named in `consolidation.retire` nor retired by rule 7. The partner shares the most
-        # rows, then ranks best (rank ends in engagement order, so no ties). With none, the
-        # facts name the closest tool (most rows, ties to the earlier tool), which may be one
-        # rule 7 retires.
+        # Merge partners: tools ahead of it sharing more than half its capabilities, not named
+        # in `consolidation.retire`, not retired by rule 7 and fully analysed. The partner
+        # shares the most rows, then ranks best (rank ends in engagement order, so no ties).
+        # With none, the facts name the closest tool (most rows, ties to the earlier tool),
+        # which may be one rule 7 retires or one without a complete model analysis.
         partner = closest = None
         overlap: dict[str, int] = {}
         if normalised and mine:
             overlap = {o.tool: len(mine & caps.get(o.tool, set())) for o in inputs
                        if o.tool != i.tool and not _named(o.tool, c.retire)}
             ahead = [(-n, rank(t), t) for t, n in overlap.items()
-                     if 2 * n > len(mine) and rank(t) < rank(i.tool) and t not in unrelied]
+                     if 2 * n > len(mine) and rank(t) < rank(i.tool) and t not in no_partner]
             if ahead:
                 partner = min(ahead)[2]
             elif any(overlap.values()):
@@ -193,6 +198,7 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         elif not normalised:
             facts.append("capabilities not grouped across tools")
         elif near := partner or closest:
+            overlap_fact[i.tool] = len(facts)
             facts.append(f"{overlap[near]} of {len(mine)} capabilities also in `{near}`")
         else:
             facts.append(f"no capability shared with another tool ({len(mine)} in all)")
@@ -215,6 +221,14 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
             tool=i.tool, verdict=VERDICTS[rule], rule=rule,  # type: ignore[arg-type]
             why=why, facts=facts,
             merge_into=partner if rule == 2 else None))
+    # A merge target may itself be merge or replace (UNVAR-128). The chain is not collapsed:
+    # the overlap fact names the target's own verdict, so the reader can follow it.
+    verdict_of = {v.tool: v for v in out}
+    for v in out:
+        if v.merge_into and (to := verdict_of[v.merge_into]).verdict in ("merge", "replace"):
+            v.facts[overlap_fact[v.tool]] += (
+                f", whose own verdict is {to.verdict}"
+                + (f" into `{to.merge_into}`" if to.merge_into else ""))
     return out
 
 

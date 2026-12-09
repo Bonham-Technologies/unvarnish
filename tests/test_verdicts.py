@@ -153,6 +153,50 @@ def test_merge_never_into_a_retired_tool():
     assert _one(vs, "a").verdict == "fix" and _one(vs, "b").verdict == "retire"
 
 
+def test_merge_never_into_a_tool_without_a_complete_model_analysis():
+    """UNVAR-128: b has a tool model but `verify` did not finish, so its rank counts only its
+    scanner findings; a must not merge into it, whatever the overlap."""
+    full = _matrix(("a", "b"), ("a", "b"), ("a", "b"))
+    vs = tool_verdicts([_inp("a", high=1), _inp("b", findings=False)], full, None,
+                       normalised=True)
+    a, b = _one(vs, "a"), _one(vs, "b")
+    assert (a.verdict, a.rule, a.merge_into) == ("fix", 4, None)
+    assert "3 of 3 capabilities also in `b`" in a.facts  # still named as the closest tool
+    assert (b.verdict, b.rule) == (None, 5)
+
+
+def test_a_tool_without_its_model_findings_can_still_merge_into_a_complete_one():
+    vs = tool_verdicts([_inp("a", high=1, findings=False), _inp("b")], SHARED, None,
+                       normalised=True)
+    assert (_one(vs, "a").verdict, _one(vs, "a").merge_into) == ("merge", "b")
+
+
+# a's majority is in b, b's majority is in c: a chain a -> b -> c.
+CHAIN = _matrix(("a", "b"), ("a", "b"), ("a",), ("b", "c"), ("b", "c"), ("b", "c"))
+
+
+def test_a_merge_into_a_tool_that_itself_merges_says_where_that_tool_goes():
+    """UNVAR-128: the chain is not collapsed; a's overlap fact names b's own verdict."""
+    vs = tool_verdicts([_inp("a", high=2), _inp("b", high=1), _inp("c")], CHAIN, None,
+                       normalised=True)
+    a, b, c = _one(vs, "a"), _one(vs, "b"), _one(vs, "c")
+    assert (a.verdict, a.merge_into) == ("merge", "b")
+    assert (b.verdict, b.merge_into) == ("merge", "c")
+    assert c.verdict == "keep"
+    assert ("2 of 3 capabilities also in `b`, whose own verdict is merge into `c`"
+            in a.facts), a.facts
+    assert "3 of 5 capabilities also in `c`" in b.facts  # c is keep: nothing added
+
+
+def test_a_merge_into_a_tool_that_is_itself_replace_says_so():
+    vs = tool_verdicts([_inp("a", critical=2), _inp("b", critical=1, critical_large=1)],
+                       SHARED, None, normalised=True)
+    a, b = _one(vs, "a"), _one(vs, "b")
+    assert (b.verdict, b.rule) == ("replace", 3)
+    assert (a.verdict, a.merge_into) == ("merge", "b")
+    assert "2 of 3 capabilities also in `b`, whose own verdict is replace" in a.facts, a.facts
+
+
 def test_no_merge_when_capabilities_were_not_grouped():
     v = _one(tool_verdicts([_inp("a", high=2), _inp("b")], SHARED, None, normalised=False),
              "a")
