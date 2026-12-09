@@ -2790,6 +2790,23 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   scan reruns once (deterministic) and writes the hash set; `compare` reads
   `inventory/duplication.json` as an input.
 
+## Merge partners and merge chains (UNVAR-128)
+
+- **A tool without a complete model analysis is never a merge partner.** Its rank counts only
+  its scanner findings, so a tool whose `verify` did not finish could rank ahead of a fully
+  analysed one and be named as its target while its own line reads "not enough evidence". It
+  may still merge into a fully analysed tool: its capabilities come from the tool model.
+  *Cost if wrong:* a real duplicate of a half-analysed tool reads fix or keep instead of
+  merge until `verify` finishes; the facts still name the tool it shares the most rows with.
+- **Merge chains are stated, not collapsed.** When the partner is itself merge or replace,
+  the merging tool's overlap fact adds the partner's own verdict ("whose own verdict is merge
+  into `c`"); `merge_into` stays the partner. Collapsing to the final target would name a
+  tool the merging one may share no capability with, so the overlap fact, the why line and
+  the shared-code citation would no longer match it. The ranks fall strictly along a chain,
+  so it always ends. *Cost if wrong:* the reader follows the chain by hand, one fact per
+  step, and the brief's one line shows only the first step. `VERDICT_RULES_VERSION` moved to
+  2026-12-09.1, so `compare` reruns once.
+
 ## Business context per tool (UNVAR-135)
 
 - **The context lives in `engagement.yaml` under `context.<tool>`, not in `tool.yaml`.**
