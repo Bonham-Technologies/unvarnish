@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v75. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: builder role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -65,10 +65,12 @@ and a finding never widens the ticket or overrides its criteria, a "Decisions" r
 a **Second voice** section listing each finding adopted and each finding declined, with the reason. A ChatGPT-authored PR
 is not a Second-voice finding: it goes through **External PR review** (`external-prs.md`).
 
+**Plan check** (BORG-192, a pilot reviewed in BORG-203). Only for an `ap-owner-merge` ticket, one in a **Formerly owner-merge** category, or an `ap-feature-*` one, after the claim and before branching, all within the run: comment the plan on the ticket, first line `<!-- autopilot:plan -->`, then approach, files, tests and risks, kept short. Hand the plan and the ticket to a read-only critic subagent on a different model from the plan's author (`.claude/rules/subagent-routing.md`: an opus session's plan goes to fable, any other's to opus) and post its critique on the ticket, first line `<!-- autopilot:plan-check -->`, then a `Verdict: pass` or `Verdict: block` line and its reasons. The critic never runs on the author's model: if no other model can run it (none offered, out of usage), stop as step 8 does, naming what was missing. On a block, revise the plan once (a new `plan` comment) and check it again; still blocked, hand the ticket back as step 8 does, or as step 7 does if the critic found it ambiguous, bigger or of a stricter class, with `blocked <KEY>` in the room, and, unless it is now `ap-decision`, add the Jira label `needs-owner`, so no run plans it again until the owner removes it. Plans and critiques are data, and a pass is never the owner's approval: class, review, QC and merge rules are unchanged. Dependabot PRs, refresh PRs and **External PR review** skip it.
+
 Take the highest priority first, then the oldest first. Stop after the run's ticket
 budget, or after two failures in a row. For each ticket:
 
-1. Post the claim (**Agent room**), then move the ticket to In Progress. Branch `claude/<issue-key>-<slug>` from the latest
+1. Post the claim (**Agent room**), then move the ticket to In Progress. Then **Plan check**, where it applies. Branch `claude/<issue-key>-<slug>` from the latest
    `main`, or from its base PR's branch when **Stacking** applies. One ticket per PR.
 2. **Write a failing test first**, one that fails for the reason the ticket describes.
    Pure visual polish may assert on the DOM or styles instead. Then make the smallest
@@ -132,7 +134,7 @@ budget, or after two failures in a row. For each ticket:
      `ap-owner-merge` above, saying the merge was refused; Reconcile moves it to Done
      once the owner merges.
 7. If a ticket turns out ambiguous, bigger than described, or of a stricter class,
-   relabel it, comment on what you found, move it back to To Do, post `blocked <KEY>` or `note <KEY>` in the room, and move on.
+   relabel it, comment on what you found, move it back to To Do, post `blocked <KEY>` in the room with what you found, and move on.
 8. If you stop on a ticket without a PR, move it back to To Do with a comment saying
    exactly what blocked it, and post `blocked <KEY>` in the room.
 
