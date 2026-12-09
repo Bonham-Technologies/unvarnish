@@ -241,3 +241,53 @@ def test_inventory_hash_unchanged_for_a_root_only_build_dir(tmp_path, monkeypatc
     before = inv.InventoryPhase().inputs_hash(_ctx(tmp_path))
     monkeypatch.setattr(inv, "SOURCE_BUILD_DIRS", "source-build.test")
     assert inv.InventoryPhase().inputs_hash(_ctx(tmp_path)) == before
+
+
+# A build-tooling folder talks about source maps in ordinary code: only the comment a bundler
+# writes as a file's last line marks output (QC on UNVAR-173).
+ASSERTS_NO_MAP = ("test('no source map', () => {\n"
+                  "  expect(html).not.toContain('sourceMappingURL=');\n"
+                  "});\n")
+STRIPS_MAPS = ("export function stripMaps(s: string): string {\n"
+               "  return s.replace(/\\/\\/# sourceMappingURL=.*$/gm, '');\n"
+               "}\n")
+MARK_MID_FILE = ("export const MARK = '//# sourceMappingURL=';\n"
+                 "export const strip = (s: string) => s.split(MARK)[0];\n")
+
+
+@pytest.mark.parametrize("files", [
+    {"apps/artist/src/build/singleFileBuild.test.ts": ASSERTS_NO_MAP},
+    {"apps/artist/src/build/singleFileBuild.test.ts": "test('b', () => {});\n",
+     "apps/artist/src/build/stripMaps.ts": STRIPS_MAPS},
+    {"src/build/index.ts": TS, "src/build/marks.ts": MARK_MID_FILE},
+    {"src/build/index.ts": TS, "src/build/app.css": "a { color: red; }\n"},
+], ids=["test-asserts-on-the-string", "strip-regex", "comment-text-mid-file", "plain-css"])
+def test_source_map_talk_in_source_does_not_condemn(tmp_path, files):
+    assert _reasons(tmp_path, files) == dict.fromkeys(files)
+
+
+@pytest.mark.parametrize("body", [
+    "x();\n//# sourceMappingURL=app.js.map\n",
+    "x();\n//# sourceMappingURL=app.js.map",  # no final newline
+    "x();\n//@ sourceMappingURL=app.js.map\n\n",  # the old @ form, blank lines after
+    "a{color:red}\n/*# sourceMappingURL=x.css.map */\n",
+    "a{color:red}/*# sourceMappingURL=x.css.map */",  # minified CSS: same line
+], ids=["js", "js-no-newline", "js-at-form", "css-block", "css-minified"])
+def test_a_source_map_comment_as_the_last_line_condemns(tmp_path, body):
+    name = "x.css" if "css" in body else "x.js"
+    reasons = _reasons(tmp_path, {"src/build/index.ts": TS, f"src/build/{name}": body})
+    assert reasons["src/build/index.ts"] == "build_output:build"
+
+
+@pytest.mark.parametrize("sub", ["reports", "outputs", "tmp"])
+def test_gradle_output_subdirs_condemn(tmp_path, sub):
+    files = {"app/build/Main.kt": "fun main() {}\n",
+             f"app/build/{sub}/tests/test/index.html": "<html></html>\n"}
+    assert _reasons(tmp_path, files)["app/build/Main.kt"] == "build_output:build"
+
+
+def test_a_marker_below_condemns_the_whole_build_dir(tmp_path):
+    # Conservative: a minified bundle under src/build/dist excludes src/build's sources too.
+    reasons = _reasons(tmp_path, {"src/build/index.ts": TS, "src/build/dist/x.min.js": "x();\n"})
+    assert reasons == {"src/build/index.ts": "build_output:build",
+                       "src/build/dist/x.min.js": "build_output:build"}

@@ -91,8 +91,12 @@ SOURCE_ROOT_DIRS = {"src", "lib", "app", "source", "sources"}
 COMPILED_EXTS = {".class", ".jar", ".dex", ".o", ".so", ".dll", ".pyc", ".wasm", ".apk",
                  ".aar"}
 BUILD_MARKER_EXTS = {".map", ".tsbuildinfo"}
-BUILD_MARKER_SUBDIRS = {"intermediates", "generated", "classes", "static"}
-SOURCE_MAP_MARKER = b"sourceMappingURL="
+BUILD_MARKER_SUBDIRS = {"intermediates", "generated", "classes", "static", "reports",
+                        "outputs", "tmp"}
+# The source-map comment a bundler writes as a file's last line (`//# ...` in JS, `/*# ... */`
+# in CSS, where minified output appends it to the last rule). Anywhere else, such as a test
+# asserting on it or a regex that strips it, it is ordinary build-tooling source.
+SOURCE_MAP_COMMENT_RE = re.compile(rb"(?://|/\*)[#@]\s?sourceMappingURL=[^\n]*\s*\Z")
 MARKER_BYTES = 1024  # a file's head and tail read for generated markers
 SAMPLE_BYTES = 8192  # as the inventory reads to tell binary from text
 
@@ -221,8 +225,9 @@ def _build_marker(rel: PurePosixPath, head: bytes, tail: bytes) -> bool:
         return True
     if GENERATED_NAME_RE.search(rel.name):
         return True
-    ends = (head[:MARKER_BYTES], tail)
-    return any(m in end for end in ends for m in (*GENERATED_MARKERS, SOURCE_MAP_MARKER))
+    if SOURCE_MAP_COMMENT_RE.search(tail):
+        return True
+    return any(m in end for end in (head[:MARKER_BYTES], tail) for m in GENERATED_MARKERS)
 
 
 def tool_cache_dir(relpath: PurePosixPath) -> str | None:

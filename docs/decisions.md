@@ -3047,9 +3047,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   Markdown alone never counts) and no build marker: a compiled file (`.class`, `.jar`,
   `.dex`, `.o`, `.so`, `.dll`, `.pyc`, `.wasm`, `.apk`, `.aar`), a generated name
   (`GENERATED_NAME_RE`, such as `.min.js`), a `.map` or `.tsbuildinfo` file, a generated
-  marker or `sourceMappingURL=` in a file's first or last 1 KB, or a subdirectory named
-  `intermediates`, `generated`, `classes` or `static`. An image beside the source is no
-  marker. The files weighed are those the census's own `gitignore` test leaves in: a tracked
+  marker in a file's first or last 1 KB, a source-map comment (`//# sourceMappingURL=` or
+  `/*# sourceMappingURL= */`) that ends the file, where bundlers write it, or a
+  subdirectory named `intermediates`, `generated`, `classes`, `static`, `reports`,
+  `outputs` or `tmp` (Gradle commits `build/reports/` and the like). A `sourceMappingURL=`
+  anywhere else, such as a test asserting a bundle has none or a regex that strips it, is
+  ordinary build-tooling source and no marker. An image beside the source is no marker.
+  One marker anywhere below condemns the whole directory: a `src/build/dist/x.min.js`
+  excludes all of `src/build`, its sources included, the conservative direction. The files weighed are those the census's own `gitignore` test leaves in: a tracked
   file always counts (so a tracked `src/build/` under a `build/` ignore rule is analysed and
   named in `tracked_despite_gitignore`), and where there is no index (a `--files` pile, or
   an index git can't read) every file the `.gitignore` files leave in counts. Symlinks are
@@ -3060,8 +3065,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   its inventory once (`SOURCE_BUILD_DIRS` in the inputs hash); others keep their hash.
   *Cost if wrong:* real output under `src/build/` with none of these markers is analysed
   and costs model spend; a tooling source file with "DO NOT EDIT" in its first 1 KB
-  condemns its whole directory; `classes`, `static` and `generated` are also common source
-  folder names, and such a directory stays excluded, as it was before.
+  condemns its whole directory; `classes`, `static`, `generated`, `reports`, `outputs` and
+  `tmp` are also common source folder names, and such a directory stays excluded, as it was before.
 - **Ingest still decides by name.** `is_dependency_or_build_dir` is unchanged, so an
   untracked, un-ignored `src/build/` in a git repo is still left out at ingest and named in
   `skipped_at_ingest` (UNVAR-8). Tracked directories are always copied, and the census
