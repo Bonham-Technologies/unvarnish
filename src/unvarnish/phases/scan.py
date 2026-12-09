@@ -11,6 +11,7 @@ from unvarnish.render.markdown import code_span
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.ai_usage import NAME as AI_USAGE
 from unvarnish.scanners.base import ScanContext, Scanner
+from unvarnish.scanners.cwe import CWE_RULES
 from unvarnish.scanners.duplication import NAME as DUPLICATION
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.scanners.sensitive_data import NAME as SENSITIVE_DATA
@@ -110,12 +111,14 @@ class ScanPhase:
         options = json.dumps({n: ctx.config.scanners.get(n, {}) for n in names}, sort_keys=True)
         # The band table (UNVAR-42): a scan from before the bands, or of other bands, reruns.
         bands = json.dumps(EFFORT_RULES, sort_keys=True)
+        # The CWE table (UNVAR-95): likewise, so a cached scan gains its CWE ids once.
+        cwes = json.dumps(CWE_RULES, sort_keys=True)
         # What a scanner reads outside the source, such as sast's rule files (UNVAR-89).
         extra = [digest(dict(ctx.config.scanners.get(s.name, {})), ctx.engagement.root)
                  for s in self.scanners()
                  if (digest := getattr(s, "inputs_digest", None)) is not None]
         return hash_inputs([hash_files(self._artifacts(ctx)), ",".join(names), options, bands,
-                            SCANNER_TEXT_VERSION, *[e for e in extra if e]])
+                            cwes, SCANNER_TEXT_VERSION, *[e for e in extra if e]])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
         # An inventory is written only when its scanner is registered (UNVAR-91, UNVAR-100).

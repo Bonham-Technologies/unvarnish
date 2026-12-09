@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from unvarnish.schemas.cost import Usage
 from unvarnish.schemas.finding import Category, Effort, Finding, Severity, coerce_effort
+from unvarnish.util.cwe import CweId, model_cwe
 
 
 class UnitKind(StrEnum):
@@ -85,11 +86,19 @@ class CandidateFinding(BaseModel):
     line_end: int
     excerpt: str | None = None
     confidence: float = Field(ge=0.0, le=1.0)
+    # From the closed list only (UNVAR-95): an id outside it is dropped and logged, and the
+    # finding kept.
+    cwe: list[CweId] = Field(default_factory=list)
 
     @field_validator("effort", mode="before")
     @classmethod
     def _effort(cls, value: object) -> object:
         return coerce_effort(value)
+
+    @field_validator("cwe", mode="before")
+    @classmethod
+    def _cwe(cls, value: object) -> list[str]:
+        return model_cwe(value)
 
 
 PLACEHOLDER_RE = re.compile(

@@ -48,6 +48,7 @@ from unvarnish.schemas.inventory import Census
 from unvarnish.schemas.rollup import Module, module_file_id
 from unvarnish.schemas.toolmodel import ToolModel
 from unvarnish.schemas.verify import ModelFindings, Verdict
+from unvarnish.util.cwe import normalise_cwe
 from unvarnish.util.hidden_text import escape_hidden
 from unvarnish.util.plural import plural
 
@@ -126,6 +127,7 @@ def dedupe_findings(findings: list[Finding]) -> list[Finding]:
                              if (e.path, e.cell, e.line_start, e.line_end) not in seen)
         known = [c for c in (kept.confidence, f.confidence) if c is not None]
         kept.confidence = max(known) if known else None
+        kept.cwe = normalise_cwe([*kept.cwe, *f.cwe])  # the union (UNVAR-95)
         n = next((int(t.split(":", 1)[1]) for t in kept.tags if t.startswith("occurrences:")), 1)
         kept.tags = [t for t in kept.tags if not t.startswith("occurrences:")]
         kept.tags.append(f"occurrences:{n + 1}")  # how many findings this one stands for

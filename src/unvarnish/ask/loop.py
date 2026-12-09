@@ -73,6 +73,7 @@ class AskStep(BaseModel):
     id: str | None = None
     category: str | None = None
     severity: str | None = None
+    cwe: str | None = None  # get_findings' CWE filter (UNVAR-95)
     pattern: str | None = None
     max_results: int | None = None
     answer: str | None = None
@@ -110,7 +111,8 @@ def call_args(step: AskStep, tool_filter: str | None) -> tuple[str, dict]:
     elif name == "get_tool":
         args = {"name": under_review}
     elif name == "get_findings":
-        args = {"tool": under_review, "category": step.category, "severity": step.severity}
+        args = {"tool": under_review, "category": step.category, "severity": step.severity,
+                "cwe": step.cwe}
     elif name == "grep_source":
         args = {"pattern": step.pattern, "tool": under_review, "max_results": step.max_results}
     return name, {k: v for k, v in args.items() if v is not None}

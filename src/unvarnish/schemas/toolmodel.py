@@ -14,6 +14,7 @@ from unvarnish.schemas.finding import (
     Severity,
     coerce_effort,
 )
+from unvarnish.util.cwe import CweId, model_cwe
 
 
 class Actor(BaseModel):
@@ -95,11 +96,17 @@ class ToolCandidateFinding(BaseModel):
     effort_note: str | None = None
     paths: list[str] = Field(min_length=1)
     confidence: float = Field(ge=0.0, le=1.0)
+    cwe: list[CweId] = Field(default_factory=list)  # the closed list (UNVAR-95)
 
     @field_validator("effort", mode="before")
     @classmethod
     def _effort(cls, value: object) -> object:
         return coerce_effort(value)
+
+    @field_validator("cwe", mode="before")
+    @classmethod
+    def _cwe(cls, value: object) -> list[str]:
+        return model_cwe(value)
 
 
 class DirectoryRollup(BaseModel):

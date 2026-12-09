@@ -16,8 +16,8 @@ from unvarnish.schemas.finding import Category, Finding, Severity
 from unvarnish.schemas.rollup import ModuleDigest, ModuleRollup
 from unvarnish.schemas.toolmodel import DirectoryRollup, ToolRollup
 
-ROLLUP_PROMPT_VERSION = "2026-11-10.1"  # module rollup prompt; bump when it changes
-TOOL_ROLLUP_PROMPT_VERSION = "2026-11-10.1"  # directory and tool rollup prompts
+ROLLUP_PROMPT_VERSION = "2026-12-09.1"  # module rollup prompt; bump when it changes
+TOOL_ROLLUP_PROMPT_VERSION = "2026-12-09.1"  # directory and tool rollup prompts
 UNIT_TEXT_CHARS = 1200
 UNITS_PER_MODULE = 200
 LIST_CAP = 12

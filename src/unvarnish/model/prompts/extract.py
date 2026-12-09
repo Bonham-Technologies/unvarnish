@@ -11,7 +11,7 @@ from unvarnish.model.structured import strict_schema
 from unvarnish.schemas.analysis import Unit, UnitExtraction
 from unvarnish.schemas.finding import Category, Severity
 
-PROMPT_VERSION = "2026-11-10.1"  # bump whenever the system prompt or unit message changes
+PROMPT_VERSION = "2026-12-09.1"  # bump whenever the system prompt or unit message changes
 NEIGHBOURHOOD_MAX = 8
 NEIGHBOURHOOD_CHARS = 200
 ROUTE_NOTE = (

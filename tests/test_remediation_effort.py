@@ -356,7 +356,8 @@ def test_prompt_versions_bumped_only_where_the_prompt_changed():
         else:
             assert version > old_version, f"{name}: prompt changed without a version bump"
     changed = {n for n, (_, fp) in now.items() if fp != MAIN[n][1]}
-    assert changed == {"extract", "rollup_module", "rollup_tool", "verify", "compare"}
+    # UNVAR-95 added get_findings' cwe filter to the ask prompt's tool list.
+    assert changed == {"extract", "rollup_module", "rollup_tool", "verify", "compare", "ask"}
 
 
 def test_day_figures_and_cell_text_are_not_misleading():

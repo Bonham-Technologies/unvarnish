@@ -41,6 +41,7 @@ from unvarnish.schemas.toolmodel import (
     ToolRollup,
     capability_id,
 )
+from unvarnish.util.cwe import normalise_cwe
 from unvarnish.util.plural import plural
 
 log = logging.getLogger("unvarnish.rollup_tool")
@@ -119,7 +120,7 @@ def to_tool_findings(cands: Sequence[ToolCandidateFinding], known: set[str], too
             summary=c.summary, impact=c.impact, remediation=c.remediation,
             evidence=[Evidence(path=p, note="cited by tool-level analysis") for p in paths],
             source=Source.model, model=model, confidence=c.confidence,
-            effort=c.effort, effort_note=c.effort_note,
+            effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
         ))
     return findings, dropped
 
@@ -146,6 +147,7 @@ def merge_similar_findings(findings: Sequence[Finding]) -> list[Finding]:
             similar = len(words & kw) / max(1, len(words | kw))
             if kept.severity == f.severity and shared >= 0.5 and similar >= 0.3:
                 kept.evidence.extend(e for e in f.evidence if e.path not in kp)
+                kept.cwe = normalise_cwe([*kept.cwe, *f.cwe])  # the union (UNVAR-95)
                 break
         else:
             out.append(f)

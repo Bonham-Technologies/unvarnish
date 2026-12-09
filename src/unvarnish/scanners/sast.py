@@ -18,6 +18,7 @@ from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.opengrep import rules_digest, run_opengrep
 from unvarnish.scanners.secrets import MAX_SCAN_BYTES, gitleaks_title, redact_text
 from unvarnish.schemas.finding import SEVERITY_ORDER, Category, Evidence, Finding, Severity, Source
+from unvarnish.util.cwe import MAX_SAST_CWE, normalise_cwe
 from unvarnish.util.plural import plural
 
 SEVERITIES = {
@@ -110,6 +111,10 @@ class SastScanner:
                         for e in extras), key=lambda s: SEVERITY_ORDER[s])
         meta = next((e["metadata"] for e in extras if isinstance(e.get("metadata"), dict)), {})
         category = CATEGORIES.get(str(meta.get("category", "")).lower(), Category.security)
+        # The rule's own CWE ids (UNVAR-95), as a string or a list ("CWE-89: Improper ..."),
+        # from the first result's metadata like the category: one rule has one metadata block.
+        # Any well-formed id is kept; the model's closed list does not apply to a rule set.
+        cwe = normalise_cwe(meta.get("cwe"))[:MAX_SAST_CWE]
         message = next((str(e["message"]) for e in extras if e.get("message")), rule)
         message = redact_text(" ".join(message.split()))[:MESSAGE_CHARS].rstrip(".")
         fp = hashlib.sha256(f"sast:{rule}".encode()).hexdigest()[:12]
@@ -136,7 +141,7 @@ class SastScanner:
                          "it, and rerun the scan. Close a false positive in the rule set, not "
                          "with a nosem comment."),
             evidence=evidence, source=Source.scanner, scanner=self.name,
-            tags=["opengrep", f"group:{rule}", f"count:{len(items)}"],
+            tags=["opengrep", f"group:{rule}", f"count:{len(items)}"], cwe=cwe,
             **rule_effort(ctx, self.name, "rule"),
         )
 

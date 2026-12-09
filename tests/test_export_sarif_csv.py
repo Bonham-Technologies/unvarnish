@@ -269,7 +269,8 @@ def test_csv_round_trips_with_multiline_cells_quoted(tool):
     assert report.items[0].path == "exports/findings-alpha-20261108-120000.csv"
     raw = (tool.root / report.items[0].path).read_text(encoding="utf-8")
     assert raw.splitlines()[0] == ("Summary,Description,Severity,Tool,Category,Source,Path,"
-                                   "Lines,FindingId,Verification,Triage")  # UNVAR-132: last
+                                   "Lines,FindingId,Verification,Triage,CWE")
+    # Columns are only appended: Triage (UNVAR-132), then CWE (UNVAR-95).
     rows = _csv_rows(tool)
     assert [r["FindingId"] for r in rows] == [
         SCAN[0].id, MODEL[0].id, SCAN[1].id, MODEL[1].id, MODEL[3].id]  # by severity
@@ -281,7 +282,7 @@ def test_csv_round_trips_with_multiline_cells_quoted(tool):
                         "Remediation: Use bound parameters."),
         "Severity": "high", "Tool": "alpha", "Category": "security", "Source": "model",
         "Path": "app/db.py", "Lines": "10-12", "FindingId": MODEL[0].id,
-        "Verification": "confirmed", "Triage": ""}
+        "Verification": "confirmed", "Triage": "", "CWE": ""}
     assert '"The search handler formats the query string into SQL.\n\nImpact:' in raw
     low = next(r for r in rows if r["FindingId"] == MODEL[1].id)
     assert low["Lines"] == "40" and low["Path"] == "app/report search.py"

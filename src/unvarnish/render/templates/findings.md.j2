@@ -184,7 +184,7 @@ One row per finding. Impact, remediation, and evidence for each are in
 {% for f in group %}
 #### {{ f.title | cell }}
 
-`{{ f.category }}` · source: {% if f.source == "scanner" %}scanner ({{ f.scanner }}){% elif f.source == "reviewer" %}reviewer ({{ f.triage.by if f.triage else "not named" }}){% else %}model{% if f.verification %} · verification: {{ f.verification }}{% else %} · **unverified**{% endif %}{% endif %} · effort: {{ f.effort or "not estimated" }} · id `{{ f.id }}`
+`{{ f.category }}` · source: {% if f.source == "scanner" %}scanner ({{ f.scanner }}){% elif f.source == "reviewer" %}reviewer ({{ f.triage.by if f.triage else "not named" }}){% else %}model{% if f.verification %} · verification: {{ f.verification }}{% else %} · **unverified**{% endif %}{% endif %} · effort: {{ f.effort or "not estimated" }}{% if f.cwe %} · {{ f.cwe | join(", ") }}{% endif %} · id `{{ f.id }}`
 {% if f.triage and f.triage.original_severity %}
 
 **Re-rated.** {{ f.triage.original_severity }} → {{ f.severity }} by {{ f.triage.by }}: {{ f.triage.reason | inert_block }}

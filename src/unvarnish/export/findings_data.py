@@ -32,6 +32,7 @@ from unvarnish.schemas.finding import (
 )
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.verify import ModelFindings
+from unvarnish.util.cwe import normalise_cwe
 
 SARIF_SCHEMA = ("https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/"
                 "sarif-schema-2.1.0.json")
@@ -46,9 +47,13 @@ LEVELS: dict[Severity, str] = {
 SECURITY_SEVERITY: dict[Severity, str] = {
     Severity.critical: "9.5", Severity.high: "8.0", Severity.medium: "5.5", Severity.low: "3.0",
 }
-# Triage is last (UNVAR-132): an import mapping columns by position keeps working.
+# Columns are only ever appended (Triage, UNVAR-132; CWE, UNVAR-95), so an import mapping
+# columns by position keeps working.
 CSV_COLUMNS = ("Summary", "Description", "Severity", "Tool", "Category", "Source", "Path",
-               "Lines", "FindingId", "Verification", "Triage")
+               "Lines", "FindingId", "Verification", "Triage", "CWE")
+# Categories GitHub ranks as security alerts by `security-severity`: known-vulnerable and
+# end-of-life dependencies too (UNVAR-95). An info finding gets no score.
+SECURITY_CATEGORIES = (Category.security, Category.dependency)
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet would evaluate these
 
 
@@ -131,8 +136,11 @@ def _related_text(e: Evidence) -> str:
 
 def _rule(rid: str, f: Finding) -> dict:
     """The rule from its first, so most severe, finding (findings arrive by severity)."""
-    props: dict = {"tags": [f.category.value, f.source.value]}
-    if f.category == Category.security and f.severity in SECURITY_SEVERITY:
+    tags = [f.category.value, f.source.value]
+    if f.category == Category.dependency:
+        tags.append("security")  # GitHub shows a rule tagged security as a security alert
+    props: dict = {"tags": tags}
+    if f.category in SECURITY_CATEGORIES and f.severity in SECURITY_SEVERITY:
         props["security-severity"] = SECURITY_SEVERITY[f.severity]
     return {
         "id": rid,
@@ -175,16 +183,25 @@ def _result(f: Finding, rid: str, index: int) -> dict:
     return result
 
 
+def cwe_tags(cwe: Sequence[str]) -> list[str]:
+    """GitHub's CWE tags, "external/cwe/cwe-798", sorted by number (UNVAR-95)."""
+    return [f"external/cwe/{c.lower()}" for c in normalise_cwe(list(cwe))]
+
+
 def _run(findings: list[Finding], automation_id: str) -> dict:
     rules: list[dict] = []
     index: dict[str, int] = {}
+    cwes: dict[str, set[str]] = {}
     results: list[dict] = []
     for f in findings:
         rid = rule_id(f)
         if rid not in index:
             index[rid] = len(rules)
             rules.append(_rule(rid, f))
+        cwes.setdefault(rid, set()).update(f.cwe)
         results.append(_result(f, rid, index[rid]))
+    for rule in rules:  # a rule's CWE tags are the union over its findings
+        rule["properties"]["tags"] += cwe_tags(sorted(cwes[rule["id"]]))
     driver = {"name": DRIVER_NAME, "version": __version__, "semanticVersion": __version__,
               "rules": rules}
     return {"tool": {"driver": driver}, "automationDetails": {"id": automation_id},
@@ -230,5 +247,6 @@ def csv_text(findings: list[Finding]) -> str:
         e = f.evidence[0]
         writer.writerow([_cell(v) for v in (
             f.title, _description(f), f.severity.value, f.tool, f.category.value,
-            f.source.value, e.path, _lines(e), f.id, _verification(f), triage_text(f))])
+            f.source.value, e.path, _lines(e), f.id, _verification(f), triage_text(f),
+            "; ".join(f.cwe))])
     return buf.getvalue()

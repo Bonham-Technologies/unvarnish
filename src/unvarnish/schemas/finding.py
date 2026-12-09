@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from unvarnish.util.cwe import normalise_cwe
 from unvarnish.util.hidden_text import escape_optional
 
 
@@ -167,12 +168,21 @@ class Finding(BaseModel):
     verification_note: str | None = None  # the verifier's one-line reason
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     tags: list[str] = Field(default_factory=list)
+    # CWE ids such as "CWE-798", sorted by number (UNVAR-95): from the scanner rule's table,
+    # an Opengrep rule's metadata or the model's closed list. Left out of the artifact when
+    # empty, so a finding without one dumps as it did before; never part of the id.
+    cwe: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Dependency advisories' exploit data, in the order the finding lists them; None (and
     # left out of the artifact) without an exploit data bundle (UNVAR-90).
     exploits: list[AdvisoryExploit] | None = Field(default=None,
                                                    exclude_if=lambda v: v is None)
     # The reviewer's triage (UNVAR-132); None, and left out, everywhere but a render.
     triage: FindingTriage | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @field_validator("cwe", mode="before")
+    @classmethod
+    def _cwe(cls, value: object) -> list[str]:
+        return normalise_cwe(value)  # never fails a load: what is not an id is dropped
 
     @model_validator(mode="after")
     def _finalise(self) -> Finding:
