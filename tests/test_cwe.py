@@ -158,6 +158,21 @@ def test_parse_cwe_takes_one_well_formed_id():
         assert parse_cwe(bad) is None, bad
 
 
+@pytest.mark.parametrize("raw", [
+    "1" * 5000, "CWE-" + "1" * 5000, "see CWE-79 and CWE-" + "9" * 5000, ["CWE-79", "7" * 5000],
+    10 ** 5000, "CWE-1\u0667", "\u0667\u0669",  # Arabic-Indic digits are not an id
+], ids=["digits", "prefixed", "in-text", "in-list", "int", "mixed-digits", "arabic-indic"])
+def test_odd_digits_never_fail_a_load(raw):
+    """int() over more than 4300 digits raises; a hostile artifact or rule must still load."""
+    got = Finding.model_validate({**OLD, "cwe": raw}).cwe
+    assert got in ([], ["CWE-79"])
+    assert parse_cwe(raw) is None
+    c = CandidateFinding.model_validate(_cand(cwe=raw))
+    assert c.cwe in ([], ["CWE-79"])
+    ctx = SimpleNamespace(tool="t", options={})
+    assert SastScanner()._finding(ctx, "rules.x", [_sast_item("a.py", 1, raw)], 25).cwe == got
+
+
 # --- criterion 2: the model's ids come from a closed list -------------------------------------
 
 def _cand(**kw) -> dict:
@@ -321,6 +336,19 @@ def test_sarif_dependency_rules_get_a_security_severity():
     [rule] = _rules([proc])
     assert "security-severity" not in rule["properties"]
     assert "security" not in rule["properties"]["tags"]
+
+
+def test_sarif_with_cwe_tags_and_dependency_rules_is_schema_valid():
+    from tests.test_export_sarif_csv import SCHEMA, schema_errors
+
+    findings = [_f(cwe=["CWE-798", "CWE-259"]),
+                _f(cwe=["CWE-798"], evidence=[Evidence(path="b.py", line_start=1)]),
+                _f(category=Category.dependency, scanner="dependencies", title="Old package",
+                   cwe=["CWE-1395"]),
+                _f(category=Category.dependency, scanner="dependencies", severity=Severity.info,
+                   title="Advisory without a score")]
+    [doc] = sarif_documents("t", findings)
+    assert schema_errors(doc, SCHEMA) == []
 
 
 # --- criterion 6: ask filters by CWE ---------------------------------------------------------

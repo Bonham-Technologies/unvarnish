@@ -3214,8 +3214,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Additive everywhere.** `Finding.cwe` defaults empty and is left out of the artifact when
   empty, so a finding without one dumps as before; it is not part of the finding id, so
   baselines still match and the delta does not call a finding changed because it gained one.
-  A validator reads `798`, `cwe-798` and `"CWE-89: ..."` alike and drops anything else, so
-  no artifact fails to load over it. findings.md shows the ids on each finding's meta line,
+  A validator reads `798`, `cwe-798` and `"CWE-89: ..."` alike and drops anything else
+  (an id needs ASCII digits, at most six, so `int()` never meets a run long enough to
+  raise), so no artifact fails to load over it. findings.md shows the ids on each finding's meta line,
   the CSV appends a `CWE` column after `Triage` (ids joined with "; "), SARIF rules carry
   GitHub's `external/cwe/cwe-<n>` tags (the union over the rule's findings), and `ask`'s
   `get_findings` takes a `cwe` filter. *Cost if wrong:* none to existing data.
