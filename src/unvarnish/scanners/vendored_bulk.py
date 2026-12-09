@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
@@ -39,7 +40,7 @@ class VendoredBulkScanner:
         ranked = sorted(dirs.items(), key=lambda kv: (-kv[1][1], kv[0]))
         files = sum(n for n, _ in dirs.values())
         size = sum(b for _, b in dirs.values())
-        names = ", ".join(d for d, _ in ranked[:5])
+        names = ", ".join(code_span(d) for d, _ in ranked[:5])
         return [Finding(
             tool=ctx.tool, category=self.category, severity=Severity.medium,
             title="Dependency or build directories in the source",
@@ -69,8 +70,8 @@ class VendoredBulkScanner:
             tool=ctx.tool, category=self.category, severity=Severity.medium,
             title="Large binary files in the source",
             summary=(f"{plural(len(big), 'binary file')} over {mb(limit)} "
-                     f"({mb(sum(r.bytes for r in big))} in total); the largest is {big[0].path} "
-                     f"({mb(big[0].bytes)})."),
+                     f"({mb(sum(r.bytes for r in big))} in total); the largest is "
+                     f"{code_span(big[0].path)} ({mb(big[0].bytes)})."),
             impact=("Binaries cannot be reviewed or traced to how they were built, and every "
                     "copy of the source carries them."),
             remediation=("Move build artifacts and data to an artifact store or release assets; "

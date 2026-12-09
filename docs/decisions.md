@@ -3036,3 +3036,20 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   elsewhere, and no fallback can take the closing `}` into the value. The run of blanks is
   possessive, so a 200 KB line stays linear. `SCANNER_TEXT_VERSION` is 2026-12-08.2.
   *Cost if wrong:* none known.
+
+## File names in scanner finding text (UNVAR-131)
+
+- **A path a scanner writes into a finding's summary goes through `code_span`.** Oversized
+  files and functions, large binaries and vendored directories, hidden characters, client
+  exposure, secrets and gitleaks, duplicated code, dependency manifests and end-of-life
+  declarations. A name like ``we`ird|na[me](x).py`` then opens no link, emphasis or stray
+  code span; its backtick is written as an apostrophe, as everywhere else. Titles, impacts
+  and remediations hold no path. `SCANNER_TEXT_VERSION` is 2026-12-09.1. *Cost if wrong:* a
+  name with a backtick reads with an apostrophe in a summary.
+- **A file whose name holds a backslash is left out of the scan, with a note.** Evidence
+  must be a relative POSIX path, and that check stays (a model's `dir\app.py` is still
+  refused). The scan phase drops such files from the census, metrics and dependency
+  records the scanners read and says so under "Scanner notes"; the secrets scanner does
+  the same for its git history and gitleaks matches. Before, one such file failed every
+  scanner that reported it. *Cost if wrong:* a large file, or a secret, in a file named
+  with a backslash goes unreported, though the note names the file.
