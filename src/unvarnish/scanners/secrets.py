@@ -432,6 +432,7 @@ def _env_template_placeholder(path: str, text: str, raw: str) -> bool:
 # Hits the target's own .gitleaksignore lists (UNVAR-172): still shown, at low severity.
 GITLEAKSIGNORE = ".gitleaksignore"
 MAX_IGNORE_BYTES = 1_000_000
+MAX_IGNORE_LINE_DIGITS = 9
 IGNORE_COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}:")
 SUPPRESSED_NOTE = "listed in .gitleaksignore (suppressed by the repository)"
 
@@ -469,7 +470,10 @@ def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
         if not s or s.startswith("#"):
             continue
         parts = s.rsplit(":", 2)
-        if len(parts) != 3 or not (parts[2].isascii() and parts[2].isdigit()):
+        # a line number is at most MAX_IGNORE_LINE_DIGITS digits: a longer one names no line,
+        # and int() refuses one past Python's digit limit
+        if (len(parts) != 3 or len(parts[2]) > MAX_IGNORE_LINE_DIGITS
+                or not (parts[2].isascii() and parts[2].isdigit())):
             continue
         head, rule, line = parts
         commit = None

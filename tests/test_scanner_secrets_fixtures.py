@@ -432,3 +432,32 @@ def test_matching_many_gitleaksignore_entries_stays_linear(tmp_path: Path):
     index = secrets_mod.GitleaksIgnore(entries, [*hits, "a/" * 40 + "x.ts"])
     assert not any(index.lists(p, "r", 1, None) for p in hits)
     assert time.perf_counter() - start < 2
+
+
+def test_a_gitleaksignore_line_number_too_long_for_int_is_skipped(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".gitleaksignore").write_text("x:r:" + "9" * 5000 + "\nsrc/a.ts:r:" + "1" * 10
+                                          + "\nsrc/b.ts:r:7\n")
+    entries = secrets_mod.read_gitleaksignore(root)
+    assert [(e.path, e.line) for e in entries] == [("src/b.ts", 7)]
+    (root / ".gitleaksignore").write_text("x:r:" + "9" * 5000 + "\n")
+    assert secrets_mod.read_gitleaksignore(root) == []
+
+
+def test_an_unreadable_gitleaksignore_line_number_does_not_skip_the_scanner(
+    engagement: Engagement, tmp_path: Path, monkeypatch, gitleaks_on
+):
+    root = tmp_path / "glbig"
+    _write(root, {"src/conf.py": f'secret = "{RANDOM}"\n', "src/other.ts": "const y = 2\n" * 5,
+                  ".gitleaksignore": "x:r:" + "9" * 5000 + "\n"})
+    ingest_tool(engagement, "glbig", str(root), "files")
+    ctx = build_context(engagement, "glbig")
+    src = ctx.source_root.resolve()
+    bindir = fake_gitleaks(tmp_path, tree=[item(str(src / "src/other.ts"), 3,
+                                                 rule="generic-api-key")], history=[])
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    found = _run(ctx)
+    (builtin,) = _at(found, "src/conf.py")
+    assert builtin.severity == Severity.critical
+    assert _gl(found, "src/other.ts", 3, "generic-api-key").severity == Severity.critical
