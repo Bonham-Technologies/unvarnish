@@ -102,6 +102,16 @@ def test_a_symlink_out_of_the_root_is_not_followed(tmp_path):
     assert Excluder(root).reason(P("src/build/settings.json")) == "build_output:build"
 
 
+@pytest.mark.parametrize("link", ["src/build", "src"])
+def test_a_symlinked_build_dir_or_source_root_is_not_followed(tmp_path, link):
+    outside = tmp_path / "outside"
+    _write(outside, {"build/real.ts": TS, "real.ts": TS})
+    root = tmp_path / "root"
+    (root / link).parent.mkdir(parents=True, exist_ok=True)
+    (root / link).symlink_to(outside / "build" if link == "src/build" else outside)
+    assert not Excluder(root).is_source_build_dir("src/build")
+
+
 def test_a_tracked_source_build_dir_under_a_build_ignore_rule_is_spared(tmp_path):
     files = {".gitignore": "build/\n", "src/build/x.test.ts": "test('x', () => {});\n"}
     _write(tmp_path, files)

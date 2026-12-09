@@ -272,8 +272,13 @@ class Excluder:
         return self._source_build[dir_rel]
 
     def _holds_source(self, dir_rel: str) -> bool:
+        base = self._root
+        for part in PurePosixPath(dir_rel).parts:
+            base = base / part
+            if base.is_symlink():  # os.walk would follow its top: never leave the root
+                return False
         found = False
-        for path, rel in walk_files(self._root / dir_rel)[0]:
+        for path, rel in walk_files(base)[0]:
             full = PurePosixPath(dir_rel, rel)
             if self._excluded_by_gitignore(full.as_posix()):
                 continue
