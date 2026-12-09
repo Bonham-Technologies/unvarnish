@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v75. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -148,7 +148,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   invisible from here: write only "no trace of the <role> run since <date>". A steward
   or scout whose later run says "caught up <date>" for that due day is listed as "caught
   up <date>", not missed, and doesn't count toward "a missed run in two consecutive weeks"
-  (**Policy tickets**) unless it caught up two weeks running. A run that stopped as superseded or "claimed by another run" (**Resumed runs**) left the other run's trace, so it isn't missed; a stale stop outside the window is.
+  (**Policy tickets**) unless it caught up two weeks running. A run that stopped as superseded or "claimed by another run" (**Resumed runs**) left the other run's trace, so it isn't missed; a stale stop outside the window is. A task `bin/fleet drift` reports as `disabled` is named here too, as "switched off", whatever its `last_run`: most often claude.ai turned it off because its model needs usage credits; **Drift** tickets the fix.
 
 - **Unreviewed pushes** (BORG-141): each `autopilot` repo's PRs merged in the last 7 days (`gh api 'repos/<repo>/pulls?state=closed&sort=updated&direction=desc&per_page=100'`, attached as input 6), except refresh PRs (head `autopilot/refresh-v*`) and PRs opened before the repo's `main` took policy v43 (a repo still below v43 gets one line, "no markers before v43"), with a commit (by `commit.committer.date`) dated after the PR's `created_at` (`gh api 'repos/<repo>/pulls/{n}/commits'`) other than one by `dependabot[bot]` or a merge whose second parent is on `main` (`compare/<that sha>...main` status `ahead` or `identical`: an update-branch merge),
   where no owner comment (`issues/{n}/comments`) names the last such commit, or a later one, as `Head:` under a first line `<!-- autopilot:re-reviewed -->` (on a Dependabot PR, `<!-- autopilot:dependabot-triage -->` with a `Review:` line); each linked, or "none". Each one also goes under **Waiting on you**.
@@ -239,7 +239,7 @@ Run `bin/fleet drift <saved listing>` in this checkout. For each project with li
 is the shared steward and scout), file or update one `needs-operator` ticket in this project titled
 **`<project>: fix scheduled tasks`** (search for an open one with that title first). Its body lists every edit per
 task from `bin/fleet tasks <name>`: name, cron, model, effort where given, and the full prompt; `in another project`:
-create it here, then delete the old; `retired`: delete it (a paused task still shows as `paused: delete it`). When a later run finds no drift for that project, comment so
+create it here, then delete the old; `retired`: delete it (a paused task still shows as `paused: delete it`). `disabled`: turn it back on from its detail page, after changing its model or accepting usage credits if claude.ai showed a usage-credits notice (PLAYBOOK Troubleshooting). When a later run finds no drift for that project, comment so
 on the open ticket and move it to Done.
 
 ### Refresh and paste tickets
