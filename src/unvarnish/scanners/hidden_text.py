@@ -20,6 +20,7 @@ from typing import Any
 
 from unvarnish.analysis.languages import Classification, tool_cache_dir
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.client_exposure import is_agent_config
 from unvarnish.scanners.effort import rule_effort
@@ -231,7 +232,7 @@ class HiddenTextScanner:
                 continue
             severity, title = RULES[rule]
             located.sort(key=lambda h: h.path)
-            names = ", ".join(h.path for h in located[:self._max])
+            names = ", ".join(code_span(h.path) for h in located[:self._max])
             more = f" and {len(located) - self._max} more" if len(located) > self._max else ""
             what = ("bidirectional control or Unicode tag characters" if rule == "path_bidi"
                     else "zero-width characters")
@@ -284,7 +285,8 @@ class HiddenTextScanner:
         total = sum(r.length for _, _, runs in lines for r in runs)
         return self._finding(
             "rule_file", Severity.high, "Hidden characters in an AI rule file",
-            f"{path} steers an AI assistant and holds {plural(total, 'hidden character')} on "
+            f"{code_span(path)} steers an AI assistant and holds "
+            f"{plural(total, 'hidden character')} on "
             f"{plural(len(located), 'line')}: zero-width, tag, bidirectional or encoded "
             "characters that display as nothing. They are shown here as [U+XXXX] escapes.",
             "Every generation the assistant makes in this repository can follow instructions "
@@ -354,7 +356,8 @@ class HiddenTextScanner:
         return self._finding(
             "mcp_unpinned", Severity.medium,
             "Agent configuration launches an unpinned or downloaded server",
-            f"{path} starts {plural(len(located), 'MCP server')} from code fetched at launch: "
+            f"{code_span(path)} starts {plural(len(located), 'MCP server')} from code fetched "
+            "at launch: "
             "an npm or Python package without an exact version, or a script piped from the "
             "network into a shell. Each start can run code other than what was reviewed.",
             "Whoever controls the package or the download can change what runs, with the "

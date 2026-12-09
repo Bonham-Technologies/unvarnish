@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis import eol
 from unvarnish.analysis.languages import Classification
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.hardcoded_infra import scrub_text
@@ -553,7 +554,7 @@ class EndOfLifeScanner:
             parts += [f"end of life {when or 'date not published'}", dated]
             evidence.append(Evidence(path=d.path, line_start=d.line, line_end=d.line,
                                      note="; ".join(parts)))
-        places = sorted({d.path for d in decls})
+        places = [code_span(p) for p in sorted({d.path for d in decls})]
         where = (f"It is declared in {places[0]}." if len(places) == 1 else
                  f"It is declared in {len(places)} places: {', '.join(places)}.")
         if any(d.ranged for d in decls):

@@ -15,11 +15,19 @@ from pathlib import Path, PurePosixPath
 from unvarnish.analysis.languages import Classification, tool_cache_dir
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.gitleaks import DISABLE_ENV as GITLEAKS_DISABLE_ENV
 from unvarnish.scanners.gitleaks import run_gitleaks
-from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
+from unvarnish.schemas.finding import (
+    Category,
+    Evidence,
+    Finding,
+    Severity,
+    Source,
+    is_evidence_path,
+)
 from unvarnish.util.gitcmd import GitError, git, git_lines, is_git_repo
 from unvarnish.util.hidden_text import escape_hidden
 from unvarnish.util.plural import plural
@@ -1126,10 +1134,14 @@ class SecretsScanner:
         history: dict[str, SecretMatch] = {}
         history_counts: dict[str, int] = {}
         history_real: set[str] = set()  # values found in history outside a docs example
+        uncitable: set[str] = set()  # a name with a backslash, which no evidence can cite
         if is_git_repo(ctx.source_root):
             try:
                 stream = git_lines(HISTORY_LOG_ARGS, ctx.source_root)
                 for m in scan_history_lines(stream, po_dirs):
+                    if not is_evidence_path(m.path):
+                        uncitable.add(m.path)
+                        continue
                     history_seen.add(((m.commit or "")[:12], m.path))
                     fp = fingerprint_of(m)
                     history.setdefault(fp, m)
@@ -1175,7 +1187,14 @@ class SecretsScanner:
                                           f"{rule.title} in git history", note, excerpt,
                                           history=True))
         if ctx.options.get("use_gitleaks", True) is not False:
-            findings += self._gitleaks(ctx, tree_seen, history_seen)
+            findings += self._gitleaks(ctx, tree_seen, history_seen, uncitable)
+        if uncitable:
+            shown = ", ".join(code_span(p) for p in sorted(uncitable)[:10])
+            more = f", and {len(uncitable) - 10} more" if len(uncitable) > 10 else ""
+            self.notes.append(
+                f"secrets: matches in {plural(len(uncitable), 'file')} whose name holds a "
+                f"backslash are not listed, because a finding cannot cite such a path: "
+                f"{shown}{more}.")
         return findings + self._suppression(ctx)
 
     def _suppression(self, ctx: ScanContext) -> list[Finding]:
@@ -1200,7 +1219,8 @@ class SecretsScanner:
             **rule_effort(ctx, self.name, "suppression"),
         )]
 
-    def _gitleaks(self, ctx: ScanContext, tree_seen: set, history_seen: set) -> list[Finding]:
+    def _gitleaks(self, ctx: ScanContext, tree_seen: set, history_seen: set,
+                  uncitable: set[str]) -> list[Finding]:
         tree, history, note = run_gitleaks(ctx.source_root, history=is_git_repo(ctx.source_root))
         if note:
             if note == f"disabled by {GITLEAKS_DISABLE_ENV}":
@@ -1227,6 +1247,9 @@ class SecretsScanner:
             sha = str(entry.get("Commit") or "")[:12]
             if not path or path.startswith(("/", "../")):
                 continue
+            if not is_evidence_path(path):
+                uncitable.add(path)
+                continue
             if not in_history and (path in skipped or (path, line) in tree_seen):
                 continue
             if in_history and ((sha, path) in history_seen or (rule, path) in tree_rules):
@@ -1243,7 +1266,7 @@ class SecretsScanner:
                 severity=Severity.high if in_history else Severity.critical,
                 title=(f"{gitleaks_title(rule)} (gitleaks)"
                        + (" in git history" if in_history else "")),
-                summary=(f"gitleaks rule {rule} matched in {path}{where}: "
+                summary=(f"gitleaks rule {rule} matched in {code_span(path)}{where}: "
                          f"{desc.rstrip('.')}. The value is redacted by gitleaks and never "
                          "seen by Unvarnish."),
                 impact=("Anyone who can read this code or its history holds a working "
@@ -1267,8 +1290,9 @@ class SecretsScanner:
                  extra: int = 0, history: bool = False) -> Finding:
         more = (f" ({plural(extra, 'more occurrence', 'more occurrences')} with the same value)"
                 if extra else "")
-        where = (f"the stored output of cell {m.cell} of {m.path}" if m.output
-                 else f"cell {m.cell} of {m.path}" if m.cell is not None else m.path)
+        path = code_span(m.path)
+        where = (f"the stored output of cell {m.cell} of {path}" if m.output
+                 else f"cell {m.cell} of {path}" if m.cell is not None else path)
         if m.output:
             note = note.replace(f"fingerprint {fp}", f"fingerprint {fp}; in cell output", 1)
             # Whole or hidden: the rest of an output's line is the notebook's data (a printed

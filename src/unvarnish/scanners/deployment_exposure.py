@@ -844,7 +844,7 @@ class DeploymentExposureScanner:
             nouns = ", ".join(FAMILY_NOUNS[f][1] for f in enabled)
             self.notes.append(f"{NAME}: not checked (no deployment files found: {nouns})")
         if unparsable:
-            shown = ", ".join(unparsable[:NOTE_EXAMPLES])
+            shown = ", ".join(code_span(p) for p in unparsable[:NOTE_EXAMPLES])
             more = (f" and {len(unparsable) - NOTE_EXAMPLES} more"
                     if len(unparsable) > NOTE_EXAMPLES else "")
             n = len(unparsable)
