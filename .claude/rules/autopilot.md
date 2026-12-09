@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v75. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -191,7 +191,7 @@ file's frontmatter names (`analyst` and `qc` fable, `reviewer` opus, `builder` s
 and put the vendored file's body, minus its frontmatter, at the top of the prompt as the
 agent's instructions. Never fall back to the thread model for the steward's or scout's
 analysis when a fable `general-purpose` agent is available. Say which path ran in the
-steward's Setup line.
+steward's Setup line. An analyst that stops at a usage limit (an error, or a wait that `CLAUDE_CODE_RETRY_WATCHDOG_MAX_SUBAGENT_MODEL_LIMIT_WAIT_MS` ends) counts as unavailable: the run goes on, the session's own model does the analysis, and the Setup line says `analyst: none (limit)`.
 
 ## Main must stay green
 
