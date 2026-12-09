@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v74. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: social role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -35,15 +35,18 @@ unscheduled draft; any other input is out of scope. Two drafts:
    the most visible of the last four weeks not featured before, from earlier Post Log
    pages), with what it does and why it matters.
 
-Each draft has all four platforms: a first-person LinkedIn version (the owner's own profile: "I shipped…") and a
-company-voiced X version, with Threads and Bluesky as company-voiced cross-posts. Follow
+Each draft has the platforms connected to the set (`get_social_set_details`): a company-voiced LinkedIn version for the
+Bonham Technologies company page (BORG-221), a company-voiced X version, with Threads and Bluesky as company-voiced
+cross-posts; never the owner's personal profile. If the set has no LinkedIn account, or it isn't that page by its name,
+leave LinkedIn out, put its text in `scratchpad_text` with no repost line, give it a Post Log row at Status
+`Not drafted: page not connected in Typefully`, and say so in the summary. Follow
 the page's **Rules**: no Utah Neat, no clearance or employer, one link home (the product's
 own site); on X the link goes in a second post of the thread. `draft_title` is
-`<Mon DD> Monday` or `<Mon DD> Wednesday`, each with its own posting date in the week starting the Monday after this run's Sunday; `scratchpad_text` lists the source PR URLs.
+`<Mon DD> Monday` or `<Mon DD> Wednesday`, each with its own posting date in the week starting the Monday after this run's Sunday; `scratchpad_text` lists the source PR URLs and a one- or two-line first-person "Matty's repost" of the page's post, for the owner to post by hand from his own profile.
 
 **Post Log.** Create next week's child page under "Social Media — Post Log" from its
 template: title `Post Log — Week of <Mon DD, YYYY>` (that Monday), the plan line, the posts
-table with one row per draft per platform at Status `Draft, not posted`, the Typefully
+table with one row per draft per platform at Status `Draft, not posted` (and one per draft for its repost line at `Draft, for Matty to post by hand`), the Typefully
 draft as its Link, and an empty **Numbers** row. If that week's page already exists, whoever made it, only add
 the rows it lacks and change nothing else on it. The only Confluence writes are creating that page and editing pages this
 role created; never another page.
