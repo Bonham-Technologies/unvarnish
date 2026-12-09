@@ -3044,8 +3044,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   exposure, secrets and gitleaks, duplicated code, dependency manifests and end-of-life
   declarations. A name like ``we`ird|na[me](x).py`` then opens no link, emphasis or stray
   code span; its backtick is written as an apostrophe, as everywhere else. Titles, impacts
-  and remediations hold no path. `SCANNER_TEXT_VERSION` is 2026-12-09.1. *Cost if wrong:* a
-  name with a backtick reads with an apostrophe in a summary.
+  and remediations hold no path. The deployment-exposure note naming files it could not
+  parse writes them as code spans too, since Scanner notes render in the same document.
+  `SCANNER_TEXT_VERSION` is 2026-12-09.1. *Cost if wrong:* a name with a backtick reads with
+  an apostrophe in a summary.
 - **A file whose name holds a backslash is left out of the scan, with a note.** Evidence
   must be a relative POSIX path, and that check stays (a model's `dir\app.py` is still
   refused). The scan phase drops such files from the census, metrics and dependency
