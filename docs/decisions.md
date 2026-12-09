@@ -524,7 +524,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   tracked file, so a file `git ls-files` lists is never excluded with reason `gitignore`; it
   is named in the census's `tracked_despite_gitignore` and under "Not analysed". Only the
   `gitignore` reason changes: a tracked file under `build/` or `node_modules/` is still
-  `build_output` or `vendored`, as the vendored-code finding expects. The index is read only
+  `build_output` or `vendored`, as the vendored-code finding expects (except a `build/`
+  under a source root that holds the project's own code, UNVAR-173). The index is read only
   for a `--repo` or `--link` tool whose source root holds `.git`, as the git phase does; a
   `--files` pile keeps its `.gitignore` as written even if a `.git` came along in the copy,
   and a repo git refuses (untrusted) or can't read falls back to the same. The tracked list
@@ -3036,3 +3037,33 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   elsewhere, and no fallback can take the closing `}` into the value. The run of blanks is
   possessive, so a 200 KB line stays linear. `SCANNER_TEXT_VERSION` is 2026-12-08.2.
   *Cost if wrong:* none known.
+
+## A source folder named build (UNVAR-173)
+
+- **A `build/` under a source root is build output only when its contents say so.** `build`
+  is the one ambiguous name (`AMBIGUOUS_BUILD_DIRS`): below a source root (`src`, `lib`,
+  `app`, `source` or `sources` anywhere above it, so `apps/artist/src/build` counts) it is
+  analysed when it holds at least one source or test file (by `classify`, so JSON or
+  Markdown alone never counts) and no build marker: a compiled file (`.class`, `.jar`,
+  `.dex`, `.o`, `.so`, `.dll`, `.pyc`, `.wasm`, `.apk`, `.aar`), a generated name
+  (`GENERATED_NAME_RE`, such as `.min.js`), a `.map` or `.tsbuildinfo` file, a generated
+  marker or `sourceMappingURL=` in a file's first or last 1 KB, or a subdirectory named
+  `intermediates`, `generated`, `classes` or `static`. An image beside the source is no
+  marker. The files weighed are those the census's own `gitignore` test leaves in: a tracked
+  file always counts (so a tracked `src/build/` under a `build/` ignore rule is analysed and
+  named in `tracked_despite_gitignore`), and where there is no index (a `--files` pile, or
+  an index git can't read) every file the `.gitignore` files leave in counts. Symlinks are
+  never followed. A `build` below a spared one is spared too, while the unambiguous names
+  below it still count (`src/build/dist/x.js` is `build_output:dist`), so the vendored-code
+  finding needs no change. A root `build/`, `dist/`, `out/` and the rest are decided by name
+  as before. The dry-run estimate uses the same rule. A tool with such a directory reruns
+  its inventory once (`SOURCE_BUILD_DIRS` in the inputs hash); others keep their hash.
+  *Cost if wrong:* real output under `src/build/` with none of these markers is analysed
+  and costs model spend; a tooling source file with "DO NOT EDIT" in its first 1 KB
+  condemns its whole directory; `classes`, `static` and `generated` are also common source
+  folder names, and such a directory stays excluded, as it was before.
+- **Ingest still decides by name.** `is_dependency_or_build_dir` is unchanged, so an
+  untracked, un-ignored `src/build/` in a git repo is still left out at ingest and named in
+  `skipped_at_ingest` (UNVAR-8). Tracked directories are always copied, and the census
+  judges them by their contents. *Cost if wrong:* an untracked source folder named `build`
+  under a source root is not analysed.

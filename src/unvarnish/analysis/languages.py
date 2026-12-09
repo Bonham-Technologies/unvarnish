@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
 import pathspec
+
+from unvarnish.artifacts import walk_files
 
 
 class Classification(StrEnum):
@@ -79,10 +82,26 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", 
 
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing"}
 
+# A build directory name that is also a common name for a source folder (a Vite plugin's
+# src/build/, a CLI's lib/build/ command): below a source root it is build output only when
+# what it holds says so (UNVAR-173). Every other BUILD_DIRS name stays decided by its name.
+AMBIGUOUS_BUILD_DIRS = {"build"}
+SOURCE_ROOT_DIRS = {"src", "lib", "app", "source", "sources"}
+# What marks a directory as compiled or bundled output rather than the project's own code.
+COMPILED_EXTS = {".class", ".jar", ".dex", ".o", ".so", ".dll", ".pyc", ".wasm", ".apk",
+                 ".aar"}
+BUILD_MARKER_EXTS = {".map", ".tsbuildinfo"}
+BUILD_MARKER_SUBDIRS = {"intermediates", "generated", "classes", "static"}
+SOURCE_MAP_MARKER = b"sourceMappingURL="
+MARKER_BYTES = 1024  # a file's head and tail read for generated markers
+SAMPLE_BYTES = 8192  # as the inventory reads to tell binary from text
+
 
 def is_dependency_or_build_dir(rel: PurePosixPath) -> bool:
     """True when the inventory excludes everything under the directory `rel` (relative to the
-    source root) as vendored code or build output: the rule `reason` applies, per directory."""
+    source root) as vendored code or build output: the rule `reason` applies, per directory,
+    by name alone. A `build/` under a source root that holds source (UNVAR-173) is decided by
+    its contents in the census, not here: ingest skips only untracked directories."""
     parts = rel.parts
     if not parts:
         return False
@@ -144,15 +163,66 @@ def classify(relpath: PurePosixPath, language: str | None, sample: bytes) -> Cla
     return Classification.data
 
 
-def build_output_dir(relpath: PurePosixPath) -> str | None:
+def is_source_build_candidate(parts: tuple[str, ...], i: int) -> bool:
+    """True when parts[i] is an ambiguous build name (AMBIGUOUS_BUILD_DIRS) with a source
+    root (SOURCE_ROOT_DIRS) above it: src/build, lib/build, apps/x/src/build."""
+    return (parts[i] in AMBIGUOUS_BUILD_DIRS
+            and any(p in SOURCE_ROOT_DIRS for p in parts[:i]))
+
+
+def has_source_build_dir(relpaths: list[str]) -> bool:
+    """True when any of these file paths sits under a source-build candidate directory."""
+    for rel in relpaths:
+        parts = PurePosixPath(rel).parts[:-1]
+        if any(is_source_build_candidate(parts, i) for i in range(len(parts))):
+            return True
+    return False
+
+
+def build_output_dir(relpath: PurePosixPath,
+                     source_build: Callable[[str], bool] | None = None) -> str | None:
     """The build-output or tool-cache directory (BUILD_DIRS, BUILD_DIR_RE) this file sits
-    under, or None. A test directory above it wins: tests/build/fixture.py is a fixture."""
-    for part in relpath.parts[:-1]:
+    under, or None. A test directory above it wins: tests/build/fixture.py is a fixture.
+    `source_build` decides a `build` directory under a source root (UNVAR-173) from its
+    posix path: when it holds the project's own code, it and any `build` beneath it are
+    spared, and only the unambiguous names below it (dist, out ...) still count."""
+    parts = relpath.parts[:-1]
+    spared = False
+    for i, part in enumerate(parts):
         if part in TEST_DIRS:
             return None
+        if part in AMBIGUOUS_BUILD_DIRS and (spared or (
+                source_build is not None and is_source_build_candidate(parts, i)
+                and source_build("/".join(parts[:i + 1])))):
+            spared = True
+            continue
         if part in BUILD_DIRS or BUILD_DIR_RE.match(part):
             return part
     return None
+
+
+def _head_and_tail(path: Path) -> tuple[bytes, bytes]:
+    """A file's first SAMPLE_BYTES and its last MARKER_BYTES."""
+    with path.open("rb") as fh:
+        head = fh.read(SAMPLE_BYTES)
+        size = fh.seek(0, os.SEEK_END)
+        if size <= SAMPLE_BYTES:
+            return head, head[-MARKER_BYTES:]
+        fh.seek(size - MARKER_BYTES)
+        return head, fh.read(MARKER_BYTES)
+
+
+def _build_marker(rel: PurePosixPath, head: bytes, tail: bytes) -> bool:
+    """True when this file (relative to its build directory) says the directory is output."""
+    if any(p in BUILD_MARKER_SUBDIRS for p in rel.parts[:-1]):
+        return True
+    suffix = rel.suffix.lower()
+    if suffix in COMPILED_EXTS or suffix in BUILD_MARKER_EXTS:
+        return True
+    if GENERATED_NAME_RE.search(rel.name):
+        return True
+    ends = (head[:MARKER_BYTES], tail)
+    return any(m in end for end in ends for m in (*GENERATED_MARKERS, SOURCE_MAP_MARKER))
 
 
 def tool_cache_dir(relpath: PurePosixPath) -> str | None:
@@ -169,7 +239,9 @@ class Excluder:
     file, so a .gitignore rule never excludes one (UNVAR-28)."""
 
     def __init__(self, source_root: Path, tracked: set[str] | None = None) -> None:
+        self._root = source_root
         self._tracked = tracked or set()
+        self._source_build: dict[str, bool] = {}
         # Every .gitignore applies to its own directory and below, as git applies them.
         self._specs: list[tuple[str, pathspec.GitIgnoreSpec]] = []
         if source_root.exists():
@@ -188,18 +260,46 @@ class Excluder:
         return any(rel.startswith(base) and spec.match_file(rel[len(base):])
                    for base, spec in self._specs)
 
+    def _excluded_by_gitignore(self, rel: str) -> bool:
+        return rel not in self._tracked and self._ignored(rel)
+
+    def is_source_build_dir(self, dir_rel: str) -> bool:
+        """True when the `build` directory `dir_rel` holds the project's own code (UNVAR-173):
+        among the files the gitignore test in `reason` leaves in, at least one source or test
+        file and no build marker. Symlinks are never followed. Cached per directory."""
+        if dir_rel not in self._source_build:
+            self._source_build[dir_rel] = self._holds_source(dir_rel)
+        return self._source_build[dir_rel]
+
+    def _holds_source(self, dir_rel: str) -> bool:
+        found = False
+        for path, rel in walk_files(self._root / dir_rel)[0]:
+            full = PurePosixPath(dir_rel, rel)
+            if self._excluded_by_gitignore(full.as_posix()):
+                continue
+            try:
+                head, tail = _head_and_tail(path)
+            except OSError:
+                continue
+            if _build_marker(PurePosixPath(rel), head, tail):
+                return False
+            language = None if is_binary(head) else detect_language(full, head)
+            if classify(full, language, head) in (Classification.source, Classification.test):
+                found = True
+        return found
+
     def tracked_despite_gitignore(self, relpath: PurePosixPath) -> bool:
         rel = relpath.as_posix()
         return rel in self._tracked and self._ignored(rel)
 
     def reason(self, relpath: PurePosixPath) -> str | None:
         rel = relpath.as_posix()
-        if rel not in self._tracked and self._ignored(rel):
+        if self._excluded_by_gitignore(rel):
             return "gitignore"
         for part in relpath.parts[:-1]:
             if part in VENDORED_DIRS:
                 return f"vendored:{part}"
-        build = build_output_dir(relpath)
+        build = build_output_dir(relpath, self.is_source_build_dir)
         if build:
             return f"build_output:{build}"
         if relpath.name in LOCKFILES:
