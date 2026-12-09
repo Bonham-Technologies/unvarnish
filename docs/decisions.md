@@ -3076,12 +3076,16 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `.gitleaksignore` (at most 1 MB; a link out of the root is not followed; `#` lines are
   comments; `commit:path:rule:line` entries are history entries) and matches path, rule and
   line, and for a history hit the same commit; a tree hit matches only commitless entries.
-  A leading `./` is dropped, and an absolute entry matches a path it ends with at a `/`
-  boundary. A listed hit is low, tagged `suppressed` (it keeps `gitleaks`, so its lines are
+  A leading `./` is dropped, and an absolute entry names the longest path the scan knows
+  (a working-tree file or a gitleaks hit) that it ends with at a `/` boundary, so
+  `/ci/repo/src/ax.ts` names `src/ax.ts` and not a root `ax.ts`. Entries are indexed, so each
+  hit is one lookup however long the file is. A listed hit is low, tagged `suppressed` (it keeps `gitleaks`, so its lines are
   still masked before model calls), says "listed in .gitleaksignore (suppressed by the
   repository)" in its note and one sentence more in its summary, and keeps its id. The
   "Scanner suppression files in the source" finding is unchanged and still lists the file.
   gitleaks still drops, on its own, any hit its entries match exactly; only the hits it
   still reports become low. *Cost if wrong:* a real secret a client suppressed is shown at
   low severity rather than critical, so an auditor must read the suppression finding; an
-  absolute entry may match a same-named file at another depth.
+  absolute entry for a file the scan does not know (deleted, never in history) may name a
+  same-named shallower file, and one for a file more than 64 directories deep names a
+  shallower one or nothing.

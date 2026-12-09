@@ -402,3 +402,33 @@ def test_a_gitleaksignore_outside_the_root_or_too_large_is_not_read(tmp_path: Pa
     assert secrets_mod.read_gitleaksignore(root) == []
     (root / ".gitleaksignore").write_text("src/a.ts:r:1\n" + "#" * secrets_mod.MAX_IGNORE_BYTES)
     assert secrets_mod.read_gitleaksignore(root) == []
+
+
+def test_an_absolute_entry_names_the_longest_path_the_scan_knows(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".gitleaksignore").write_text("/ci/repo/src/ax.ts:r:1\n")
+    entries = secrets_mod.read_gitleaksignore(root)
+    index = secrets_mod.GitleaksIgnore(entries, ["src/ax.ts", "ax.ts", "lib/ax.ts"])
+    assert index.lists("src/ax.ts", "r", 1, None)
+    # a root file of the same name is another file, not the one the entry names
+    assert not index.lists("ax.ts", "r", 1, None)
+    assert not index.lists("lib/ax.ts", "r", 1, None)
+    # with no deeper file known, the entry names the root one, as before
+    assert secrets_mod.GitleaksIgnore(entries, ["ax.ts"]).lists("ax.ts", "r", 1, None)
+
+
+def test_matching_many_gitleaksignore_entries_stays_linear(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".gitleaksignore").write_text(
+        "".join(f"/a/{i}/x.ts:r:1\n" for i in range(30_000))
+        + "".join(f"d{i}/x.ts:r:1\n" for i in range(5_000))
+        + "/" + "a/" * 80_000 + "x.ts:r:1\n")
+    entries = secrets_mod.read_gitleaksignore(root)
+    assert len(entries) == 35_001
+    hits = [f"e{j}/x.ts" for j in range(5_000)]
+    start = time.perf_counter()
+    index = secrets_mod.GitleaksIgnore(entries, [*hits, "a/" * 40 + "x.ts"])
+    assert not any(index.lists(p, "r", 1, None) for p in hits)
+    assert time.perf_counter() - start < 2

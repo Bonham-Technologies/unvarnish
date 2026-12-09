@@ -480,20 +480,48 @@ def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
     return entries
 
 
+class GitleaksIgnore:
+    """The entries of a .gitleaksignore, indexed so each hit is one set lookup however many
+    entries there are. An absolute entry (gitleaks run on an absolute root) names the longest
+    of `known` (the scan's paths) that it ends with at a "/" boundary: `/ci/repo/src/ax.ts`
+    names `src/ax.ts`, and a root `ax.ts` only when no `src/ax.ts` is known. Only the last
+    `MAX_DEPTH` parts are read, and none longer than the longest known path, so a long entry
+    costs no more than a short one."""
+
+    MAX_DEPTH = 64
+
+    def __init__(self, entries: Iterable[IgnoreEntry], known: Iterable[str]) -> None:
+        known_set = set(known)
+        depth = min(max((p.count("/") + 1 for p in known_set), default=0), self.MAX_DEPTH)
+        longest = max((len(p) for p in known_set), default=0)
+        self._keys: set[tuple[str | None, str, str, int]] = set()
+        for e in entries:
+            path: str | None = e.path
+            if e.path.startswith("/"):
+                path, end = None, len(e.path)
+                for _ in range(depth):
+                    cut = e.path.rfind("/", 0, end)
+                    if cut < 0 or len(e.path) - cut - 1 > longest:
+                        break
+                    tail = e.path[cut + 1:]
+                    if tail in known_set:
+                        path = tail
+                    end = cut
+            if path:
+                self._keys.add((e.commit, path, e.rule, e.line))
+
+    def lists(self, path: str, rule: str, line: int | None, commit: str | None) -> bool:
+        """True when an entry names this hit: the same path, rule and line, and the same
+        commit (a tree hit only a commitless entry)."""
+        if line is None:
+            return False
+        return (commit.lower() if commit else None, path, rule, line) in self._keys
+
+
 def gitleaks_ignored(entries: Iterable[IgnoreEntry], path: str, rule: str, line: int | None,
                      commit: str | None) -> bool:
-    """True when an entry names this hit: the same rule and line, the same commit (a tree hit
-    only a commitless entry), and the same path. An absolute entry (gitleaks run on an
-    absolute root) matches a path it ends with at a "/" boundary."""
-    if line is None:
-        return False
-    commit = commit.lower() if commit else None
-    for e in entries:
-        if e.rule != rule or e.line != line or e.commit != commit:
-            continue
-        if e.path == path or (e.path.startswith("/") and e.path.endswith("/" + path)):
-            return True
-    return False
+    """True when an entry names this one hit, with no other path known."""
+    return GitleaksIgnore(entries, [path]).lists(path, rule, line, commit)
 
 
 def _plausible_openai_key(raw: str) -> bool:
@@ -1448,7 +1476,11 @@ class SecretsScanner:
                    if r.excluded or r.classification in (Classification.binary,
                                                          Classification.vendored)}
         tree_rules = {(e.get("RuleID"), e.get("File")) for e in tree}
-        ignored = read_gitleaksignore(ctx.source_root) if tree or history else []
+        # the repository's .gitleaksignore, read against every path the scan knows (UNVAR-172)
+        ignored = GitleaksIgnore(
+            read_gitleaksignore(ctx.source_root) if tree or history else [],
+            [*(r.path for r in ctx.census.files),
+             *(str(e.get("File") or "") for e in (*tree, *history))])
         out: list[Finding] = []
         seen: set[str] = set()
         history = dedupe_gitleaks_history(history)
@@ -1474,8 +1506,8 @@ class SecretsScanner:
             desc = str(entry.get("Description") or rule)
             where = f" in commit {sha}" if in_history else ""
             # listed in the repository's .gitleaksignore: shown for review, rated low
-            listed = gitleaks_ignored(ignored, path, rule, line,
-                                      str(entry.get("Commit") or "") if in_history else None)
+            listed = ignored.lists(path, rule, line,
+                                   str(entry.get("Commit") or "") if in_history else None)
             out.append(Finding(
                 tool=ctx.tool, category=self.category,
                 severity=(Severity.low if listed
