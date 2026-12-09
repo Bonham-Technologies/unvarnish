@@ -3036,3 +3036,52 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   elsewhere, and no fallback can take the closing `}` into the value. The run of blanks is
   possessive, so a 200 KB line stays linear. `SCANNER_TEXT_VERSION` is 2026-12-08.2.
   *Cost if wrong:* none known.
+
+## Test fixtures and placeholders are not critical credentials (UNVAR-172)
+
+- **A fixture value in a test file is a low "test credential".** A file is a test by its path
+  alone (the inventory's `TEST_DIRS` and `TEST_FILE_RE`, plus `fixtures/`, `__fixtures__/`,
+  `mocks/`, `__mocks__/`, `testdata/`, `.test`/`.spec` ES module and CommonJS files, and files
+  named for fixtures or mocks), so the working tree and history agree. A value reads as a
+  fixture when it holds `fixture`, `test`, `mock`, `example`, `dummy` or `fake` at its start or
+  after a non-letter, or a whole run of three or more `x`; never when it carries a live key's
+  prefix (`sk_live_`, `rk_live_`, `AKIA`, `ghp_` and the like, or `_live_` anywhere), and never
+  for a vendor rule (Anthropic, OpenAI, AWS, GitHub, Slack, private keys). Only when every
+  occurrence, in the tree and in history, is such a value in a test file is the finding low,
+  with the note "test credential: a fixture value in a test file" and the tag
+  `test-credential`; the title, and so the finding id, is unchanged, and the finding still
+  names the file and line. *Cost if wrong:* a real credential whose value happens to contain
+  `test` or `mock`, committed in a test file, is rated low rather than critical or high; and a
+  fixture named otherwise (`bypass-value-1`) is still critical.
+- **Commented placeholders in `.env.example`, `.env.sample` and `.env.template` are not
+  credentials.** A line starting with `#` whose value, after a vendor prefix (`sk_test_`,
+  `sk_live_`, `rk_`/`pk_` likewise, `whsec_`, `cs_test_`, `cs_live_`) comes off, is a
+  placeholder (`xxx`, `<...>`, `changeme`, `your-...`) is dropped, in the tree and in
+  history. An uncommented line, a commented real-looking value, and any `.env` that is not a
+  template are read as before. *Cost if wrong:* a template that documents a real key's
+  vendor prefix with a placeholder hides nothing; one with a real value is still reported.
+- **Stripe test-mode credentials are rated at most medium.** A value starting `sk_test_`,
+  `rk_test_` or `cs_test_`, or a PaymentIntent client secret (`pi_..._secret_`) in a test
+  file, is capped at medium (low when it is also a test credential), with the reason in the
+  note ("Stripe test-mode key (sk_test_): reaches test data only; live keys start sk_live_")
+  and the tag `stripe-test-mode`; `sk_live_` and `rk_live_` keep their severity. There is no
+  built-in Stripe rule: the prefix is read on a value found after a secret-named key.
+  gitleaks' `stripe-access-token` hits are redacted, so their mode cannot be seen and they
+  stay critical or high. *Cost if wrong:* a test-mode key that reaches real customer test
+  data, or a client secret outside a test file that is in fact live, is rated lower than it
+  should be; a test-mode key found only by gitleaks is overrated.
+- **A gitleaks hit the repository's own `.gitleaksignore` lists stays visible, at low.**
+  gitleaks runs on an absolute root, so a repo-relative entry (`path:rule:line`) rarely
+  matches its hits and gitleaks reports them anyway. Unvarnish reads the scanned root's
+  `.gitleaksignore` (at most 1 MB; a link out of the root is not followed; `#` lines are
+  comments; `commit:path:rule:line` entries are history entries) and matches path, rule and
+  line, and for a history hit the same commit; a tree hit matches only commitless entries.
+  A leading `./` is dropped, and an absolute entry matches a path it ends with at a `/`
+  boundary. A listed hit is low, tagged `suppressed` (it keeps `gitleaks`, so its lines are
+  still masked before model calls), says "listed in .gitleaksignore (suppressed by the
+  repository)" in its note and one sentence more in its summary, and keeps its id. The
+  "Scanner suppression files in the source" finding is unchanged and still lists the file.
+  gitleaks still drops, on its own, any hit its entries match exactly; only the hits it
+  still reports become low. *Cost if wrong:* a real secret a client suppressed is shown at
+  low severity rather than critical, so an auditor must read the suppression finding; an
+  absolute entry may match a same-named file at another depth.

@@ -12,14 +12,21 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from unvarnish.analysis.languages import Classification, tool_cache_dir
+from unvarnish.analysis.languages import TEST_DIRS, TEST_FILE_RE, Classification, tool_cache_dir
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.gitleaks import DISABLE_ENV as GITLEAKS_DISABLE_ENV
 from unvarnish.scanners.gitleaks import run_gitleaks
-from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
+from unvarnish.schemas.finding import (
+    SEVERITY_ORDER,
+    Category,
+    Evidence,
+    Finding,
+    Severity,
+    Source,
+)
 from unvarnish.util.gitcmd import GitError, git, git_lines, is_git_repo
 from unvarnish.util.hidden_text import escape_hidden
 from unvarnish.util.plural import plural
@@ -340,6 +347,153 @@ def is_example_host(host: str) -> bool:
 
 
 DOC_EXAMPLE_NOTE = "a documentation example on a reserved example host"
+
+
+# Test credentials (UNVAR-172): a value that reads as a fixture in a file whose path says it
+# is a test. Path only, so the working tree and history agree on what a test file is.
+TEST_PATH_DIRS = frozenset(TEST_DIRS | {"fixture", "fixtures", "__fixtures__", "mocks",
+                                        "__mocks__", "testdata"})
+# What TEST_FILE_RE leaves out: ES module and CommonJS test files (`.test.mts`, `.spec.cjs`),
+# and files named for fixtures or mocks (`fixtures.json`, `api.mock.ts`).
+TEST_NAME_RE = re.compile(r"(?i)\.(?:test|spec)\.[cm]?[jt]sx?$"
+                          r"|(?:^|[._-])(?:fixtures?|mocks?)\.[a-z0-9]{1,8}$")
+# A fixture word at the start of the value or after a non-letter (`fixture-bypass`,
+# `cs_test_secret123`, not `latest` or `contest`), or a whole run of x (`sk_test_xxx`). Each
+# branch is a fixed word or a possessive run, so a long value is read in linear time.
+FIXTURE_VALUE_RE = re.compile(
+    r"(?i)(?<![a-z])(?:fixture|test|mock|example|dummy|fake)|(?<![a-z0-9])x{3,}+(?![a-z0-9])")
+# A value with a live key's prefix is never a fixture, whatever words it holds.
+LIVE_PREFIXES = ("sk_live_", "rk_live_", "pk_live_", "akia", "asia", "ghp_", "gho_", "ghu_",
+                 "ghs_", "ghr_", "github_pat_", "xox", "sk-ant-", "glpat-")
+# Rules for a vendor's key shape: a key of that shape is real whatever file holds it.
+VENDOR_RULES = frozenset({"anthropic_key", "openai_key", "aws_access_key", "github_token",
+                          "slack_token", "private_key"})
+TEST_CREDENTIAL_NOTE = "test credential: a fixture value in a test file"
+
+
+def is_test_path(path: str) -> bool:
+    """A test, spec, fixture or mock file, by its directories or its name."""
+    p = PurePosixPath(path)
+    return (any(part.lower() in TEST_PATH_DIRS for part in p.parts[:-1])
+            or TEST_FILE_RE.search(p.name) is not None
+            or TEST_NAME_RE.search(p.name) is not None)
+
+
+def reads_as_fixture(raw: str) -> bool:
+    """A value that names itself a fixture (`fixture-bypass`, `mock-token-1`, `sk_test_xxx`)
+    and carries no live key's prefix."""
+    low = raw.lower()
+    if low.startswith(LIVE_PREFIXES) or "_live_" in low:
+        return False
+    return FIXTURE_VALUE_RE.search(raw) is not None
+
+
+def is_test_credential(m: SecretMatch) -> bool:
+    return (m.rule not in VENDOR_RULES and is_test_path(m.path)
+            and reads_as_fixture(m.raw))
+
+
+# Stripe test mode (UNVAR-172): a test-mode key reaches the account's test data only.
+STRIPE_TEST_RE = re.compile(r"(sk|rk|cs)_test_")
+STRIPE_CLIENT_SECRET_RE = re.compile(r"pi_[A-Za-z0-9]{1,64}_secret_")
+
+
+def stripe_test_note(m: SecretMatch) -> str | None:
+    """Why a value is a Stripe test-mode credential, or None. A PaymentIntent client secret
+    carries no mode, so it counts as test mode only in a test file."""
+    if prefix := STRIPE_TEST_RE.match(m.raw):
+        return (f"Stripe test-mode key ({prefix.group(0)}): reaches test data only; live keys "
+                f"start {prefix.group(1)}_live_")
+    if is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw):
+        return ("Stripe PaymentIntent client secret in a test file: read as test mode, which "
+                "reaches test data only")
+    return None
+
+
+# Env templates (UNVAR-172): a commented-out line in `.env.example` whose value is a
+# placeholder once a vendor prefix is taken off (`# STRIPE_SECRET_KEY=sk_test_xxx`).
+ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template")
+VENDOR_PREFIX_RE = re.compile(r"(?:[srp]k_(?:test|live)_|whsec_|cs_(?:test|live)_)")
+
+
+def is_env_template(path: str) -> bool:
+    name = PurePosixPath(path).name.lower()
+    return name.startswith(".env") and name.endswith(ENV_TEMPLATE_SUFFIXES)
+
+
+def _env_template_placeholder(path: str, text: str, raw: str) -> bool:
+    if not is_env_template(path) or not text.lstrip().startswith("#"):
+        return False
+    prefix = VENDOR_PREFIX_RE.match(raw)
+    value = raw[prefix.end():] if prefix else raw
+    return bool(value) and is_placeholder(value)
+
+
+# Hits the target's own .gitleaksignore lists (UNVAR-172): still shown, at low severity.
+GITLEAKSIGNORE = ".gitleaksignore"
+MAX_IGNORE_BYTES = 1_000_000
+IGNORE_COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}:")
+SUPPRESSED_NOTE = "listed in .gitleaksignore (suppressed by the repository)"
+
+
+@dataclass(frozen=True)
+class IgnoreEntry:
+    commit: str | None
+    path: str
+    rule: str
+    line: int
+
+
+def _ignore_path(path: str) -> str:
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
+    """The entries of the root's .gitleaksignore: `path:rule:line` for a working-tree hit,
+    `commit:path:rule:line` for a history one. A file over the size cap, or a link that leads
+    out of the root, is not read."""
+    file = root / GITLEAKSIGNORE
+    try:
+        real = file.resolve()
+        real.relative_to(root.resolve())
+        if not real.is_file() or real.stat().st_size > MAX_IGNORE_BYTES:
+            return []
+        text = real.read_text(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        return []
+    entries = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.rsplit(":", 2)
+        if len(parts) != 3 or not (parts[2].isascii() and parts[2].isdigit()):
+            continue
+        head, rule, line = parts
+        commit = None
+        if IGNORE_COMMIT_RE.match(head):
+            commit, head = head[:40].lower(), head[41:]
+        if head and rule:
+            entries.append(IgnoreEntry(commit, _ignore_path(head), rule, int(line)))
+    return entries
+
+
+def gitleaks_ignored(entries: Iterable[IgnoreEntry], path: str, rule: str, line: int | None,
+                     commit: str | None) -> bool:
+    """True when an entry names this hit: the same rule and line, the same commit (a tree hit
+    only a commitless entry), and the same path. An absolute entry (gitleaks run on an
+    absolute root) matches a path it ends with at a "/" boundary."""
+    if line is None:
+        return False
+    commit = commit.lower() if commit else None
+    for e in entries:
+        if e.rule != rule or e.line != line or e.commit != commit:
+            continue
+        if e.path == path or (e.path.startswith("/") and e.path.endswith("/" + path)):
+            return True
+    return False
 
 
 def _plausible_openai_key(raw: str) -> bool:
@@ -903,6 +1057,8 @@ def _match_line(
         raw = m.group(rule.value_group) if rule.value_group else m.group(0)
         if rule.name in UNQUOTED_RULES and unquoted_noise(path, m.group("key"), raw):
             continue
+        if _env_template_placeholder(path, text, raw):  # `# KEY=sk_test_xxx` (UNVAR-172)
+            continue
         if _accepts(rule, raw):
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
                                    line_text=text, commit=commit,
@@ -1087,6 +1243,72 @@ HISTORY_LOG_ARGS = [
 ]
 
 
+CREDENTIAL_IMPACT = ("Anyone who can read this code or its history holds a working credential. "
+                     "Rotation is required regardless of whether the file is still present.")
+CREDENTIAL_REMEDIATION = ("Rotate the credential now. Move it to a secret manager or environment "
+                          "variable. Purge it from git history (git filter-repo) before the "
+                          "repository moves anywhere.")
+
+
+@dataclass(frozen=True)
+class Rating:
+    """Why a credential finding is rated below its rule (UNVAR-172): the text that replaces
+    the impact and remediation, a sentence appended to the summary, and its tags."""
+
+    impact: str
+    remediation: str
+    summary: str
+    tags: tuple[str, ...]
+
+
+SUPPRESSED_SUMMARY = (" The repository's .gitleaksignore lists this hit (suppressed by the "
+                      "repository), so its own gitleaks runs hide it; it is shown at low "
+                      "severity so the suppression can be reviewed.")
+SUPPRESSED_IMPACT = ("The repository marks this hit as a false positive. If that is wrong, "
+                     "anyone who can read this code or its history holds a working credential.")
+SUPPRESSED_REMEDIATION = ("Confirm the .gitleaksignore entry names a confirmed false positive "
+                          "and says why. If the value is a real credential, rotate it, remove "
+                          "the entry and purge the value from git history.")
+
+
+TEST_CREDENTIAL = Rating(
+    impact=("The value reads as a fixture in a test file, so it is unlikely to unlock "
+            "anything; if it is a real credential after all, anyone who can read this code "
+            "holds it."),
+    remediation=("Confirm the value is a fixture, not a copied real credential. If it is real, "
+                 "rotate it and have the test read it from the environment."),
+    summary=" It reads as a test fixture in a test file, so it is rated low.",
+    tags=("test-credential",))
+STRIPE_TEST_MODE = Rating(
+    impact=("A Stripe test-mode credential reaches the account's test data only: it moves no "
+            "money, but anyone who can read this code can read and change that test data."),
+    remediation=("Roll the test-mode key in the Stripe dashboard and load it from the "
+                 "environment. Check that no live-mode key (sk_live_, rk_live_) sits beside "
+                 "it."),
+    summary=" It is a Stripe test-mode credential, so it is rated no higher than medium.",
+    tags=("stripe-test-mode",))
+
+
+def _rate(severity: Severity, note: str, test_cred: bool,
+          stripe: str | None) -> tuple[Severity, str, Rating | None]:
+    """The severity, note and rating of a credential finding: a test credential is low, a
+    Stripe test-mode key at most medium; each says why in the note."""
+    rating = None
+    if stripe is not None:
+        if SEVERITY_ORDER[severity] < SEVERITY_ORDER[Severity.medium]:
+            severity = Severity.medium
+        note += f"; {stripe}"
+        rating = STRIPE_TEST_MODE
+    if test_cred:
+        severity = Severity.low
+        note += f"; {TEST_CREDENTIAL_NOTE}"
+        rating = (TEST_CREDENTIAL if rating is None
+                  else Rating(TEST_CREDENTIAL.impact, TEST_CREDENTIAL.remediation,
+                              TEST_CREDENTIAL.summary, (*TEST_CREDENTIAL.tags,
+                                                        *STRIPE_TEST_MODE.tags)))
+    return severity, note, rating
+
+
 class SecretsScanner:
     name = "secrets"
     category = Category.security
@@ -1126,6 +1348,8 @@ class SecretsScanner:
         history: dict[str, SecretMatch] = {}
         history_counts: dict[str, int] = {}
         history_real: set[str] = set()  # values found in history outside a docs example
+        history_not_test: set[str] = set()  # ...outside a test credential (UNVAR-172)
+        history_not_stripe_test: set[str] = set()  # ...as other than Stripe test mode
         if is_git_repo(ctx.source_root):
             try:
                 stream = git_lines(HISTORY_LOG_ARGS, ctx.source_root)
@@ -1136,6 +1360,10 @@ class SecretsScanner:
                     history_counts[fp] = history_counts.get(fp, 0) + 1
                     if not m.doc_example:
                         history_real.add(fp)
+                    if not is_test_credential(m):
+                        history_not_test.add(fp)
+                    if stripe_test_note(m) is None:
+                        history_not_stripe_test.add(fp)
                     line_groups.setdefault((m.commit, m.path, m.line_text), []).append(m)
             except GitError:
                 pass  # history unavailable; working-tree findings still stand
@@ -1156,8 +1384,12 @@ class SecretsScanner:
             if all(o.doc_example for o in ms) and fp not in history_real:
                 severity = Severity.low
                 note += f"; {DOC_EXAMPLE_NOTE}"
+            test_cred = all(is_test_credential(o) for o in ms) and fp not in history_not_test
+            stripe = (stripe_test_note(m) if fp not in history_not_stripe_test
+                      and all(stripe_test_note(o) for o in ms) else None)
+            severity, note, rating = _rate(severity, note, test_cred, stripe)
             findings.append(self._finding(ctx, rule, m, fp, severity, rule.title,
-                                          note, excerpt, extra=len(ms) - 1))
+                                          note, excerpt, extra=len(ms) - 1, rating=rating))
 
         skipped = {r.path: tree_skip_reason(r) for r in ctx.census.files if tree_skip_reason(r)}
         for fp, m in history.items():
@@ -1170,10 +1402,12 @@ class SecretsScanner:
             if doc_example:
                 note += f"; {DOC_EXAMPLE_NOTE}"
             excerpt = redact_line(m.line_text, line_groups[(m.commit, m.path, m.line_text)])
-            findings.append(self._finding(ctx, rule, m, fp,
-                                          Severity.low if doc_example else Severity.high,
+            stripe = stripe_test_note(m) if fp not in history_not_stripe_test else None
+            severity, note, rating = _rate(Severity.low if doc_example else Severity.high,
+                                           note, fp not in history_not_test, stripe)
+            findings.append(self._finding(ctx, rule, m, fp, severity,
                                           f"{rule.title} in git history", note, excerpt,
-                                          history=True))
+                                          history=True, rating=rating))
         if ctx.options.get("use_gitleaks", True) is not False:
             findings += self._gitleaks(ctx, tree_seen, history_seen)
         return findings + self._suppression(ctx)
@@ -1214,6 +1448,7 @@ class SecretsScanner:
                    if r.excluded or r.classification in (Classification.binary,
                                                          Classification.vendored)}
         tree_rules = {(e.get("RuleID"), e.get("File")) for e in tree}
+        ignored = read_gitleaksignore(ctx.source_root) if tree or history else []
         out: list[Finding] = []
         seen: set[str] = set()
         history = dedupe_gitleaks_history(history)
@@ -1238,25 +1473,27 @@ class SecretsScanner:
             seen.add(fp)
             desc = str(entry.get("Description") or rule)
             where = f" in commit {sha}" if in_history else ""
+            # listed in the repository's .gitleaksignore: shown for review, rated low
+            listed = gitleaks_ignored(ignored, path, rule, line,
+                                      str(entry.get("Commit") or "") if in_history else None)
             out.append(Finding(
                 tool=ctx.tool, category=self.category,
-                severity=Severity.high if in_history else Severity.critical,
+                severity=(Severity.low if listed
+                          else Severity.high if in_history else Severity.critical),
                 title=(f"{gitleaks_title(rule)} (gitleaks)"
                        + (" in git history" if in_history else "")),
                 summary=(f"gitleaks rule {rule} matched in {path}{where}: "
                          f"{desc.rstrip('.')}. The value is redacted by gitleaks and never "
-                         "seen by Unvarnish."),
-                impact=("Anyone who can read this code or its history holds a working "
-                        "credential. Rotation is required regardless of whether the file is "
-                        "still present."),
-                remediation=("Rotate the credential now. Move it to a secret manager or "
-                             "environment variable. Purge it from git history (git filter-repo) "
-                             "before the repository moves anywhere."),
+                         "seen by Unvarnish." + (SUPPRESSED_SUMMARY if listed else "")),
+                impact=SUPPRESSED_IMPACT if listed else CREDENTIAL_IMPACT,
+                remediation=SUPPRESSED_REMEDIATION if listed else CREDENTIAL_REMEDIATION,
                 evidence=[Evidence(path=path, line_start=line, line_end=end,
                                    excerpt="[redacted by gitleaks]", fingerprint=fp,
-                                   note=f"gitleaks {rule}{where}")],
+                                   note=f"gitleaks {rule}{where}"
+                                   + (f"; {SUPPRESSED_NOTE}" if listed else ""))],
                 source=Source.scanner, scanner=self.name,
-                tags=["gitleaks", rule, *(["history"] if in_history else [])],
+                tags=["gitleaks", rule, *(["history"] if in_history else []),
+                      *(["suppressed"] if listed else [])],
                 **rule_effort(ctx, self.name,
                               "credential_history" if in_history else "credential"),
             ))
@@ -1264,7 +1501,8 @@ class SecretsScanner:
 
     def _finding(self, ctx: ScanContext, rule: SecretRule, m: SecretMatch, fp: str,
                  severity: Severity, title: str, note: str, excerpt: str | None,
-                 extra: int = 0, history: bool = False) -> Finding:
+                 extra: int = 0, history: bool = False,
+                 rating: Rating | None = None) -> Finding:
         more = (f" ({plural(extra, 'more occurrence', 'more occurrences')} with the same value)"
                 if extra else "")
         where = (f"the stored output of cell {m.cell} of {m.path}" if m.output
@@ -1278,16 +1516,13 @@ class SecretsScanner:
         return Finding(
             tool=ctx.tool, category=self.category, severity=severity, title=title,
             summary=(f"{rule.title} found in {where}{more}. The value is redacted here and "
-                     f"identified by fingerprint."),
-            impact=("Anyone who can read this code or its history holds a working credential. "
-                    "Rotation is required regardless of whether the file is still present."),
-            remediation=("Rotate the credential now. Move it to a secret manager or environment "
-                         "variable. Purge it from git history (git filter-repo) before the "
-                         "repository moves anywhere."),
+                     f"identified by fingerprint." + (rating.summary if rating else "")),
+            impact=(rating.impact if rating else CREDENTIAL_IMPACT),
+            remediation=(rating.remediation if rating else CREDENTIAL_REMEDIATION),
             evidence=[Evidence(path=m.path, cell=m.cell, line_start=line, line_end=line,
                                excerpt=excerpt, fingerprint=fp, note=note)],
             source=Source.scanner, scanner=self.name,
             tags=[rule.name, *(["history"] if history else []),
-                  *(["notebook-output"] if m.output else [])],
+                  *(["notebook-output"] if m.output else []), *(rating.tags if rating else [])],
             **rule_effort(ctx, self.name, "credential_history" if history else "credential"),
         )
