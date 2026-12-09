@@ -89,7 +89,7 @@ def to_module_findings(cands: list[CandidateFinding], path: str, file_lines: int
             evidence=[Evidence(path=path, cell=cell, line_start=start, line_end=end,
                                excerpt=redact_text((c.excerpt or "")[:200]) or None)],
             source=Source.model, model=model, confidence=c.confidence,
-            effort=c.effort, effort_note=c.effort_note,
+            effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
         ))
     return findings, dropped
 

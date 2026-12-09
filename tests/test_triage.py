@@ -341,7 +341,7 @@ def test_csv_gains_a_trailing_triage_column(engagement, synthetic_repo):
     plain = _export(engagement, "csv").read_text(encoding="utf-8")
     header = plain.splitlines()[0]
     assert header == ("Summary,Description,Severity,Tool,Category,Source,Path,Lines,FindingId,"
-                      "Verification,Triage")
+                      "Verification,Triage,CWE")  # CWE appended after Triage (UNVAR-95)
     rows = list(csv.DictReader(plain.splitlines(keepends=True)))
     assert len(rows) == len(scan) and all(r["Triage"] == "" for r in rows)
     for p in engagement.exports_dir.iterdir():

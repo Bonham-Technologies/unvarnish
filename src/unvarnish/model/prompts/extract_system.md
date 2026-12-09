@@ -22,7 +22,9 @@ unit. Do not add commentary outside the JSON.
 - candidate_findings: concrete problems with evidence inside this unit. Each needs a category,
   severity, a line range inside the unit, and an excerpt copied from the source. Each also
   gets effort, the band of work its remediation takes, and effort_note, one line saying why;
-  effort is null when the unit cannot show what the fix involves.
+  effort is null when the unit cannot show what the fix involves. cwe lists the CWE ids, from
+  the schema's list, that the weakness matches: propose one only when confident, and leave cwe
+  empty otherwise.
 - confidence: 0 to 1, how sure you are of the above given what you can see.
 
 ## Findings

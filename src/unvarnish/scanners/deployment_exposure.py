@@ -10,7 +10,7 @@ scanning. No network call, no external binary. One finding per rule, its evidenc
 scanner.
 
 The rules are data (`RULES`): severity, category, title and wording per rule, effort bands in
-`effort.EFFORT_RULES`. A per-rule reference such as a CWE id is one more `Rule` field.
+`effort.EFFORT_RULES` and CWE ids in `cwe.CWE_RULES` (UNVAR-95), keyed by the rule's id.
 """
 
 from __future__ import annotations

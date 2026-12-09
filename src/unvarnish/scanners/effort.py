@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from unvarnish.scanners.cwe import rule_cwe
 from unvarnish.schemas.finding import Effort, coerce_effort
 
 if TYPE_CHECKING:
@@ -155,13 +156,18 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
 
 
 def rule_effort(ctx: ScanContext, scanner: str, rule: str) -> dict[str, Any]:
-    """The `effort` and `effort_note` fields for a finding of `scanner`'s `rule`."""
+    """The `effort` and `effort_note` fields for a finding of `scanner`'s `rule`, and its
+    `cwe` when the rule has one (UNVAR-95; a finding without one dumps as it did before)."""
     band, why = EFFORT_RULES[scanner][rule]
     override = (ctx.options.get("effort") or {}).get(rule)
     if override:
         band = Effort(override)
         why = f"{why}; band set by scanners.{scanner}.effort.{rule}"
-    return {"effort": band, "effort_note": f"{why} (scanner rule {scanner}.{rule})"}
+    fields: dict[str, Any] = {"effort": band,
+                              "effort_note": f"{why} (scanner rule {scanner}.{rule})"}
+    if cwe := rule_cwe(scanner, rule):
+        fields["cwe"] = cwe
+    return fields
 
 
 def validate_effort_overrides(scanners: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:

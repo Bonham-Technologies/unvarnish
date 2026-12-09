@@ -80,7 +80,7 @@ Alice authored 100% of all changed lines across 4 commits; 2 authors in total (t
 
 #### AWS access key ID in git history
 
-`security` · source: scanner (secrets) · effort: M · id `4d24901ffcd2c45f`
+`security` · source: scanner (secrets) · effort: M · CWE-798 · id `4d24901ffcd2c45f`
 
 AWS access key ID found in `app.py`. The value is redacted here and identified by fingerprint.
 
@@ -95,7 +95,7 @@ AWS access key ID found in `app.py`. The value is redacted here and identified b
 
 #### Database connection string with embedded password in git history
 
-`security` · source: scanner (secrets) · effort: M · id `1f79f6b50a6c6ecf`
+`security` · source: scanner (secrets) · effort: M · CWE-798 · id `1f79f6b50a6c6ecf`
 
 Database connection string with embedded password found in `app.py`. The value is redacted here and identified by fingerprint.
 
@@ -302,7 +302,7 @@ No CI pipeline definition was found.
 
 #### Unpinned dependencies without a lockfile
 
-`dependency` · source: scanner (dependencies) · effort: S · id `dac29a1902864564`
+`dependency` · source: scanner (dependencies) · effort: S · CWE-829 · id `dac29a1902864564`
 
 1 dependency across 1 manifest accepts a range of versions and no lockfile records which version was actually installed.
 

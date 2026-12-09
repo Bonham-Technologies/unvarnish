@@ -21,6 +21,8 @@ commentary outside the JSON.
 - candidate_findings: problems that span files: duplicated subsystems, two competing data paths,
   missing auth across a set of routes. paths are file paths exactly as given. Each gets effort
   (the band of work the remediation takes, or null) and effort_note (one line saying why).
+  cwe lists the CWE ids, from the schema's list, that the weakness matches: propose one only
+  when confident, and leave cwe empty otherwise.
 
 Categories: {{CATEGORIES}}
 Severities: {{SEVERITIES}}

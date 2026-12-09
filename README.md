@@ -300,7 +300,8 @@ model-written. See `docs/operations.md` for the bucket rule.
 
 Needs a model. Answers come from a bounded loop (at most `ask.max_tool_calls` tool calls,
 default 12) over five read-only tools: a BM25 search of unit purposes, module summaries,
-findings, and capabilities; the unit, module, and tool artifacts; filtered findings; and a
+findings, and capabilities; the unit, module, and tool artifacts; findings filtered by tool,
+category, severity or CWE id (such as CWE-798); and a
 regex grep over the tool's source that skips excluded files and stops after
 `ask.grep_timeout_s` seconds (default 5). Every answer must cite artifact
 ids or file paths; one that does not is printed with an "unverified" warning and marked so in

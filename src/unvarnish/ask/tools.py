@@ -23,6 +23,7 @@ from unvarnish.schemas.rollup import Module, module_file_id
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.toolmodel import ToolModel
 from unvarnish.schemas.verify import ModelFindings
+from unvarnish.util.cwe import parse_cwe
 
 TOOL_SPECS: dict[str, str] = {
     "search_index": "search_index(query, tool?) - BM25 over unit purposes, module summaries, "
@@ -31,7 +32,8 @@ TOOL_SPECS: dict[str, str] = {
     "get_module": "get_module(id) - one file's rollup: summary, responsibilities, dependencies",
     "get_tool": "get_tool(name) - the tool model: purpose, actors, entry points, stores, "
                 "external systems, capabilities, business rules",
-    "get_findings": "get_findings(tool?, category?, severity?) - findings with evidence",
+    "get_findings": "get_findings(tool?, category?, severity?, cwe?) - findings with "
+                    "evidence; cwe filters by a CWE id such as CWE-798",
     "grep_source": "grep_source(pattern, tool, max_results) - regex over the tool's source, "
                    "skipping excluded files; returns path, line, text",
 }
@@ -110,7 +112,7 @@ def _clip(v: Any) -> Any:
 def _finding_view(tool: str, f: Finding) -> dict:
     d = f.model_dump(mode="json", include={"id", "category", "severity", "title", "summary",
                                            "impact", "remediation", "source", "verification",
-                                           "evidence"})
+                                           "evidence", "cwe"})
     d["tool"] = tool
     return d
 
@@ -201,7 +203,7 @@ class AskTools:
             "dropped_findings"}))
 
     def get_findings(self, tool: str | None = None, category: str | None = None,
-                     severity: str | None = None) -> dict:
+                     severity: str | None = None, cwe: str | None = None) -> dict:
         if tool is not None and tool not in self.tools:
             return self._unknown_tool(tool)
         if category is not None and category not in {c.value for c in Category}:
@@ -210,12 +212,17 @@ class AskTools:
         if severity is not None and severity not in {s.value for s in Severity}:
             return {"error": f"unknown severity {severity!r}; known: "
                              f"{', '.join(s.value for s in Severity)}"}
+        wanted = parse_cwe(cwe) if cwe is not None else None
+        if cwe is not None and wanted is None:  # any well-formed id; not only the closed list
+            return {"error": f"malformed CWE id {cwe!r}; write one id such as CWE-798"}
         rows: list[dict] = []
         for t in ([tool] if tool else self.tools):
             for f in self._findings_for(t):
                 if category and f.category.value != category:
                     continue
                 if severity and f.severity.value != severity:
+                    continue
+                if wanted and wanted not in f.cwe:
                     continue
                 rows.append(_finding_view(t, f))
         rows.sort(key=lambda r: (SEVERITY_ORDER[Severity(r["severity"])], r["tool"]))
@@ -296,7 +303,7 @@ class AskTools:
         if missing:
             return {"error": f"{name} needs {', '.join(missing)}"}
         allowed = {"search_index": {"query", "tool"}, "get_unit": {"id"}, "get_module": {"id"},
-                   "get_tool": {"name"}, "get_findings": {"tool", "category", "severity"},
+                   "get_tool": {"name"}, "get_findings": {"tool", "category", "severity", "cwe"},
                    "grep_source": {"pattern", "tool", "max_results"}}[name]
         kwargs = {k: v for k, v in args.items() if k in allowed and v not in (None, "")}
         try:

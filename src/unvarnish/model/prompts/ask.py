@@ -11,7 +11,7 @@ from unvarnish.engagement import Engagement
 from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.structured import strict_schema
 
-ASK_PROMPT_VERSION = "2026-10-17.1"  # bump whenever ask_system.md changes
+ASK_PROMPT_VERSION = "2026-12-09.1"  # bump whenever ask_system.md changes
 ASK_MAX_TOKENS = 4000
 
 

@@ -20,7 +20,8 @@ commentary outside the JSON.
   on some routes but not others. Do not repeat findings already recorded for the units. Each needs
   a category, a severity, a line range inside the file, and a short excerpt or a description of
   what is at those lines, plus effort (the band of work the remediation takes, or null) and
-  effort_note (one line saying why).
+  effort_note (one line saying why). cwe lists the CWE ids, from the schema's list, that the
+  weakness matches: propose one only when confident, and leave cwe empty otherwise.
 - confidence: 0 to 1, how sure you are given what the units show.
 
 Categories: {{CATEGORIES}}

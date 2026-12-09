@@ -1145,9 +1145,12 @@ up with its files (see `docs/known-issues.md`). A tool with more than 25,000 fin
 (GitHub's limit per run) is split into `-part1`, `-part2`, ... files with categories
 `unvarnish/<tool>-part1/`, ...; upload each.
 
-Levels: critical and high are `error`, medium `warning`, low and info `note`. Security rules
-also carry `security-severity` (critical 9.5, high 8.0, medium 5.5, low 3.0), so GitHub ranks
-them Critical, High, Medium and Low as the documents do. Each result's `properties` carry
+Levels: critical and high are `error`, medium `warning`, low and info `note`. Security and
+dependency rules also carry `security-severity` (critical 9.5, high 8.0, medium 5.5, low
+3.0; none for info), so GitHub ranks them Critical, High, Medium and Low as the documents do;
+dependency rules carry a `security` tag too (UNVAR-95). A rule whose findings have CWE ids
+carries GitHub's `external/cwe/cwe-<n>` tags, the union over its findings, so code scanning
+can filter and group alerts by CWE. Each result's `properties` carry
 Unvarnish's severity, category, source, verification and confidence. A finding the reviewer
 dismissed (`triage` in `engagement.yaml`) is still a result, with a `suppressions` entry
 (kind `external`, status `accepted`, the reason as `justification`, the reviewer under
@@ -1156,8 +1159,10 @@ new level and `originalSeverity`.
 
 **Jira.** The CSV has the columns `Summary`, `Description` (summary, impact and remediation,
 plus any further evidence), `Severity`, `Tool`, `Category`, `Source`, `Path`, `Lines`,
-`FindingId`, `Verification` and `Triage` (last, so a mapping by position still holds; empty
-unless the reviewer dismissed, re-rated or added the finding), UTF-8 with multi-line cells
+`FindingId`, `Verification`, `Triage` (empty unless the reviewer dismissed, re-rated or
+added the finding) and `CWE` (the finding's CWE ids joined with "; ", such as
+`CWE-259; CWE-798`, or empty; UNVAR-95). Columns are only ever appended, so a mapping by
+position still holds. The file is UTF-8 with multi-line cells
 quoted. Findings the reviewer dismissed are the last rows, their `Triage` starting
 "dismissed as a false positive": filter them out before an import that files tickets. Import it with Jira's CSV
 importer (Import issues from CSV, or System > External System Import > CSV as an

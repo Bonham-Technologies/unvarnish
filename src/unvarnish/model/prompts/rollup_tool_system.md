@@ -33,7 +33,8 @@ Produce the tool model as one JSON object. Do not add commentary outside the JSO
   two competing data paths, duplicated subsystems. paths are file paths exactly as given. The
   input lists findings already recorded; do not repeat any of them, even reworded. Each gets
   effort (the band of work the remediation takes, or null) and effort_note (one line saying
-  why).
+  why). cwe lists the CWE ids, from the schema's list, that the weakness matches: propose one
+  only when confident, and leave cwe empty otherwise.
 - confidence: 0 to 1.
 
 Categories: {{CATEGORIES}}
