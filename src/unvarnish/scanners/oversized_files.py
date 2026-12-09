@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
@@ -33,7 +34,8 @@ class OversizedFilesScanner:
                         tool=ctx.tool, category=self.category, severity=Severity.high,
                         title="Inline script in HTML exceeds threshold",
                         summary=(
-                            f"{fm.path} embeds {fm.html.script_lines:,} lines of JavaScript "
+                            f"{code_span(fm.path)} embeds {fm.html.script_lines:,} lines of "
+                            f"JavaScript "
                             f"across {plural(fm.html.script_blocks, 'script block')} and "
                             f"{fm.html.style_lines:,} lines of CSS, in a file of "
                             f"{fm.lines:,} lines (threshold {script_lines:,})."
@@ -91,7 +93,8 @@ class OversizedFilesScanner:
                         line_end=fm.max_function_end,
                         note=f"{fm.max_function_name or 'a function'}: "
                              f"{fm.max_function_lines:,} lines"),
-                    label=lambda fm: f"{fm.max_function_name or 'a function'} in {fm.path}"))
+                    label=lambda fm: (f"{fm.max_function_name or 'a function'} in "
+                                      f"{code_span(fm.path)}")))
         return findings
 
     def _group(self, ctx: ScanContext, items: list[FileMetrics], *, rule: str,
@@ -102,7 +105,7 @@ class OversizedFilesScanner:
         """One finding for every file or function over a threshold, longest first."""
         items = sorted(items, key=lambda fm: (-key(fm), fm.path))
         n, top = len(items), items[0]
-        name = label(top) if label else top.path
+        name = label(top) if label else code_span(top.path)
         if n == 1:
             summary = f"{name} is {key(top):,} lines (threshold {threshold:,})."
         else:

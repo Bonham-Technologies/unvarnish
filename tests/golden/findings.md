@@ -82,7 +82,7 @@ Alice authored 100% of all changed lines across 4 commits; 2 authors in total (t
 
 `security` · source: scanner (secrets) · effort: M · id `4d24901ffcd2c45f`
 
-AWS access key ID found in app.py. The value is redacted here and identified by fingerprint.
+AWS access key ID found in `app.py`. The value is redacted here and identified by fingerprint.
 
 **Impact.** Anyone who can read this code or its history holds a working credential. Rotation is required regardless of whether the file is still present.
 
@@ -97,7 +97,7 @@ AWS access key ID found in app.py. The value is redacted here and identified by 
 
 `security` · source: scanner (secrets) · effort: M · id `1f79f6b50a6c6ecf`
 
-Database connection string with embedded password found in app.py. The value is redacted here and identified by fingerprint.
+Database connection string with embedded password found in `app.py`. The value is redacted here and identified by fingerprint.
 
 **Impact.** Anyone who can read this code or its history holds a working credential. Rotation is required regardless of whether the file is still present.
 
@@ -112,7 +112,7 @@ Database connection string with embedded password found in app.py. The value is 
 
 `maintainability` · source: scanner (oversized_files) · effort: L · id `baa260a096cc92e4`
 
-app.py is 3,008 lines (threshold 1,500).
+`app.py` is 3,008 lines (threshold 1,500).
 
 **Impact.** Files this large are not readable in one sitting, hide duplicated logic, and make ownership and review impractical.
 
@@ -127,7 +127,7 @@ app.py is 3,008 lines (threshold 1,500).
 
 `maintainability` · source: scanner (oversized_files) · effort: L · id `e1809cafbfc34103`
 
-process_everything in app.py is 3,002 lines (threshold 150).
+process_everything in `app.py` is 3,002 lines (threshold 150).
 
 **Impact.** A function this long cannot be unit tested or reasoned about; defects hide in it.
 
@@ -289,7 +289,7 @@ No CI pipeline definition was found.
 
 `maintainability` · source: scanner (vendored_bulk) · effort: M · id `52364e4135515550`
 
-1 directory of third-party or build output (1 file, 0.0 MB) is part of the source: node_modules.
+1 directory of third-party or build output (1 file, 0.0 MB) is part of the source: `node_modules`.
 
 **Impact.** Third-party code is versioned alongside the tool's own: it bloats every clone, hides local edits to dependencies, and never receives security updates.
 
