@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v83. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward's security sweep
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -173,12 +173,14 @@ later command that uses `$SCAN`.
   - a documented dummy key or a placeholder;
   - a match that is plainly not a credential, such as an identifier.
 
-  Put them all in one P3 `ap-owner-merge` ticket, "Allowlist gitleaks false
+  Put all but test fixtures in one P3 `ap-owner-merge` ticket, "Allowlist gitleaks false
   positives". It lists each fingerprint and why it's fake, never a value, so the owner
-  can confirm before the builder adds them to `.gitleaksignore`. Search Jira for an
-  open one first, and add only the fingerprints it doesn't already list. A fingerprint
+  can confirm before the builder adds them to `.gitleaksignore`. Test fixtures alone go in
+  a separate P3 `ap-auto` ticket, "Allowlist gitleaks test fixtures": the builder adds one only
+  once QC confirms it is fake (builder, **Formerly owner-merge**, BORG-254). Search Jira for an
+  open one of each first, and add only the fingerprints it doesn't already list. A fingerprint
   that a Done allowlist ticket lists but `.gitleaksignore` lacks was rejected by the
-  owner: treat it as real. When unsure, treat the finding as real.
+  owner or QC: treat it as real. When unsure, treat the finding as real.
 
 **Public repos.** On a public repo (`public-repos.md`), also run the
 items of bonham-ops's `docs/open-source/checklist.md` tagged _should within 30 days of
