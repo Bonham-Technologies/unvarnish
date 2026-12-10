@@ -4,6 +4,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-179] Reasoning models: only a think block at the start of a reply is split off; a
+  template-opened block (a bare `</think>`) before a prose reply (render prose, `ask`) stays
+  in the text, so start vLLM with `--reasoning-parser` or set `reasoning: off` for such
+  models. The reasoning itself is not kept anywhere. `unvarnish cost` shows reasoning only
+  where the server reports its count, and at 80 columns its numbers are cut short like the
+  other columns'; the total line always carries it.
 - [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25 and
   the ids the scanner rules use), so a model finding whose right id is outside it carries
   none. sast reads only the first matched result's rule metadata, the same block for every

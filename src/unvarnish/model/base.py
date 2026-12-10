@@ -36,6 +36,9 @@ class CompletionResponse(BaseModel):
     stop_reason: str | None = None
     refusal_category: str | None = None
     cached: bool = False
+    # A reasoning model's thinking, split off the answer (UNVAR-179): for this call only, so
+    # the response cache never stores it (excluded from every dump).
+    reasoning: str = Field(default="", exclude=True)
 
 
 class Backend(Protocol):

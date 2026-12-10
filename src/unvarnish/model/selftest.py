@@ -48,6 +48,7 @@ from unvarnish.model.budget import BudgetTracker
 from unvarnish.model.prompts.extract import build_extract_request
 from unvarnish.model.prompts.rollup import ToolFacts, build_tool_rollup_request
 from unvarnish.model.prompts.verify import build_verify_request
+from unvarnish.model.reasoning import REASONING_WARN_SHARE
 from unvarnish.model.registry import resolve_model_ref
 from unvarnish.model.structured import first_request, is_schema_rejection, parse_reply
 from unvarnish.phases.verify import CREDENTIAL_CLAIM_RE, evidence_excerpt, is_verbatim
@@ -248,11 +249,20 @@ class _Caller:
                 return None, case
             break
         case.usage = resp.usage
+        case.reasoning_tokens = resp.usage.reasoning_tokens
+        if not case.reasoning_tokens and resp.reasoning.strip():
+            # The server sent reasoning without counting it (vLLM and Ollama often do not):
+            # estimated from its length, never more than the output it is part of.
+            estimate = estimate_tokens(resp.reasoning)
+            out = resp.usage.output_tokens
+            case.reasoning_tokens = min(estimate, out) if out else estimate
+            case.reasoning_estimated = True
         if resp.refusal_category is not None or resp.stop_reason == "refusal":
             case.error = f"refused ({resp.refusal_category or 'unknown'})"
             return None, case
         try:
-            parsed = parse_reply(cls, resp.text, resp.stop_reason)
+            parsed = parse_reply(cls, resp.text, resp.stop_reason, reasoning=resp.reasoning,
+                                 backend=self.backend.name)
         except (ValidationError, ValueError) as exc:
             case.error = redact_secrets(str(exc).splitlines()[0] if str(exc)
                                         else repr(exc))[:300]
@@ -365,6 +375,26 @@ def score_verification(verdict: Verdict | None) -> SelftestDimension:
                                          "parameterised query")
 
 
+def reasoning_summary(backend: str, cases: list[SelftestCase],
+                      usage: Usage) -> tuple[int, bool, float | None, str | None]:
+    """(reasoning tokens, estimated, share of the output tokens, warning) over the cases. The
+    warning, above REASONING_WARN_SHARE, names the setting that turns reasoning off."""
+    tokens = sum(c.reasoning_tokens for c in cases)
+    estimated = any(c.reasoning_estimated for c in cases)
+    if not tokens or not usage.output_tokens:
+        return tokens, estimated, None, None
+    share = min(1.0, tokens / usage.output_tokens)
+    if share <= REASONING_WARN_SHARE:
+        return tokens, estimated, share, None
+    how = ", estimated from its length" if estimated else ""
+    warning = (f"reasoning took {share:.0%} of the output tokens ({tokens:,} of "
+               f"{usage.output_tokens:,}{how}), more than {REASONING_WARN_SHARE:.0%}: a run "
+               "would spend most of its output allowance and time thinking. Set "
+               f"backends.{backend}.reasoning: off (\"Reasoning models\" in "
+               "docs/operations.md).")
+    return tokens, estimated, share, warning
+
+
 def overall(dimensions: list[SelftestDimension]) -> SelftestStatus:
     return max((d.status for d in dimensions), key=STATUS_ORDER.__getitem__, default="pass")
 
@@ -387,7 +417,10 @@ def run_selftest(backend: Backend, *, effort: str | None = None,
     usage = Usage()
     for c in cases:
         usage = usage + c.usage
+    tokens, estimated, share, warning = reasoning_summary(backend.name, cases, usage)
     return ModelSelftest(backend=backend.name, model=backend.model, effort=effort,
                          verdict=overall(dims), dimensions=dims, cases=cases,
                          calls=caller.calls, usage=usage, fixture_version=FIXTURE_VERSION,
-                         tested_at=now or datetime.now(UTC))
+                         tested_at=now or datetime.now(UTC), reasoning_tokens=tokens,
+                         reasoning_estimated=estimated, reasoning_share=share,
+                         reasoning_warning=warning)

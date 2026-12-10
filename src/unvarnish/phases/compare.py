@@ -50,7 +50,7 @@ from unvarnish.schemas.comparison import (
     Consolidation,
     IntegrationGrouping,
 )
-from unvarnish.schemas.cost import CostEntry, Usage
+from unvarnish.schemas.cost import CostEntry, Usage, tokens_text
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.duplication import DuplicationInventory
 from unvarnish.schemas.finding import Finding
@@ -311,7 +311,7 @@ class ComparePhase:
                f"{plural(len(matrix), 'matrix row')}, "
                f"{plural(len(integration), 'shared system/store', 'shared systems/stores')}, "
                f"{'proposal written' if consolidation else 'no proposal'}, "
-               f"{usage.total():,} tokens")
+               f"{tokens_text(usage)}")
         if not_run:
             msg += f"; not run: {', '.join(not_run)}"
         if stopped:
