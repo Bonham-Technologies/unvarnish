@@ -98,13 +98,25 @@ _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXE
 
 # --- text ----------------------------------------------------------------------------------
 
+def _head(value: str) -> str:
+    """The first PRE_CAP characters, less a word the limit cuts: whitespace collapses after
+    this, so a cut secret could otherwise reach the capped text too short to be redacted."""
+    if len(value) <= PRE_CAP:
+        return value
+    head = value[:PRE_CAP]
+    if value[PRE_CAP].isspace():
+        return head
+    kept = head.rsplit(None, 1)
+    return kept[0] if len(kept) > 1 else ""
+
+
 def clean(value: object, cap: int) -> str:
     """An untrusted string as one line of plain text: surrogates replaced, whitespace
     collapsed, hidden and control characters shown as [U+XXXX], secrets redacted, capped.
     Anything but a string is empty."""
     if not isinstance(value, str):
         return ""
-    text = SURROGATE_RE.sub("\ufffd", value[:PRE_CAP])
+    text = SURROGATE_RE.sub("\ufffd", _head(value))
     text = escape_hidden(" ".join(text.split()), at_start=False)
     text = CONTROL_RE.sub(lambda m: f"[U+{ord(m.group()):04X}]", text)
     return redact_text(text)[:cap]
@@ -120,7 +132,7 @@ def limited(value: object, drop: re.Pattern[str], cap: int = NAME_CHARS) -> str:
     other character `_`, capped; empty or not a string is `unknown`."""
     if not isinstance(value, str):
         return "unknown"
-    text = redact_text(SURROGATE_RE.sub("", value[:PRE_CAP]).strip())
+    text = redact_text(SURROGATE_RE.sub("", _head(value)).strip())
     return drop.sub("_", text)[:cap] or "unknown"
 
 
@@ -197,6 +209,19 @@ def validate_sarif_entries(value: Any) -> None:
                              "folder")
 
 
+EFFORT_KEYS = ("rule", "suppression")  # the bands `scanners.external.effort` may set
+
+
+def validate_external_effort(value: Any) -> None:
+    """`scanners.external.effort`: bands for `rule` and `suppression` only, so a typo fails
+    the configuration as it does for a built-in scanner (whose bands are already checked)."""
+    if isinstance(value, dict):
+        for key in value:
+            if key not in EFFORT_KEYS:
+                raise ValueError(f"scanners.external.effort: unknown rule {key!r}; rules: "
+                                 + ", ".join(EFFORT_KEYS))
+
+
 def configured_files(options: dict, tool: str) -> list[str]:
     """The `file` strings `scanners.external.sarif` lists for `tool`, each once."""
     entries = options.get("sarif") if isinstance(options, dict) else None
@@ -266,7 +291,7 @@ def _open_config(root: Path, rel: str) -> tuple[int, os.stat_result]:
     """`rel` opened from the engagement folder one component at a time, none followed: a
     link anywhere on the way, a directory or a device is refused."""
     parts = rel.split("/")
-    if os.open not in os.supports_dir_fd or not _NOFOLLOW:  # pragma: no cover - not POSIX
+    if os.open not in os.supports_dir_fd or not _NOFOLLOW:  # not POSIX: checked, then opened
         path = root
         for part in parts:
             path = path / part
@@ -502,8 +527,12 @@ def add_result(paths: ToolPaths, source: Path, *, name: str | None = None,
             raise AddResultsError(f"a different results file is already stored as {stored}; "
                                   "pass --replace to overwrite it, or --as NAME to keep both")
         status = "replaced"
-        if not stat.S_ISREG(os.lstat(target).st_mode):
-            target.unlink()
+        try:
+            if not stat.S_ISREG(os.lstat(target).st_mode):
+                target.unlink()
+        except OSError:
+            raise AddResultsError(f"{stored} in the tool's results/added folder is not a "
+                                  "file and cannot be replaced; move it away first") from None
     elif len(existing) >= MAX_FILES:
         raise AddResultsError(f"the tool already holds {MAX_FILES} added results files, the "
                               "most a scan reads; remove one first (--list, --remove)")
@@ -1051,8 +1080,9 @@ def _drop_note(rec: ImportedSarif) -> str | None:
     if not parts:
         return None
     listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    total = rec.excluded + rec.outside_source + rec.over_cap
     return (f"external: {_label(rec)} ({code_span(rec.producer or 'unknown')}): {listed} "
-            "were not imported.")
+            f"{'was' if total == 1 else 'were'} not imported.")
 
 
 def mirror_config(engagement_root: Path, paths: ToolPaths, tool: str, options: dict

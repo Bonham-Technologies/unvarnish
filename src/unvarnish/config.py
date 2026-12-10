@@ -563,7 +563,10 @@ class EngagementConfig(BaseModel):
     @classmethod
     def _merge_scanner_defaults(cls, v: Any) -> Any:
         from unvarnish.scanners.effort import validate_effort_overrides  # import cycle
-        from unvarnish.scanners.external import validate_sarif_entries  # import cycle
+        from unvarnish.scanners.external import (  # import cycle
+            validate_external_effort,
+            validate_sarif_entries,
+        )
 
         if v is not None and not isinstance(v, dict):
             return v  # the field's own type check names scanners (UNVAR-50)
@@ -572,6 +575,8 @@ class EngagementConfig(BaseModel):
         external = merged.get("external")
         if isinstance(external, dict) and "sarif" in external:
             validate_sarif_entries(external["sarif"])
+        if isinstance(external, dict):
+            validate_external_effort(external.get("effort"))
         return merged
 
 

@@ -3452,7 +3452,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Every other string is untrusted text.** Each is put on one line, its hidden characters
   (UNVAR-92) and control characters shown as `[U+XXXX]`, redacted by the secrets rules,
   capped (messages 400, names 64, versions 32), then escaped with `plain_text`, UNVAR-135's
-  inline Markdown escaper, or set in a code span; notes are built the same way. *Cost if
+  inline Markdown escaper, or set in a code span; notes are built the same way. Only the
+  first 4,096 characters of a string are read, and a word that limit cuts is dropped, so a
+  secret cut short (too short to redact) never shows in part. *Cost if
   wrong:* the exports show the escaping backslashes (known-issues.md).
 - **Severity from `security-severity`, else `level`.** A finite score (the result's, then the
   rule's), clamped to 0-10: 9 and up critical, 7 high, 4 medium, above 0 low; otherwise the
@@ -3469,7 +3471,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   is opened through a SARIF path. *Cost if wrong:* see known-issues.md (another repository's
   file of the same relative name).
 - **Default effort band M** for a rule's finding (`scanners.external.effort.rule` overrides),
-  S for the suppressions finding (`...effort.suppression`). *Cost if wrong:* an imported rule
+  S for the suppressions finding (`...effort.suppression`); any other key under
+  `scanners.external.effort` fails the configuration, as a built-in scanner's typo does. *Cost if wrong:* an imported rule
   whose fix is larger shows as M until re-rated.
 - **Config-listed files are copied, not read in place.** Mirrors in `results/config/` are
   named by a hash of the configured path, rewritten when the bytes differ and deleted when the

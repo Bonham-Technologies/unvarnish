@@ -1150,3 +1150,55 @@ def test_a_config_folder_that_is_a_link_is_not_written(tmp_path):
     scan = _scan(eng)
     assert not any(elsewhere.iterdir())
     assert any("results/config folder is not a plain folder" in n for n in scan.notes)
+
+
+# --- review fixes ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("pad", [ext.PRE_CAP - 16, ext.PRE_CAP - 12, ext.PRE_CAP - 8])
+def test_a_secret_cut_by_the_read_limit_shows_no_part(pad):
+    # Whitespace collapses after the read limit, so a secret the limit cuts could reach the
+    # capped text whole enough to read but too short for the redactor to match.
+    padded = " " * pad + "key " + LEAKED_KEY
+    assert LEAKED_KEY[:8] not in ext.clean(padded, ext.MESSAGE_CHARS)
+    assert LEAKED_KEY[:8] not in ext.limited(" " * (pad + 4) + LEAKED_KEY, ext.RULE_DROP)
+
+
+def test_a_folder_under_a_stored_name_is_refused_with_one_line(tmp_path):
+    eng = _engagement(tmp_path)
+    (_added(eng) / "trivy.sarif").mkdir(parents=True)
+    r = _add(eng, TOOL, str(FIXTURES / "trivy.sarif"), "--replace")
+    assert r.exit_code == 2, r.output
+    assert isinstance(r.exception, SystemExit), r.exception
+    assert "trivy.sarif" in r.output
+
+
+def test_an_unknown_external_effort_rule_fails_the_config(tmp_path):
+    eng = _engagement(tmp_path, {"effort": {"rules": "L"}})
+    with pytest.raises(ConfigError) as exc:
+        load_config(eng / "engagement.yaml")
+    assert "scanners.external.effort" in str(exc.value)
+
+
+def test_a_drop_note_for_one_result_reads_in_the_singular(tmp_path):
+    eng = _engagement(tmp_path)
+    _place(eng, "probe.sarif", _sarif([_result("r1"),
+                                       _result("r1", uri="elsewhere.py", line=1)]))
+    note = next(n for n in _scan(eng).notes if "`probe.sarif`" in n)
+    assert "1 result outside the source was not imported" in note, note
+
+
+def test_config_paths_open_without_dir_fd_support(tmp_path, monkeypatch):
+    # The fallback for systems without dir_fd or O_NOFOLLOW still refuses a link on the way.
+    monkeypatch.setattr(ext, "_NOFOLLOW", 0)
+    (tmp_path / "scans").mkdir()
+    (tmp_path / "scans" / "a.sarif").write_bytes(b"{}")
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "b.sarif").write_bytes(b"{}")
+    (tmp_path / "linked").symlink_to(tmp_path / "real")
+    assert ext.read_config_file(tmp_path, "scans/a.sarif") == b"{}"
+    with pytest.raises(ext.Refused) as exc:
+        ext.read_config_file(tmp_path, "linked/b.sarif")
+    assert exc.value.placeholder == "symlink"
+    with pytest.raises(ext.Refused) as exc:
+        ext.read_config_file(tmp_path, "scans/none.sarif")
+    assert exc.value.placeholder == "missing"
