@@ -66,7 +66,8 @@
                         <tr><th scope="col">Measure</th><th scope="col">Value</th></tr>
                     </thead>
                     <tbody>
-                        <tr><td>Code reviewed</td><td>ESCAPE Suite at commit f7e321c, 1,548 files</td></tr>
+                        <tr><td>Code reviewed</td><td><a href="https://github.com/Bonham-Technologies/ESCAPESUITE/tree/f7e321cb4c4b532c1e4c61999cd4146e5acbcc62">ESCAPE Suite at commit f7e321c</a>, 1,548 files</td></tr>
+                        <tr><td>Unvarnish</td><td>0.1.1 from <code>main</code> at 15e0547; the report re-rendered at ba571f1 after a fix</td></tr>
                         <tr><td>Models</td><td>Claude Sonnet 5.5 to read the code, Claude Opus 5.5 to summarise and check</td></tr>
                         <tr><td>Tokens</td><td>20.9 million</td></tr>
                         <tr><td>Cost</td><td>$39.12 at most, including the re-renders after review (cache writes priced as input)</td></tr>
@@ -127,8 +128,10 @@
     <section class="section alt">
         <div class="container narrow prose">
             <h2>What Unvarnish got wrong, and what we're fixing in it</h2>
-            <p>Running it on our own code showed us its weak spots. We filed each one as an
-                Unvarnish ticket:</p>
+            <p>A first pass with the scanners alone read test fixtures as secrets and a
+                source folder named <code>build</code> as build output. We fixed both in
+                Unvarnish before the full run. The full run showed us more weak spots, and we
+                filed each one as an Unvarnish ticket:</p>
             <ul class="caveats">
                 <li>It reads design documents as code. About a quarter of the high and medium
                     findings rested only on plans in <code>docs/</code>.</li>
