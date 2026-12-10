@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from pathlib import PurePosixPath
 
 from unvarnish.analysis import provenance, vulndata
+from unvarnish.analysis.advisories import is_malicious, malicious_ids
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.licences import copyleft, expression, satisfied
 from unvarnish.analysis.notebooks import is_notebook, load_notebook, pip_installs
@@ -41,6 +42,7 @@ LOCAL_PREFIXES = ("path:", "file:", "link:", "portal:", "workspace")
 GIT_PREFIXES = ("git:", "git+", "git://", "github:", "gitlab:", "bitbucket:")
 GIT_PINNED_RE = re.compile(r"#(?:rev=)?[0-9a-fA-F]{7,40}$")
 MAX_LISTED = 10
+MALICIOUS_TAG = "malicious-package"  # findings carrying it lead their severity (UNVAR-176)
 MAX_UNPINNED = 20
 NAME = "dependencies"
 # EPSS moves daily and the KEV catalog grows weekly, so exploit data ages faster than
@@ -63,6 +65,7 @@ class Rule:
 
 RULES: dict[str, Rule] = {r.id: r for r in (
     Rule("advisories", "advisories", "per advisory"),
+    Rule("malicious", "advisories", Severity.critical),
     Rule("unpinned", "pinning", Severity.medium),
     Rule("licences", "licences (online)", "medium or low"),
     Rule("notebook_installs", "notebooks", Severity.low),
@@ -159,6 +162,16 @@ def exploit_data_age_warning(notes: list[str]) -> str | None:
     return None
 
 
+def _by_package(advisories) -> list[tuple[tuple[str, str, str, str], list[dict]]]:
+    """Advisories grouped by (ecosystem, package, version, manifest), sorted."""
+    groups: dict[tuple[str, str, str, str], list[dict]] = defaultdict(list)
+    for a in advisories:
+        key = (a.get("ecosystem", "?"), a.get("package", "?"), a.get("version", "?"),
+               a.get("manifest") or ".")
+        groups[key].append(a)
+    return sorted(groups.items())
+
+
 class DependenciesScanner:
     name = NAME
     category = Category.dependency
@@ -180,6 +193,7 @@ class DependenciesScanner:
                  else provenance.Provenance())
         checks = {
             "advisories": lambda: self._advisories(ctx),
+            "malicious": lambda: self._malicious(ctx),
             "unpinned": lambda: self._unpinned(ctx),
             "notebook_installs": lambda: self._notebook_installs(ctx),
             "licences": lambda: self._licences(ctx),
@@ -534,13 +548,10 @@ class DependenciesScanner:
         deps = ctx.dependencies
         if not deps.advisories_checked:
             return []
-        groups: dict[tuple[str, str, str, str], list[dict]] = defaultdict(list)
-        for a in deps.advisories:
-            key = (a.get("ecosystem", "?"), a.get("package", "?"), a.get("version", "?"),
-                   a.get("manifest") or ".")
-            groups[key].append(a)
         out: list[Finding] = []
-        for (eco, pkg, ver, manifest), advs in sorted(groups.items()):
+        # known malware is the malicious rule's own finding, never a line here (UNVAR-176)
+        for (eco, pkg, ver, manifest), advs in _by_package(
+                a for a in deps.advisories if not is_malicious(a)):
             advs = sorted(advs, key=exploit_rank)  # stable: unchanged without exploit data
             sev = min((_severity(a.get("severity")) for a in advs),
                       key=SEVERITY_ORDER.__getitem__)
@@ -569,6 +580,61 @@ class DependenciesScanner:
                 source=Source.scanner, scanner=self.name,
                 tags=["advisory", *(["known-exploited"] if known else []), *ids[:5]],
                 exploits=_exploits(advs), **rule_effort(ctx, self.name, "advisories"),
+            ))
+        return out
+
+    def _malicious(self, ctx: ScanContext) -> list[Finding]:
+        """Packages OpenSSF's Malicious Packages database lists (`MAL-` ids, UNVAR-176): one
+        critical security finding per package, version and manifest, rated from the ids
+        rather than the stored severity and never ordered by exploit data (its tag ranks it
+        first; the exploit data it carries only keeps a dismissal out of the KEV count)."""
+        deps = ctx.dependencies
+        if not deps.advisories_checked:
+            return []
+        out: list[Finding] = []
+        for (eco, pkg, ver, manifest), advs in _by_package(
+                a for a in deps.advisories if is_malicious(a)):
+            mal = list(dict.fromkeys(i for a in advs for i in malicious_ids(a)))
+            others = list(dict.fromkeys(str(i) for a in advs for i in a.get("ids") or []
+                                        if i and str(i) not in mal))
+            ids = [*mal, *others]
+            summaries = list(dict.fromkeys(str(a.get("summary")) for a in advs
+                                           if a.get("summary")))
+            said = f": {'; '.join(summaries[:MAX_LISTED])}" if summaries else ""
+            aliases = f" (also {', '.join(others[:MAX_LISTED])})" if others else ""
+            try:
+                text = (ctx.source_root / manifest).read_text(encoding="utf-8",
+                                                              errors="replace")
+            except OSError:
+                text = ""
+            line = provenance.declaration_line(text, pkg) if text else None
+            out.append(Finding(
+                tool=ctx.tool, category=Category.security, severity=Severity.critical,
+                title=f"Known malicious package: {pkg} {ver}",
+                summary=(f"OpenSSF's Malicious Packages database lists {code_span(pkg)} "
+                         f"{code_span(ver)} ({eco}), declared in {code_span(manifest)}, as "
+                         f"malicious: {', '.join(mal)}{aliases}{said}."),
+                impact=("This is not a vulnerability that may be exploited later: the package "
+                        "was published to attack whoever installs it. Such packages typically "
+                        "run code when installed or loaded that steals credentials, tokens and "
+                        "keys or opens a way in, so every developer machine, build server and "
+                        "deployment that installed this version must be treated as "
+                        "compromised."),
+                remediation=(f"Remove {code_span(pkg)} {code_span(ver)} from the tool, its "
+                             "manifest and its lockfile now; do not move to another release of "
+                             "it until its maintainers have shown the package is clean. Treat "
+                             "every host that installed "
+                             "it (developer machines, CI runners, servers, containers) as "
+                             "compromised: rotate every credential the host held (cloud keys, "
+                             "tokens, SSH keys, registry and CI secrets), rebuild it from a "
+                             "clean image, and check what the credentials were used for since "
+                             "it was installed."),
+                evidence=[Evidence(path=manifest, line_start=line, line_end=line,
+                                   note="malicious: " + ", ".join(ids))],
+                source=Source.scanner, scanner=self.name,
+                tags=[MALICIOUS_TAG, *ids[:5]],
+                # carried so a dismissal leaves the known-exploited count, never to order it
+                exploits=_exploits(advs), **rule_effort(ctx, self.name, "malicious"),
             ))
         return out
 
