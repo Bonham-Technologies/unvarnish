@@ -3232,3 +3232,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   (the ask prompt's version is bumped too; it caches nothing across runs). The merge itself
   spends nothing. *Cost if wrong:* one full model pass per engagement rerun; skipping the
   bump would leave cached extractions without CWE ids and their cache keys stale.
+
+## Workflow actions locked by actions.lock (BORG-198)
+
+- **A lockfile-covered tag counts as pinned.** `gh actions-lock` moves each action's commit
+  from the `uses:` line into `.github/workflows/actions.lock` and leaves the version tag in
+  the workflow, and GitHub runs the locked commit for a workflow the lockfile lists. The
+  hygiene test therefore passes a `uses:` ref that is either a full commit SHA or the exact
+  `owner/repo@ref` the lockfile lists for that workflow with a `sha1-` commit; a tag the
+  lockfile does not list, or any tag when there is no lockfile, still fails. The owner chose
+  this over keeping SHA-only pins. *Cost if wrong:* with "Require lockfile" still off, a
+  workflow the lockfile does not list would run a tag unpinned, and the test only proves the
+  lockfile lists it, not that the lockfile is current; `gh actions-lock --verify` checks that.

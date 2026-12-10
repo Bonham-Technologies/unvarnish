@@ -22,7 +22,7 @@ jobs:
       contents: read
       checks: read # the tagged commit's ci-status
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0 # the gate reads origin/main
           persist-credentials: false
@@ -42,7 +42,7 @@ jobs:
             --jq '[.check_runs[].conclusion] | if index("success") then "success" else (first // "missing") end')
           [ "$ci" = success ] \
             || { echo "::error::ci-status on $GITHUB_SHA is $ci; re-run this workflow once main's CI passes"; exit 1; }
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv python install 3.13
       - name: build the wheel and sdist
         run: uv build --out-dir release
@@ -57,7 +57,7 @@ jobs:
             || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
       - name: checksums for the hand-off
         run: cd release && sha256sum -- *.whl *.tar.gz >SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: release
           path: release
@@ -86,7 +86,7 @@ jobs:
           # The dependency graph describes the default branch, which the gate put this tag on.
           gh api "repos/$GH_REPO/dependency-graph/sbom" --jq .sbom >"release/unvarnish-$v.spdx.json"
           (cd release && sha256sum -- *.whl *.tar.gz *.spdx.json >SHA256SUMS)
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: |
             release/*.whl
