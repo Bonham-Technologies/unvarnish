@@ -3244,3 +3244,48 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   this over keeping SHA-only pins. *Cost if wrong:* with "Require lockfile" still off, a
   workflow the lockfile does not list would run a tag unpinned, and the test only proves the
   lockfile lists it, not that the lockfile is current; `gh actions-lock --verify` checks that.
+
+## Reasoning models on OpenAI-compatible servers (UNVAR-179)
+
+- **Only a leading think block is reasoning.** One or more `<think>...</think>` blocks at the
+  start of a reply (any letter case), an unclosed one there, or text before a bare
+  `</think>` when what follows starts like structured output (`{`, `[` or a code fence: a
+  template that opens the block itself, as DeepSeek-R1's and QwQ's do) are split off; a think
+  tag anywhere else stays in the answer, because a finding about an AI tool may quote one.
+  The server's `reasoning` or `reasoning_content` field is kept apart the same way. *Cost if
+  wrong:* a model that thinks in the middle of a reply, or a template-opened block before a
+  prose reply (render prose, `ask`), keeps its reasoning in the text; JSON replies are not
+  affected because the object is found after the block.
+- **The reasoning is never stored.** It is on the response for the call that received it
+  (the self-test estimates its tokens, a failure names it) and excluded from every dump, so
+  the response cache, artifacts and logs hold only the answer. *Cost if wrong:* nobody can
+  read later why a model answered as it did; keeping it would add the thinking, often longer
+  than the answer, to every cache entry.
+- **Old cache entries with a think block are asked again; the cache version is not bumped.**
+  A cached reply whose text still starts with reasoning (written before this change) is
+  treated as a miss, and the fresh answer replaces it. Bumping `CACHE_SCHEMA_VERSION` would
+  have done the same by changing every key, and spent again every cached answer of every
+  backend, Anthropic's included, on the next rerun that reaches the cache. *Cost if wrong:*
+  one fresh call per such entry; an entry the splitter does not recognise as reasoning (see
+  the first ruling) is still reused.
+- **`reasoning: off` sends both servers' switches.** `chat_template_kwargs.enable_thinking:
+  false` (vLLM) and `reasoning_effort: "none"` (Ollama's OpenAI-compatible endpoint, newer
+  vLLM), because the backend cannot tell which server it talks to; a 400 that names
+  `reasoning_effort` drops that field for the rest of the run. `default` sends nothing, so
+  today's requests are unchanged. *Cost if wrong:* a server or gateway that refuses unknown
+  fields fails every request with a 400 until the setting is put back to `default`.
+- **A reply with reasoning and no answer is retried once and never repaired.** The retry
+  doubles the allowance (as far as the context window allows); the repair call is skipped,
+  since there is no output to repair, and the error names `reasoning: off`. *Cost if wrong:*
+  one extra call per such unit that runs out again.
+- **Reasoning tokens are the server's count; the self-test may estimate.** `cost` and the
+  run log show `usage.completion_tokens_details.reasoning_tokens` only when the server
+  reports it, as part of the output (never added to the total or the price). The self-test
+  estimates uncounted reasoning from its length (4 bytes a token, capped at the output) and
+  says so. *Cost if wrong:* a server that does not report the count shows no reasoning in
+  `cost`, and the estimate can be off by the tokeniser's ratio.
+- **The self-test warns above 50% reasoning.** Past half, a run spends most of its output
+  allowance and time thinking, and the per-call allowances (1,024 tokens for verify) leave
+  little room for the answer. The warning does not change the verdict: a model that reasons
+  heavily but answers well still passes. *Cost if wrong:* a warning on a model whose
+  reasoning pays for itself, or none on one at 40% that still runs out on large units.

@@ -35,7 +35,7 @@ from unvarnish.scanners.secret_mask import (
 )
 from unvarnish.scanners.secrets import is_placeholder, redact_text
 from unvarnish.schemas.analysis import UnitResult, UnitsIndex
-from unvarnish.schemas.cost import CostEntry, Usage
+from unvarnish.schemas.cost import CostEntry, Usage, tokens_text
 from unvarnish.schemas.finding import (
     SEVERITY_ORDER,
     Evidence,
@@ -563,7 +563,7 @@ class VerifyPhase:
                f"{len(to_verify) + placeholders} verifiable: "
                f"{counts['confirmed']} confirmed, {counts['downgraded']} downgraded, "
                f"{counts['rejected']} rejected, {unverified} unverified, "
-               f"{usage.total():,} tokens")
+               f"{tokens_text(usage)}")
         status = PhaseStatus.stopped if outcome.stopped_for_budget else PhaseStatus.ok
         if outcome.stopped_for_budget:
             msg = f"{budget.stop_reason}: " + msg

@@ -87,7 +87,7 @@ from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.schemas.analysis import ExtractState, UnitExtraction
-from unvarnish.schemas.cost import BATCH_RATE, CostEntry, Usage, priced
+from unvarnish.schemas.cost import BATCH_RATE, CostEntry, Usage, priced, tokens_text
 from unvarnish.schemas.delta import DELTA_SCHEMA_VERSION, BaselineSnapshot
 from unvarnish.schemas.rollup import ModulesIndex
 from unvarnish.schemas.verify import ModelFindings
@@ -843,17 +843,25 @@ def cost(engagement: Path | None = EngagementOption) -> None:
         table.add_column(col, no_wrap=True)
     for col in ("input", "cache read", "cache write", "output"):
         table.add_column(col, justify="right")
+    # Reasoning models (UNVAR-179): the part of the output spent thinking, when a server
+    # reported it; the column appears only then, and is part of "output", not added to it.
+    reasoning = any(e.usage.reasoning_tokens for e in ledger.entries)
+    if reasoning:
+        table.add_column("reasoning", justify="right")
     for e in ledger.entries:
         phase = f"{e.phase} (batch)" if e.batch else e.phase
-        table.add_row(escape(e.tool), escape(phase), escape(f"{e.backend}/{e.model}"),
-                      f"{e.usage.input_tokens:,}",
-                      f"{e.usage.cache_read_tokens:,}", f"{e.usage.cache_write_tokens:,}",
-                      f"{e.usage.output_tokens:,}")
+        row = [escape(e.tool), escape(phase), escape(f"{e.backend}/{e.model}"),
+               f"{e.usage.input_tokens:,}",
+               f"{e.usage.cache_read_tokens:,}", f"{e.usage.cache_write_tokens:,}",
+               f"{e.usage.output_tokens:,}"]
+        if reasoning:
+            row.append(f"{e.usage.reasoning_tokens:,}")
+        table.add_row(*row)
     console.print(table)
     total = ledger.total()
     usd = ledger.estimate_usd(prices)
     cost_text = f" (≤ USD {usd:,.2f})" if usd is not None else ""
-    console.print(f"Total: {total.total():,} tokens{cost_text}")
+    console.print(f"Total: {tokens_text(total)}{cost_text}")
     if usd is not None and any(e.batch for e in ledger.entries):
         console.print(f"Entries marked (batch) are priced at the batch rate "
                       f"({BATCH_RATE:.0%} of the synchronous price).")
@@ -1445,6 +1453,14 @@ def model_selftest(
                           highlight=False, soft_wrap=True)
         console.print(f"{plural(result.calls, 'call')}, {result.usage.total():,} tokens. "
                       f"Recorded in {eng.model_selftest_file.name}.", highlight=False)
+        if result.reasoning_warning:  # UNVAR-179: reasoning eating the run
+            console.print(f"[yellow]warning:[/yellow] {escape(result.reasoning_warning)}",
+                          highlight=False, soft_wrap=True)
+        elif result.reasoning_share is not None:
+            how = ", estimated" if result.reasoning_estimated else ""
+            console.print(f"Reasoning: {result.reasoning_share:.0%} of the output tokens "
+                          f"({result.reasoning_tokens:,} of {result.usage.output_tokens:,}"
+                          f"{how}).", highlight=False)
         if result.verdict != "pass":
             console.print('What to do about it: "Model self-test" in docs/operations.md.',
                           highlight=False)

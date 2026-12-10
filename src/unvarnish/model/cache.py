@@ -9,6 +9,7 @@ from pathlib import Path
 
 from unvarnish.config import BackendCapabilities
 from unvarnish.model.base import Backend, CompletionRequest, CompletionResponse
+from unvarnish.model.reasoning import split_reasoning
 from unvarnish.schemas.cost import Usage
 
 CACHE_SCHEMA_VERSION = "1"
@@ -66,7 +67,11 @@ class CachingBackend:
         path = self._path(req)
         if path.exists():
             stored = CompletionResponse.model_validate_json(path.read_text(encoding="utf-8"))
-            return stored.model_copy(update={"cached": True, "usage": Usage()})
+            # A reply cached before think blocks were split off (UNVAR-179) still holds its
+            # reasoning: ask again, and the fresh answer replaces it. Every other entry keeps
+            # its key, so no other cached answer is spent again.
+            if split_reasoning(stored.text)[0] == stored.text:
+                return stored.model_copy(update={"cached": True, "usage": Usage()})
         resp = self.inner.complete(req)
         self.store(self.key(req), resp)
         return resp

@@ -15,6 +15,11 @@ from unvarnish.model.base import (
     Message,
     ModelRefusal,
 )
+from unvarnish.model.reasoning import (
+    ReasoningOnlyError,
+    reasoning_only_message,
+    split_reasoning,
+)
 from unvarnish.schemas.cost import Usage
 from unvarnish.util.hidden_text import CANDIDATE_RE, escape_hidden
 
@@ -164,10 +169,16 @@ def repair_json(text: str) -> str:
     return "".join(out)
 
 
-def _parse[T: BaseModel](model_cls: type[T], text: str, stop_reason: str | None) -> T:
+def _parse[T: BaseModel](model_cls: type[T], text: str, stop_reason: str | None, *,
+                         reasoning: str = "", backend: str | None = None) -> T:
+    # A leading think block is the model's reasoning, never the answer: braces in it must not
+    # be taken for the JSON object (UNVAR-179).
+    answer, inline = split_reasoning(text)
+    if not answer.strip() and (reasoning.strip() or inline.strip()):
+        raise ReasoningOnlyError(reasoning_only_message(backend, stop_reason))
     if stop_reason in ("max_tokens", "length"):
         raise ValueError(f"output truncated (stop_reason={stop_reason})")
-    raw = extract_json(text)
+    raw = extract_json(answer)
     try:
         return model_cls.model_validate_json(raw)
     except ValidationError:
@@ -244,11 +255,13 @@ def first_request(backend: Backend, req: CompletionRequest,
     return _base_request(req, model_cls, strict_schema(model_cls), native=native)
 
 
-def parse_reply[T: BaseModel](model_cls: type[T], text: str, stop_reason: str | None) -> T:
-    """One reply parsed the way complete_structured parses each attempt (fences, prose around
-    the object, unquoted keys and trailing commas forgiven). Raises ValueError or
-    ValidationError when it does not validate."""
-    return _parse(model_cls, text, stop_reason)
+def parse_reply[T: BaseModel](model_cls: type[T], text: str, stop_reason: str | None, *,
+                              reasoning: str = "", backend: str | None = None) -> T:
+    """One reply parsed the way complete_structured parses each attempt (a leading think
+    block, fences, prose around the object, unquoted keys and trailing commas forgiven).
+    Raises ValueError or ValidationError when it does not validate; ReasoningOnlyError, a
+    ValueError naming `backend`'s reasoning setting, when it holds reasoning and no answer."""
+    return _parse(model_cls, text, stop_reason, reasoning=reasoning, backend=backend)
 
 
 def _complete_structured[T: BaseModel](
@@ -261,6 +274,7 @@ def _complete_structured[T: BaseModel](
     last_text, last_error = "", ""
     sent: list[CompletionRequest] = []
     max_tokens = base.max_tokens
+    reasoning_only = False
 
     for attempt in (1, 2):
         req_n = base.model_copy(update={"messages": messages, "max_tokens": max_tokens})
@@ -270,18 +284,28 @@ def _complete_structured[T: BaseModel](
         if resp.refusal_category is not None or resp.stop_reason == "refusal":
             raise ModelRefusal(resp.refusal_category)
         try:
-            parsed = _parse(model_cls, resp.text, resp.stop_reason)
+            parsed = _parse(model_cls, resp.text, resp.stop_reason, reasoning=resp.reasoning,
+                            backend=backend.name)
             return StructuredResult(parsed, usage, attempt, resp.text)
         except (ValidationError, ValueError) as exc:
-            last_text, last_error = resp.text, str(exc)[:1500]
+            last_text, last_error = split_reasoning(resp.text)[0], str(exc)[:1500]
+            reasoning_only = isinstance(exc, ReasoningOnlyError)
         if resp.stop_reason in ("max_tokens", "length"):
             max_tokens *= 2  # the output did not fit; give the retry room instead of repeating
+        if reasoning_only:
+            continue  # nothing to correct: ask again, with more room when it ran out
         messages = messages + [
-            Message(role="assistant", content=resp.text or "(empty)"),
+            Message(role="assistant", content=last_text or "(empty)"),
             Message(role="user", content=(
                 "Your previous output was not valid. Error:\n" + last_error
                 + "\nReturn only a JSON object that matches the schema.")),
         ]
+
+    if reasoning_only:  # no output to repair: say why, not "output truncated" (UNVAR-179)
+        forget = getattr(backend, "forget", None)
+        if callable(forget):
+            forget(sent)
+        raise StructuredOutputError(2, last_error, "")
 
     repair = CompletionRequest(
         system=REPAIR_SYSTEM,

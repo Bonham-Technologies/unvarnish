@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -15,12 +16,17 @@ from unvarnish.model.base import (
     header_retry_after,
     retry_rate_limited,
 )
+from unvarnish.model.reasoning import ReasoningMode, merge_body, split_reasoning
 from unvarnish.schemas.cost import Usage
 
 PROMPT_ESTIMATE_PAD = 1.25   # the estimate is character-based; code tokenises denser
 CONTEXT_MARGIN = 512
 MIN_OUTPUT_TOKENS = 1024
 DEFAULT_TIMEOUT_S = 1800.0  # on-prem servers on modest hardware are slow; the SDK default is 600
+# Where servers put a reasoning model's thinking: vLLM and Ollama's `reasoning`, and
+# `reasoning_content` from vLLM releases before the rename.
+REASONING_FIELDS = ("reasoning", "reasoning_content")
+log = logging.getLogger("unvarnish.model")
 
 
 class OpenAICompatibleBackend:
@@ -30,6 +36,7 @@ class OpenAICompatibleBackend:
                  capabilities: BackendCapabilities, max_retries: int = 3,
                  rate_limit_retries: int = 8, timeout_s: float | None = None,
                  extra_body: dict[str, Any] | None = None,
+                 reasoning: ReasoningMode = "default",
                  sleep: Callable[[float], None] = time.sleep) -> None:
         from openai import OpenAI
 
@@ -40,7 +47,9 @@ class OpenAICompatibleBackend:
         self._max_retries = max_retries
         self._timeout_s = timeout_s or DEFAULT_TIMEOUT_S
         self._max_param = capabilities.max_tokens_param
-        self._extra_body = extra_body
+        self._reasoning = reasoning
+        self._own_effort = "reasoning_effort" in (extra_body or {})
+        self._extra_body = merge_body(reasoning, extra_body)
         self._sleep = sleep
         # The SDK would retry a timeout too, repeating the slowest work a server has; retries
         # for dropped connections and server errors are done in _create instead.
@@ -56,6 +65,20 @@ class OpenAICompatibleBackend:
         prompt = int(estimate_tokens(text) * PROMPT_ESTIMATE_PAD) + CONTEXT_MARGIN
         room = self.capabilities.context_window - prompt
         return min(req.max_tokens, max(MIN_OUTPUT_TOKENS, room))
+
+    def _drop_reasoning_effort(self, message: str) -> bool:
+        """True when the server refused the reasoning_effort that `reasoning: off` added
+        (vLLM before its "none" effort answers 400): it is left out from now on, and the chat
+        template switch alone turns thinking off there."""
+        if (self._reasoning != "off" or self._own_effort or not self._extra_body
+                or "reasoning_effort" not in self._extra_body
+                or "reasoning_effort" not in message):
+            return False
+        self._extra_body = {k: v for k, v in self._extra_body.items()
+                            if k != "reasoning_effort"}
+        log.warning("%s: the server refused reasoning_effort \"none\"; sending only "
+                    "chat_template_kwargs.enable_thinking: false", self.name)
+        return True
 
     def _create(self, kwargs: dict[str, Any]) -> Any:
         import openai
@@ -99,6 +122,8 @@ class OpenAICompatibleBackend:
             if "max_completion_tokens" in str(exc.message) and self._max_param == "max_tokens":
                 self._max_param = "max_completion_tokens"  # remembered for later requests
                 return self.complete(req)
+            if self._drop_reasoning_effort(str(exc.message)):
+                return self.complete(req)
             raise BackendError(f"{self.name}: bad request: {exc.message}") from exc
         except (openai.AuthenticationError, openai.PermissionDeniedError,
                 openai.NotFoundError) as exc:
@@ -123,17 +148,30 @@ class OpenAICompatibleBackend:
             raise BackendUnavailable(f"{self.name}: HTTP {exc.status_code}: {exc.message}") from exc
 
         choice = resp.choices[0]
-        text = choice.message.content or ""
+        # A reasoning model's thinking is never the answer (UNVAR-179): the server's reasoning
+        # field is kept apart, and a leading think block is split off the content, so neither
+        # is parsed as JSON nor kept by the response cache.
+        text, inline = split_reasoning(choice.message.content or "")
+        fields = [getattr(choice.message, f, None) for f in REASONING_FIELDS]
+        reasoning = "\n".join(r for r in (*fields, inline) if isinstance(r, str) and r.strip())
         refusal = getattr(choice.message, "refusal", None)
         u = resp.usage
         cached = 0
         if u is not None and getattr(u, "prompt_tokens_details", None) is not None:
             cached = getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0
+        details = getattr(u, "completion_tokens_details", None) if u is not None else None
+        reasoning_tokens = getattr(details, "reasoning_tokens", 0) or 0
         usage = Usage(
             input_tokens=(u.prompt_tokens if u else 0) or 0,
             output_tokens=(u.completion_tokens if u else 0) or 0,
             cache_read_tokens=cached,
+            reasoning_tokens=reasoning_tokens if isinstance(reasoning_tokens, int) else 0,
         )
+        if reasoning:
+            log.debug("%s: reasoning %d characters, %d of %d output tokens reported as "
+                      "reasoning", self.name, len(reasoning), usage.reasoning_tokens,
+                      usage.output_tokens)
         return CompletionResponse(text=text, usage=usage, model=resp.model or self.model,
                                   stop_reason=choice.finish_reason,
-                                  refusal_category="refusal" if refusal else None)
+                                  refusal_category="refusal" if refusal else None,
+                                  reasoning=reasoning)

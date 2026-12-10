@@ -24,7 +24,7 @@ from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.phases.modelrun import ItemOutcome, call_structured, merge_failures, run_parallel
 from unvarnish.scanners.secrets import redact_model_text
 from unvarnish.schemas.analysis import FailureRecord
-from unvarnish.schemas.cost import CostEntry, Usage
+from unvarnish.schemas.cost import CostEntry, Usage, tokens_text
 from unvarnish.schemas.finding import Evidence, Finding, Source
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census
@@ -422,7 +422,7 @@ class RollupToolPhase:
                else "single pass")
         msg = (f"{plural(len(tm.capabilities), 'capability')}, "
                f"{plural(len(tm.findings), 'finding')}, {how}, "
-               f"{usage.total():,} tokens")
+               f"{tokens_text(usage)}")
         log.info("rollup_tool %s: %s", ctx.tool, msg)
         return PhaseResult(phase=self.name, status=PhaseStatus.ok, message=msg,
                            failures=[f"{f.unit_id or 'tool'}: {f.error}" for f in failures])

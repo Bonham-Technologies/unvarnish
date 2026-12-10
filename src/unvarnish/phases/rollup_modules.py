@@ -26,7 +26,7 @@ from unvarnish.phases.modelrun import (
 )
 from unvarnish.scanners.secrets import redact_model_text, redact_text
 from unvarnish.schemas.analysis import CandidateFinding, Unit, UnitResult, UnitsIndex
-from unvarnish.schemas.cost import CostEntry, Usage
+from unvarnish.schemas.cost import CostEntry, Usage, tokens_text
 from unvarnish.schemas.finding import Evidence, Finding, Source
 from unvarnish.schemas.inventory import Census
 from unvarnish.schemas.rollup import (
@@ -270,7 +270,7 @@ class RollupModulesPhase:
         n_failed = (f"{len(failed) or len(outcome.failures)} failed; rerun to retry"
                     if outcome.failures else "0 failed")
         msg = (f"{len(outcome.results)}/{plural(len(work), 'module')}, {n_failed}, "
-               f"{len(skipped)} without units, {outcome.usage.total():,} tokens")
+               f"{len(skipped)} without units, {tokens_text(outcome.usage)}")
         status = PhaseStatus.stopped if outcome.stopped_for_budget else PhaseStatus.ok
         if outcome.stopped_for_budget:
             msg = f"{budget.stop_reason}: " + msg
