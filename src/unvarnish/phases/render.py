@@ -126,6 +126,9 @@ class RenderPhase:
             *(template_source_hash(env, t) for t, _, _, _ in DOCUMENTS),
             ctx.config.client or "", ctx.config.consultant or "", ctx.config.report.tone,
             ctx.config.report.detail_from,  # the findings template compacts below it (UNVAR-51)
+            # Rows in "Where change concentrates" (UNVAR-177): this phase's hash alone, so a new
+            # count re-renders and nothing upstream reruns.
+            str(ctx.config.report.hotspots),
             PROSE_PROMPT_VERSION, model_part, *baseline_part, *selftest_part,
             *effort_days_part(ctx.config), *triage_part(ctx.config),
             *owner_part(ctx.config, ctx.tool),

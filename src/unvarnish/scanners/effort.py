@@ -29,6 +29,8 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "file": (L, "split each file by responsibility"),
         "function": (M, "extract cohesive steps into tested functions"),
         "very_large_function": (L, "restructure a function far beyond any reviewable size"),
+        # Which files to split first: the split itself is the "file" rule's work (UNVAR-177).
+        "hotspot": (S, "order the file splits, starting with these files"),
     },
     "duplication": {
         "clones": (M, "extract each clone group into one shared function or module"),

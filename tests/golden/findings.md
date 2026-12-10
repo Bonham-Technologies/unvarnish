@@ -13,8 +13,8 @@ PROSE Write the executive summary for leadersh
 
 ## Summary
 
-20 findings: 11 high, 7 medium, 2 low.
-Scanner findings: 12. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified; 1 rejected on verification and excluded).
+21 findings: 11 high, 7 medium, 3 low.
+Scanner findings: 13. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified; 1 rejected on verification and excluded).
 
 **11 findings are critical or high severity and need action before this tool is relied on further.**
 
@@ -48,6 +48,15 @@ Scanner findings: 12. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified
 | `app.py` | 3,008 | `process_everything` (3,002) |
 | `static/index.html` | 24 | `render` (7) |
 
+## Where change concentrates
+
+The 2 code files changed in the most commits: where a fix is most likely to be touched again, so the place to start. Excluded, vendored, generated and deleted files, documentation, configuration and data are left out; a renamed file counts its history under its current name. Oversized functions are those over the `oversized_files` threshold, test files aside; open findings are those in this document that cite the file.
+
+| Hotspot | Changes | Lines changed | Lines | Oversized functions | Open findings |
+|---|---:|---:|---:|---:|---:|
+| `app.py` | 2 | 3,014 | 3,008 | 1 | 8 |
+| `static/index.html` | 1 | 24 | 24 | 0 | 2 |
+
 ## Remediation outlook
 
 Findings by remediation effort: S up to half a day, M up to two days, L up to a week, XL weeks. Scanner findings carry a fixed band per rule; model findings carry the model's band, adjusted by the verifier where it checked the finding. The bands are an input to the consultant's judgment, not a quote.
@@ -56,8 +65,8 @@ Findings by remediation effort: S up to half a day, M up to two days, L up to a 
 |---|---:|---:|---:|---:|---:|---:|
 | high | 0 | 2 | 3 | 0 | 6 | 11 |
 | medium | 1 | 2 | 1 | 1 | 2 | 7 |
-| low | 2 | 0 | 0 | 0 | 0 | 2 |
-| **Total** | 3 | 4 | 4 | 1 | 8 | 20 |
+| low | 3 | 0 | 0 | 0 | 0 | 3 |
+| **Total** | 4 | 4 | 4 | 1 | 8 | 21 |
 
 ## Findings
 
@@ -341,7 +350,7 @@ s
 **Evidence.**
 - `static/index.html:1` — `x`
 
-### Low (2)
+### Low (3)
 
 One row per finding. Impact, remediation, and evidence for each are in
 `inventory/scanner-findings.json`, and `unvarnish ask` can explain any of them.
@@ -350,6 +359,7 @@ One row per finding. Impact, remediation, and evidence for each are in
 |---|---|---|---|---|
 | No license file | compliance | scanner | S | `.` |
 | No linter or formatter configuration | maintainability | scanner | S | `.` |
+| Oversized file that changes often | maintainability | scanner | S | `app.py:1` |
 
 ## Not analysed
 

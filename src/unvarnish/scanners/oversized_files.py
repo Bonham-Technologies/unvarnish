@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from unvarnish.analysis.hotspots import top_churn_decile
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.metrics import function_lengths
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -16,6 +18,11 @@ MAX_LISTED = 25
 class OversizedFilesScanner:
     name = "oversized_files"
     category = Category.maintainability
+
+    def __init__(self) -> None:
+        # Functions over the threshold per file that has any, which the scan phase keeps in
+        # scanner-findings.json for findings.md's hotspot table (UNVAR-177).
+        self.oversized_functions: dict[str, int] = {}
 
     def run(self, ctx: ScanContext) -> list[Finding]:
         file_lines = int(ctx.options.get("file_lines", 1500))
@@ -95,7 +102,65 @@ class OversizedFilesScanner:
                              f"{fm.max_function_lines:,} lines"),
                     label=lambda fm: (f"{fm.max_function_name or 'a function'} in "
                                       f"{code_span(fm.path)}")))
+        self.oversized_functions = self._count_long_functions(
+            ctx, [*huge, *long_fns], function_lines)
+        if big_files and (hot := self._hotspot(ctx, big_files, file_lines)) is not None:
+            findings.append(hot)
         return findings
+
+    @staticmethod
+    def _count_long_functions(ctx: ScanContext, items: list[FileMetrics],
+                              threshold: int) -> dict[str, int]:
+        """How many functions over `threshold` each file holds: its metrics name only the
+        longest, so the file is parsed again; at least that one when it cannot be."""
+        languages = {r.path: r.language for r in ctx.census.files}
+        out: dict[str, int] = {}
+        for fm in items:
+            try:
+                lengths = function_lengths(ctx.source_root / fm.path, fm.path,
+                                           languages.get(fm.path))
+            except OSError:
+                lengths = []
+            out[fm.path] = max(1, sum(1 for n in lengths if n > threshold))
+        return dict(sorted(out.items()))
+
+    def _hotspot(self, ctx: ScanContext, big_files: list[FileMetrics],
+                 file_lines: int) -> Finding | None:
+        """One low finding naming the oversized files in the most changed tenth of the tool's
+        code files (UNVAR-177): where splitting pays back first."""
+        big = {fm.path: fm for fm in big_files}
+        hot = [(e, big[e.path]) for e in top_churn_decile(ctx.census, ctx.git) if e.path in big]
+        if not hot:
+            return None
+        n = len(hot)
+        names = ", ".join(code_span(e.path) for e, _ in hot[:MAX_LISTED])
+        more = f", and {n - MAX_LISTED} more" if n > MAX_LISTED else ""
+        if n == 1:
+            e, fm = hot[0]
+            summary = (f"{names} is {fm.lines:,} lines (threshold {file_lines:,}) and among "
+                       f"the most changed tenth of the tool's code files: changed in "
+                       f"{plural(e.changes, 'commit')}.")
+        else:
+            summary = (f"{n} files are longer than {file_lines:,} lines and among the most "
+                       f"changed tenth of the tool's code files: {names}{more}.")
+        return Finding(
+            tool=ctx.tool, category=self.category, severity=Severity.low,
+            title="Oversized file that changes often" if n == 1
+            else "Oversized files that change often",
+            summary=summary,
+            impact=("Most changes to the tool land in files too large to review, so this is "
+                    "where defects and conflicting edits keep arriving."),
+            remediation=("Split these files first: they change most often, so splitting "
+                         "them pays back soonest. Put tests around the parts that change "
+                         "before moving code."),
+            evidence=[Evidence(path=fm.path, line_start=None if fm.cells is not None else 1,
+                               line_end=None if fm.cells is not None else fm.lines,
+                               note=f"{fm.lines:,} lines; changed in "
+                                    f"{plural(e.changes, 'commit')}")
+                      for e, fm in hot[:MAX_LISTED]],
+            source=Source.scanner, scanner=self.name, tags=["group:hotspot", f"count:{n}"],
+            **rule_effort(ctx, self.name, "hotspot"),
+        )
 
     def _group(self, ctx: ScanContext, items: list[FileMetrics], *, rule: str,
                key: Callable[[FileMetrics], int], severity: Severity,
