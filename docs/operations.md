@@ -203,6 +203,14 @@ configuration error.
 - Set `scanners.dependencies.offline: false` to query osv.dev directly where the site allows it.
   Online, osv-scanner also reads each package's licences from deps.dev (`--licenses`, no
   allowlist), and the inventory stores them in `dependencies.json` (UNVAR-93).
+- A package OpenSSF's Malicious Packages database lists (an advisory id or alias starting
+  `MAL-`) is its own finding, "Known malicious package: <name> <version>", critical and
+  category security, with the manifest's path and the line that declares it, and it leads the
+  critical findings in the findings document and the brief (UNVAR-176). It is not folded into
+  "Known vulnerabilities in <package>" and is not ordered by EPSS. Act on it at once: remove
+  the package, treat every machine that installed it as compromised, rotate every credential
+  those machines held and rebuild them; do not upgrade in place. The SBOM lists it under its
+  MAL id, rated critical. A scan from before this reruns once, with no model calls.
 
 ## Dependency licences and the SBOM
 
@@ -298,7 +306,7 @@ configuration error.
   A name matches exactly, or by prefix when it ends in `*`, compared as the registry
   compares names (PyPI's `-`, `_` and `.` are equal; case is ignored). Changing the list
   reruns the inventory.
-- Switch rules off with `ignore_rules` (`advisories`, `unpinned`, `licences`,
+- Switch rules off with `ignore_rules` (`advisories`, `malicious`, `unpinned`, `licences`,
   `notebook_installs`, `sources`, `install_scripts`, `integrity`, `registry`); an unknown
   name fails the scanner, which the run reports. With `registry` listed, the inventory sends
   no package name to deps.dev at all (changing that reruns the inventory). `unvarnish scanners list` prints the rule

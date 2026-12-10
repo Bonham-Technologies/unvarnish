@@ -48,6 +48,8 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
     },
     "dependencies": {
         "advisories": (S, "upgrade the package; more across a major version"),
+        "malicious": (M, "remove the package, rebuild the hosts that installed it and rotate "
+                         "every credential they held"),
         "unpinned": (S, "commit a lockfile or pin versions"),
         "licences": (M, "clear the licence with legal, or replace the package"),
         "notebook_installs": (S, "declare the packages in the manifest"),
