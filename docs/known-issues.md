@@ -4,9 +4,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
-- [UNVAR-177] Churn hotspots follow renames in commit-date order across every branch
-  (`git log --all`), so a path renamed on one branch and reused on another can lend changes
-  to the wrong file. A file tied in changes with the last file of the top decile is left out
+- [UNVAR-177] Churn hotspots follow renames newest first across every branch at once
+  (`git log --all --date-order`), so a path renamed on one branch and reused on another can
+  lend changes to the wrong file. A file tied in changes with the last file of the top decile is left out
   of the "Oversized files that change often" finding by name order. Configuration,
   documentation and data files are never ranked, however often they change.
 - [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25 and

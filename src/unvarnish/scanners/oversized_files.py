@@ -112,14 +112,15 @@ class OversizedFilesScanner:
     def _count_long_functions(ctx: ScanContext, items: list[FileMetrics],
                               threshold: int) -> dict[str, int]:
         """How many functions over `threshold` each file holds: its metrics name only the
-        longest, so the file is parsed again; at least that one when it cannot be."""
+        longest, so the file is parsed again; at least that one when it cannot be (unreadable,
+        or a parse that fails)."""
         languages = {r.path: r.language for r in ctx.census.files}
         out: dict[str, int] = {}
         for fm in items:
             try:
                 lengths = function_lengths(ctx.source_root / fm.path, fm.path,
                                            languages.get(fm.path))
-            except OSError:
+            except Exception:  # one bad file never kills a run, as in the inventory
                 lengths = []
             out[fm.path] = max(1, sum(1 for n in lengths if n > threshold))
         return dict(sorted(out.items()))

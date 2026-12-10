@@ -730,7 +730,8 @@ the table). The `oversized_files` scanner also raises one low maintainability fi
 in the most changed tenth of those code files (by rank, at least one file, and only files
 changed at least twice), and the comparison's risk table counts them per tool as "Hotspot
 files (oversized and most changed)" ("—" without git history). After upgrading, the `git`
-phase and the scan rerun once (no model calls).
+phase and the scan rerun once; the tool rollup, which reads the git history, reruns too, and
+the response cache answers its unchanged request (no new model calls).
 
 ## Leadership brief
 

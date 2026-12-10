@@ -378,3 +378,62 @@ def test_function_lengths_parse_like_the_metrics(tmp_path):
     assert max(function_lengths(html, "i.html", "html")) == compute_metrics(
         html, "i.html", "html").max_function_lines
     assert function_lengths(py, "a.py", None) == []
+
+
+def test_churn_follows_a_rename_whose_author_date_is_older_than_the_change(engagement,
+                                                                            tmp_path):
+    """A rebased or cherry-picked rename keeps its old author date: history order, not the
+    author date, decides which earlier changes the rename carries to the new name."""
+    root = tmp_path / "rebased"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+
+    def commit(msg: str, authored: str, committed: str) -> None:
+        env = {"GIT_AUTHOR_NAME": "A", "GIT_AUTHOR_EMAIL": "a@example.com",
+               "GIT_COMMITTER_NAME": "A", "GIT_COMMITTER_EMAIL": "a@example.com",
+               "GIT_AUTHOR_DATE": authored, "GIT_COMMITTER_DATE": committed}
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", msg, env=env)
+
+    (root / "a.py").write_text("A = 1\n")
+    commit("add", "2026-03-05T00:00:00+00:00", "2026-03-05T00:00:00+00:00")
+    (root / "a.py").write_text("A = 2\n")
+    commit("edit", "2026-03-10T00:00:00+00:00", "2026-03-10T00:00:00+00:00")
+    _git(root, "mv", "a.py", "b.py")
+    commit("rename, rebased", "2026-03-01T00:00:00+00:00", "2026-03-20T00:00:00+00:00")
+    ingest_tool(engagement, "rebased", str(root), "repo")
+    ctx = build_context(engagement, "rebased")
+    results = PhaseRunner([InventoryPhase(), GitPhase()]).run(ctx)
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    churn = {c.path: c.changes for c in read_artifact(ctx.paths.git, GitStats).data
+             .churn_hotspots}
+    assert churn == {"b.py": 3}
+
+
+def test_two_files_that_swap_names_in_one_commit_keep_their_own_history():
+    from unvarnish.phases.git import churn_entries
+
+    head = "\x1e{sha}\x1fA\x1fa@x.io\x1f2026-01-0{day}T00:00:00+00:00\x1fmsg\x1d\n"
+    raw = (head.format(sha="c2", day=2) + "0\t0\ta.py => b.py\n0\t0\tb.py => a.py\n"
+           + head.format(sha="c1", day=1) + "5\t0\ta.py\n7\t0\tb.py\n")
+    churn = {c.path: (c.changes, c.lines_changed) for c in churn_entries(parse_log(raw))}
+    # the old a.py, edited in c1, is b.py now, and the old b.py is a.py
+    assert churn == {"b.py": (2, 5), "a.py": (2, 7)}
+
+
+def test_a_file_the_function_count_cannot_parse_again_never_stops_the_scanner(monkeypatch):
+    """One bad file never kills a run, as in the inventory: it counts as its one function."""
+    import unvarnish.scanners.oversized_files as mod
+
+    def broken(*_args):
+        raise RecursionError("too deep")
+
+    monkeypatch.setattr(mod, "function_lengths", broken)
+    files = {"big.py": (2000, 9), **{f"s{i}.py": (10, 1) for i in range(9)}}
+    ctx = _ctx(files)
+    ctx.metrics.files[0].max_function_lines = 400
+    ctx.metrics.files[0].max_function_name = "huge"
+    scanner = OversizedFilesScanner()
+    found = scanner.run(ctx)
+    assert _hotspot(found)
+    assert scanner.oversized_functions == {"big.py": 1}

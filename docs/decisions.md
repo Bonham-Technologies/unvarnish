@@ -3253,11 +3253,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   a top-20 list could leave the table short and the decile unknowable. `git.json` grows by one
   small entry per path in the history. *Cost if wrong:* a repository with tens of thousands of
   historical paths writes a `git.json` of a few megabytes, which render and compare read.
-- **A renamed file's history follows it.** Walking the commits newest first, a rename sends
-  the old path's earlier changes to the file's current name (`git log -M`, whatever the
-  operator's `diff.renames`), and a file created later at the old path keeps its own count.
-  *Cost if wrong:* with history across several branches the date order is approximate, so a
-  path reused on a branch while renamed on another can lend a change to the wrong file.
+- **A renamed file's history follows it.** Walking the commits in `git log --date-order`
+  order (newest first, never a parent before its children, so a rebased rename whose author
+  date is older than the changes before it still comes first), a rename sends the old path's
+  earlier changes to the file's current name (`git log -M`, whatever the operator's
+  `diff.renames`), and a file created later at the old path keeps its own count. A commit's
+  renames apply together, so two files that swap names keep their own histories.
+  *Cost if wrong:* with history across several branches the walk is one line through them,
+  so a path reused on a branch while renamed on another can lend a change to the wrong file.
 - **Only code is ranked: source and test files the census keeps.** These are the files with
   metrics, so every row has lines and functions; README, configuration, lockfiles and data
   change often but are not what to fix first. *Cost if wrong:* a configuration file that
