@@ -132,6 +132,15 @@ def test_the_rule_says_secrets_are_present_only_above_zero():
         assert CREDENTIAL_COUNT_RULE in BLOCKS[name].instruction, name
 
 
+def test_the_rule_still_lets_a_listed_finding_name_a_credential():
+    # The count is the secrets scanner's; a live finding from elsewhere (a model finding of a
+    # hardcoded password, or one the scanner's rules missed) is a headline risk, and a zero
+    # count must not tell the summary to leave it out.
+    text = CREDENTIAL_COUNT_RULE.lower()
+    assert "secrets scanner" in text
+    assert "except where a listed finding itself reports one" in text
+
+
 # --- the shared helper ----------------------------------------------------------------------------
 
 def _secrets(*tags: str, title: str = "T", scanner: str = "secrets") -> Finding:

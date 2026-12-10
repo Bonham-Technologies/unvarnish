@@ -2012,7 +2012,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   (an allowlist built from `RULES`, so a new rule counts without a second edit); one helper,
   `scanners.secrets.credential_counts`, serves `risk_row` and `build_findings_context`, and
   the reviewer's dismissals still come off first. The executive and portfolio summary blocks
-  say a secret is present only when the count is above zero, so `PROSE_PROMPT_VERSION`
+  say a secret is present only when the count is above zero, unless a listed finding (a model
+  finding, say) itself reports one, so `PROSE_PROMPT_VERSION`
   moves to 2026-12-10.1 and every document's prose re-renders; a new `RISK_ROW_VERSION` in
   compare's hash recomputes stored risk tables (not `VERDICT_RULES_VERSION`: no verdict
   rule changed). *Cost if wrong:* a secrets finding with neither tag drops out of the count:

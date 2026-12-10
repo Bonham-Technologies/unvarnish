@@ -54,10 +54,12 @@ class ProseBlock:
 
 
 # The facts count credential matches only (UNVAR-188): the summaries name a secret as present
-# only when that count is above zero.
+# only when that count is above zero. The count is the secrets scanner's, so a listed finding
+# that reports a credential (a model finding, say) is still a headline risk the summary names.
 CREDENTIAL_COUNT_RULE = (
-    "Say that the code holds a credential or secret only when the facts count more than zero "
-    "of them; when the count is zero, do not mention credentials or secrets as present.")
+    "Say that the secrets scanner found a credential or secret only when the facts' credential "
+    "count is above zero; when the count is zero, do not mention credentials or secrets as "
+    "present, except where a listed finding itself reports one.")
 
 BLOCKS: dict[str, ProseBlock] = {b.name: b for b in (
     ProseBlock("executive_summary", (
