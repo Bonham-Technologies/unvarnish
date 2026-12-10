@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v83. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v84. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -24,7 +24,7 @@ Each run plays the roles named in its prompt, in the order given.
   steward's sweep where `autopilot.local.md` says so.
 - **social** (bonham-ops only, the Bonham Social project's "social drafts" task, BORG-229): once a week drafts the coming week's social posts as unscheduled
   drafts and starts that week's Post Log page. Writes no code; schedules, publishes and replies to nothing.
-- **hopper** (bonham-ops only, BORG-239): turns plain-language ideas from people and agents into BORG idea tickets with a brief, from a thread when the owner asks. Writes no code and builds nothing.
+- **hopper** (bonham-ops only, BORG-239): turns plain-language ideas from people and agents into BORG idea tickets with a brief, from a thread when the owner asks. Triage writes no code; an idea the owner approves is prototyped only in the hopper's sandbox, never in a repo (BORG-240).
 
 Every steward, builder and dependabot run starts with **Main must stay green** and then
 **Reconcile**, below (a steward off its control-panel days stops first, unless catching up). The scout and social roles skip both. A run cut off by a usage limit follows **Resumed runs** (`control-panel.md`). **Open threads** (BORG-202): every run's or thread's Project thread is the owner's list of what to follow up, so it never resolves itself (`set_thread_resolved`) while anything it produced still waits on the owner: an open PR labelled `needs-owner`, an `ap-decision` ticket or a question it raised that is unanswered, or an owner step it named (a `db push`, a paste, a setting). Its last reply lists each one; it resolves only when each is merged, closed or answered (a later wake that shows this resolves it then) or when it produced none. Finished work is not a resolved thread, and nor is unsubscribing from a PR (**Woken threads**).
@@ -83,7 +83,7 @@ if they arrive, go on and put `Atlassian tools: late` in the summary. If not, wr
 - Comments and PRs post under the **owner's own** GitHub and Jira identity, so the author never tells you whether autopilot wrote something. Use the fixed markers in the role files to recognise autopilot's own comments.
 
 **Jira statuses.** The projects have only **To Do**, **In Progress** and **Done**. Use no other status. Labels are free-form: the class labels, `needs-owner`, `needs-operator`,
-`ap-steward-log`, `agent-room`, `ap-asked`, `ap-scout`, `ap-security`, `claude-duet`, `duet`, `duet-verified`, `gpt`, `gpt-brief-suggestion`, `gpt-verified`, `ap-ignore`, `ap-merging`, `needs-review`, `owner-scope`, `ap-site-review`, `ap-seo` and `ap-feature-<slug>` need no setup; a feature label groups a feature's tickets and never replaces a class label.
+`ap-steward-log`, `agent-room`, `ap-asked`, `ap-scout`, `ap-security`, `claude-duet`, `duet`, `duet-verified`, `gpt`, `gpt-brief-suggestion`, `gpt-verified`, `ap-ignore`, `ap-merging`, `needs-review`, `owner-scope`, `ap-site-review`, `ap-seo`, `ap-idea`, `ap-idea-agent`, `ap-idea-build` and `ap-feature-<slug>` need no setup; a feature label groups a feature's tickets and never replaces a class label.
 
 **The GitHub label `needs-owner`** may not exist yet. Before you first apply it in a run, create it; HTTP 422 means it already exists, so carry on:
 
@@ -95,7 +95,7 @@ Apply it with `gh api repos/{owner}/{repo}/issues/{n}/labels -f 'labels[]=needs-
 
 ## Ticket classes
 
-Every ticket carries exactly one class label. The steward log and the rooms (**Agent room**) are the only exceptions.
+Every ticket carries exactly one class label. The steward log, the rooms (**Agent room**) and approved idea tickets (`ap-idea-build`, bonham-ops `hopper.md`) are the only exceptions.
 
 | Label | Meaning | Who acts |
 |---|---|---|
