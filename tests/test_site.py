@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
-PAGES = ["index.html", "demo/index.html"]
+PAGES = ["index.html", "demo/index.html", "case-study/escapesuite/index.html"]
 SITE_URL = "https://unvarnish.tech"
 
 pytestmark = pytest.mark.skipif(not SITE.exists(), reason="needs the repository checkout")

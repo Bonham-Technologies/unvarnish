@@ -1,0 +1,1 @@
+- unvarnish.tech has a case study page, "We ran Unvarnish on our own product": a real, unattended review of ESCAPE Suite, what it found, what a reviewer changed, what Unvarnish got wrong, and a link to the sample report on bonham.tech; every page's navigation links it (UNVAR-175)

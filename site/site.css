@@ -249,6 +249,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .walk .term { margin-top: 0; }
 .downloads { display: flex; gap: var(--space-3); flex-wrap: wrap; margin: var(--space-2) 0 var(--space-6); }
 .caveats { color: var(--ink-muted); padding-left: var(--space-6); display: grid; gap: var(--space-2); max-width: 780px; }
+/* Case study: paragraphs and lists in a narrow column */
+.prose p, .prose .caveats, .prose .table-wrap { margin-bottom: var(--space-6); }
+.prose > :last-child { margin-bottom: 0; }
+.prose * + h2 { margin-top: var(--space-12); }
 
 /* Footer */
 .foot { border-top: 1px solid var(--line-hairline); padding: var(--space-8) 0; color: var(--ink-subtle); font-size: 14px; line-height: 20px; }
