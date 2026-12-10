@@ -110,6 +110,7 @@ skips the model phases. To enable them, add a backend and a default model to `en
         api_key_env: ONPREM_LLM_KEY
         unit_tokens: 4000
         timeout_s: 1800             # per request; CPU-only servers are slow
+        # reasoning: off            # turn a thinking model's reasoning off (vLLM, Ollama)
         capabilities: { json_schema: true, tool_calling: false, context_window: 32768 }
     models:
       default: { backend: anthropic, model: claude-opus-5-5, effort: low }

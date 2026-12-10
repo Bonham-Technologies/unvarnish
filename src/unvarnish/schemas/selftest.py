@@ -28,6 +28,10 @@ class SelftestCase(BaseModel):
     calls: int = 1
     error: str | None = None
     usage: Usage = Field(default_factory=Usage)
+    # Output tokens the model spent reasoning (UNVAR-179): the server's count, or an estimate
+    # from the reasoning's length when the server returned reasoning without counting it.
+    reasoning_tokens: int = 0
+    reasoning_estimated: bool = False
 
 
 class ModelSelftest(BaseModel):
@@ -45,6 +49,12 @@ class ModelSelftest(BaseModel):
     usage: Usage = Field(default_factory=Usage)
     fixture_version: str
     tested_at: datetime
+    # The share of the output tokens spent reasoning (None: no reasoning seen), and the
+    # warning given above REASONING_WARN_SHARE (UNVAR-179).
+    reasoning_tokens: int = 0
+    reasoning_estimated: bool = False
+    reasoning_share: float | None = None
+    reasoning_warning: str | None = None
 
     def failed(self) -> list[SelftestDimension]:
         return [d for d in self.dimensions if d.status != "pass"]

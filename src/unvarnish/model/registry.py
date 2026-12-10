@@ -55,7 +55,8 @@ def build_backend(name: str, cfg: BackendConfig, model: str,
     return OpenAICompatibleBackend(name=name, model=model, api_key=key or "none",
                                    base_url=cfg.base_url, capabilities=cfg.capabilities,
                                    rate_limit_retries=rate_limit_retries,
-                                   timeout_s=cfg.timeout_s, extra_body=cfg.extra_body)
+                                   timeout_s=cfg.timeout_s, extra_body=cfg.extra_body,
+                                   reasoning=cfg.reasoning)
 
 
 def resolve_backend(eng: Engagement, phase: str) -> Backend:

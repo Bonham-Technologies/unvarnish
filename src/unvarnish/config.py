@@ -197,10 +197,32 @@ class BackendConfig(BaseModel):
     # Extra fields sent with every OpenAI-compatible request, e.g. OpenRouter's
     # {"provider": {"require_parameters": true}} or vLLM's guided-decoding options.
     extra_body: dict[str, Any] | None = None
+    # A reasoning ("thinking") model on an OpenAI-compatible server (UNVAR-179): `default`
+    # sends nothing and leaves the model's own default; `off` sends vLLM's and Ollama's switch
+    # to turn thinking off (docs/operations.md, "Reasoning models").
+    reasoning: Literal["off", "default"] = "default"
     capabilities: BackendCapabilities = Field(default_factory=BackendCapabilities)
     # Send the verify phase and the render prose calls through Anthropic's Message Batches
     # API: half the price, results within about an hour (UNVAR-94). Off by default.
     batch: bool = False
+
+    @field_validator("reasoning", mode="before")
+    @classmethod
+    def _reasoning_word(cls, v: Any) -> Any:
+        """YAML reads a bare `off` as false; `on` (true) is not a setting."""
+        if v is False:
+            return "off"
+        if v is True:
+            raise ValueError("reasoning takes off or default (the model's own behaviour); "
+                             "on is not a setting")
+        return v
+
+    @model_validator(mode="after")
+    def _reasoning_is_openai_compatible(self) -> BackendConfig:
+        if self.reasoning == "off" and self.type != "openai_compatible":
+            raise ValueError("reasoning: off needs type: openai_compatible (an anthropic "
+                             "backend's thinking follows the model's effort)")
+        return self
 
     @model_validator(mode="after")
     def _batch_is_anthropic(self) -> BackendConfig:
