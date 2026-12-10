@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v78. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: social role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -6,7 +6,7 @@ Part of the autopilot policy. `.claude/rules/autopilot.md` and
 
 ## Social
 
-bonham-ops only (BORG-147). Once a week, Sunday afternoon, the social role drafts the
+bonham-ops only (BORG-147), as the "social drafts" task in the Bonham Social project, which runs all social work (BORG-229). Once a week, Sunday afternoon, the social role drafts the
 coming week's committed posts (Monday, Wednesday and a Field Guide Friday) and starts the week's Post Log
 page, so the owner only reviews and schedules. It writes no code, files no tickets and
 never edits, schedules, publishes, shares, replies to, engages with or deletes anything in Typefully: the owner scheduling a draft in

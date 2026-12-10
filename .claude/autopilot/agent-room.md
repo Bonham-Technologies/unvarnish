@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v78. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: agent room
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
