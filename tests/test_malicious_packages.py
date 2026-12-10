@@ -344,3 +344,31 @@ def test_scanner_text_version_is_bumped_so_scans_rerun_once():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
     assert SCANNER_TEXT_VERSION == "2026-12-10.1"
+
+
+def test_dismissing_a_malicious_package_takes_its_kev_advisory_out_of_the_count(tmp_path):
+    """A MAL group whose CVE CISA lists counts in the known-exploited total; dismissing its
+    finding as a false positive takes it out again, as for any advisory finding (UNVAR-132).
+    The exploit data it carries for that never orders it."""
+    from unvarnish.analysis.triage import dismissed_kev
+    from unvarnish.config import TriageConfig, TriageEntry
+
+    root = _tool_root(tmp_path)
+    bundle = tmp_path / "vulndata.gz"
+    header = {"format": 1, "fetched": "2026-12-09", "kev_source": "test",
+              "epss_source": "test", "kev": {"CVE-2024-99001": "2024-01-02"}}
+    with gzip.open(bundle, "wt", encoding="utf-8") as fh:
+        fh.write(json.dumps(header) + "\n")
+        fh.write("CVE-2024-99001,0.00010,0.01000\nCVE-2023-30861,0.97000,0.99900\n")
+    advisories, fetched, why = annotate(parse_osv(recorded_report(root), root), bundle)
+    assert fetched == "2026-12-09", why
+    assert sum(1 for a in advisories if a.get("kev")) == 1
+    deps = _deps(root, advisories)
+    deps.exploit_data_date = fetched
+    found = _findings(root, deps)
+    reqests = found[REQESTS]
+    triage = TriageConfig(findings={reqests.id: TriageEntry(
+        status="false_positive", reason="A test record.")})
+    assert dismissed_kev(list(found.values()), triage) == 1
+    ordered = sorted(found.values(), key=finding_order)
+    assert {f.title for f in ordered[:3]} == {COLOUR, REQESTS, TINY}

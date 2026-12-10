@@ -3272,9 +3272,12 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   once (deterministic, no model calls). *Cost if wrong:* none known.
 - **Never ordered by exploit data; first in its severity.** KEV and EPSS join on CVEs, and
   most MAL records have none, so EPSS would rank known malware below a likely-exploited CVE.
-  The finding carries no `exploits`, and findings tagged `malicious-package` lead their
-  severity in the findings document and the brief's top risks, ahead of known-exploited
-  advisories, so a portfolio with many KEV criticals cannot push it out of the top ten. It is
+  Findings tagged `malicious-package` lead their severity in the findings document and the
+  brief's top risks, ahead of known-exploited advisories, whatever exploit data they carry,
+  so a portfolio with many KEV criticals cannot push it out of the top ten. The finding still
+  carries its group's exploit data, so dismissing it as a false positive takes a KEV-listed
+  CVE in its group out of the known-exploited count as any dismissed advisory does
+  (UNVAR-132), and the brief marks it known exploited when it is. It is
   critical, so the brief's "Fix now" bucket and the candidate verdicts (which count critical
   findings; `VERDICT_RULES_VERSION` is unchanged) take it as they take any critical finding.
   *Cost if wrong:* a reader sees malware ranked above a known-exploited CVE; both are critical

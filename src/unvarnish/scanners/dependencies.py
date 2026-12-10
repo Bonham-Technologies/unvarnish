@@ -586,7 +586,8 @@ class DependenciesScanner:
     def _malicious(self, ctx: ScanContext) -> list[Finding]:
         """Packages OpenSSF's Malicious Packages database lists (`MAL-` ids, UNVAR-176): one
         critical security finding per package, version and manifest, rated from the ids
-        rather than the stored severity and never ordered by exploit data."""
+        rather than the stored severity and never ordered by exploit data (its tag ranks it
+        first; the exploit data it carries only keeps a dismissal out of the KEV count)."""
         deps = ctx.dependencies
         if not deps.advisories_checked:
             return []
@@ -619,9 +620,10 @@ class DependenciesScanner:
                         "keys or opens a way in, so every developer machine, build server and "
                         "deployment that installed this version must be treated as "
                         "compromised."),
-                remediation=(f"Remove {pkg} {ver} from the tool, its manifest and its lockfile "
-                             "now; do not move to another release of it until its maintainers "
-                             "have shown the package is clean. Treat every host that installed "
+                remediation=(f"Remove {code_span(pkg)} {code_span(ver)} from the tool, its "
+                             "manifest and its lockfile now; do not move to another release of "
+                             "it until its maintainers have shown the package is clean. Treat "
+                             "every host that installed "
                              "it (developer machines, CI runners, servers, containers) as "
                              "compromised: rotate every credential the host held (cloud keys, "
                              "tokens, SSH keys, registry and CI secrets), rebuild it from a "
@@ -631,7 +633,8 @@ class DependenciesScanner:
                                    note="malicious: " + ", ".join(ids))],
                 source=Source.scanner, scanner=self.name,
                 tags=[MALICIOUS_TAG, *ids[:5]],
-                **rule_effort(ctx, self.name, "malicious"),
+                # carried so a dismissal leaves the known-exploited count, never to order it
+                exploits=_exploits(advs), **rule_effort(ctx, self.name, "malicious"),
             ))
         return out
 

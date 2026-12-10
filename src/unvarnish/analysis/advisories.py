@@ -197,8 +197,7 @@ def parse_osv(report: dict, root: Path) -> list[dict]:
                 texts = [((vulns.get(i) or {}).get("database_specific") or {}).get("severity", "")
                          for i in ids]
                 # Known malware is critical whatever score its aliases carry (UNVAR-176).
-                severity = ("critical" if any(i.upper().startswith(MALICIOUS_PREFIX)
-                                              for i in ids)
+                severity = ("critical" if malicious_ids({"ids": ids})
                             else severity_from_osv(g.get("max_severity"), texts))
                 out.append({
                     "id": ids[0], "ids": ids, "package": info.get("name", "?"),
