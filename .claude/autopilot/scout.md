@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v83. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: scout role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -42,7 +42,7 @@ Post the claim (**Resumed runs**, `control-panel.md`) before the research.
 - a priority, as a suggestion for the owner.
 
 Stay inside the charter and the company direction. A proposal that would change either
-says so in its first line.
+says so in its first line. A new-product idea outside every registered repo's charter goes to the hopper (`hopper.md`), never to a repo's Jira: a text file in `hopper/inbox/` with `Kind: agent` and `Author: scout`, taking no proposal slot; if that folder can't be reached, list it under **Hopper ideas** in its summary and Session Log entry, never mocked.
 
 **Deduplicate** before filing. Search open tickets and those closed in the last 90 days,
 by keywords from the summary:
