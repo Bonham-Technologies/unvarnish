@@ -2004,6 +2004,22 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   git history only, matching the "Secrets" row of `findings.md`; browser-exposed credentials
   (client_exposure) are a separate row because one value can be counted by both scanners.
   *Cost if wrong:* a reader adds the two rows and over-counts; the rows are labelled apart.
+  **Superseded 2026-12-10 (UNVAR-188): the secrets scanner's credential matches only.** The
+  count took every secrets finding, so a repository whose only secrets finding was "Scanner
+  suppression files in the source" (a `.gitleaksignore`) showed one credential-like value
+  in the risk row, `findings.md`, the brief and the summaries' facts. A finding now counts
+  when it is the secrets scanner's and carries the `gitleaks` tag or a built-in rule's name
+  (an allowlist built from `RULES`, so a new rule counts without a second edit); one helper,
+  `scanners.secrets.credential_counts`, serves `risk_row` and `build_findings_context`, and
+  the reviewer's dismissals still come off first. The executive and portfolio summary blocks
+  say a secret is present only when the count is above zero, so `PROSE_PROMPT_VERSION`
+  moves to 2026-12-10.1 and every document's prose re-renders; a new `RISK_ROW_VERSION` in
+  compare's hash recomputes stored risk tables (not `VERDICT_RULES_VERSION`: no verdict
+  rule changed). *Cost if wrong:* a secrets finding with neither tag drops out of the count:
+  a future secrets check that is not a `RULES` entry or gitleaks (a test pins every built-in
+  name), and findings in very old or hand-edited `scanner_findings.json` artifacts that
+  carry no rule tag, which now count 0 until the tool is rescanned. A gitleaks match the
+  repository lists in `.gitleaksignore`, rated low, still counts (known issues).
 - **The ten most severe findings in a fixed order:** severity, known exploited and EPSS,
   scanner before model (as `findings.md`), then the tools' order in `engagement.yaml`,
   path, line and title, so the same findings always give the same ten whatever order the

@@ -693,6 +693,29 @@ K8S_NAME_RE = re.compile(
 K8S_VALUE_RE = re.compile(r"^([ \t]*(?:-[ \t]+)?)value:[ \t]*(\S.{0,1023})$")
 SECRET_NAME_RE = re.compile(rf"(?i)[\w.-]{{0,64}}(?:{_CONFIG_KEYS})")
 
+# The tags that make a secrets finding a credential match (UNVAR-188): a gitleaks result or
+# one of the built-in rules. An allowlist, so the suppression-file finding, and anything the
+# scanner reports later that is not a match, stays out of "Credential-like values".
+CREDENTIAL_TAGS = frozenset({r.name for r in RULES} | {"gitleaks"})
+
+
+def is_credential_finding(f: Finding) -> bool:
+    """A secrets finding that reports a credential value, in the tree or in history."""
+    return f.scanner == "secrets" and not CREDENTIAL_TAGS.isdisjoint(f.tags)
+
+
+def is_history_finding(f: Finding) -> bool:
+    """A secret found only in git history (tagged by the secrets scanner)."""
+    return "history" in f.tags or f.title.endswith("in git history")  # older artifacts
+
+
+def credential_counts(findings: Iterable[Finding]) -> tuple[int, int]:
+    """(working tree, git history only): the credential matches among `findings`, the one
+    count behind the risk row, findings.md and the prose facts (UNVAR-188)."""
+    creds = [f for f in findings if is_credential_finding(f)]
+    history = sum(1 for f in creds if is_history_finding(f))
+    return len(creds) - history, history
+
 
 YAML_DOUBLE_QUOTED_RE = re.compile(r'"((?:[^"\\]|\\.)*+)"')
 YAML_SINGLE_QUOTED_RE = re.compile(r"'((?:[^']|'')*+)'")

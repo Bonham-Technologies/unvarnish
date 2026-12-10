@@ -17,6 +17,7 @@ from unvarnish.render.inputs import RenderInputs
 from unvarnish.scanners.client_exposure import exposure_counts
 from unvarnish.scanners.dependencies import exploit_data_age_warning
 from unvarnish.scanners.end_of_life import data_age_warning, eol_counts
+from unvarnish.scanners.secrets import credential_counts, is_history_finding
 from unvarnish.schemas.analysis import ExtractState
 from unvarnish.schemas.delta import Delta, DeltaEntry, DeltaStatus
 from unvarnish.schemas.finding import (
@@ -87,7 +88,7 @@ UNKNOWN_PURPOSE = ("not known: the tool-level analysis did not complete, so do n
 
 def is_history(f: Finding) -> bool:
     """A secret found only in git history (tagged by the secrets scanner)."""
-    return "history" in f.tags or f.title.endswith("in git history")  # older artifacts
+    return is_history_finding(f)
 
 
 SEVERITY_WORDS = ("critical", "high", "medium", "low")
@@ -303,8 +304,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     all_findings = triaged.findings
     # Scanner findings in the artifact's order, less those the reviewer dismissed (UNVAR-132).
     scan_live = without_dismissed(scan.findings, inp.triage)
-    secrets = [f for f in scan_live if f.scanner == "secrets"]
-    secrets_history = [f for f in secrets if is_history(f)]
+    # credential matches only, not the suppression-file finding (UNVAR-188)
+    secrets_current, secrets_history = credential_counts(scan_live)
     model_live = [f for f in all_findings if f.source == Source.model]
     by_sev = [(sev.value, n) for sev in Severity
               if (n := sum(1 for f in all_findings if f.severity == sev))]
@@ -351,8 +352,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "longest_function": longest,
         "languages": languages,
         "tests_present": any(f.classification == Classification.test for f in live),
-        "secrets_current": len(secrets) - len(secrets_history),
-        "secrets_history": len(secrets_history),
+        "secrets_current": secrets_current,
+        "secrets_history": secrets_history,
         "ai_indicators": indicators,
         "hardcoded": hardcoded_counts(scan_live),
         "client_exposure": (exposure_counts(scan_live)

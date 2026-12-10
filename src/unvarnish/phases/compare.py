@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from unvarnish.analysis.comparison import (
+    RISK_ROW_VERSION,
     build_matrix,
     integration_items,
     integration_map,
@@ -173,7 +174,8 @@ class ComparePhase:
                             model_part, COMPARE_PROMPT_VERSION,
                             eng.config.consolidation.model_dump_json(),
                             *effort_days_part(eng.config), VERDICT_RULES_VERSION,
-                            *triage_part(eng.config), *context_part(eng.config)])
+                            RISK_ROW_VERSION, *triage_part(eng.config),
+                            *context_part(eng.config)])
 
     def outputs(self, ectx: EngagementContext) -> list[Path]:
         return [ectx.engagement.comparison_file]
