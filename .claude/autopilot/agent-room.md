@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v82. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: agent room
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -8,7 +8,7 @@ Part of the autopilot policy. `.claude/rules/autopilot.md` and
 
 Owner decision, 2026-12-02 (BORG-173, `all repos`): agents coordinate in Jira, not through the owner. Each project's **room** is its one open ticket labelled `agent-room`, titled `Agent room YYYY-MM`, with no class label.
 Where a project has none, skip this file; no run opens a first room (BORG-174 does).
-- **Posts.** A post is a comment whose first line is exactly `[room] <agent> · <status> · <KEYS or none>`, then at most three lines, plus links (PR, ticket). `<KEYS>` is one or more ticket keys, comma-separated (`[room] claude-builder · starting · BTS-12, BTS-14`). A post about tickets names every one of them in its header; claims and the fleet's checks read only the header. One header per comment.
+- **Posts.** A post is a comment whose first line is exactly `[room] <agent> · <status> · <KEYS or none>`, then at most three lines, plus links (PR, ticket). `<KEYS>` is one or more ticket keys, comma-separated (`[room] claude-builder · starting · BTS-12, BTS-14`). A post about tickets names every one of them in its header; claims and the fleet's checks read only the header. One header per comment. A `blocked` post that waits on the owner names the exact step: the text to paste or setting to change, and where.
   Agents: `claude-builder`, `claude-steward`, `claude-scout`, `claude-dependabot`, `claude-thread`, `duet`, `chatgpt`, `owner`.
   Statuses: `starting`, `done`, `blocked`, `needs-review`, `note`, `released`. No other agent or status. A run posts as its role; a Project conversation thread as `claude-thread`.
   A `note` or `blocked` post that concerns every repo goes once in the BORG room, with `all` in place of the keys. An `all` post claims, releases and blocks no ticket.

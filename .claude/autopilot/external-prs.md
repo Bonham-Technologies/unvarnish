@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v82. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: external PRs
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -82,7 +82,7 @@ outside `Builder budget`. While `Builder paused`, only step 1 runs.
    the verify result and each blocking finding. A block goes on the ticket as a comment too.
 4. **block:** labels stay; the author agent fixes and pushes, and a later run reviews the new head.
    **pass**, the owner's "Same as ours" (2026-12-01): an `ap-auto` ticket's PR keeps
-   `needs-review` and goes to step 5. An `ap-owner-merge` one, or one the review found stricter
+   `needs-review` and goes to step 5. An `ap-owner-merge` one (`owner-scope` never lifts an external PR: policy, **Owner floor and approved scope**), or one the review found stricter
    (relabel the ticket and say why), swaps `needs-review` for `needs-owner` on the PR and the
    ticket and waits for the owner, as builder step 6 says.
 5. **Merge**, one at a time and at most 3 per run, each PR labelled `needs-review` and not `needs-owner` whose ticket is `ap-auto` (and, for a Duet or GPT ticket, carries `duet-verified` or `gpt-verified`), whose head
