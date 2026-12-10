@@ -801,7 +801,7 @@ rules run in order and the first that matches wins:
 | Rule | When | Verdict |
 |---|---|---|
 | 1 | The tool is named in `consolidation.retire` | retire |
-| 2 | More than half of its capabilities share a matrix row with one other tool, and that tool ranks ahead of it | merge (into that tool) |
+| 2 | More than half of its capabilities share a matrix row with one other tool, and that tool ranks ahead of it (or, with criticality recorded, is more critical: see "Merge direction") | merge (into that tool) |
 | 7 | At least one critical finding, and its business context gives criticality `low` or status `abandoned`, and its criticality is not `high` | retire |
 | 3 | At least one critical finding has effort L or XL | replace |
 | 4 | At least one critical or high finding | fix |
@@ -814,18 +814,35 @@ rules run in order and the first that matches wins:
   that line); named in both lists, `must_keep` wins and the why line and facts say the
   constraints conflict.
 - **Merge.** "Ranks ahead" means fewer critical and high findings, then more capabilities,
-  then listed first in `engagement.yaml`. Only tools that rank ahead of it and share more than
-  half of its capabilities are candidates (exactly half is not a merge), never a tool named in
-  `consolidation.retire` nor one that rule 7 retires (a critical finding, criticality `low`
-  or status `abandoned`, criticality not `high`, not in `consolidation.must_keep`), so no tool
+  then listed first in `engagement.yaml`. Only tools that rank ahead of it (or, where "Merge
+  direction" below flips the pair, are more critical; a less critical tool is then no
+  candidate even when it ranks ahead) and share more than half of its capabilities are
+  candidates (exactly half is not a merge), never a tool named in `consolidation.retire`
+  nor one that rule 7 retires (a critical finding, criticality `low` or status `abandoned`,
+  criticality not `high`, not in `consolidation.must_keep`), so no tool
   is told to merge into a tool the brief proposes to retire, and never a tool without a
   complete model analysis (see "Model evidence"), whose rank counts only its scanner
   findings; its partner is the candidate it shares the most matrix rows with, a
-  tie going to the better-ranked one. So of two overlapping tools only the weaker one merges
-  and the other goes on down the rules. Merge needs the capability matrix, so it never fires
-  without a model, for a tool without a tool model, or when capability grouping failed.
+  tie going to the better-ranked one. So of two overlapping tools only one merges, the weaker
+  one (or the less critical one, under "Merge direction"), and the other goes on down the
+  rules. Merge needs the capability matrix, so it never fires without a model, for a tool
+  without a tool model, or when capability grouping failed.
+- **Merge direction** (UNVAR-166). When both tools of an overlapping pair record a
+  criticality in `context` and the two differ, the lower-criticality tool merges into the
+  higher one, whatever the ranking says, so a `high` tool is not told to merge into a `low`
+  or `medium` one (`low` is below `medium`, below `high`). The flip applies only when that
+  merge is allowed: the lower tool is not in `consolidation.must_keep` and not a tool rule 7
+  retires, more than half of its capabilities are in the higher tool, and the higher tool is
+  a merge partner (not in `consolidation.retire`, not retired by rule 7, with a complete model
+  analysis). Otherwise the ranking decides, as before. A tool without a recorded criticality
+  expresses no preference: if either tool of the pair has none, or both record the same, the
+  ranking decides. When criticality set the direction, the why line says so ("whose
+  criticality (high) is above its own (low) ...") in place of the ranking sentence. A flip
+  that would close a cycle (three or more tools each merging into the next, so none stays)
+  yields to the ranking for that pair. With no criticality recorded every verdict is as
+  before.
 - **Merge chains are not collapsed.** A partner goes down the rules itself, so it can be
-  merge (into a third tool that ranks ahead of it) or replace. The merging tool still names
+  merge (into a third tool) or replace. The merging tool still names
   its own partner, and its overlap fact adds the partner's verdict: "2 of 3 capabilities also
   in `b`, whose own verdict is merge into `c`" or "..., whose own verdict is replace". The
   reader follows the chain; a partner that is fix or keep adds nothing.
