@@ -1036,6 +1036,57 @@ start beside it.
   container on both that network and the default bridge, then
   `docker run --network airgap ... unvarnish run`.
 
+## Reasoning models
+
+Reasoning ("thinking") models such as Qwen3, QwQ and DeepSeek-R1 think before they answer,
+and the thinking counts against the same output allowance as the answer. Qwen3 thinks by
+default; without a thinking budget only `max_tokens` caps it, so on a 32k server it can use
+the whole allowance and leave no answer. They work without hand tuning:
+
+- **The thinking is never taken for the answer.** vLLM started with a reasoning parser
+  (`--reasoning-parser`) returns it in the message's `reasoning` field (`reasoning_content`
+  in releases before the rename), and Ollama in `reasoning`; without a parser it arrives as a
+  `<think>...</think>` block at the start of the reply (an unclosed one when the allowance ran
+  out while thinking, a bare `</think>` when the chat template opened the block). Either way
+  it is split off before the JSON is read, so braces in it are not parsed, and it is never
+  kept in the response cache. A think tag anywhere else in a reply is left alone: a finding
+  may quote one.
+- **No answer, only reasoning:** the unit fails with "the model's reasoning used the whole
+  output allowance and left no answer; set backends.<name>.reasoning: off ...", not "output
+  truncated". It is asked once more with twice the allowance (as far as the context window
+  allows) and never sent to the repair call, since there is nothing to repair.
+- **`backends.<name>.reasoning`**: `default` (the default) sends nothing and leaves the
+  model's own behaviour. `off` adds these fields to every request of that backend:
+
+      chat_template_kwargs: { enable_thinking: false }   # vLLM: the chat template's switch
+      reasoning_effort: none                             # Ollama /v1; newer vLLM too
+
+  vLLM passes `chat_template_kwargs` to the chat template, where Qwen3 and others read
+  `enable_thinking`. Ollama's OpenAI-compatible endpoint reads `reasoning_effort`, where
+  `none` turns thinking off for a model that can only think or not (GPT-OSS cannot turn it
+  off and thinks at `low`). Each server ignores the field it does not know. A vLLM release
+  that rejects `reasoning_effort: none` with a 400 is asked again without it, and it is left
+  out for the rest of the run. `backends.<name>.extra_body` is merged on top and wins on a
+  conflicting key. Leave `default` for OpenAI itself and for gateways that refuse unknown
+  fields with a 400. The setting is for `type: openai_compatible` only; an `anthropic`
+  backend's thinking follows the model's `effort` and is not affected.
+
+      backends:
+        onprem:
+          type: openai_compatible
+          base_url: http://llm.client.internal:8000/v1
+          reasoning: off
+
+- **What reasoning costs.** When the server reports
+  `usage.completion_tokens_details.reasoning_tokens`, `unvarnish cost` adds a `reasoning`
+  column (part of `output`, not added to it) and its total line says how much of the output
+  was reasoning; each phase's summary line in the run log does the same ("12,345 tokens
+  (8,000 of the output reasoning)").
+- **`unvarnish model selftest`** reports the share of the output spent on reasoning and
+  warns above 50%, naming `backends.<name>.reasoning: off`. Where the server returns the
+  reasoning without counting it (vLLM and Ollama often do not), the share is estimated from
+  the reasoning's length and marked as estimated. The warning does not change the verdict.
+
 ## Model self-test
 
 `config check` proves the server answers and the context fits; it says nothing about whether

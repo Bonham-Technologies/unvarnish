@@ -22,6 +22,10 @@ class Usage(BaseModel):
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    # The part of output_tokens a reasoning model spent thinking, when the server reports it
+    # (usage.completion_tokens_details.reasoning_tokens; UNVAR-179). Already counted in
+    # output_tokens, so it is not added again to the total or the price.
+    reasoning_tokens: int = 0
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
@@ -29,6 +33,7 @@ class Usage(BaseModel):
             output_tokens=self.output_tokens + other.output_tokens,
             cache_read_tokens=self.cache_read_tokens + other.cache_read_tokens,
             cache_write_tokens=self.cache_write_tokens + other.cache_write_tokens,
+            reasoning_tokens=self.reasoning_tokens + other.reasoning_tokens,
         )
 
     def total(self) -> int:
@@ -42,6 +47,15 @@ class Usage(BaseModel):
                  else p.input_per_mtok)
         return (self.input_tokens * p.input_per_mtok + self.output_tokens * p.output_per_mtok
                 + self.cache_read_tokens * read + self.cache_write_tokens * write) / 1e6
+
+
+def tokens_text(usage: Usage) -> str:
+    """A phase's spend for its summary line and the run log: the total, and how much of the
+    output was reasoning when the server reported any."""
+    text = f"{usage.total():,} tokens"
+    if usage.reasoning_tokens:
+        text += f" ({usage.reasoning_tokens:,} of the output reasoning)"
+    return text
 
 
 class CostEntry(BaseModel):
