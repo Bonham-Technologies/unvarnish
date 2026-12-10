@@ -47,8 +47,8 @@
             <h1>We ran Unvarnish on <em>our own product</em></h1>
             <p class="lede">ESCAPE Suite is our browser-based screen recorder and video editor.
                 It has about 110,000 lines of code, written mostly by AI coding agents. We
-                pointed Unvarnish at it and let it run unattended. It took 31 minutes and at
-                most $39 of Anthropic API usage. It wrote an architecture document, a
+                pointed Unvarnish at it and let it run unattended. It took 31 minutes and about
+                $39 of Anthropic API usage. It wrote an architecture document, a
                 requirements document, a findings report and a leadership brief. Here is what
                 it found, what it got wrong, and what we changed because of it.</p>
             <div class="downloads">
@@ -69,7 +69,7 @@
                         <tr><td>Code reviewed</td><td>ESCAPE Suite at commit f7e321c, 1,548 files</td></tr>
                         <tr><td>Models</td><td>Claude Sonnet 5.5 to read the code, Claude Opus 5.5 to summarise and check</td></tr>
                         <tr><td>Tokens</td><td>20.9 million</td></tr>
-                        <tr><td>Cost</td><td>$39.00 at most (cache writes priced as input)</td></tr>
+                        <tr><td>Cost</td><td>$39.12 at most, including the re-renders after review (cache writes priced as input)</td></tr>
                         <tr><td>Time</td><td>27.5 minutes for the analysis, 3 more for the PDF, Word, SARIF and CSV exports</td></tr>
                         <tr><td>Where it ran</td><td>A MacBook, with the API key kept in the macOS Keychain</td></tr>
                     </tbody>
