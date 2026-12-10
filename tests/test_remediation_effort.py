@@ -69,13 +69,19 @@ def _finding_calls(path: Path) -> list[ast.Call]:
             if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "Finding"]
 
 
+# The SARIF import (UNVAR-178) is not a registered scanner, so it has no row in the band table;
+# it sets its band with its own helper, which reads the same `effort` overrides.
+BAND_HELPERS = {"external.py": {"_effort"}}
+
+
 def test_every_scanner_finding_call_carries_a_band():
     calls = 0
     for path in sorted(SCANNERS_DIR.glob("*.py")):
+        helpers = {"rule_effort"} | BAND_HELPERS.get(path.name, set())
         for call in _finding_calls(path):
             calls += 1
             splats = [k.value for k in call.keywords if k.arg is None]
-            assert any(isinstance(v, ast.Call) and getattr(v.func, "id", None) == "rule_effort"
+            assert any(isinstance(v, ast.Call) and getattr(v.func, "id", None) in helpers
                        for v in splats), f"{path.name}:{call.lineno}: a Finding with no band"
     assert calls >= 15
 

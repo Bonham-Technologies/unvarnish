@@ -40,6 +40,11 @@ class ToolPaths:
         # written by scan (UNVAR-100)
         self.sensitive_data = self.inventory / "sensitive-data.json"
         self.duplication = self.inventory / "duplication.json"  # written by scan (UNVAR-136)
+        # SARIF files to import (UNVAR-178): copies made by `add-results`, and the mirrors of
+        # the files `scanners.external.sarif` lists.
+        self.results = root / "results"
+        self.results_added = self.results / "added"
+        self.results_config = self.results / "config"
         self.failures = self.analysis / "failures.json"
         self.findings_doc = self.docs / "findings.md"
         self.render_state = self.docs / "render-state.json"

@@ -16,6 +16,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.config import EffortDays
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.inputs import RenderInputs
+from unvarnish.render.markdown import code_span, plain_text
 from unvarnish.scanners.client_exposure import exposure_counts
 from unvarnish.scanners.dependencies import MALICIOUS_TAG, exploit_data_age_warning
 from unvarnish.scanners.end_of_life import data_age_warning, eol_counts
@@ -449,7 +450,39 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "triage": triage_context(all_findings, triaged.dismissed),
         "hotspots": hotspots_context(census, git, scan, all_findings,
                                      ctx.config.report.hotspots),
+        "imports": imports_context(scan),
     }
+
+
+def imports_context(scan: ScannerFindings) -> list[dict]:
+    """The "Imported scanner results" list of findings.md (UNVAR-178): each SARIF file the
+    scan read, with its producer, version and run date. Every part is Markdown already: the
+    names are charset-limited code spans, the rest escaped as inline text."""
+    from unvarnish.scanners.external import run_date_text, span  # import cycle
+
+    out = []
+    for i in scan.imports:
+        where = f"{code_span(i.file)} ({i.origin}"
+        if i.configured is not None:
+            where += f", from {span(i.configured, 200)}"
+        where += ")"
+        if i.error:
+            out.append({"where": where, "what": f"not imported: {plain_text(i.error)}"})
+            continue
+        producer = code_span(i.producer or "unknown")
+        if i.version:
+            producer += f" {code_span(i.version)}"
+        dropped = i.excluded + i.outside_source + i.over_cap
+        counts = f"{plural(i.kept, 'result')} imported"
+        if dropped:
+            counts += f", {dropped} not (see Not analysed)"
+        if i.suppressed:
+            counts += f", {i.suppressed} marked suppressed"
+        if i.skipped:
+            counts += f", {i.skipped} passed or not applicable"
+        out.append({"where": where,
+                    "what": f"{producer}, {run_date_text(i.run_date)}; {counts}"})
+    return out
 
 
 def triage_context(findings: list[Finding], dismissed: list[Finding]) -> dict | None:
