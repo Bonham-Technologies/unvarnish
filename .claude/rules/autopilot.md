@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v81. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -22,7 +22,7 @@ Each run plays the roles named in its prompt, in the order given.
   `ap-decision` tickets. Writes no code and builds nothing.
 - **fleet** (bonham-ops only): reads the six product autopilots' digests and records, posts the owner's one weekly inbox and files policy tickets. Runs in place of the
   steward's sweep where `autopilot.local.md` says so.
-- **social** (bonham-ops only): once a week drafts the coming week's social posts as unscheduled
+- **social** (bonham-ops only, the Bonham Social project's "social drafts" task, BORG-229): once a week drafts the coming week's social posts as unscheduled
   drafts and starts that week's Post Log page. Writes no code; schedules, publishes and replies to nothing.
 
 Every steward, builder and dependabot run starts with **Main must stay green** and then
@@ -76,7 +76,7 @@ if they arrive, go on and put `Atlassian tools: late` in the summary. If not, wr
 - **Confluence** (`bonham.atlassian.net`, space `OPS`): the same Atlassian connector. Write only what **Record in Confluence**, **Decision Log**, **Decisions** and the builder's
   **Refresh** tickets in the role files allow, and the fleet role's **Status** section of "Autopilot control panel". Only the owner edits that page's **Settings**; no run does. The social role writes only its own Post Log pages (`social.md`).
 - **GitHub**: `gh api` REST only. `gh pr …` and GraphQL (`gh api graphql`) are blocked in cloud sessions. In `gh api` paths, `{owner}` and `{repo}` fill in from the
-  current repository; the only GitHub MCP tools allowed are `enable_pr_auto_merge` and `disable_pr_auto_merge` (builder step 6). The claude-code-remote tools `add_repo` and `register_repo_root` are allowed only as **Repo runs** say and, read-only, for the fleet and social roles' inputs. `subscribe_pr_activity` and `unsubscribe_pr_activity` are allowed only on a PR the run or thread opened (builder, **Woken threads**). The Claude GitHub App can't read security alerts, so the steward runs its own scanners (**Security sweep**).
+  current repository; the only GitHub MCP tools allowed are `enable_pr_auto_merge` and `disable_pr_auto_merge` (builder step 6). The claude-code-remote tools `add_repo` and `register_repo_root` are allowed only as **Repo runs** say and, read-only, for the fleet and social roles' inputs. `subscribe_pr_activity` and `unsubscribe_pr_activity` are allowed only on a PR the run or thread opened (builder, **Woken threads**). Editing a published GitHub release (its notes, assets or tag) or the repo's immutable-releases setting is the owner's step, never a run's or an agent's (BORG-212); a release workflow's own `gh release create` on a tag push is not an edit, and under immutable releases an asset fix is a new release; on a 403 or other refusal, don't retry: post `blocked <KEY>` in the room (**Agent room**) with the exact text to paste or setting to change, and where. The Claude GitHub App can't read security alerts, so the steward runs its own scanners (**Security sweep**).
 - **No other connector.** A run may be given other connectors, such as Gmail, Google Drive, Supabase or Vercel. Never call their tools, or any Google or Bing API, for any reason, never open the owner's social accounts in a browser, and never reach those accounts or a connector's service through its API, its CLI or a scraping tool instead; the only exceptions are the bullets bonham-ops's own `.claude/rules/autopilot.local.md` lists under **Tools and access: connector exceptions**, and they hold in bonham-ops alone. End every run's summary with the list of other connectors whose tools were present, or "none". (`git`, the verify command, the steward's security scanners and their downloads, reading the public pages `ap-watch` tickets link to, and the scout's web search and page fetches are not connectors and are fine.)
 - Comments and PRs post under the **owner's own** GitHub and Jira identity, so the author never tells you whether autopilot wrote something. Use the fixed markers in the role files to recognise autopilot's own comments.
 

@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v81. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -144,7 +144,7 @@ The digest covers:
 - what's in flight, with each open feature (`ap-feature-<slug>`) and its PRs in merge order;
 - **Waiting on you**, with links:
   - `ap-decision` tickets;
-  - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>";
+  - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>"; room `blocked` posts older than 48 hours with no later `done` or `released` for their keys, read from the whole open room, not only **Read first**'s 72 hours (BORG-212);
   - PRs labelled `needs-owner`, split into **mergeable now** (base `main`, `behind_by` 0
     and `ci-status` passed on the head), with its count, and **needs attention** (every
     other: behind, pending, failing, stacked, or a `keep-fresh-conflict` comment naming
