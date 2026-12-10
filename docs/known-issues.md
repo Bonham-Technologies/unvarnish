@@ -4,6 +4,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-179] Reasoning models: only a think block at the start of a reply is split off; a
+  template-opened block (a bare `</think>`) before a prose reply (render prose, `ask`) stays
+  in the text, so start vLLM with `--reasoning-parser` or set `reasoning: off` for such
+  models. The reasoning itself is not kept anywhere. `unvarnish cost` shows reasoning only
+  where the server reports its count, and at 80 columns its numbers are cut short like the
+  other columns'; the total line always carries it.
+
 - [UNVAR-188] "Credential-like values" still count low-rated matches (a gitleaks hit listed in
   `.gitleaksignore`, a documented example, a test credential) as present until the reviewer
   dismisses them in `triage`.

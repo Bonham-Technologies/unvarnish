@@ -10,6 +10,7 @@ backends:
     timeout_s: 1800                                 # 7200 on CPU-only servers
     capabilities: { json_schema: true, tool_calling: false, context_window: 32768 }
     # extra_body: { ... }                         # sent with every request (vLLM guided decoding)
+    # reasoning: off                              # Qwen3 and other thinking models: no thinking
 models:
   default: { backend: onprem, model: qwen2.5-coder-32b-instruct }
 pipeline:
