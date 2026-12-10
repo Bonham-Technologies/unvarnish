@@ -376,13 +376,14 @@ def test_ask_get_findings_filters_by_cwe(engagement, synthetic_repo):
 
 # Versions and fingerprints on main before UNVAR-95 (b9e184c), from test_remediation_effort's
 # _prompts(). The CWE field changes the extract and rollup schemas and the ask tool list.
+# The prose entry is main's before UNVAR-188, whose fingerprint also covers the prose blocks.
 BEFORE_CWE = {"extract": ("2026-11-10.1", "7ccc27823c2de5b6"),
               "rollup_module": ("2026-11-10.1", "2191cff1909d4c21"),
               "rollup_tool": ("2026-11-10.1", "1e6f775f448b2677"),
               "verify": ("2026-11-10.1", "bef7e77e73e89061"),
               "compare": ("2026-11-10.1", "008c946eea13cb45"),
               "ask": ("2026-10-17.1", "5da38c5cab521d36"),
-              "prose": ("2026-10-18.1", "2ca3e3700d7c2943")}
+              "prose": ("2026-10-18.1", "d7c90fc2a4d7c7e4")}
 
 
 def test_prompt_versions_bumped_exactly_where_the_cwe_changed_the_prompt():
@@ -390,7 +391,8 @@ def test_prompt_versions_bumped_exactly_where_the_cwe_changed_the_prompt():
 
     now = _prompts()
     changed = {n for n, (_, fp) in now.items() if fp != BEFORE_CWE[n][1]}
-    assert changed == {"extract", "rollup_module", "rollup_tool", "ask"}
+    # UNVAR-188 added the credential-count rule to two prose blocks.
+    assert changed == {"extract", "rollup_module", "rollup_tool", "ask", "prose"}
     for name, (version, _) in now.items():
         old = BEFORE_CWE[name][0]
         assert (version > old) if name in changed else (version == old), name
