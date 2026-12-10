@@ -213,7 +213,7 @@ def test_registered_and_the_scan_reruns():
 
     assert "duplication" in [s.name for s in builtin_scanners()]
     assert INVENTORIES["duplication"] == "duplication"
-    assert SCANNER_TEXT_VERSION == "2026-12-09.3"
+    assert SCANNER_TEXT_VERSION == "2026-12-10.1"
 
 
 # --- the hash set: hashes, never code ---
