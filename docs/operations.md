@@ -781,16 +781,19 @@ rules run in order and the first that matches wins:
   that line); named in both lists, `must_keep` wins and the why line and facts say the
   constraints conflict.
 - **Merge.** "Ranks ahead" means fewer critical and high findings, then more capabilities,
-  then listed first in `engagement.yaml`. Only tools that rank ahead of it and share more than
-  half of its capabilities are candidates (exactly half is not a merge), never a tool named in
-  `consolidation.retire` nor one that rule 7 retires (a critical finding, criticality `low`
-  or status `abandoned`, criticality not `high`, not in `consolidation.must_keep`), so no tool
+  then listed first in `engagement.yaml`. Only tools that rank ahead of it (or, where "Merge
+  direction" below flips the pair, are more critical; a less critical tool is then no
+  candidate even when it ranks ahead) and share more than half of its capabilities are
+  candidates (exactly half is not a merge), never a tool named in `consolidation.retire`
+  nor one that rule 7 retires (a critical finding, criticality `low` or status `abandoned`,
+  criticality not `high`, not in `consolidation.must_keep`), so no tool
   is told to merge into a tool the brief proposes to retire, and never a tool without a
   complete model analysis (see "Model evidence"), whose rank counts only its scanner
   findings; its partner is the candidate it shares the most matrix rows with, a
-  tie going to the better-ranked one. So of two overlapping tools only the weaker one merges
-  and the other goes on down the rules. Merge needs the capability matrix, so it never fires
-  without a model, for a tool without a tool model, or when capability grouping failed.
+  tie going to the better-ranked one. So of two overlapping tools only one merges, the weaker
+  one (or the less critical one, under "Merge direction"), and the other goes on down the
+  rules. Merge needs the capability matrix, so it never fires without a model, for a tool
+  without a tool model, or when capability grouping failed.
 - **Merge direction** (UNVAR-166). When both tools of an overlapping pair record a
   criticality in `context` and the two differ, the lower-criticality tool merges into the
   higher one, whatever the ranking says, so a `high` tool is not told to merge into a `low`
