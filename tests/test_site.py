@@ -12,8 +12,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
-PAGES = ["index.html", "demo/index.html"]
+PAGES = ["index.html", "demo/index.html", "case-study/escapesuite/index.html"]
 SITE_URL = "https://unvarnish.tech"
+ESCAPESUITE_COMMIT_URL = (
+    "https://github.com/Bonham-Technologies/ESCAPESUITE/tree/f7e321cb4c4b532c1e4c61999cd4146e5acbcc62"
+)
 
 pytestmark = pytest.mark.skipif(not SITE.exists(), reason="needs the repository checkout")
 
@@ -152,7 +155,11 @@ def test_every_page_links_the_public_repository():
         assert 'href="https://github.com/Bonham-Technologies/unvarnish"' in text, rel
         assert "will be published" not in text and "once it goes public" not in text, rel
         ours = re.findall(r'href="(https://github\.com/bonham-technologies/[^"]*)"', text, re.I)
-        assert set(ours) == {"https://github.com/Bonham-Technologies/unvarnish"}, rel
+        # The ESCAPE Suite case study also links the commit it reviewed (UNVAR-175).
+        reviewed = {u for u in ours if u.startswith(ESCAPESUITE_COMMIT_URL)}
+        if rel == "case-study/escapesuite/index.html":
+            assert reviewed == {ESCAPESUITE_COMMIT_URL}, rel
+        assert set(ours) - reviewed == {"https://github.com/Bonham-Technologies/unvarnish"}, rel
 
 
 def test_demo_numbers_match_the_published_report():
