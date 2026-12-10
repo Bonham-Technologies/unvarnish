@@ -1,0 +1,150 @@
+{
+  "results": [
+    {
+      "source": {"path": "package-lock.json", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "@ctrl/tinycolor", "version": "4.1.1", "ecosystem": "npm"},
+          "vulnerabilities": [
+            {
+              "modified": "2025-09-16T08:31:12Z",
+              "published": "2025-09-15T22:14:03Z",
+              "schema_version": "1.7.3",
+              "id": "MAL-2025-47141",
+              "summary": "Malicious code in @ctrl/tinycolor (npm)",
+              "details": "\n---\n_-= Per source details. Do not edit below this line.=-_\n\n## Source: ossf-package-analysis\nThe package's install script reads credentials from the host and sends them to a remote endpoint.\n",
+              "affected": [
+                {
+                  "package": {"ecosystem": "npm", "name": "@ctrl/tinycolor", "purl": "pkg:npm/%40ctrl/tinycolor"},
+                  "versions": ["4.1.1", "4.1.2"],
+                  "database_specific": {"source": "malicious-packages"}
+                }
+              ],
+              "database_specific": {"malicious-packages-origins": [{"source": "ossf-package-analysis", "versions": ["4.1.1"]}]}
+            }
+          ],
+          "groups": [
+            {"ids": ["MAL-2025-47141"], "aliases": ["MAL-2025-47141"], "max_severity": ""}
+          ]
+        },
+        {
+          "package": {"name": "colour-helpers", "version": "2.0.7", "ecosystem": "npm"},
+          "vulnerabilities": [
+            {
+              "modified": "2025-10-02T10:00:00Z",
+              "published": "2025-10-01T09:00:00Z",
+              "schema_version": "1.7.3",
+              "id": "GHSA-2c8m-5w4q-9fhx",
+              "aliases": ["MAL-2025-90001"],
+              "summary": "Malware in colour-helpers",
+              "details": "Any computer that has this package installed or running should be considered fully compromised.",
+              "affected": [
+                {
+                  "package": {"ecosystem": "npm", "name": "colour-helpers"},
+                  "versions": ["2.0.7"]
+                }
+              ],
+              "database_specific": {"severity": "CRITICAL", "cwe_ids": ["CWE-506"],
+                                    "github_reviewed": true}
+            },
+            {
+              "modified": "2025-10-02T10:05:00Z",
+              "published": "2025-10-01T09:30:00Z",
+              "schema_version": "1.7.3",
+              "id": "MAL-2025-90001",
+              "aliases": ["GHSA-2c8m-5w4q-9fhx"],
+              "summary": "Malicious code in colour-helpers (npm)",
+              "details": "\n---\n_-= Per source details. Do not edit below this line.=-_\n",
+              "affected": [
+                {
+                  "package": {"ecosystem": "npm", "name": "colour-helpers"},
+                  "versions": ["2.0.7"],
+                  "database_specific": {"source": "malicious-packages"}
+                }
+              ]
+            }
+          ],
+          "groups": [
+            {"ids": ["GHSA-2c8m-5w4q-9fhx", "MAL-2025-90001"],
+             "aliases": ["GHSA-2c8m-5w4q-9fhx", "MAL-2025-90001"], "max_severity": ""}
+          ]
+        }
+      ]
+    },
+    {
+      "source": {"path": "requirements.txt", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "reqests", "version": "2.31.0", "ecosystem": "PyPI"},
+          "vulnerabilities": [
+            {
+              "modified": "2024-06-12T00:00:00Z",
+              "published": "2024-06-11T00:00:00Z",
+              "schema_version": "1.7.3",
+              "id": "MAL-2024-31337",
+              "aliases": ["PYSEC-2024-777", "CVE-2024-99001"],
+              "summary": "Malicious code in reqests (PyPI)",
+              "details": "Typosquat of a popular HTTP client; it runs code on import.",
+              "affected": [
+                {"package": {"ecosystem": "PyPI", "name": "reqests"}, "versions": ["2.31.0"]}
+              ]
+            },
+            {
+              "modified": "2024-06-12T00:00:00Z",
+              "published": "2024-06-11T00:00:00Z",
+              "schema_version": "1.7.3",
+              "id": "PYSEC-2024-777",
+              "aliases": ["MAL-2024-31337", "CVE-2024-99001"],
+              "summary": "reqests executes code on import",
+              "affected": [
+                {"package": {"ecosystem": "PyPI", "name": "reqests"}, "versions": ["2.31.0"]}
+              ]
+            },
+            {
+              "modified": "2024-07-01T00:00:00Z",
+              "published": "2024-07-01T00:00:00Z",
+              "schema_version": "1.7.3",
+              "id": "GHSA-7h5r-q3xw-c4m9",
+              "aliases": ["CVE-2024-99002"],
+              "summary": "Header injection in reqests",
+              "affected": [
+                {"package": {"ecosystem": "PyPI", "name": "reqests"}, "versions": ["2.31.0"]}
+              ],
+              "database_specific": {"severity": "HIGH"}
+            }
+          ],
+          "groups": [
+            {"ids": ["MAL-2024-31337", "PYSEC-2024-777"],
+             "aliases": ["CVE-2024-99001", "MAL-2024-31337", "PYSEC-2024-777"],
+             "max_severity": ""},
+            {"ids": ["GHSA-7h5r-q3xw-c4m9"], "aliases": ["CVE-2024-99002",
+                                                          "GHSA-7h5r-q3xw-c4m9"],
+             "max_severity": "7.5"}
+          ]
+        },
+        {
+          "package": {"name": "flask", "version": "2.3.2", "ecosystem": "PyPI"},
+          "vulnerabilities": [
+            {
+              "modified": "2023-05-02T00:00:00Z",
+              "published": "2023-05-02T00:00:00Z",
+              "schema_version": "1.7.3",
+              "id": "GHSA-m2qf-hxjv-5gpq",
+              "aliases": ["CVE-2023-30861"],
+              "summary": "Flask vulnerable to possible disclosure of permanent session cookie due to missing Vary: Cookie header",
+              "affected": [
+                {"package": {"ecosystem": "PyPI", "name": "flask"}, "versions": ["2.3.2"]}
+              ],
+              "database_specific": {"severity": "HIGH"}
+            }
+          ],
+          "groups": [
+            {"ids": ["GHSA-m2qf-hxjv-5gpq"], "aliases": ["CVE-2023-30861", "GHSA-m2qf-hxjv-5gpq"],
+             "max_severity": "7.5"}
+          ]
+        }
+      ]
+    }
+  ],
+  "experimental_config": {"licenses": {"summary": false, "allowlist": null}}
+}

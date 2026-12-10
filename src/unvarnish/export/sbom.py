@@ -15,6 +15,7 @@ from datetime import datetime
 from urllib.parse import quote
 
 import unvarnish
+from unvarnish.analysis.advisories import malicious_ids
 from unvarnish.analysis.licences import cyclonedx_licences, ecosystem, normal_name, package_key
 from unvarnish.schemas.inventory import Dependencies, DependencyRecord
 
@@ -30,6 +31,9 @@ EXACT_RE = re.compile(r"^v?\d+(?:\.\d+)*(?:[-+][\w.]+)?$")
 GO_VERSION_RE = re.compile(r"^v\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+incompatible)?$")
 FULL_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][\w.]+)?$")
 RATINGS = {"critical", "high", "medium", "low", "info", "none"}
+MALICIOUS_RECOMMENDATION = ("Remove the package; treat every host that installed it as "
+                            "compromised: rotate every credential the host held and rebuild "
+                            "it from a clean image.")
 
 
 def exact_version(rec: DependencyRecord) -> str | None:
@@ -189,7 +193,8 @@ def cyclonedx_document(tool: str, deps: Dependencies, *, timestamp: datetime,
 
     vulns: dict[str, dict] = {}
     for a in deps.advisories:
-        vid = str(a.get("id") or "?")
+        # known malware is listed under its MAL id, its other ids as references (UNVAR-176)
+        vid = next(iter(malicious_ids(a)), None) or str(a.get("id") or "?")
         eco, name = a.get("ecosystem", "?"), a.get("package", "?")
         manifest, version = a.get("manifest") or ".", str(a.get("version") or "?")
         key = package_key(eco, name, manifest)
@@ -242,15 +247,22 @@ def _vulnerability(vid: str, a: dict) -> dict:
         v["references"] = [{"id": i, "source": {
             "name": "OSV", "url": f"https://osv.dev/vulnerability/{quote(i)}"}}
             for i in dict.fromkeys(aliases)]
-    severity = str(a.get("severity") or "").lower()
+    malicious = bool(malicious_ids(a))
+    severity = "critical" if malicious else str(a.get("severity") or "").lower()
     if severity in RATINGS:
         rating: dict = {"severity": severity, "method": "other"}
-        if a.get("kev"):
+        if malicious:
+            rating["justification"] = ("listed in OpenSSF's Malicious Packages database as "
+                                       "known malicious, so rated critical")
+        elif a.get("kev"):
             rating["justification"] = ("listed in CISA's Known Exploited Vulnerabilities "
                                        "catalog, so rated critical")
         v["ratings"] = [rating]
     if a.get("summary"):
         v["description"] = str(a["summary"])
+    if malicious:
+        v["cwes"] = [506]  # embedded malicious code
+        v["recommendation"] = MALICIOUS_RECOMMENDATION
     v["affects"] = []
     props = {}
     if "kev" in a:

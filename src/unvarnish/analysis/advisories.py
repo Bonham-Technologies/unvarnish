@@ -24,6 +24,9 @@ DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 TEXT_SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MODERATE": "medium",
                  "MEDIUM": "medium", "LOW": "low"}
 RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+# OpenSSF's Malicious Packages database, which osv.dev serves: a record says the package was
+# published to attack whoever installs it, and usually carries no CVSS score (UNVAR-176).
+MALICIOUS_PREFIX = "MAL-"
 NO_SOURCES_EXIT = 128  # "No package sources found": nothing to check, not a failure
 PROGRESS_PREFIXES = ("Scanning ", "Starting filesystem walk", "Scanned ", "End status:",
                      "Loaded ", "Filtered ")
@@ -127,6 +130,23 @@ def unchecked_note(report: dict, stderr: str) -> str | None:
     return "; ".join(parts)[:300]
 
 
+def malicious_ids(advisory: dict) -> list[str]:
+    """The OpenSSF Malicious Packages ids (`MAL-...`) among an advisory's id and aliases, in
+    order, once each (UNVAR-176). Read from the stored ids, so an inventory written before
+    the rating existed still names them."""
+    out: list[str] = []
+    for i in advisory.get("ids") or [advisory.get("id")]:
+        text = str(i or "").strip()
+        if text.upper().startswith(MALICIOUS_PREFIX) and text not in out:
+            out.append(text)
+    return out
+
+
+def is_malicious(advisory: dict) -> bool:
+    """Whether the advisory says the package is known malware, not a vulnerability."""
+    return bool(malicious_ids(advisory))
+
+
 def severity_from_osv(max_severity: str | None, texts: Sequence[str]) -> str:
     """CVSS score when osv-scanner gives one, else the advisory's own label, else medium."""
     try:
@@ -176,12 +196,16 @@ def parse_osv(report: dict, root: Path) -> list[dict]:
                 first = vulns.get(ids[0], {})
                 texts = [((vulns.get(i) or {}).get("database_specific") or {}).get("severity", "")
                          for i in ids]
+                # Known malware is critical whatever score its aliases carry (UNVAR-176).
+                severity = ("critical" if any(i.upper().startswith(MALICIOUS_PREFIX)
+                                              for i in ids)
+                            else severity_from_osv(g.get("max_severity"), texts))
                 out.append({
                     "id": ids[0], "ids": ids, "package": info.get("name", "?"),
                     "version": info.get("version", "?"),
                     "ecosystem": info.get("ecosystem", "?"), "manifest": manifest,
                     "summary": first.get("summary") or (first.get("details") or "")[:200],
-                    "severity": severity_from_osv(g.get("max_severity"), texts),
+                    "severity": severity,
                 })
     return out
 
