@@ -1070,6 +1070,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | dependencies | `licences` (UNVAR-93) | M |
   | dependencies | `sources` (UNVAR-134) | M |
   | dependencies | `install_scripts`, `integrity`, `registry` (UNVAR-134) | S |
+  | dependencies | `malicious` (UNVAR-176) | M |
   | hardcoded_infra | `url`, `host`, `ip`, `path` | M |
   | hardcoded_infra | `email` | S |
   | vendored_bulk | `vendored_directories` | M |
@@ -3196,7 +3197,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   credentials CWE-798, untrusted sources and unpinned code CWE-829, downloads without a
   checksum CWE-494, privileged containers and broad token permissions CWE-250, exposed ports
   and host namespaces CWE-668, open RLS tables CWE-862 and permissive policies CWE-863,
-  end-of-life software CWE-1104, known-vulnerable dependencies CWE-1395, prompt injection
+  end-of-life software CWE-1104, known-vulnerable dependencies CWE-1395, known malicious
+  packages CWE-506 (embedded malicious code, UNVAR-176), prompt injection
   CWE-1427 and unsafe model output CWE-1426. *Cost if wrong:* a dashboard groups a finding
   under a neighbouring weakness; the table is one edit, and the scan reruns once because the
   table is in its inputs hash.
@@ -3278,3 +3280,49 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   unchanged. *Cost if wrong:* a `high` tool can still merge into a tool whose criticality
   nobody recorded; recording it flips the direction. `VERDICT_RULES_VERSION` moved to
   2026-12-10.1, so `compare` reruns once.
+
+## Known malicious packages (UNVAR-176)
+
+- **An advisory with a `MAL-` id is its own critical security finding (owner's choice,
+  option A).** OpenSSF's Malicious Packages records, which osv.dev serves with `MAL-` ids,
+  usually carry no CVSS score and no database severity, so they fell back to medium and were
+  one line in "Known vulnerabilities in <package>". A package published to attack whoever
+  installs it is not a weakness that may be exploited later: the hosts that installed it are
+  already compromised. So any advisory whose id or aliases include a `MAL-` id (MAL-only, MAL
+  grouped with its GHSA alias, or MAL grouped with a CVE) becomes "Known malicious package:
+  <name> <version>", critical, category `security`, one per package, version and manifest,
+  with the manifest's path and the line that declares the package. It is the dependencies
+  scanner's `malicious` rule (band M: remove the package, rebuild the hosts, rotate their
+  credentials; CWE-506), so `ignore_rules: [advisories]` leaves it on. The remediation says
+  to remove the package and rotate every credential the hosts held, never to upgrade, since
+  the next release of a hijacked package may be malicious too. Ordinary advisories of the same
+  package stay in their grouped finding. *Cost if wrong:* a MAL record osv.dev later
+  withdraws (a false report) reads critical until the database is refreshed and the
+  inventory rerun; the consultant can dismiss it in `triage`.
+- **Rated from the ids, not the stored severity.** `parse_osv` rates a MAL group critical for
+  new inventories, and the scanner, the SBOM and the findings document's vulnerability count
+  read the `MAL-` ids themselves, so an inventory written before this change gives the same
+  result without rerunning osv-scanner; `SCANNER_TEXT_VERSION` is bumped so each scan reruns
+  once (deterministic, no model calls). *Cost if wrong:* none known.
+- **Never ordered by exploit data; first in its severity.** KEV and EPSS join on CVEs, and
+  most MAL records have none, so EPSS would rank known malware below a likely-exploited CVE.
+  Findings tagged `malicious-package` lead their severity in the findings document and the
+  brief's top risks, ahead of known-exploited advisories, whatever exploit data they carry,
+  so a portfolio with many KEV criticals cannot push it out of the top ten. The finding still
+  carries its group's exploit data, so dismissing it as a false positive takes a KEV-listed
+  CVE in its group out of the known-exploited count as any dismissed advisory does
+  (UNVAR-132), and the brief marks it known exploited when it is. It is
+  critical, so the brief's "Fix now" bucket and the candidate verdicts (which count critical
+  findings; `VERDICT_RULES_VERSION` is unchanged) take it as they take any critical finding.
+  *Cost if wrong:* a reader sees malware ranked above a known-exploited CVE; both are critical
+  and fixed now.
+- **The SBOM lists it under its MAL id** (`vulnerabilities`, its other ids as references),
+  rated critical with a justification naming the Malicious Packages database, CWE 506 and a
+  `recommendation` to remove it and rotate credentials. SARIF and CSV carry the finding as any
+  other (`error`, security-severity 9.5). *Cost if wrong:* a consumer keyed on the GHSA id
+  finds it under `references` instead.
+- **Tested on a recorded report, not a live run.** `tests/data/osv/malicious-packages.json`
+  follows osv-scanner's JSON output; MAL-2025-47141 (@ctrl/tinycolor 4.1.1) is the real
+  record's id and summary, the other ids are made up. *Cost if wrong:* if osv-scanner emits
+  MAL records in another shape, the test passes while a real run does not; the parser reads
+  only ids and aliases, which every OSV record has.
