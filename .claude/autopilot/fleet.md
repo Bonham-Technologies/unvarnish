@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v80. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -47,7 +47,7 @@ For each project, read:
 **Read the source systems, not only the digests.** Digests report what their run saw,
 often before a later merge; a digest-reported version is only a cross-check on input 6.
 Also read, once per run:
-- **the scheduled tasks:** `list_triggers` with `limit: 100` and no `recurring` filter, saved as JSON. If the tool isn't present, write "scheduled tasks: not readable" and skip
+- **the scheduled tasks:** `list_triggers` with `limit: 100`, `all_in_account: true` (so Bonham Social's tasks show) and no `recurring` filter, saved as JSON. If the tool isn't present, write "scheduled tasks: not readable" and skip
   **Drift** and the `last_run` half of **Missed runs**;
 - **the control panel:** the OPS page "Autopilot control panel" as Markdown, saved to a
   file; `bin/fleet check-panel <file>` prints its `Settings check` line, the cells that
@@ -150,8 +150,8 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   up <date>", not missed, and doesn't count toward "a missed run in two consecutive weeks"
   (**Policy tickets**) unless it caught up two weeks running. A run that stopped as superseded or "claimed by another run" (**Resumed runs**) left the other run's trace, so it isn't missed; a stale stop outside the window is. A task `bin/fleet drift` reports as `disabled` is named here too, as "switched off", whatever its `last_run`: most often claude.ai turned it off because its model needs usage credits; **Drift** tickets the fix.
 
-- **Unreviewed pushes** (BORG-141): each `autopilot` repo's PRs merged in the last 7 days (`gh api 'repos/<repo>/pulls?state=closed&sort=updated&direction=desc&per_page=100'`, attached as input 6), except refresh PRs (head `autopilot/refresh-v*`) and PRs opened before the repo's `main` took policy v43 (a repo still below v43 gets one line, "no markers before v43"), with a commit (by `commit.committer.date`) dated after the PR's `created_at` (`gh api 'repos/<repo>/pulls/{n}/commits'`) other than one by `dependabot[bot]` or a merge whose second parent is on `main` (`compare/<that sha>...main` status `ahead` or `identical`: an update-branch merge),
-  where no owner comment (`issues/{n}/comments`) names the last such commit, or a later one, as `Head:` under a first line `<!-- autopilot:re-reviewed -->` (on a Dependabot PR, `<!-- autopilot:dependabot-triage -->` with a `Review:` line); each linked, or "none". Each one also goes under **Waiting on you**.
+- **Unreviewed pushes** (BORG-141): each `autopilot` repo's PRs merged in the last 7 days (`gh api 'repos/<repo>/pulls?state=closed&sort=updated&direction=desc&per_page=100'`, attached as input 6), except refresh PRs (head `autopilot/refresh-v*`) and PRs opened before the repo's `main` took policy v43 (a repo still below v43 gets one line, "no markers before v43"), with a commit (by `commit.committer.date`) dated after the PR's `created_at` (`gh api 'repos/<repo>/pulls/{n}/commits'`) other than one by `dependabot[bot]` or an update-branch merge (committer `GitHub`, second parent on `main`: `compare/<that sha>...main` status `ahead` or `identical`; a conflict resolved in GitHub's web editor looks the same and stays unseen),
+  where no owner comment (`issues/{n}/comments`) names the last such commit, or a later one, as `Head:` under a first line `<!-- autopilot:re-reviewed -->` (on a Dependabot PR, `<!-- autopilot:dependabot-triage -->` with a `Review:` line); each linked with its cause, from that last commit: `conflict merge` (a merge of `main` not committed by GitHub), `branch merge` (a merge whose second parent isn't on `main`) or `commit`; or "none". Each one also goes under **Waiting on you**.
 
 **Products**, the `autopilot` products. Setup, Capacity, Scoreboard and the control panel list every
 `autopilot` repo, of any lane, and only those: an `on-request` or `tracked` repo gets no panel row; its level is its switch.
@@ -236,7 +236,7 @@ comment the ticket's link on the issue
 ### Drift
 
 Run `bin/fleet drift <saved listing>` in this checkout. For each project with lines (`fleet`
-is the shared steward and scout), file or update one `needs-operator` ticket in this project titled
+is the shared steward and scout, `social` Bonham Social's two tasks, from `bin/fleet tasks social`), file or update one `needs-operator` ticket in this project titled
 **`<project>: fix scheduled tasks`** (search for an open one with that title first). Its body lists every edit per
 task from `bin/fleet tasks <name>`: name, cron, model, effort where given, and the full prompt; `in another project`:
 create it here, then delete the old; `retired`: delete it (a paused task still shows as `paused: delete it`). `disabled`: turn it back on from its detail page, after changing its model or accepting usage credits if claude.ai showed a usage-credits notice (PLAYBOOK Troubleshooting). When a later run finds no drift for that project, comment so
