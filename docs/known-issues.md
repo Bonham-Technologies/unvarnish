@@ -10,6 +10,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   models. The reasoning itself is not kept anywhere. `unvarnish cost` shows reasoning only
   where the server reports its count, and at 80 columns its numbers are cut short like the
   other columns'; the total line always carries it.
+
+- [UNVAR-188] "Credential-like values" still count low-rated matches (a gitleaks hit listed in
+  `.gitleaksignore`, a documented example, a test credential) as present until the reviewer
+  dismisses them in `triage`.
 - [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25 and
   the ids the scanner rules use), so a model finding whose right id is outside it carries
   none. sast reads only the first matched result's rule metadata, the same block for every

@@ -22,7 +22,7 @@ from unvarnish.schemas.cost import Usage
 from unvarnish.util.hidden_text import escape_hidden
 
 log = logging.getLogger("unvarnish.prose")
-PROSE_PROMPT_VERSION = "2026-10-18.1"  # bump whenever prose_system.md, tones, or blocks change
+PROSE_PROMPT_VERSION = "2026-12-10.1"  # bump whenever prose_system.md, tones, or blocks change
 FALLBACK = "_No model-written text for this section: {reason}._"
 FENCE_RE = re.compile(r"^```[a-z]*\n(.*?)\n```$", re.DOTALL)
 NUMBER_WORDS = {w: i for i, w in enumerate(
@@ -53,12 +53,20 @@ class ProseBlock:
     max_words: int
 
 
+# The facts count credential matches only (UNVAR-188): the summaries name a secret as present
+# only when that count is above zero. The count is the secrets scanner's, so a listed finding
+# that reports a credential (a model finding, say) is still a headline risk the summary names.
+CREDENTIAL_COUNT_RULE = (
+    "Say that the secrets scanner found a credential or secret only when the facts' credential "
+    "count is above zero; when the count is zero, do not mention credentials or secrets as "
+    "present, except where a listed finding itself reports one.")
+
 BLOCKS: dict[str, ProseBlock] = {b.name: b for b in (
     ProseBlock("executive_summary", (
         "Write the executive summary for leadership in two to four short paragraphs. First, what "
         "the tool is and who uses it. Then the headline risks, worst first, with the counts of "
         "critical and high findings and what each headline risk means in business terms. Finish "
-        "with the consequence of leaving the tool as it is."), 350),
+        "with the consequence of leaving the tool as it is. " + CREDENTIAL_COUNT_RULE), 350),
     ProseBlock("purpose_and_users", (
         "Write one or two paragraphs on what the tool does, who the actors are, and how they "
         "reach it. Name the actors and entry points from the facts."), 250),
@@ -91,7 +99,8 @@ BLOCKS: dict[str, ProseBlock] = {b.name: b for b in (
         "paragraphs: how many tools were reviewed and the overall picture, which tools carry "
         "the most critical and high findings, and what the fix-now part of the action plan "
         "asks for. State severity counts only for all tools together, exactly as the facts "
-        "give them; name tools without restating their counts. Plain words, no jargon."), 250),
+        "give them; name tools without restating their counts. Plain words, no jargon. "
+        + CREDENTIAL_COUNT_RULE), 250),
 )}
 
 

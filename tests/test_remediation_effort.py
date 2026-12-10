@@ -308,13 +308,15 @@ def test_old_risk_row_loads_without_bands():
 
 # Prompt versions and fingerprints on main before UNVAR-42. A prompt whose text is unchanged
 # keeps its version (its caches stay valid); a prompt whose text changed must have a new one.
+# Since UNVAR-188 the prose fingerprint also covers the prose blocks, which
+# PROSE_PROMPT_VERSION has always been bumped for; its entry is main's before UNVAR-188.
 MAIN = {"extract": ("2026-10-19.1", "47d84c106dfa1f12"),
         "rollup_module": ("2026-10-18.1", "33eabfe704e6d666"),
         "rollup_tool": ("2026-10-19.1", "5f5118325e5a5704"),
         "verify": ("2026-10-19.2", "f86957fd21528734"),
         "compare": ("2026-10-19.2", "e0df6e518eedf1a6"),
         "ask": ("2026-10-17.1", "5da38c5cab521d36"),
-        "prose": ("2026-10-18.1", "2ca3e3700d7c2943")}
+        "prose": ("2026-10-18.1", "d7c90fc2a4d7c7e4")}
 
 
 def _h(*parts: str) -> str:
@@ -324,7 +326,7 @@ def _h(*parts: str) -> str:
 def _prompts() -> dict[str, tuple[str, str]]:
     from unvarnish.model.prompts import compare, extract, rollup, verify
     from unvarnish.model.prompts.ask import ASK_PROMPT_VERSION, build_ask_system
-    from unvarnish.render.prose import PROSE_PROMPT_VERSION, build_prose_system
+    from unvarnish.render.prose import BLOCKS, PROSE_PROMPT_VERSION, build_prose_system
 
     f = Finding(tool="t", category="security", severity="high", title="T", summary="s",
                 impact="i", remediation="r", source="model",
@@ -343,7 +345,9 @@ def _prompts() -> dict[str, tuple[str, str]]:
                        compare.build_consolidate_system())),
         "ask": (ASK_PROMPT_VERSION, _h(build_ask_system("S", 3))),
         "prose": (PROSE_PROMPT_VERSION, _h(build_prose_system("direct"),
-                                           build_prose_system("measured"))),
+                                           build_prose_system("measured"),
+                                           *(f"{b.name}\n{b.instruction}\n{b.max_words}"
+                                             for b in BLOCKS.values()))),
     }
 
 
@@ -356,8 +360,10 @@ def test_prompt_versions_bumped_only_where_the_prompt_changed():
         else:
             assert version > old_version, f"{name}: prompt changed without a version bump"
     changed = {n for n, (_, fp) in now.items() if fp != MAIN[n][1]}
-    # UNVAR-95 added get_findings' cwe filter to the ask prompt's tool list.
-    assert changed == {"extract", "rollup_module", "rollup_tool", "verify", "compare", "ask"}
+    # UNVAR-95 added get_findings' cwe filter to the ask prompt's tool list; UNVAR-188 added
+    # the credential-count rule to two prose blocks.
+    assert changed == {"extract", "rollup_module", "rollup_tool", "verify", "compare", "ask",
+                       "prose"}
 
 
 def test_day_figures_and_cell_text_are_not_misleading():
