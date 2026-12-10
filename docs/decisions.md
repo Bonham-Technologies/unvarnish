@@ -2843,7 +2843,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   with more findings was told to merge into an abandoned tool the same brief proposed to
   retire. The tool then merges into another candidate, or goes on down the rules; its facts
   may still name the retired tool as the one sharing the most rows, which is true. Whether a
-  high-criticality tool should ever merge into a lower-criticality one is left to the owner.
+  high-criticality tool should ever merge into a lower-criticality one is left to the owner
+  (UNVAR-166 settled it: see "Merge direction follows criticality").
   *Cost if wrong:* a tool whose only overlap is with a tool rule 7 retires gets fix or keep
   instead of merge.
 - **The verdict facts gain a business context line only when the engagement records any**
@@ -3244,3 +3245,36 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   this over keeping SHA-only pins. *Cost if wrong:* with "Require lockfile" still off, a
   workflow the lockfile does not list would run a tag unpinned, and the test only proves the
   lockfile lists it, not that the lockfile is current; `gh actions-lock --verify` checks that.
+
+## Merge direction follows criticality (UNVAR-166)
+
+- **Of two tools that match on capabilities, the lower-criticality one merges into the
+  higher one** (the owner's option A, 2026-12-09). Rule 2 ranked merge targets by findings,
+  capabilities and engagement order only, so a tool recorded as `criticality: high` could be
+  told to merge into a `low` or `medium` one with fewer findings. Now, when both tools record
+  a criticality and the two differ, the higher one is the target, provided the reverse merge
+  is allowed: the lower tool is not in `consolidation.must_keep` and not one rule 7 retires,
+  more than half of its capabilities are in the higher tool, and the higher tool is a merge
+  partner (not in `consolidation.retire`, not retired by rule 7, completely analysed). If any
+  of these fails, the rank-based choice stands, so must_keep and the majority threshold keep
+  their meaning. A tool rule 7 retires stays retired rather than being redirected into a
+  merge: the brief already proposes to retire it. The verdict stays merge; only its target
+  changes, and the why line names criticality as the reason. *Cost if wrong:* the
+  high-criticality target may be the tool with more findings, so the merge lands in the worse
+  code; its fix verdict and facts show those findings, and the consultant can swap the
+  direction by hand.
+- **A flip that closes a merge cycle yields to the ranking.** The ranking orders merges
+  strictly, so its chains always end; a flip goes against it, so with three or more
+  overlapping tools it can close a cycle in which every tool merges and none stays (a low
+  tool into a high one by criticality, the high one into a third by rank, the third into the
+  low one by rank). Each such cycle holds at least one flipped merge; those pairs go back to
+  the ranking and the partners are chosen again until no cycle is left. *Cost if wrong:* in
+  that rare shape a `high` tool can still be told to merge into a `low` one, as before this
+  change; the why line then shows the ranking sentence, so the consultant sees why.
+- **Criticality recorded on one tool only is no preference.** "Not recorded" is not ranked
+  below `low`: a missing value is a missing interview answer, not a judgement that the tool
+  matters least, so the ranking decides as before. Equal criticality also leaves the ranking
+  to decide. With no criticality recorded anywhere every verdict, why line and fact is
+  unchanged. *Cost if wrong:* a `high` tool can still merge into a tool whose criticality
+  nobody recorded; recording it flips the direction. `VERDICT_RULES_VERSION` moved to
+  2026-12-10.1, so `compare` reruns once.

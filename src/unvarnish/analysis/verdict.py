@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 # Joins compare's inputs hash: a change to the rules reruns compare (its model calls come
 # from the cache) so every comparison carries verdicts from the current rules.
-VERDICT_RULES_VERSION = "2026-12-09.1"
+VERDICT_RULES_VERSION = "2026-12-10.1"
 LARGE_BANDS = (Effort.L, Effort.XL)  # the brief's "large" bands (UNVAR-99)
 # A merge verdict cites the code it shares with its partner from this share of the smaller
 # tool's lines (UNVAR-136). Cited evidence only: shared code never changes a verdict.
@@ -43,6 +43,12 @@ WHY = {
     7: "It has critical findings and {reason}, so retiring it is likely to cost less than "
        "fixing or rebuilding it; confirm nobody relies on it first.",
 }
+# Rule 2's why line when recorded criticality, not the ranking, set the direction (UNVAR-166).
+WHY_CRITICALITY = (
+    "Most of its capabilities already exist in `{into}`, whose criticality ({to}) is above its "
+    "own ({own}), so it merges into the tool the business relies on more, though `{into}` "
+    "would otherwise rank behind it: merge there.")
+CRITICALITY_ORDER = {"low": 0, "medium": 1, "high": 2}
 VERDICTS = {1: "retire", 2: "merge", 3: "replace", 4: "fix", 5: None, 6: "keep", 7: "retire"}
 # Rule 7 (UNVAR-135) runs after rule 2 and before rule 3; it keeps its number so that every
 # other rule keeps the number earlier comparisons and documents show.
@@ -96,6 +102,11 @@ def _severe(i: VerdictInputs) -> int:
     return i.by_severity.get("critical", 0) + i.by_severity.get("high", 0)
 
 
+def _criticality(i: VerdictInputs) -> int | None:
+    return CRITICALITY_ORDER[i.context.criticality] if i.context and i.context.criticality \
+        else None
+
+
 def unrelied_on(i: VerdictInputs) -> str | None:
     """Why rule 7 may retire the tool: low criticality or abandoned, never high criticality;
     None when neither holds."""
@@ -135,27 +146,69 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
     incomplete = {i.tool for i in inputs if not (i.model_analysed and i.model_findings)}
     no_partner = unrelied | incomplete
 
+    def flipped(lo: str, hi: str) -> bool:
+        """Of two tools whose recorded criticality differs, the lower one `lo` merges into the
+        higher one `hi` (UNVAR-166) when that merge is allowed: `lo` is not in must_keep nor
+        a tool rule 7 retires, more than half of its capabilities are in `hi`, and `hi` is a
+        merge partner."""
+        shared = len(caps.get(lo, set()) & caps.get(hi, set()))
+        return (not _named(lo, c.must_keep) and lo not in unrelied and not _named(hi, c.retire)
+                and hi not in no_partner and 2 * shared > len(caps.get(lo, ())))
+
+    def target(t: str, i: str, dropped: set[frozenset[str]]) -> bool:
+        """Whether `t` is the merge target of the pair (t, i): the higher criticality when both
+        tools record one, they differ and the flip is allowed (and not dropped to break a
+        cycle); otherwise the better rank. With no criticality recorded on either tool this is
+        the rank alone, as before."""
+        ct, ci = _criticality(by_tool[t]), _criticality(by_tool[i])
+        if ct is not None and ci is not None and ct != ci and frozenset((t, i)) not in dropped:
+            lo, hi = (i, t) if ct > ci else (t, i)
+            if flipped(lo, hi):
+                return t == hi
+        return rank(t) < rank(i)
+
+    def choose(tool: str, dropped: set[frozenset[str]]
+               ) -> tuple[str | None, str | None, dict[str, int]]:
+        """(partner, closest, overlap). Merge partners: targets of their pair with the tool
+        (`target`: ahead of it, or of higher criticality when the flip applies) sharing more
+        than half its capabilities, not named in `consolidation.retire`, not retired by rule 7
+        and fully analysed. The partner shares the most rows, then ranks best (rank ends in
+        engagement order, so no ties). With none, the facts name the closest tool (most rows,
+        ties to the earlier tool), which may be one rule 7 retires or one without a complete
+        model analysis."""
+        mine = caps.get(tool, set())
+        if not (normalised and mine):
+            return None, None, {}
+        overlap = {o.tool: len(mine & caps.get(o.tool, set())) for o in inputs
+                   if o.tool != tool and not _named(o.tool, c.retire)}
+        ahead = [(-n, rank(t), t) for t, n in overlap.items()
+                 if 2 * n > len(mine) and target(t, tool, dropped) and t not in no_partner]
+        if ahead:
+            return min(ahead)[2], None, overlap
+        if any(overlap.values()):
+            return None, max(overlap, key=lambda t: (overlap[t], -order[t])), overlap
+        return None, None, overlap
+
+    # Rank alone orders merges strictly, so its chains always end; a flip goes against the
+    # rank and can close a cycle in which every tool would merge and none stay. Each cycle
+    # holds at least one flipped merge: drop those (the ranking decides that pair) and choose
+    # again, until no cycle is left.
+    dropped: set[frozenset[str]] = set()
+    while True:
+        chosen = {i.tool: choose(i.tool, dropped) for i in inputs}
+        into = {t: p for t, (p, _, _) in chosen.items()
+                if p and not _named(t, c.must_keep) and not _named(t, c.retire)}
+        cycle = _cycle(into)
+        if not cycle:
+            break
+        dropped |= {frozenset((t, into[t])) for t in cycle if rank(into[t]) > rank(t)}
+
     out: list[ToolVerdict] = []
     overlap_fact: dict[str, int] = {}  # a merging tool's overlap fact, by its index in facts
     for i in inputs:
         keep, retire = _named(i.tool, c.must_keep), _named(i.tool, c.retire)
         mine = caps.get(i.tool, set())
-        # Merge partners: tools ahead of it sharing more than half its capabilities, not named
-        # in `consolidation.retire`, not retired by rule 7 and fully analysed. The partner
-        # shares the most rows, then ranks best (rank ends in engagement order, so no ties).
-        # With none, the facts name the closest tool (most rows, ties to the earlier tool),
-        # which may be one rule 7 retires or one without a complete model analysis.
-        partner = closest = None
-        overlap: dict[str, int] = {}
-        if normalised and mine:
-            overlap = {o.tool: len(mine & caps.get(o.tool, set())) for o in inputs
-                       if o.tool != i.tool and not _named(o.tool, c.retire)}
-            ahead = [(-n, rank(t), t) for t, n in overlap.items()
-                     if 2 * n > len(mine) and rank(t) < rank(i.tool) and t not in no_partner]
-            if ahead:
-                partner = min(ahead)[2]
-            elif any(overlap.values()):
-                closest = max(overlap, key=lambda t: (overlap[t], -order[t]))
+        partner, closest, overlap = chosen[i.tool]
         complete = i.model_analysed and i.model_findings
         reason = unrelied_on(i) if i.by_severity.get("critical", 0) else None
         if retire and not keep:
@@ -205,6 +258,9 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         facts.append("bus factor unknown" if i.bus_factor is None
                      else f"bus factor {i.bus_factor}")
         why = WHY[rule].format(into=partner, reason=reason)
+        if rule == 2 and rank(partner) > rank(i.tool):  # criticality chose the direction
+            why = WHY_CRITICALITY.format(into=partner, to=by_tool[partner].context.criticality,
+                                         own=i.context.criticality)
         if rule == 2 and (code := _shared(shared_code, i.tool, partner)) is not None:
             lines, share, smaller = code
             facts.insert(len(facts) - 1, f"{lines:,} lines of code also in `{partner}` "
@@ -230,6 +286,19 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
                 f", whose own verdict is {to.verdict}"
                 + (f" into `{to.merge_into}`" if to.merge_into else ""))
     return out
+
+
+def _cycle(into: dict[str, str]) -> list[str]:
+    """The tools of one merge cycle (each merges into the next), or [] when there is none."""
+    for start in into:
+        path: list[str] = []
+        t: str | None = start
+        while t is not None and t not in path:
+            path.append(t)
+            t = into.get(t)
+        if t is not None:
+            return path[path.index(t):]
+    return []
 
 
 def _shared(rows: list[SharedCode] | None, tool: str,

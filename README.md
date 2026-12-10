@@ -262,9 +262,10 @@ where a tool has none); status and notes are listed below the comparison's table
 tool has context, a tool with no `owner` gets a low process finding, "No named owner
 recorded". Criticality and status feed the candidate verdicts (rule 7 in
 `docs/operations.md`: a low-criticality or abandoned tool with a critical finding is a
-candidate to retire; a high-criticality tool is never retired by rule), and the brief's action
-plan lists the tools in each bucket by criticality, high first. The context goes to the model
-only as facts beside the consolidation proposal and the prose summaries, never the owner's
+candidate to retire; a high-criticality tool is never retired by rule; of two overlapping
+tools, the lower-criticality one merges into the higher one), and the brief's action plan
+lists the tools in each bucket by criticality, high first. The context goes to the model only
+as facts beside the consolidation proposal and the prose summaries, never the owner's
 name, and no model output changes it. A bad value stops the command naming the key
 (`engagement.yaml: context.expense-bot.criticality: ...`); context for a tool the engagement
 does not have is a warning. Changing it reruns only `compare`, `render_comparison` and
