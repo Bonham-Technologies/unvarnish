@@ -1,9 +1,10 @@
 """Repository hygiene for a public release (UNVAR-36).
 
 Guards what a public repository needs: the Apache-2.0 licence and its NOTICE, least-privilege
-and SHA-pinned workflows, code owners for the sensitive trees, the DCO, and no whole
-real-format token in any tracked file (secret-scanner fixtures are built from fragments at
-runtime, so GitHub secret scanning and push protection have nothing to act on).
+workflows whose actions are pinned (by commit SHA, or locked in actions.lock), code owners for
+the sensitive trees, the DCO, and no whole real-format token in any tracked file
+(secret-scanner fixtures are built from fragments at runtime, so GitHub secret scanning and
+push protection have nothing to act on).
 """
 
 import re
@@ -112,14 +113,77 @@ def test_workflow_has_no_privileged_pr_triggers(path: Path):
     assert not _triggers(_workflow(path)) & {"pull_request_target", "workflow_run"}
 
 
+LOCKFILE = ROOT / ".github" / "workflows" / "actions.lock"
+LOCKED_COMMIT = re.compile(r"^sha1-[0-9a-f]{40}$")
+
+
+def _lockfile(path: Path) -> dict | None:
+    """The `gh actions-lock` lockfile, or None when the repository commits none (BORG-198)."""
+    return yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def _unpinned(workflow: str, uses: list[str], lock: dict | None) -> list[str]:
+    """The `uses:` refs of `workflow` (its path from the repository root) that nothing pins.
+
+    A ref is pinned when it names a full commit SHA, or when actions.lock lists that exact
+    `owner/repo@ref` for this workflow and locks it to a commit: GitHub then runs the locked
+    commit, so the workflow file need not repeat the SHA. Local `./` actions are exempt.
+    """
+    listed = set(((lock or {}).get("workflows") or {}).get(workflow) or [])
+    deps = (lock or {}).get("dependencies") or {}
+
+    def locked(ref: str) -> bool:
+        if ref.startswith("docker://") or ref not in listed:
+            return False
+        return bool(LOCKED_COMMIT.match(str((deps.get(ref) or {}).get("commit", ""))))
+
+    return [u for u in uses if not u.startswith("./") and not PINNED.match(u) and not locked(u)]
+
+
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
-def test_workflow_actions_pinned_by_sha(path: Path):
-    unpinned = []
+def test_workflow_actions_pinned_by_sha_or_lockfile(path: Path):
+    uses = []
     for job in _workflow(path).get("jobs", {}).values():
-        uses = [job["uses"]] if "uses" in job else []
+        uses += [job["uses"]] if "uses" in job else []
         uses += [step["uses"] for step in job.get("steps", []) if "uses" in step]
-        unpinned += [u for u in uses if not u.startswith("./") and not PINNED.match(u)]
-    assert not unpinned, f"{path.name}: not pinned to a commit SHA: {unpinned}"
+    workflow = path.relative_to(ROOT).as_posix()
+    unpinned = _unpinned(workflow, uses, _lockfile(LOCKFILE))
+    assert not unpinned, f"{path.name}: neither a commit SHA nor locked in actions.lock: {unpinned}"
+
+
+SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+LOCK = {
+    "workflows": {".github/workflows/ci.yml": ["actions/checkout@v7.0.1"]},
+    "dependencies": {"actions/checkout@v7.0.1": {"ref": "v7.0.1", "commit": f"sha1-{SHA}"}},
+}
+
+
+@pytest.mark.parametrize(("ref", "lock", "pinned"), [
+    (f"actions/checkout@{SHA}", None, True),             # a SHA pin needs no lockfile
+    ("actions/checkout@v7.0.1", LOCK, True),             # a tag the lockfile locks
+    ("actions/setup-node@v7.2.0", LOCK, False),          # a tag the lockfile does not list
+    ("actions/checkout@v7.0.1", None, False),            # a tag with no lockfile at all
+    ("actions/checkout@v7", LOCK, False),                # only the exact ref counts
+    ("./.github/actions/local", None, True),             # local actions stay exempt
+], ids=["sha", "locked-tag", "tag-not-in-lockfile", "tag-without-lockfile", "other-ref", "local"])
+def test_pin_rule(ref: str, lock: dict | None, pinned: bool):
+    assert (_unpinned(".github/workflows/ci.yml", [ref], lock) == []) is pinned
+
+
+def test_pin_rule_reads_the_lockfile_per_workflow():
+    # A ref locked for ci.yml only does not cover release.yml.
+    assert _unpinned(".github/workflows/release.yml", ["actions/checkout@v7.0.1"], LOCK)
+
+
+def test_lockfile_on_disk_reads_as_none_when_absent(tmp_path: Path):
+    assert _lockfile(tmp_path / "actions.lock") is None
+    (tmp_path / "actions.lock").write_text(
+        "workflows:\n  '.github/workflows/ci.yml':\n    - 'actions/checkout@v7.0.1'\n"
+        "dependencies:\n  'actions/checkout@v7.0.1':\n"
+        f"    ref: 'v7.0.1'\n    commit: 'sha1-{SHA}'\n",
+        encoding="utf-8")
+    assert not _unpinned(".github/workflows/ci.yml", ["actions/checkout@v7.0.1"],
+                         _lockfile(tmp_path / "actions.lock"))
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)

@@ -1,0 +1,1 @@
+- The repository hygiene test accepts a workflow action pinned by a tag when `.github/workflows/actions.lock` locks that exact ref for that workflow to a commit, as well as a full commit SHA; the workflows now carry the lockfile that `gh actions-lock` generates (BORG-198)
