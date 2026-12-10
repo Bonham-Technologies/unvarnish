@@ -11,6 +11,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   where the server reports its count, and at 80 columns its numbers are cut short like the
   other columns'; the total line always carries it.
 
+- [UNVAR-188] "Credential-like values" still count low-rated matches (a gitleaks hit listed in
+  `.gitleaksignore`, a documented example, a test credential) as present until the reviewer
+  dismisses them in `triage`.
+
 - [UNVAR-177] Churn hotspots follow renames newest first across every branch at once
   (`git log --all --date-order`), so a path renamed on one branch and reused on another can
   lend changes to the wrong file. A file tied in changes with the last file of the top decile is left out

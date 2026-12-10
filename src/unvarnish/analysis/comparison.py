@@ -7,8 +7,9 @@ from unvarnish.analysis.effort import effort_counts
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.triage import live_findings, without_dismissed
 from unvarnish.config import TriageConfig
-from unvarnish.render.findings import ai_indicators, is_history
+from unvarnish.render.findings import ai_indicators
 from unvarnish.scanners.client_exposure import exposure_counts
+from unvarnish.scanners.secrets import credential_counts
 from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.comparison import (
     CapabilityNormalisation,
@@ -135,6 +136,11 @@ def integration_map(models: dict[str, ToolModel],
     return sorted(rows.values(), key=lambda r: (-len(r.tools), r.category, r.name.lower()))
 
 
+# Bump whenever risk_row counts something differently, so a stored comparison.json's risk
+# table is recomputed (UNVAR-188: credential-like values count credential matches only).
+RISK_ROW_VERSION = "2026-12-10.1"
+
+
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
              model_findings: ModelFindings | None, deps: Dependencies, *,
              model_analysed: bool | None = None, ai_usage: AIUsage | None = None,
@@ -147,8 +153,8 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
     by_sev = {sev.value: n for sev in Severity
               if (n := sum(1 for f in findings if f.severity == sev))}
     scan_live = without_dismissed(scan.findings, triage)  # the reviewer's dismissals (UNVAR-132)
-    secrets = [f for f in scan_live if f.scanner == "secrets"]
-    history = [f for f in secrets if is_history(f)]
+    # credential matches only, not the suppression-file finding (UNVAR-188)
+    secrets_current, secrets_history = credential_counts(scan_live)
     exposure = (exposure_counts(scan_live) if "client_exposure" in scan.scanners_run
                 else {"credentials": None, "open_tables": None})
     return RiskRow(
@@ -159,7 +165,7 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         source_lines=sum(f.lines for f in live if f.classification == Classification.source),
         largest_file_lines=max((m.lines for m in metrics.files), default=0),
         tests_present=any(f.classification == Classification.test for f in live),
-        secrets_current=len(secrets) - len(history), secrets_history=len(history),
+        secrets_current=secrets_current, secrets_history=secrets_history,
         bus_factor=git.bus_factor, top_author_share=git.top_author_share,
         findings_by_severity=by_sev,
         critical_or_high=by_sev.get("critical", 0) + by_sev.get("high", 0),
