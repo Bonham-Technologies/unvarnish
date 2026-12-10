@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v79. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -47,7 +47,7 @@ For each project, read:
 **Read the source systems, not only the digests.** Digests report what their run saw,
 often before a later merge; a digest-reported version is only a cross-check on input 6.
 Also read, once per run:
-- **the scheduled tasks:** `list_triggers` with `limit: 100` and no `recurring` filter, saved as JSON. If the tool isn't present, write "scheduled tasks: not readable" and skip
+- **the scheduled tasks:** `list_triggers` with `limit: 100`, `all_in_account: true` (so Bonham Social's tasks show) and no `recurring` filter, saved as JSON. If the tool isn't present, write "scheduled tasks: not readable" and skip
   **Drift** and the `last_run` half of **Missed runs**;
 - **the control panel:** the OPS page "Autopilot control panel" as Markdown, saved to a
   file; `bin/fleet check-panel <file>` prints its `Settings check` line, the cells that
@@ -236,7 +236,7 @@ comment the ticket's link on the issue
 ### Drift
 
 Run `bin/fleet drift <saved listing>` in this checkout. For each project with lines (`fleet`
-is the shared steward and scout), file or update one `needs-operator` ticket in this project titled
+is the shared steward and scout, `social` Bonham Social's two tasks, from `bin/fleet tasks social`), file or update one `needs-operator` ticket in this project titled
 **`<project>: fix scheduled tasks`** (search for an open one with that title first). Its body lists every edit per
 task from `bin/fleet tasks <name>`: name, cron, model, effort where given, and the full prompt; `in another project`:
 create it here, then delete the old; `retired`: delete it (a paused task still shows as `paused: delete it`). `disabled`: turn it back on from its detail page, after changing its model or accepting usage credits if claude.ai showed a usage-credits notice (PLAYBOOK Troubleshooting). When a later run finds no drift for that project, comment so
