@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime
 
+from unvarnish.analysis.advisories import is_malicious
 from unvarnish.analysis.effort import (
     BANDS,
     NOT_ESTIMATED,
@@ -16,7 +17,7 @@ from unvarnish.config import EffortDays
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.inputs import RenderInputs
 from unvarnish.scanners.client_exposure import exposure_counts
-from unvarnish.scanners.dependencies import exploit_data_age_warning
+from unvarnish.scanners.dependencies import MALICIOUS_TAG, exploit_data_age_warning
 from unvarnish.scanners.end_of_life import data_age_warning, eol_counts
 from unvarnish.schemas.analysis import ExtractState
 from unvarnish.schemas.delta import Delta, DeltaEntry, DeltaStatus
@@ -54,8 +55,12 @@ def _compact(detail_from: str) -> list[str]:
 
 
 def exploit_rank(f: Finding) -> tuple[int, float]:
-    """Known exploited (CISA KEV) first, then by EPSS; findings without exploit data rank as
-    neither, so without a bundle the order is what it always was (UNVAR-90)."""
+    """Known malicious packages first (UNVAR-176: malware is already an attack, so no exploit
+    likelihood orders it), then known exploited (CISA KEV), then by EPSS; findings without
+    exploit data rank as neither, so without a bundle the order is what it always was
+    (UNVAR-90)."""
+    if MALICIOUS_TAG in f.tags:
+        return (-1, 0.0)
     ex = f.exploits or []
     return (0 if any(e.kev for e in ex) else 1,
             -max((e.epss or 0.0 for e in ex), default=0.0))
@@ -96,11 +101,14 @@ SEVERITY_WORDS = ("critical", "high", "medium", "low")
 
 
 def vulnerability_text(advisories: list[dict]) -> str:
-    """"9 (2 high, 7 medium)": the count with its severity breakdown (spec 8.4)."""
+    """"9 (2 high, 7 medium)": the count with its severity breakdown (spec 8.4). A known
+    malicious package counts as critical, even in an inventory written before it was rated
+    so (UNVAR-176)."""
     if not advisories:
         return "0"
-    counts = {s: sum(1 for a in advisories if (a.get("severity") or "medium") == s)
-              for s in SEVERITY_WORDS}
+    rated = ["critical" if is_malicious(a) else (a.get("severity") or "medium")
+             for a in advisories]
+    counts = {s: sum(1 for r in rated if r == s) for s in SEVERITY_WORDS}
     parts = [f"{n} {s}" for s, n in counts.items() if n]
     return f"{len(advisories)} ({', '.join(parts)})"
 

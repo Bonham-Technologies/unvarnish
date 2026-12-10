@@ -19,7 +19,7 @@ C506 = ("CWE-506",)  # embedded malicious code
 CWE_RULES: dict[str, dict[str, tuple[str, ...]]] = {
     "secrets": {"credential": C798, "credential_history": C798},
     "dependencies": {
-        "advisories": ("CWE-1395",),
+        "advisories": ("CWE-1395",), "malicious": C506,
         "unpinned": C829, "sources": C829, "notebook_installs": C829, "install_scripts": C829,
         "registry": C829,
         "integrity": C494,
