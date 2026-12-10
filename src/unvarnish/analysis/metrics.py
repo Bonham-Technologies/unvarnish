@@ -108,6 +108,31 @@ def notebook_metrics(nb: Notebook, relpath: str, size: int) -> FileMetrics:
                        metrics_method="treesitter" if merged else "lines", **merged)
 
 
+def _function_lengths(source: bytes, language: str) -> list[int]:
+    parser = get_parser(language)
+    if parser is None or len(source) > MAX_PARSE_BYTES:
+        return []
+    found = tree_metrics(parser.parse(source), language, source)
+    return [end - start + 1 for _, start, end in found.spans]
+
+
+def function_lengths(path: Path, relpath: str, language: str | None) -> list[int]:
+    """The length in lines of every function `compute_metrics` measures in a file, parsed the
+    same way (a notebook's cells, an HTML file's scripts); empty when it parses none. The
+    oversized_files scanner counts a file's functions over its threshold with it (UNVAR-177),
+    since the metrics keep only the longest."""
+    if is_notebook(relpath) and (nb := load_notebook(path)) is not None:
+        return [n for cell in nb.code_cells
+                for n in _function_lengths(cell.source.encode("utf-8"), nb.language)]
+    if path.stat().st_size > MAX_PARSE_BYTES:
+        return []
+    data = path.read_bytes()
+    if language == "html":
+        return [n for m in SCRIPT_RE.finditer(data)
+                for n in _function_lengths(m.group(1), "javascript")]
+    return _function_lengths(data, language) if language else []
+
+
 def compute_metrics(path: Path, relpath: str, language: str | None) -> FileMetrics:
     size = path.stat().st_size
     if is_notebook(relpath) and (nb := load_notebook(path)) is not None:

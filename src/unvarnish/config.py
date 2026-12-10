@@ -313,6 +313,9 @@ class ReportConfig(BaseModel):
     branding: BrandingConfig = Field(default_factory=BrandingConfig)
     # Day figures beside the effort bands; off until set, the bands always show (UNVAR-42).
     effort_days: EffortDays | None = None
+    # Rows in findings.md's "Where change concentrates" table, the most changed code files
+    # (UNVAR-177); 0 leaves the section out. Only the render phase reads it.
+    hotspots: int = Field(default=10, ge=0, le=100)
 
 
 class AskConfig(BaseModel):

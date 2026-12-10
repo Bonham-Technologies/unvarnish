@@ -49,7 +49,13 @@ class ParsedCommit:
     added: int = 0
     deleted: int = 0
     files: list[tuple[str, int]] = field(default_factory=list)
+    renames: list[tuple[str, str]] = field(default_factory=list)  # (old path, new path)
 
+
+# Mixed into the inputs hash: bump when what the phase records changes, so a git.json written
+# before reruns once (deterministic, no model calls). churn.2: every file's churn, not the top
+# 20, and a renamed file's earlier changes counted under its current name (UNVAR-177).
+GIT_STATS_VERSION = "churn.2"
 
 RENAME_RE = re.compile(r"^(.*?)\{([^{}]*?) => ([^{}]*?)\}(.*)$")
 
@@ -60,15 +66,50 @@ def is_bulk_commit(added: int, deleted: int, threshold: int) -> bool:
     return added > threshold
 
 
-def rename_target(path: str) -> str:
-    """The new path of a `--numstat` rename: `src/{old => new}/x` or `old => new`."""
+def rename_paths(path: str) -> tuple[str, str] | None:
+    """(old, new) of a `--numstat` rename, `src/{old => new}/x` or `old => new`; None when the
+    entry is not a rename."""
     m = RENAME_RE.match(path)
     if m:
-        prefix, _, new, suffix = m.groups()
-        return re.sub(r"/{2,}", "/", f"{prefix}{new}{suffix}").lstrip("/")
+        prefix, old, new, suffix = m.groups()
+
+        def join(mid: str) -> str:
+            return re.sub(r"/{2,}", "/", f"{prefix}{mid}{suffix}").lstrip("/")
+
+        return join(old), join(new)
     if " => " in path:
-        return path.split(" => ", 1)[1]
-    return path
+        old, new = path.split(" => ", 1)
+        return old, new
+    return None
+
+
+def rename_target(path: str) -> str:
+    """The new path of a `--numstat` rename: `src/{old => new}/x` or `old => new`."""
+    pair = rename_paths(path)
+    return pair[1] if pair else path
+
+
+def churn_entries(commits: list[ParsedCommit]) -> list[ChurnEntry]:
+    """Every file's changes and changed lines, most changed first, a renamed file's history
+    counted under its current name (UNVAR-177). `commits` come in `git log --date-order`
+    order: newest first, and never a parent before its children, so a rebased or
+    cherry-picked rename (its author date older than the changes before it) still comes
+    first. Walking them, a rename in a commit sends the old path's earlier changes to the name
+    the file has now, while a later file created at the old path keeps its own."""
+    churn: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    alias: dict[str, str] = {}
+    for c in commits:
+        for path, lines in c.files:
+            entry = churn[alias.get(path, path)]
+            entry[0] += 1
+            entry[1] += lines
+        # all of a commit's renames at once, so two files that swap names keep their own
+        moved = {old: alias.get(new, new) for old, new in c.renames if old != new}
+        alias.update(moved)
+    return sorted(
+        (ChurnEntry(path=p, changes=v[0], lines_changed=v[1]) for p, v in churn.items()),
+        key=lambda e: (-e.changes, -e.lines_changed, e.path),
+    )
 
 
 def ai_coauthors(body: str) -> set[str]:
@@ -98,7 +139,10 @@ def parse_log(raw: str) -> list[ParsedCommit]:
             if len(parts) != 3:
                 continue
             a, d, path = parts
-            path = rename_target(path)
+            pair = rename_paths(path)
+            if pair is not None:
+                c.renames.append(pair)
+                path = pair[1]
             a_i = int(a) if a.isdigit() else 0
             d_i = int(d) if d.isdigit() else 0
             c.added += a_i
@@ -148,7 +192,7 @@ class GitPhase:
             count = git(["rev-list", "--all", "--count"], cwd=ctx.source_root).strip()
         except GitError:
             return hash_inputs(["git-unreadable"])
-        return hash_inputs([head, count, str(self._threshold(ctx))])
+        return hash_inputs([head, count, str(self._threshold(ctx)), GIT_STATS_VERSION])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
         return [ctx.paths.git]
@@ -167,7 +211,10 @@ class GitPhase:
             return GitStats(tool=ctx.tool, available=False, reason="no .git directory",
                             large_commit_threshold=threshold)
         try:
-            raw = git(["log", "--all", "--numstat", f"--format={LOG_FORMAT}"], cwd=root)
+            # -M: renames are detected whatever the operator's diff.renames says (UNVAR-177).
+            # --date-order: no parent before its children, which churn_entries relies on.
+            raw = git(["log", "--all", "--date-order", "-M", "--numstat",
+                       f"--format={LOG_FORMAT}"], cwd=root)
         except GitError as exc:
             text = str(exc)
             if "does not have any commits" in text:
@@ -181,6 +228,10 @@ class GitPhase:
         if not commits:
             return GitStats(tool=ctx.tool, available=False, reason="repository has no commits",
                             large_commit_threshold=threshold)
+        # churn: every file, so the findings document can leave out excluded, vendored,
+        # generated and deleted files and still list as many as it is asked for (UNVAR-177);
+        # in git's order, before the sort by author date below
+        hotspots = churn_entries(commits)
         commits.sort(key=lambda c: c.date)
 
         # authors: one person may commit under several emails (work, GitHub noreply);
@@ -219,17 +270,6 @@ class GitPhase:
             weeks[start][1] += c.added + c.deleted
         velocity = [WeeklyBucket(week_start=k, commits=v[0], lines_changed=v[1])
                     for k, v in sorted(weeks.items())]
-
-        # churn
-        churn: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-        for c in commits:
-            for path, lines in c.files:
-                churn[path][0] += 1
-                churn[path][1] += lines
-        hotspots = sorted(
-            (ChurnEntry(path=p, changes=v[0], lines_changed=v[1]) for p, v in churn.items()),
-            key=lambda e: (-e.changes, -e.lines_changed, e.path),
-        )[:20]
 
         # AI fingerprints
         trailers: dict[str, int] = defaultdict(int)

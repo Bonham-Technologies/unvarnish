@@ -1061,6 +1061,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | oversized_files | `file` | L |
   | oversized_files | `function` | M |
   | oversized_files | `very_large_function` (over 5× the threshold) | L |
+  | oversized_files | `hotspot` (UNVAR-177: which files to split first) | S |
   | hygiene | `no_tests` | XL |
   | hygiene | `no_ci`, `todo_density`, `swallowed_errors` | M |
   | hygiene | `no_readme`, `no_license`, `no_linter` | S |
@@ -3344,6 +3345,44 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   unchanged. *Cost if wrong:* a `high` tool can still merge into a tool whose criticality
   nobody recorded; recording it flips the direction. `VERDICT_RULES_VERSION` moved to
   2026-12-10.1, so `compare` reruns once.
+
+## Churn hotspots (UNVAR-177)
+
+- **The git phase keeps every file's churn, not the top 20.** findings.md leaves out excluded,
+  vendored, generated and deleted files, and `report.hotspots` can ask for up to 100 rows, so
+  a top-20 list could leave the table short and the decile unknowable. `git.json` grows by one
+  small entry per path in the history. *Cost if wrong:* a repository with tens of thousands of
+  historical paths writes a `git.json` of a few megabytes, which render and compare read.
+- **A renamed file's history follows it.** Walking the commits in `git log --date-order`
+  order (newest first, never a parent before its children, so a rebased rename whose author
+  date is older than the changes before it still comes first), a rename sends the old path's
+  earlier changes to the file's current name (`git log -M`, whatever the operator's
+  `diff.renames`), and a file created later at the old path keeps its own count. A commit's
+  renames apply together, so two files that swap names keep their own histories.
+  *Cost if wrong:* with history across several branches the walk is one line through them,
+  so a path reused on a branch while renamed on another can lend a change to the wrong file.
+- **Only code is ranked: source and test files the census keeps.** These are the files with
+  metrics, so every row has lines and functions; README, configuration, lockfiles and data
+  change often but are not what to fix first. *Cost if wrong:* a configuration file that
+  keeps breaking does not appear; its findings still do.
+- **Top decile by rank, at least one file, and at least two changes.** The decile is the
+  most changed tenth of those code files (rounded up), ranked by changes, then lines
+  changed, then path, so ties never widen it; a file changed once, as in a single-commit
+  import, is never in it. One low maintainability finding names the oversized files in it,
+  with effort band S: the split itself is the "Oversized file" finding's L. *Cost if wrong:*
+  a file tied with the last one in the decile is left out of the finding by its name.
+- **Function counts come from the scan.** The metrics keep only a file's longest function,
+  so the `oversized_files` scanner parses each file with one over its threshold again and
+  records the count in `scanner-findings.json` (`oversized_functions`); a file it cannot read
+  again counts as one. *Cost if wrong:* the scan parses those files twice.
+- **`report.hotspots` feeds the render phase's hash alone and is not a prose fact.**
+  Changing it re-renders findings.md; the prose requests are the same, so the response cache
+  answers them. The comparison's "Hotspot files" count comes from the finding, not the
+  table, so it does not change with `report.hotspots`. *Cost if wrong:* none to data.
+- **The table's first column is a row header in HTML.** `html-a11y.lua` treats a table whose
+  first header is "Hotspot" as a summary table, as for "Severity" and "Measure", since each
+  number describes the file in its row. *Cost if wrong:* a template override that names
+  another table's first column "Hotspot" gains row headers too.
 
 ## Known malicious packages (UNVAR-176)
 

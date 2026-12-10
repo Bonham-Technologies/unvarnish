@@ -141,6 +141,24 @@ Reviewer's triage (`triage` in `engagement.yaml`): {{ triage.added }} added by t
 {% endfor %}
 {% endif %}
 
+{% if hotspots %}
+## Where change concentrates
+
+{% if hotspots.unavailable %}
+No git history ({{ hotspots.unavailable }}), so where change concentrates is not known.
+{% elif not hotspots.rows %}
+No code file still in the tool has a recorded change in its git history.
+{% else %}
+The {{ hotspots.rows | length | plural("code file") }} changed in the most commits{% if hotspots.files > hotspots.rows | length %}, of {{ hotspots.files | fmt_int }}{% endif %}: where a fix is most likely to be touched again, so the place to start. Excluded, vendored, generated and deleted files, documentation, configuration and data are left out; a renamed file counts its history under its current name. Oversized functions are those over the `oversized_files` threshold, test files aside; open findings are those in this document that cite the file.
+
+| Hotspot | Changes | Lines changed | Lines | Oversized functions | Open findings |
+|---|---:|---:|---:|---:|---:|
+{% for r in hotspots.rows %}
+| {{ r.path | code_span | cell }} | {{ r.changes | fmt_int }} | {{ r.lines_changed | fmt_int }} | {{ r.lines | fmt_int }} | {{ "not checked" if r.oversized_functions is none else r.oversized_functions }} | {{ r.findings }} |
+{% endfor %}
+{% endif %}
+
+{% endif %}
 {% if outlook.total %}
 ## Remediation outlook
 

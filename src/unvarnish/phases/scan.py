@@ -25,8 +25,9 @@ from unvarnish.util.plural import is_are, plural
 # earlier version reruns once (deterministic, no model calls) instead of rendering the old
 # text or findings (UNVAR-57, UNVAR-67, UNVAR-81, UNVAR-82, UNVAR-90, UNVAR-91, UNVAR-92,
 # UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-136,
-# UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176).
-SCANNER_TEXT_VERSION = "2026-12-10.1"
+# UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176,
+# UNVAR-177).
+SCANNER_TEXT_VERSION = "2026-12-10.3"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -139,6 +140,7 @@ class ScanPhase:
         notes: list[str] = [uncitable] if uncitable else []
         coverage: dict[str, dict[str, int]] = {}
         coverage_files: dict[str, dict[str, list[str]]] = {}
+        oversized_functions: dict[str, int] = {}
         run_names: list[str] = []
         inventories: dict[str, object] = {}
         for scanner in self.scanners():
@@ -157,6 +159,8 @@ class ScanPhase:
                     coverage[scanner.name] = dict(counts)
                 if (paths := getattr(scanner, "coverage_files", None)) is not None:
                     coverage_files[scanner.name] = {k: list(v) for k, v in paths.items()}
+                if (counts := getattr(scanner, "oversized_functions", None)) is not None:
+                    oversized_functions = dict(counts)  # oversized_files (UNVAR-177)
             except Exception as exc:  # a broken scanner is recorded, never fatal
                 skipped.append(SkippedScanner(name=scanner.name, error=repr(exc)))
             notes.extend(getattr(scanner, "notes", None) or [])
@@ -174,7 +178,8 @@ class ScanPhase:
         hide_notebook_json_excerpts(findings, ctx.source_root)
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,
                               scanners_run=run_names, notes=notes, coverage=coverage,
-                              coverage_files=coverage_files)
+                              coverage_files=coverage_files,
+                              oversized_functions=oversized_functions)
         write_artifact(ctx.paths.scanner_findings, out, produced_by=self.name,
                        inputs_hash=self.inputs_hash(ctx))
         return PhaseResult(

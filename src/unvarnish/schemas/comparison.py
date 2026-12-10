@@ -102,6 +102,10 @@ class RiskRow(BaseModel):
     # AI providers the tool's code uses, by hosting ("hosted", "local", "unknown"); None when
     # the ai_usage scanner did not run for the tool (UNVAR-91).
     ai_services: dict[str, list[str]] | None = None
+    # Oversized files in the most changed tenth of the tool's code files, the oversized_files
+    # scanner's hotspot finding (UNVAR-177); None without git history, when the scanner did
+    # not run, or in a comparison written before the count existed.
+    hotspot_files: int | None = None
 
 
 class AbstractRequirement(BaseModel):

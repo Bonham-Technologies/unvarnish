@@ -22,3 +22,8 @@ class ScannerFindings(BaseModel):
     # The paths behind those counts, by scanner and kind, for a document to name them: the
     # CI pipeline files deployment_exposure read (UNVAR-137).
     coverage_files: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
+    # Functions over the oversized_files threshold, per file that has any (test files left
+    # out, as in its findings), for findings.md's hotspot table (UNVAR-177). Empty, and left
+    # out of the artifact, when the scanner did not run or found none.
+    oversized_functions: dict[str, int] = Field(default_factory=dict,
+                                                exclude_if=lambda v: not v)

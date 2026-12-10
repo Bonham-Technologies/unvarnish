@@ -11,6 +11,7 @@ from unvarnish.analysis.effort import (
     effort_counts,
     fmt_days,
 )
+from unvarnish.analysis.hotspots import code_churn, code_files
 from unvarnish.analysis.languages import Classification
 from unvarnish.config import EffortDays
 from unvarnish.phases.base import ToolContext
@@ -30,7 +31,8 @@ from unvarnish.schemas.finding import (
     evidence_location,
 )
 from unvarnish.schemas.git import GitStats
-from unvarnish.schemas.inventory import Dependencies
+from unvarnish.schemas.inventory import Census, Dependencies
+from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.selftest import ModelSelftest, SelftestDimension
 from unvarnish.util.plural import plural
 
@@ -287,6 +289,30 @@ def dependency_counts(deps: Dependencies) -> dict:
             "direct": direct, "transitive": len(resolved) - direct}
 
 
+def hotspots_context(census: Census, git: GitStats, scan: ScannerFindings,
+                     findings: list[Finding], n: int) -> dict | None:
+    """findings.md's "Where change concentrates" table (UNVAR-177): the `n` most changed code
+    files (`report.hotspots`), each with its lines, functions over the oversized_files
+    threshold and the open findings citing it; None when `n` is 0. Not a prose fact, so
+    changing `n` re-renders without changing any model request."""
+    if n <= 0:
+        return None
+    if not git.available:
+        return {"unavailable": git.reason or "unknown reason", "rows": []}
+    lines = {r.path: r.lines for r in census.files}
+    citing: dict[str, int] = defaultdict(int)
+    for f in findings:
+        for path in {e.path for e in f.evidence}:
+            citing[path] += 1
+    checked = "oversized_files" in scan.scanners_run
+    rows = [{"path": e.path, "changes": e.changes, "lines_changed": e.lines_changed,
+             "lines": lines.get(e.path, 0),
+             "oversized_functions": scan.oversized_functions.get(e.path, 0) if checked else None,
+             "findings": citing.get(e.path, 0)}
+            for e in code_churn(census, git)[:n]]
+    return {"unavailable": None, "rows": rows, "files": len(code_files(census)), "n": n}
+
+
 def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     census, metrics, git, deps, scan = inp.census, inp.metrics, inp.git, inp.deps, inp.scan
     live = [f for f in census.files if not f.excluded]
@@ -421,6 +447,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "prose_facts": prose_facts, "diagrams": {}, "delta": delta_context(inp.delta),
         "outlook": remediation_outlook(all_findings, ctx.config.report.effort_days),
         "triage": triage_context(all_findings, triaged.dismissed),
+        "hotspots": hotspots_context(census, git, scan, all_findings,
+                                     ctx.config.report.hotspots),
     }
 
 

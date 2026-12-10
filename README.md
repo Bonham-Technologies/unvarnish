@@ -78,7 +78,7 @@ Deterministic, no model needed; options live under `scanners:` in `engagement.ya
 | Scanner | Finds | Options |
 |---|---|---|
 | `secrets` | keys, tokens, passwords, connection strings, passwords in any scheme URL (low when the host is a reserved example host such as `example.com` in a README or docs file), unquoted secret values in YAML, INI, `.npmrc` and `.env`-style files, Kubernetes `env` literals (not in translation files, not a value that names a Kubernetes Secret, a `classpath:` or `file:` reference, or a key `client_exposure`'s `public_names` marks public), private keys, in the working tree (notebook cells and their stored outputs too, which the note marks "in cell output") and the full git history; adds gitleaks results when gitleaks is on PATH (always redacted) | `use_gitleaks` |
-| `oversized_files` | files and functions over size thresholds, HTML inline script | `file_lines`, `function_lines`, `html_script_lines` |
+| `oversized_files` | files and functions over size thresholds, HTML inline script, oversized files among the most changed | `file_lines`, `function_lines`, `html_script_lines` |
 | `duplication` | duplicated code: the share of a tool's lines of code in clone groups (runs of at least `min_tokens` identical tree-sitter tokens, comments and whitespace ignored; at least `min_lines` normalised lines in a language without a grammar, labelled as such) and its largest groups with `file:line` ranges, as one maintainability finding, medium from `medium_share` (default 5%), low below; source files only, tests with `include_tests`, inline scripts of HTML and notebook code cells included. Its hash set (`inventory/duplication.json`, hashes and line ranges, no code) gives the comparison its shared-code table | `min_tokens`, `min_lines`, `medium_share`, `max_evidence`, `include_tests` |
 | `hygiene` | missing tests, CI, README, license, linter config; TODO density; swallowed errors | |
 | `bus_factor` | single-author concentration | `single_author_share` |
@@ -160,6 +160,9 @@ config tweak only pays for units whose inputs changed. Logs for each run land in
   each with its effort band), and a "Not analysed" appendix listing excluded files, windowed
   regions, failed units and modules, and rejected findings. Set
   `report.effort_days: {S: 0.5, M: 2, L: 5, XL: 15}` to add an engineer-day estimate.
+  A "Where change concentrates" table lists the code files changed in the most commits, with
+  their lines, oversized functions and open findings (`report.hotspots`, default 10; 0 leaves
+  it out).
 - `architecture.md`: purpose and users, context diagram, internal stack, module map and
   interaction diagram (Mermaid), data stores and flows, deployment assumptions, build history,
   and analysis coverage.

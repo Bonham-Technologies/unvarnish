@@ -63,6 +63,8 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
         ("Files analysed", [f"{r.files_analysed:,}" for r in rows]),
         ("Source lines", [f"{r.source_lines:,}" for r in rows]),
         ("Largest file (lines)", [f"{r.largest_file_lines:,}" for r in rows]),
+        ("Hotspot files (oversized and most changed)",
+         ["—" if r.hotspot_files is None else str(r.hotspot_files) for r in rows]),
         ("Automated tests", ["present" if r.tests_present else "**none**" for r in rows]),
         ("Secrets in working tree", [str(r.secrets_current) for r in rows]),
         ("Secrets in history", [str(r.secrets_history) for r in rows]),

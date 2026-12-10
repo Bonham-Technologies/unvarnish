@@ -61,8 +61,10 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
 
     The golden files were written by the code on main before the delta existed, then
     regenerated for the effort bands (UNVAR-42), the candidate verdicts (UNVAR-102), the
-    shared code (UNVAR-136), the code spans around file names in summaries (UNVAR-131) and
-    the CWE ids on the meta line (UNVAR-95).
+    shared code (UNVAR-136), the code spans around file names in summaries (UNVAR-131), the
+    CWE ids on the meta line (UNVAR-95) and the churn hotspots (UNVAR-177: the "Where change
+    concentrates" table, the low "Oversized file that changes often" finding and the
+    comparison's "Hotspot files" row).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()

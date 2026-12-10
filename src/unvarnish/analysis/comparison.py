@@ -174,7 +174,22 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         client_exposed_credentials=exposure["credentials"], open_tables=exposure["open_tables"],
         findings_by_effort=effort_counts(findings),
         ai_services=ai_usage.providers_by_hosting() if ai_usage is not None else None,
+        hotspot_files=hotspot_count(git, scan, scan_live),
     )
+
+
+def hotspot_count(git: GitStats, scan: ScannerFindings, scan_live: Sequence[Finding]
+                  ) -> int | None:
+    """The files the oversized_files hotspot finding names (UNVAR-177), 0 without one, or None
+    when it could not have been raised: no git history, or the scanner did not run."""
+    if not git.available or "oversized_files" not in scan.scanners_run:
+        return None
+    hot = next((f for f in scan_live
+                if f.scanner == "oversized_files" and "group:hotspot" in f.tags), None)
+    if hot is None:
+        return 0
+    count = next((t.split(":", 1)[1] for t in hot.tags if t.startswith("count:")), "")
+    return int(count) if count.isdigit() and len(count) < 7 else len(hot.evidence)
 
 
 def tool_summary(tool: str, tm: ToolModel | None, census: Census) -> ToolSummary:

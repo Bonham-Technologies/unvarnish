@@ -716,6 +716,31 @@ scanners:
 The scan reruns. A model finding without a band shows "not estimated"; after upgrading, the
 model phases rerun once to collect bands.
 
+## Where change concentrates (churn hotspots)
+
+`findings.md` lists, under "Where change concentrates", the tool's code files changed in the
+most commits, from the git history the `git` phase already reads: each with its changes,
+lines changed, lines, functions over the `oversized_files` threshold (test files aside) and
+the open findings in the document that cite it. Only source and test files the census keeps
+are ranked: excluded, vendored, generated and deleted files, documentation, configuration
+and data are left out, and a renamed file counts its earlier history under its current name.
+Without git history the section says so in one line. The number of rows is set in
+`engagement.yaml` (default 10, at most 100; 0 leaves the section out):
+
+```yaml
+report:
+  hotspots: 15
+```
+
+Changing it reruns only `render`, with no new model request (the prose facts do not include
+the table). The `oversized_files` scanner also raises one low maintainability finding,
+"Oversized files that change often", naming the files over its `file_lines` threshold that are
+in the most changed tenth of those code files (by rank, at least one file, and only files
+changed at least twice), and the comparison's risk table counts them per tool as "Hotspot
+files (oversized and most changed)" ("—" without git history). After upgrading, the `git`
+phase and the scan rerun once; the tool rollup, which reads the git history, reruns too, and
+the response cache answers its unchanged request (no new model calls).
+
 ## Leadership brief
 
 `unvarnish compare` also writes `comparison/brief.md` (the `render_brief` phase), a short

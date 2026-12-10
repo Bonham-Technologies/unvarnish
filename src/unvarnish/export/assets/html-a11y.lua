@@ -8,11 +8,13 @@
 --    table is one whose first column header names a row label: the severity counts in
 --    findings.md, the Measure and Layer tables (Measure | Value, per-tool measures in the
 --    comparison, Layer | Value), and the per-tool and per-bucket tables of the brief and the
---    comparison (Tool | ..., Bucket | ...; UNVAR-116). Lists of findings, files or systems
---    keep plain data cells: their first column is an item, not a label for the row.
+--    comparison (Tool | ..., Bucket | ...; UNVAR-116), and findings.md's churn hotspots
+--    (Hotspot | Changes | ...; UNVAR-177), whose numbers each describe the file in the row.
+--    Lists of findings, files or systems keep plain data cells: their first column is an
+--    item, not a label for the row.
 --    report.css styles these row headers like the data cells they replace.
 local ROW_LABEL_HEADERS = {
-  Severity = true, Measure = true, Layer = true, Tool = true, Bucket = true,
+  Severity = true, Measure = true, Layer = true, Tool = true, Bucket = true, Hotspot = true,
 }
 
 function Table(tbl)

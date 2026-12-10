@@ -50,6 +50,7 @@ flowchart LR
 | Files analysed | 7 | 7 | 
 | Source lines | 3,032 | 3,032 | 
 | Largest file (lines) | 3,008 | 3,008 | 
+| Hotspot files (oversized and most changed) | 1 | 1 | 
 | Automated tests | **none** | **none** | 
 | Secrets in working tree | 0 | 0 | 
 | Secrets in history | 2 | 2 | 
@@ -60,8 +61,8 @@ flowchart LR
 | Critical or high findings | 11 | 11 | 
 | Findings: high | 11 | 11 | 
 | Findings: medium | 7 | 7 | 
-| Findings: low | 2 | 2 | 
-| Cost to fix (effort bands) | 3 S · 4 M · 4 L · 1 XL; 8 not estimated | 3 S · 4 M · 4 L · 1 XL; 8 not estimated | 
+| Findings: low | 3 | 3 | 
+| Cost to fix (effort bands) | 4 S · 4 M · 4 L · 1 XL; 8 not estimated | 4 S · 4 M · 4 L · 1 XL; 8 not estimated | 
 | AI tooling indicators | 2 | 2 | 
 | Dependency vulnerabilities | not checked | not checked | 
 

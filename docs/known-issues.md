@@ -14,6 +14,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-188] "Credential-like values" still count low-rated matches (a gitleaks hit listed in
   `.gitleaksignore`, a documented example, a test credential) as present until the reviewer
   dismisses them in `triage`.
+
+- [UNVAR-177] Churn hotspots follow renames newest first across every branch at once
+  (`git log --all --date-order`), so a path renamed on one branch and reused on another can
+  lend changes to the wrong file. A file tied in changes with the last file of the top decile is left out
+  of the "Oversized files that change often" finding by name order. Configuration,
+  documentation and data files are never ranked, however often they change.
 - [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25 and
   the ids the scanner rules use), so a model finding whose right id is outside it carries
   none. sast reads only the first matched result's rule metadata, the same block for every
