@@ -195,6 +195,52 @@ def test_a_server_that_refuses_reasoning_effort_none_is_asked_again_without_it(f
     assert later["chat_template_kwargs"] == {"enable_thinking": False}
 
 
+def test_concurrent_requests_refused_for_reasoning_effort_are_all_asked_again(fake_llm):
+    """Units run in parallel: every request already in flight when the first 400 arrives
+    carries reasoning_effort too, and each must be resent without it, not fail its unit."""
+    import threading
+
+    both_sent = threading.Barrier(2, timeout=10)
+    refused = {"error": {"message": "reasoning_effort: Input should be 'low', 'medium' or "
+                                    "'high'", "type": "BadRequestError"}}
+
+    def reply(body):
+        if "reasoning_effort" in body:
+            both_sent.wait()  # both requests went out before either 400 came back
+            return {"status": 400, "body": refused}
+        return '{"ok": true}'
+
+    fake_llm.script(*([reply] * 4))
+    b = _backend(fake_llm, reasoning="off")
+    results: list[str] = []
+    errors: list[Exception] = []
+
+    def call():
+        try:
+            results.append(b.complete(_req()).text)
+        except Exception as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert errors == [] and results == ['{"ok": true}', '{"ok": true}']
+    assert sum("reasoning_effort" in r for r in fake_llm.requests) == 2
+
+
+def test_a_400_naming_reasoning_effort_after_it_was_dropped_is_not_retried(fake_llm):
+    refused = {"status": 400, "body": {"error": {"message": "reasoning_effort: bad",
+                                                 "type": "BadRequestError"}}}
+    fake_llm.script(refused, refused)
+    b = _backend(fake_llm, reasoning="off")
+    from unvarnish.model.base import BackendError
+    with pytest.raises(BackendError, match="bad request"):
+        b.complete(_req())
+    assert len(fake_llm.requests) == 2  # once with the field, once without, then it fails
+
+
 def test_reasoning_setting_is_validated_and_off_survives_yaml(tmp_path: Path):
     from unvarnish.config import ConfigError, load_config
 

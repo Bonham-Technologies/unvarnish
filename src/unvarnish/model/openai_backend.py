@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -50,6 +51,7 @@ class OpenAICompatibleBackend:
         self._reasoning = reasoning
         self._own_effort = "reasoning_effort" in (extra_body or {})
         self._extra_body = merge_body(reasoning, extra_body)
+        self._lock = threading.Lock()  # units run in parallel on one backend
         self._sleep = sleep
         # The SDK would retry a timeout too, repeating the slowest work a server has; retries
         # for dropped connections and server errors are done in _create instead.
@@ -66,18 +68,21 @@ class OpenAICompatibleBackend:
         room = self.capabilities.context_window - prompt
         return min(req.max_tokens, max(MIN_OUTPUT_TOKENS, room))
 
-    def _drop_reasoning_effort(self, message: str) -> bool:
+    def _drop_reasoning_effort(self, sent: dict[str, Any] | None, message: str) -> bool:
         """True when the server refused the reasoning_effort that `reasoning: off` added
         (vLLM before its "none" effort answers 400): it is left out from now on, and the chat
-        template switch alone turns thinking off there."""
-        if (self._reasoning != "off" or self._own_effort or not self._extra_body
-                or "reasoning_effort" not in self._extra_body
-                or "reasoning_effort" not in message):
+        template switch alone turns thinking off there. Decided on the body that was `sent`,
+        not on the shared state: requests already in flight on other threads when the first
+        400 arrives carry the field too, and each is resent without it."""
+        if (self._reasoning != "off" or self._own_effort or not sent
+                or "reasoning_effort" not in sent or "reasoning_effort" not in message):
             return False
-        self._extra_body = {k: v for k, v in self._extra_body.items()
-                            if k != "reasoning_effort"}
-        log.warning("%s: the server refused reasoning_effort \"none\"; sending only "
-                    "chat_template_kwargs.enable_thinking: false", self.name)
+        with self._lock:
+            if self._extra_body and "reasoning_effort" in self._extra_body:
+                self._extra_body = {k: v for k, v in self._extra_body.items()
+                                    if k != "reasoning_effort"}
+                log.warning("%s: the server refused reasoning_effort \"none\"; sending only "
+                            "chat_template_kwargs.enable_thinking: false", self.name)
         return True
 
     def _create(self, kwargs: dict[str, Any]) -> Any:
@@ -122,7 +127,7 @@ class OpenAICompatibleBackend:
             if "max_completion_tokens" in str(exc.message) and self._max_param == "max_tokens":
                 self._max_param = "max_completion_tokens"  # remembered for later requests
                 return self.complete(req)
-            if self._drop_reasoning_effort(str(exc.message)):
+            if self._drop_reasoning_effort(kwargs.get("extra_body"), str(exc.message)):
                 return self.complete(req)
             raise BackendError(f"{self.name}: bad request: {exc.message}") from exc
         except (openai.AuthenticationError, openai.PermissionDeniedError,

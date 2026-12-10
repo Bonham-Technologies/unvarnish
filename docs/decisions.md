@@ -3271,7 +3271,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **`reasoning: off` sends both servers' switches.** `chat_template_kwargs.enable_thinking:
   false` (vLLM) and `reasoning_effort: "none"` (Ollama's OpenAI-compatible endpoint, newer
   vLLM), because the backend cannot tell which server it talks to; a 400 that names
-  `reasoning_effort` drops that field for the rest of the run. `default` sends nothing, so
+  `reasoning_effort` drops that field for the rest of the run, and every request refused
+  while it still carried the field (the parallel units already in flight) is resent once
+  without it; a 400 to a request without it fails as before. `default` sends nothing, so
   today's requests are unchanged. *Cost if wrong:* a server or gateway that refuses unknown
   fields fails every request with a 400 until the setting is put back to `default`.
 - **A reply with reasoning and no answer is retried once and never repaired.** The retry
