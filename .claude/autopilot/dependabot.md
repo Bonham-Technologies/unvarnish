@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v77. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v83. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: dependabot role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and `.claude/rules/autopilot.local.md` load in every session and apply here too.
@@ -80,7 +80,9 @@ For each untriaged PR:
    - nothing in its whole diff, Dependabot's commits and yours, touches anything on the
      `ap-owner-merge` list (policy, **Ticket classes**), `.github/workflows/` on a public
      repo included, except the version reference Dependabot itself bumped by a patch or
-     minor (an action's tag, an image tag);
+     minor (an action's tag, an image tag) and an alignment commit of yours that only moves
+     the same package to that version in a CI pin or a Dockerfile, never a runtime line
+     (BORG-254; say `Formerly owner-merge: alignment pin`);
    - for a major bump, or a PR you pushed commits to, the `reviewer` (opus) and `qc`
      (fable) subagents passed on its whole diff with nothing left open (step 4), and the
      triage comment carries `Review: reviewer pass, qc pass` and says `Formerly
