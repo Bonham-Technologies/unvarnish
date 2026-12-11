@@ -3483,3 +3483,18 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   UTC, becomes "was not imported" for that file (its type name only), and the other files'
   findings still import. *Cost if wrong:* a file that a parser bug trips is skipped whole, not
   partly imported.
+
+## Failed calls are charged (UNVAR-191)
+
+- **A failed structured call charges what it spent, in the phase's own ledger entry.**
+  `StructuredOutputError` and `ModelRefusal` carry the usage of the whole conversation (both
+  attempts, a doubled-room retry and the repair call, up to the refusal); every model phase,
+  `ask` and the `config check` probe add it to the budget and to the same ledger entry and
+  artifact `usage` as the phase's successful calls, with no "failed" flag. `failures.json`
+  records it per failure as an optional `usage` (absent in older records). The cap therefore
+  trips on failures alone. *Cost if wrong:* `unvarnish cost` cannot split failed spend from
+  useful spend; `failures.json` holds the per-item figure if that is ever needed.
+- **Only these two exceptions carry usage.** A transport error (`BackendError`, an outage, an
+  interrupt while waiting for a model slot) raised on a conversation's second or third call
+  still loses the earlier calls' tokens. *Cost if wrong:* a run that fails mid-conversation on
+  the network under-reports by at most two calls per item.

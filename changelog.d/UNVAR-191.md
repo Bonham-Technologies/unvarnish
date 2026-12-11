@@ -1,0 +1,1 @@
+- A model call that fails (invalid output after the retries and repair call, a reasoning-only reply, a refusal) now counts the tokens it spent against `budget.max_tokens` and in `unvarnish cost`, in every model phase, `ask` and the `config check` probe, so failures alone reach the cap and a run that goes badly is no longer under-reported (UNVAR-191)

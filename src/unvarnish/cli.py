@@ -50,6 +50,7 @@ from unvarnish.model.base import (
     BackendUnavailable,
     CompletionRequest,
     Message,
+    ModelRefusal,
 )
 from unvarnish.model.batch import RETENTION_NOTICE, batch_configured
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, load_ledger, record_cost
@@ -64,7 +65,7 @@ from unvarnish.model.registry import (
     resolve_model_ref,
 )
 from unvarnish.model.selftest import run_selftest, selftest_target
-from unvarnish.model.structured import complete_structured
+from unvarnish.model.structured import StructuredOutputError, complete_structured
 from unvarnish.phases import default_phases
 from unvarnish.phases.base import (
     PhaseRunner,
@@ -1423,7 +1424,11 @@ def config_check(
                     messages=[Message(role="user", content="Unit: x = 1 (python, line 1)")],
                     max_tokens=1024, cache_system=False, effort="low",
                 )
-                checked = complete_structured(live, req, UnitExtraction)
+                try:
+                    checked = complete_structured(live, req, UnitExtraction)
+                except (StructuredOutputError, ModelRefusal) as exc:
+                    _record_probe(eng, live, exc.usage)  # a failed probe still spent tokens
+                    raise
                 _record_probe(eng, live, checked.usage)
                 result = "ok"  # a reply that parses against the schema is what we need
             if probe_context_flag:

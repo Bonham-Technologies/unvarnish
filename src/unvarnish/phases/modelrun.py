@@ -41,10 +41,11 @@ def call_structured[T: BaseModel](
         return complete_structured(backend, req, model_cls), None
     except ModelRefusal as exc:
         return None, FailureRecord(phase=phase, unit_id=item_id, path=path,
-                                   error=f"refused ({exc.category})")
+                                   error=f"refused ({exc.category})", usage=exc.usage)
     except StructuredOutputError as exc:
         return None, FailureRecord(phase=phase, unit_id=item_id, path=path,
-                                   error=exc.last_error[:500], attempts=exc.attempts)
+                                   error=exc.last_error[:500], attempts=exc.attempts,
+                                   usage=exc.usage)
     except BackendUnavailable:
         stop.set()  # nothing else can succeed; let the other workers drain
         raise
@@ -56,11 +57,25 @@ def call_structured[T: BaseModel](
                                    error=str(exc)[:500])
 
 
+def failure_usage(failures: Sequence[FailureRecord]) -> Usage:
+    """What the failed calls spent (UNVAR-191)."""
+    acc = Usage()
+    for f in failures:
+        if f.usage is not None:
+            acc = acc + f.usage
+    return acc
+
+
 @dataclass
 class ItemOutcome[T]:
     result: T | None = None
     failures: list[FailureRecord] = field(default_factory=list)
-    usage: Usage = field(default_factory=Usage)
+    usage: Usage = field(default_factory=Usage)  # the successful calls' usage
+
+    @property
+    def spent(self) -> Usage:
+        """Everything the item spent: its successful calls and its failed ones."""
+        return self.usage + failure_usage(self.failures)
 
 
 @dataclass
@@ -83,7 +98,8 @@ def run_parallel[I, T](
 ) -> ParallelOutcome[T]:
     """Run `worker` over `items` in a thread pool against a shared budget.
 
-    The budget is checked before each item and charged after it. A budget cap or a backend
+    The budget is checked before each item and charged after it, failed calls included
+    (UNVAR-191), so failures alone can reach the cap. A budget cap or a backend
     outage sets the stop event: pending items are skipped, running ones drain, and the outcome
     records what finished. Any other exception from a worker (a disk write failing, a bug on
     one pathological input) becomes a recorded failure for that item: one bad item never kills
@@ -113,7 +129,7 @@ def run_parallel[I, T](
         except Exception as exc:  # noqa: BLE001 - recorded, not swallowed
             log.exception("%s: worker failed on %r", phase, item)
             return ItemOutcome(failures=[FailureRecord(phase=phase, error=repr(exc)[:500])])
-        budget.add(result.usage)
+        budget.add(result.spent)
         return result
 
     pool = ThreadPoolExecutor(max_workers=max(1, workers))
@@ -129,7 +145,7 @@ def run_parallel[I, T](
                 continue
             out.processed += 1
             out.failures.extend(res.failures)
-            out.usage = out.usage + res.usage
+            out.usage = out.usage + res.spent
             if res.result is not None:
                 out.results.append(res.result)
     except BaseException:  # interrupt: stop the workers, then propagate
