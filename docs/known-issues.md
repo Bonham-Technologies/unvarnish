@@ -582,9 +582,11 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-192] Repository text in scanner findings is set as code spans or escaped before it
   is stored, so the SARIF and CSV exports (and `ask`) show the backticks around package
   names and versions, and the backslashes in an escaped git author name or commit message
-  (`jane\_doe`). Finding ids for "Known vulnerabilities in", "Known malicious package:" and
-  "Dependency licence outside the allowlist:" changed with their titles: a baseline still
-  matches them on title and path, but a `triage` entry keyed by an old id no longer applies.
+  (`jane\_doe`). "Known vulnerabilities in", "Known malicious package:" and "Dependency
+  licence outside the allowlist:" keep their finding ids (and so their `triage` entries and
+  baseline pairs), but the SARIF export's rule id for each hashes the new title, so GitHub
+  code scanning closes those alerts once and opens them again under the new rule, and a
+  dismissal made in GitHub (not in `triage`) does not carry over.
 
 ## Fixed
 

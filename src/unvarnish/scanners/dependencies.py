@@ -25,6 +25,7 @@ from unvarnish.schemas.finding import (
     Finding,
     Severity,
     Source,
+    compute_finding_id,
 )
 from unvarnish.schemas.inventory import DependencyRecord
 from unvarnish.util.plural import is_are, plural, pluralize
@@ -113,6 +114,14 @@ def _pkg(name: str, version: str | None = None) -> str:
     name the repository chose, such as `[Fix now](https://...)`, never becomes a link, an
     image or emphasis in a document."""
     return code_span(name) + (f" {code_span(version)}" if version else "")
+
+
+def _kept_id(ctx: ScanContext, category: Category, raw_title: str,
+             evidence: Evidence) -> str:
+    """The id from the title as written before its names became code spans (UNVAR-192). The
+    id hashes the title, and a reviewer's triage (UNVAR-132) and a baseline are keyed by id,
+    so a finding keeps the id it had: `raw_title` is the old text, never shown."""
+    return compute_finding_id(ctx.tool, category, raw_title, evidence)
 
 
 def _severity(value: str | None) -> Severity:
@@ -496,7 +505,13 @@ class DependenciesScanner:
                       "legal has cleared it." if strong else
                       "The licence's terms have not been approved for this use, so the tool "
                       "should not be distributed until they are reviewed.")
+            evidence = [Evidence(path=manifest, note=(f"licence {code_span(expr) or 'not known'}"
+                                                      f": {listed}{extra}"))]
             out.append(Finding(
+                # the id from main's title, which held the expression as written (UNVAR-192)
+                id=_kept_id(ctx, Category.compliance,
+                            f"Dependency licence outside the allowlist: {expr}"
+                            if expr else title, evidence[0]),
                 tool=ctx.tool, category=Category.compliance,
                 severity=Severity.medium if strong else Severity.low,
                 title=title,
@@ -507,8 +522,7 @@ class DependenciesScanner:
                              "distributed, or replace the package with one under an approved "
                              "licence; add licences legal accepts to "
                              "scanners.dependencies.licences."),
-                evidence=[Evidence(path=manifest, note=(f"licence {code_span(expr) or 'not known'}"
-                                                        f": {listed}{extra}"))],
+                evidence=evidence,
                 source=Source.scanner, scanner=self.name, tags=["licence"],
                 **rule_effort(ctx, self.name, "licences"),
             ))
@@ -576,7 +590,10 @@ class DependenciesScanner:
             if known:
                 impact += (f" CISA's Known Exploited Vulnerabilities catalog lists "
                            f"{', '.join(known)} as exploited in the wild.")
+            evidence = [Evidence(path=manifest, note="advisories: " + ", ".join(ids))]
             out.append(Finding(
+                id=_kept_id(ctx, self.category, f"Known vulnerabilities in {pkg} {ver}",
+                            evidence[0]),
                 tool=ctx.tool, category=self.category, severity=sev,
                 title=f"Known vulnerabilities in {_pkg(pkg, ver)}",
                 summary=(f"{count} {_pkg(pkg, ver)} ({eco}), declared in {code_span(manifest)}: "
@@ -585,7 +602,7 @@ class DependenciesScanner:
                 remediation=(f"Upgrade {code_span(pkg)} to a release that fixes these "
                              "advisories, then re-run the scan. Check the advisories for "
                              "configuration workarounds if an upgrade must wait."),
-                evidence=[Evidence(path=manifest, note="advisories: " + ", ".join(ids))],
+                evidence=evidence,
                 source=Source.scanner, scanner=self.name,
                 tags=["advisory", *(["known-exploited"] if known else []), *ids[:5]],
                 exploits=_exploits(advs), **rule_effort(ctx, self.name, "advisories"),
@@ -617,7 +634,11 @@ class DependenciesScanner:
             except OSError:
                 text = ""
             line = provenance.declaration_line(text, pkg) if text else None
+            evidence = [Evidence(path=manifest, line_start=line, line_end=line,
+                                 note="malicious: " + ", ".join(ids))]
             out.append(Finding(
+                id=_kept_id(ctx, Category.security, f"Known malicious package: {pkg} {ver}",
+                            evidence[0]),
                 tool=ctx.tool, category=Category.security, severity=Severity.critical,
                 title=f"Known malicious package: {_pkg(pkg, ver)}",
                 summary=(f"OpenSSF's Malicious Packages database lists {code_span(pkg)} "
@@ -638,8 +659,7 @@ class DependenciesScanner:
                              "tokens, SSH keys, registry and CI secrets), rebuild it from a "
                              "clean image, and check what the credentials were used for since "
                              "it was installed."),
-                evidence=[Evidence(path=manifest, line_start=line, line_end=line,
-                                   note="malicious: " + ", ".join(ids))],
+                evidence=evidence,
                 source=Source.scanner, scanner=self.name,
                 tags=[MALICIOUS_TAG, *ids[:5]],
                 # carried so a dismissal leaves the known-exploited count, never to order it

@@ -29,6 +29,7 @@ from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.bus_factor import BusFactorScanner
 from unvarnish.scanners.dependencies import DependenciesScanner
 from unvarnish.scanners.generated_bulk import GeneratedBulkScanner
+from unvarnish.schemas.finding import Evidence, Finding, compute_finding_id
 from unvarnish.schemas.git import AuthorStats, CommitInfo, GitStats
 from unvarnish.schemas.inventory import (
     Census,
@@ -97,12 +98,13 @@ def test_package_names_never_become_links_in_the_findings_document_or_html(
     assert "<em>bold</em>" not in html
 
 
-def _ctx(deps: Dependencies, git: GitStats | None = None, options=None) -> ScanContext:
+def _ctx(deps: Dependencies, git: GitStats | None = None, options=None,
+         root: Path = Path(".")) -> ScanContext:
     census = Census(tool="t", totals=CensusTotals(), files=[
         FileRecord(path="package.json", bytes=10, lines=1, language=None,
                    classification=Classification.config, excluded=False,
                    exclusion_reason=None)])
-    return ScanContext(tool="t", source_root=Path("."), census=census,
+    return ScanContext(tool="t", source_root=root, census=census,
                        metrics=Metrics(tool="t", files=[]),
                        git=git or GitStats(tool="t", available=False), dependencies=deps,
                        options=options or {})
@@ -153,20 +155,61 @@ def test_git_author_names_and_commit_messages_are_plain_text():
         assert "](https://evil" not in text, text
 
 
-def test_a_baseline_title_without_code_spans_still_matches():
-    """A dependency finding from a baseline written before its names became code spans
-    matches the current one on title and path, so a re-vet does not show it resolved and
-    new at once."""
+def test_changed_titles_keep_the_ids_main_gave_them(tmp_path: Path):
+    """The finding id hashes the title, and a reviewer's triage (UNVAR-132) is keyed by id:
+    the three dependency titles that now hold code spans keep the id the title as written
+    before gave them, so a triage entry still applies on the next run."""
+    (tmp_path / "package.json").write_text(
+        '{\n  "dependencies": {\n    "flask": "2.3.2",\n    "evil-pkg": "1.0.0"\n  }\n}\n',
+        encoding="utf-8")
+    adv = {"ecosystem": "npm", "manifest": "package.json"}
+    deps = Dependencies(
+        tool="t", advisories_checked=True, licences_checked=True, dependencies=[],
+        advisories=[{**adv, "package": "flask", "version": "2.3.2", "id": "GHSA-1",
+                     "ids": ["GHSA-1"], "summary": "Leak", "severity": "high"},
+                    {**adv, "package": "evil-pkg", "version": "1.0.0", "id": "MAL-2026-1",
+                     "ids": ["MAL-2026-1"], "summary": "malware", "severity": "critical"},
+                    {**adv, "package": FIX, "version": IMG, "id": "GHSA-2",
+                     "ids": ["GHSA-2"], "summary": "Leak", "severity": "high"}],
+        packages=[PackageLicences(ecosystem="npm", name="flask", version="2.3.2",
+                                  manifest="package.json", licences=["GPL-3.0-only"]),
+                  PackageLicences(ecosystem="npm", name="x", version="1",
+                                  manifest="package.json", licences=["MIT OR GPL-2.0-only"])])
+    found = DependenciesScanner().run(_ctx(deps, options={"licences": ["Apache-2.0"]},
+                                           root=tmp_path))
+    old = {
+        "Known vulnerabilities in `flask` `2.3.2`": "Known vulnerabilities in flask 2.3.2",
+        f"Known vulnerabilities in `{FIX}` `{IMG}`": f"Known vulnerabilities in {FIX} {IMG}",
+        "Known malicious package: `evil-pkg` `1.0.0`": "Known malicious package: evil-pkg 1.0.0",
+        "Dependency licence outside the allowlist: `GPL-3.0-only`":
+            "Dependency licence outside the allowlist: GPL-3.0-only",
+        "Dependency licence outside the allowlist: `MIT OR GPL-2.0-only`":
+            "Dependency licence outside the allowlist: MIT OR GPL-2.0-only",
+    }
+    by_title = {f.title: f for f in found}
+    assert set(old) <= set(by_title), sorted(by_title)
+    assert by_title["Known malicious package: `evil-pkg` `1.0.0`"].evidence[0].line_start == 4
+    for title, before in old.items():
+        f = by_title[title]
+        # the finding main built: the same fields, the title as written, the id left to it
+        main = Finding(**{**f.model_dump(), "id": "", "title": before})
+        assert f.id == main.id == compute_finding_id("t", f.category, before, f.evidence[0])
+        assert f.id != compute_finding_id("t", f.category, title, f.evidence[0])
+
+
+def test_a_baseline_title_without_code_spans_still_matches_after_a_move():
+    """A malicious package's id holds its declaration line: when the line moves, a baseline
+    finding written before its names became code spans still pairs with the current one on
+    title and path, so a re-vet shows it moved, not resolved and new at once."""
     from unvarnish.analysis.delta import match_findings
-    from unvarnish.schemas.finding import Evidence, Finding
 
-    def f(title: str) -> Finding:
-        return Finding(tool="t", category="security", severity="high", title=title,
+    def f(title: str, line: int) -> Finding:
+        return Finding(tool="t", category="security", severity="critical", title=title,
                        summary="s", impact="i", remediation="r", source="scanner",
-                       evidence=[Evidence(path="package.json")])
+                       evidence=[Evidence(path="package.json", line_start=line, line_end=line)])
 
-    before, now = f("Known vulnerabilities in flask 2.3.2"), f(
-        "Known vulnerabilities in `flask` `2.3.2`")
+    before, now = (f("Known malicious package: evil-pkg 1.0.0", 3),
+                   f("Known malicious package: `evil-pkg` `1.0.0`", 5))
     assert before.id != now.id
     [entry] = match_findings([before], [now], drift=50)
-    assert entry.status == "persistent" and entry.matched_by == "title_path"
+    assert entry.status == "changed" and entry.matched_by == "title_path"

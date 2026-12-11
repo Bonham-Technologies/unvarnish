@@ -208,8 +208,10 @@ def _near(b: Finding, c: Finding, drift: int) -> int | None:
 
 
 def _title_key(title: str) -> str:
-    """A title without its code-span backticks: the dependency titles set package names and
-    versions as code spans since UNVAR-192, so a baseline written before still matches."""
+    """A title without its code-span backticks. The dependency titles set package names and
+    versions as code spans since UNVAR-192 and keep their old ids, so they pair by id; this
+    pairs one whose id moved with its line (a malicious package's declaration) against a
+    baseline written before."""
     return title.replace("`", "")
 
 
