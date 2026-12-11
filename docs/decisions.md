@@ -3507,6 +3507,22 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   for another reason (no document shows it), and a model that names the unreported value in
   prose, or quotes the line without its marker, is not masked (see UNVAR-109's known issue).
 
+## Failed calls are charged (UNVAR-191)
+
+- **A failed structured call charges what it spent, in the phase's own ledger entry.**
+  `StructuredOutputError` and `ModelRefusal` carry the usage of the whole conversation (both
+  attempts, a doubled-room retry and the repair call, up to the refusal); every model phase
+  and `ask` add it to the budget and to the same ledger entry and artifact `usage` as the
+  phase's successful calls, with no "failed" flag. The `config check` probe has no budget and
+  writes it to its ledger entry only. `failures.json`
+  records it per failure as an optional `usage` (absent in older records). The cap therefore
+  trips on failures alone. *Cost if wrong:* `unvarnish cost` cannot split failed spend from
+  useful spend; `failures.json` holds the per-item figure if that is ever needed.
+- **Only these two exceptions carry usage.** A transport error (`BackendError`, an outage, an
+  interrupt while waiting for a model slot) raised on a conversation's second or third call
+  still loses the earlier calls' tokens. *Cost if wrong:* a run that fails mid-conversation on
+  the network under-reports by at most two calls per item.
+
 ## Repository text in scanner findings (UNVAR-192)
 
 - **A name or value the vetted repository chose goes through `code_span`; prose it chose

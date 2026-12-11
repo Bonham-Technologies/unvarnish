@@ -403,6 +403,9 @@ class RollupToolPhase:
         if res is None:
             if failure:
                 failures.append(failure)
+                if failure.usage is not None:  # a failed call still spent its tokens
+                    usage = usage + failure.usage
+                    budget.add(failure.usage)
             return self._failed(ctx, backend, usage, failures,
                                 f"tool rollup failed: {failure.error if failure else '?'}")
         usage = usage + res.usage

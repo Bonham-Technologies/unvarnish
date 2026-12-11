@@ -220,6 +220,9 @@ class ComparePhase:
             if res is None:
                 if failure:
                     failures.append(failure)
+                    if failure.usage is not None:  # a failed call still spent its tokens
+                        usage = usage + failure.usage
+                        budget.add(failure.usage)
                 return None
             usage = usage + res.usage
             budget.add(res.usage)

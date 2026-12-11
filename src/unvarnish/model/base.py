@@ -114,6 +114,10 @@ def header_retry_after(exc: Exception) -> float | None:
 
 
 class ModelRefusal(BackendError):
-    def __init__(self, category: str | None, message: str = "model refused the request") -> None:
+    def __init__(self, category: str | None, message: str = "model refused the request", *,
+                 usage: Usage | None = None) -> None:
         super().__init__(f"{message} (category: {category or 'unknown'})")
         self.category = category
+        # What the conversation spent up to and including the refusal: the caller charges it
+        # to the budget and the ledger (UNVAR-191).
+        self.usage = usage or Usage()
