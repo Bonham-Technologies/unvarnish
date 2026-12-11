@@ -1074,6 +1074,9 @@ def test_uris_resolve_to_census_paths_only(uri, path):
     ({"invocations": [{"startTimeUtc": "2026-13-40T99:00:00Z"}]}, None),
     ({"invocations": [{"startTimeUtc": "yesterday"}]}, None),
     ({"invocations": "x"}, None),
+    # Valid ISO text whose UTC conversion overflows the datetime range.
+    ({"invocations": [{"startTimeUtc": "0001-01-01T00:00:00+14:00"}]}, None),
+    ({"invocations": [{"startTimeUtc": "9999-12-31T23:59:59-14:00"}]}, None),
 ])
 def test_run_dates_are_strict(run, date):
     assert ext.run_date(run) == date
@@ -1202,3 +1205,49 @@ def test_config_paths_open_without_dir_fd_support(tmp_path, monkeypatch):
     with pytest.raises(ext.Refused) as exc:
         ext.read_config_file(tmp_path, "scans/none.sarif")
     assert exc.value.placeholder == "missing"
+
+
+def test_one_bad_results_file_never_drops_another_files_findings(tmp_path, monkeypatch):
+    """An unexpected error while reading one results file is that file's note; the other
+    files' findings are still imported (AC7)."""
+    eng = _engagement(tmp_path)
+    _place(eng, "a-good.sarif", _sarif([_result("GOOD-1")], name="Good"))
+    _place(eng, "b-bad.sarif", _sarif([_result("BAD-1")], name="Bad"))
+    real = ext._read_run
+
+    def boom(run, rec, census, budget):
+        if rec.file == "b-bad.sarif":
+            raise RuntimeError("unexpected")
+        return real(run, rec, census, budget)
+
+    monkeypatch.setattr(ext, "_read_run", boom)
+    scan = _scan(eng)
+    titles = [f.title for f in _imported(scan)]
+    assert any("GOOD-1" in t for t in titles)
+    assert not any("BAD-1" in t for t in titles)
+    assert any("b-bad.sarif" in n and "was not imported" in n for n in scan.notes)
+
+
+def test_an_overflowing_run_date_is_not_stated_and_the_file_still_imports(tmp_path):
+    eng = _engagement(tmp_path)
+    doc = _sarif([_result("R-1")], name="Probe",
+                 invocations=[{"startTimeUtc": "0001-01-01T00:00:00+14:00",
+                               "executionSuccessful": True}])
+    _place(eng, "edge.sarif", doc)
+    scan = _scan(eng)
+    assert any("R-1" in f.title for f in _imported(scan))
+    rec = next(r for r in scan.imports if r.file == "edge.sarif")
+    assert rec.run_date is None and rec.error is None
+
+
+def test_remove_reports_an_unlink_failure_in_one_line(tmp_path, monkeypatch):
+    eng = _engagement(tmp_path)
+    assert _add(eng, TOOL, str(FIXTURES / "trivy.sarif")).exit_code == 0
+
+    def deny(self, *a, **k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", deny)
+    r = _add(eng, TOOL, "--remove", "trivy.sarif")
+    assert r.exit_code == 2
+    assert "Traceback" not in r.output and "cannot remove" in r.output

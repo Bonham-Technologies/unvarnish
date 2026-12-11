@@ -302,7 +302,13 @@ def add_results(
         return
     with _engagement_lock(eng, "add-results"):
         if remove is not None:
-            if not sarif_import.remove_result(paths, remove):
+            try:
+                removed = sarif_import.remove_result(paths, remove)
+            except sarif_import.AddResultsError as exc:
+                err_console.print(f"[red]error:[/red] {_shown(str(exc))}", soft_wrap=True,
+                                  highlight=False)
+                raise typer.Exit(code=2) from exc
+            if not removed:
                 err_console.print(f"[red]error:[/red] no added results file named "
                                   f"{_shown(remove)}; see `unvarnish add-results "
                                   f"{escape(tool)} --list` for the names",

@@ -3478,3 +3478,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   named by a hash of the configured path, rewritten when the bytes differ and deleted when the
   entry, or its file, goes; `add-results` copies live in `results/added/`, so pruning one
   never touches the other. *Cost if wrong:* a large SARIF file is stored twice.
+- **One file's failure is that file's note.** Each results file is read inside its own guard:
+  an unexpected error, including a run date whose offset carries it past the date range in
+  UTC, becomes "was not imported" for that file (its type name only), and the other files'
+  findings still import. *Cost if wrong:* a file that a parser bug trips is skipped whole, not
+  partly imported.

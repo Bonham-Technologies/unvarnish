@@ -548,7 +548,11 @@ def remove_result(paths: ToolPaths, name: str) -> bool:
     False when no listed file has that name."""
     for p in stored_files(paths.results_added):
         if p.name == name:
-            p.unlink()
+            try:
+                p.unlink()
+            except OSError as exc:
+                raise AddResultsError(
+                    f"cannot remove {name}: {clean(exc.strerror, 80)}") from None
             return True
     return False
 
@@ -755,9 +759,10 @@ def run_date(run: dict) -> str | None:
         zone = "+00:00" if m.group(3) == "Z" else m.group(3)
         try:
             when = datetime.fromisoformat(m.group(1) + frac + zone)
-        except ValueError:
+            # A valid offset can still carry the instant past datetime's range in UTC.
+            return when.astimezone(UTC).isoformat(timespec="seconds")
+        except (ValueError, OverflowError):
             continue
-        return when.astimezone(UTC).isoformat(timespec="seconds")
     return None
 
 
@@ -1169,23 +1174,34 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
                 out.notes.append(f"external: {_label(rec)} was not imported: "
                                  f"{plain_text(rec.error)}.")
                 continue
-            runs = doc["runs"]
-            if len(runs) > MAX_RUNS:
-                out.notes.append(f"external: {_label(rec)}: only the first {MAX_RUNS} of its "
-                                 f"{len(runs)} runs were read.")
-            budget = [MAX_RESULTS]
-            read_any = False
-            for run in runs[:MAX_RUNS]:
-                if not isinstance(run, dict):
-                    continue
-                run_rec = rec.model_copy()
-                hits.extend(_read_run(run, run_rec, census, budget))
-                out.imports.append(run_rec)
-                read_any = True
-                if (note := _drop_note(run_rec)) is not None:
-                    out.notes.append(note)
-            if not read_any:
+            # One file's unexpected error is that file's note: it never drops the other
+            # files' findings (AC7). Nothing from the file is kept unless all of it reads.
+            file_hits: list[_Hit] = []
+            file_imports: list[ImportedSarif] = []
+            file_notes: list[str] = []
+            try:
+                runs = doc["runs"]
+                if len(runs) > MAX_RUNS:
+                    file_notes.append(f"external: {_label(rec)}: only the first {MAX_RUNS} "
+                                      f"of its {len(runs)} runs were read.")
+                budget = [MAX_RESULTS]
+                for run in runs[:MAX_RUNS]:
+                    if not isinstance(run, dict):
+                        continue
+                    run_rec = rec.model_copy()
+                    file_hits.extend(_read_run(run, run_rec, census, budget))
+                    file_imports.append(run_rec)
+                    if (note := _drop_note(run_rec)) is not None:
+                        file_notes.append(note)
+            except Exception as exc:  # noqa: BLE001 - per-file guard; type name only
+                rec.error = f"it could not be read ({type(exc).__name__})"
                 out.imports.append(rec)
+                out.notes.append(f"external: {_label(rec)} was not imported: "
+                                 f"{plain_text(rec.error)}.")
+                continue
+            hits.extend(file_hits)
+            out.imports.extend(file_imports or [rec])
+            out.notes.extend(file_notes)
     max_evidence = max(1, int(ctx.options.get("max_evidence", 25)))
     excerpts = _Excerpts(ctx)
     by_rule: dict[tuple[str, str], list[_Hit]] = {}
