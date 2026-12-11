@@ -98,9 +98,9 @@ class OversizedFilesScanner:
                         path=fm.path, cell=fm.max_function_cell,
                         line_start=fm.max_function_start,
                         line_end=fm.max_function_end,
-                        note=f"{fm.max_function_name or 'a function'}: "
+                        note=f"{code_span(fm.max_function_name) or 'a function'}: "
                              f"{fm.max_function_lines:,} lines"),
-                    label=lambda fm: (f"{fm.max_function_name or 'a function'} in "
+                    label=lambda fm: (f"{code_span(fm.max_function_name) or 'a function'} in "
                                       f"{code_span(fm.path)}")))
         self.oversized_functions = self._count_long_functions(
             ctx, [*huge, *long_fns], function_lines)

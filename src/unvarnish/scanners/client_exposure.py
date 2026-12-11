@@ -378,7 +378,8 @@ class ClientExposureScanner:
             for key, value in hits:
                 fp = fingerprint(value)
                 located.append(_Located(path=path, line=n, excerpt=excerpt(line, raws),
-                                        note=f"{key}; fingerprint {fp}", fingerprint=fp))
+                                        note=f"{code_span(key)}; fingerprint {fp}",
+                                        fingerprint=fp))
         if not located:
             return
         kind = "committed .env file" if dotenv else "agent configuration file"
@@ -501,7 +502,7 @@ class ClientExposureScanner:
             if any(AUTH_RE.search(line) for line in lines[max(0, i - 1):end + 1]):
                 continue
             s.routes.append(_Located(path=path, line=i + 1, excerpt=excerpt(lines[i]),
-                                     note=f"{method} {route}"))
+                                     note=f"{method} {code_span(route)}"))
 
     def _collect(self, s: _Scan) -> list[Finding]:
         out: list[Finding] = []

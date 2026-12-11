@@ -290,7 +290,7 @@ def test_common_declarations_give_end_of_life_findings(tmp_path: Path, files, ex
     assert [(f.title, f.severity) for f in found] == [(t, Severity.high) for t, _, _ in expected]
     for f, (_, line, what) in zip(found, expected, strict=True):
         assert [(e.path, e.line_start) for e in f.evidence] == [(path, line)]
-        assert f.evidence[0].note.startswith(f"{what}; ")
+        assert f.evidence[0].note.startswith(f"`{what}`; ")
     assert scanner.notes == []
 
 
@@ -443,7 +443,7 @@ def test_repository_text_in_notes_is_scrubbed_one_line_and_capped(tmp_path: Path
     found, _ = _scan(tmp_path, files)
     assert len(found) == 1
     note = found[0].evidence[0].note
-    shown = note.split("; ")[0]
+    shown = note.split("; ")[0].removeprefix("`").removesuffix("`")
     assert "\n" not in note and "\r" not in note
     assert len(shown) <= 100 and shown.endswith("…")
     assert "hunter2" not in note and "user:" not in note and AWS_KEY not in note
@@ -451,7 +451,7 @@ def test_repository_text_in_notes_is_scrubbed_one_line_and_capped(tmp_path: Path
 
 def test_short_values_are_shown_unchanged(tmp_path: Path):
     found, _ = _scan(tmp_path, {"runtime.txt": "python-3.10.12\n"})
-    assert found[0].evidence[0].note.startswith("runtime.txt python-3.10.12; ")
+    assert found[0].evidence[0].note.startswith("`runtime.txt python-3.10.12`; ")
 
 
 @pytest.mark.parametrize("hostile", [

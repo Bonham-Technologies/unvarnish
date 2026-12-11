@@ -87,7 +87,7 @@ def test_findings_group_by_kind_and_cap_evidence(engagement, synthetic_repo):
     f = next(f for f in findings if f.title == "Hardcoded IP addresses")
     assert len(f.evidence) == 25 and "distinct:30" in f.tags and "hardcoded:ip" in f.tags
     assert "30 distinct" in f.summary and "first 25" in f.summary
-    assert f.evidence[0].note.startswith("value: 10.1.0.")
+    assert f.evidence[0].note.startswith("value: `10.1.0.")
 
 
 def test_tests_are_skipped_unless_enabled(engagement, synthetic_repo):
@@ -293,7 +293,7 @@ def test_the_same_value_twice_on_one_line_is_one_location(engagement, synthetic_
     f = next(f for f in findings if f.title == "Hardcoded absolute file paths")
     rows = [(e.path, e.line_start, e.note) for e in f.evidence]
     assert len(rows) == len(set(rows)) == 3, rows
-    assert ("m.py", 1, "value: /opt/app/data") in rows
+    assert ("m.py", 1, "value: `/opt/app/data`") in rows
     # Three distinct values, on two distinct lines.
     assert f.summary.startswith("3 distinct absolute paths hardcoded at 2 locations,"), f.summary
 

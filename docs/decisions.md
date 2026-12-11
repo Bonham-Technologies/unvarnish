@@ -3522,3 +3522,32 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   interrupt while waiting for a model slot) raised on a conversation's second or third call
   still loses the earlier calls' tokens. *Cost if wrong:* a run that fails mid-conversation on
   the network under-reports by at most two calls per item.
+
+## Repository text in scanner findings (UNVAR-192)
+
+- **A name or value the vetted repository chose goes through `code_span`; prose it chose
+  goes through `plain_text`.** Package names, versions, constraints and licence expressions
+  (every dependency rule, titles included), routes and credential keys (client exposure),
+  hardcoded values (note and summary), function names (oversized files) and end-of-life
+  declarations are code spans; git author names and commit messages (bus factor, bulk
+  commits) are escaped plain text, since a name reads oddly in code. A name like
+  `[Fix now](https://evil.example/fix)` then shows as written and no export holds an `<a>`
+  built from it. `code_span` writes a backtick as an apostrophe, as UNVAR-131 does; no
+  longer-fence helper exists and one was not added. Advisory ids, summaries and ecosystems
+  come from the advisory databases and stay as they were. `SCANNER_TEXT_VERSION` is
+  2026-12-11.2. *Cost if wrong:* a backtick in a package name reads as an apostrophe.
+- **Titles change, ids do not; the baseline title match ignores backticks.** "Known
+  vulnerabilities in", "Known malicious package:" and "Dependency licence outside the
+  allowlist:" now hold code spans, and the finding id hashes the title, so each sets its id
+  from the title as written before (`Known vulnerabilities in <name> <version>`, the raw
+  text) with the same tool, category and first evidence: the id is the one earlier versions
+  gave, and a `triage` entry (UNVAR-132) and a baseline keep applying. The delta's title and
+  path match compares titles without backticks (`MATCH_VERSION` 2026-12-11.1) for the one
+  case the id cannot cover, a malicious package whose declaration line moved, against a
+  baseline written before. *Cost if wrong:* the id no longer follows the shown title for
+  these three (a future change to their wording must keep the raw form); two titles that
+  differ only in backticks pair; the SARIF rule id still follows the title
+  (known-issues.md).
+- **Hardcoded-value notes keep their `value: ` prefix with the value in a code span;**
+  architecture.md's "Hardcoded values" table unwraps that span before setting the value in
+  its own, so the table reads as before. *Cost if wrong:* none known.

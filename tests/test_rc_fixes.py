@@ -83,8 +83,8 @@ def test_oversized_functions_are_one_finding_per_severity():
     assert [e.path for e in medium.evidence] == ["b.ts", "a.ts", "c.ts"]  # longest first
     assert [e.path for e in high.evidence] == ["d.ts", "e.ts"]
     assert medium.summary.startswith("3 functions are longer than 150 lines")
-    assert "fn_1 in `b.ts` (300 lines)" in medium.summary
-    assert medium.evidence[0].note == "fn_1: 300 lines"
+    assert "`fn_1` in `b.ts` (300 lines)" in medium.summary
+    assert medium.evidence[0].note == "`fn_1`: 300 lines"
 
 
 def test_oversized_files_are_one_finding():

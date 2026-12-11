@@ -289,7 +289,7 @@ def test_install_scripts_list_direct_packages_first_capped_by_max_evidence(tmp_p
     found, _ = _scan(tmp_path, {"package-lock.json": lock}, max_evidence=3)
     f = found[SCRIPTS]
     assert f.severity == Severity.low
-    assert [e.note.split(" ")[0] for e in f.evidence] == ["alpha", "zeta", "aaa"]
+    assert [e.note.split(" ")[0] for e in f.evidence] == ["`alpha`", "`zeta`", "`aaa`"]
     assert "direct" in f.evidence[0].note and "transitive" in f.evidence[2].note
     assert f.evidence[0].line_start == _line(lock, '"node_modules/alpha"')
     assert "5 npm packages" in f.summary and "2 declared" in f.summary
@@ -305,7 +305,7 @@ def test_pnpm_requires_build_is_an_install_script(tmp_path):
             "  /color@4.2.3:\n    resolution: {integrity: sha512-y}\n")
     found, _ = _scan(tmp_path, {"pnpm-lock.yaml": lock})
     f = found[SCRIPTS]
-    assert [e.note.split(" ")[0] for e in f.evidence] == ["sharp"]
+    assert [e.note.split(" ")[0] for e in f.evidence] == ["`sharp`"]
     assert "direct" in f.evidence[0].note
     assert f.evidence[0].line_start == _line(lock, "/sharp@0.33.2:")
 
@@ -344,9 +344,11 @@ def test_lockfile_entries_without_an_integrity_hash_are_counted(tmp_path):
     notes = {e.path: e.note for e in f.evidence}
     # package-lock: core-js and the git package have no integrity; the link is not counted
     assert notes["package-lock.json"].startswith("2 of 5 entries")
-    assert "core-js 3.36.0" in notes["package-lock.json"]
-    assert notes["yarn.lock"].startswith("1 of 3 entries") and "c 1.0.0" in notes["yarn.lock"]
-    assert notes["py/poetry.lock"].startswith("1 of 2") and "bare 2.0" in notes["py/poetry.lock"]
+    assert "`core-js` `3.36.0`" in notes["package-lock.json"]
+    assert (notes["yarn.lock"].startswith("1 of 3 entries")
+            and "`c` `1.0.0`" in notes["yarn.lock"])
+    assert (notes["py/poetry.lock"].startswith("1 of 2")
+            and "`bare` `2.0`" in notes["py/poetry.lock"])
     assert notes["uv/uv.lock"].startswith("1 of 1") and "nohash" in notes["uv/uv.lock"]
     assert notes["rs/Cargo.lock"].startswith("1 of 2") and "nosum" in notes["rs/Cargo.lock"]
     assert "6 of 13" in f.summary and "5 lockfiles" in f.summary
@@ -658,7 +660,7 @@ def test_declaration_line_finds_the_name_as_a_whole_word():
 def test_scanner_text_version_is_bumped_for_the_trust_findings():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
-    assert SCANNER_TEXT_VERSION == "2026-12-11.1"
+    assert SCANNER_TEXT_VERSION == "2026-12-11.2"
 
 
 # --- the other readers ---------------------------------------------------------------------------
@@ -698,10 +700,10 @@ def test_package_lock_v1_yarn_berry_and_pnpm_git_entries(tmp_path):
     assert notes["c/pnpm-lock.yaml"].startswith("1 of 1 entry")
     sources = {(e.path, e.note) for e in found[SOURCES].evidence}
     assert ("a/package-lock.json", "1 package from git or another version-control repository: "
-            "git+https://git.corp.example") in sources
-    assert ("b/yarn.lock", "1 package from a URL: https://cdn.corp.example") in sources
+            "`git+https://git.corp.example`") in sources
+    assert ("b/yarn.lock", "1 package from a URL: `https://cdn.corp.example`") in sources
     assert ("c/pnpm-lock.yaml", "1 package from git or another version-control repository: "
-            "https://github.com") in sources
+            "`https://github.com`") in sources
     assert SECRET not in found[SOURCES].model_dump_json()
 
 
@@ -723,9 +725,9 @@ def test_cargo_lock_v1_checksums_and_poetry_metadata_files(tmp_path):
     assert set(notes) == {"Cargo.lock"} and notes["Cargo.lock"].startswith("1 of 2")
     sources = {(e.path, e.note) for e in found[SOURCES].evidence}
     assert ("Cargo.lock", "1 package from a registry other than the default: "
-            "https://crates.corp.example") in sources
+            "`https://crates.corp.example`") in sources
     assert ("py/poetry.lock", "1 package from a registry other than the default: "
-            "https://pypi.corp.example") in sources
+            "`https://pypi.corp.example`") in sources
 
 
 def test_unreadable_and_oversized_manifests_are_skipped(tmp_path, monkeypatch):
@@ -1025,7 +1027,8 @@ def test_scheme_less_git_specs_never_show_their_credentials(tmp_path):
     found, notes = _scan(tmp_path, {"package.json": pkg})
     assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
     shown = {e.note for e in found[SOURCES].evidence}
-    assert "a: from git or another version-control repository: github:***@org/repo" in shown
+    assert ("`a`: from git or another version-control repository: `github:***@org/repo`"
+            in shown)
     assert any("bitbucket:***@org/repo#main" in n for n in shown)
     assert any("git@github.com:org/h.git" in n for n in shown)  # a fixed user, no secret
     assert provenance.shown("gitlab:u:p@o/r") == "gitlab:***@o/r"
@@ -1182,7 +1185,7 @@ def test_pnpm_v9_url_and_git_keys_never_show_their_credentials(tmp_path, with_na
     secrets = (SECRET, PART_A, PART_B, PART_C, PART_D)
     assert _leaks(found, notes, *secrets) == []
     scripts = {e.note.split(" ")[0] for e in found[SCRIPTS].evidence}
-    assert scripts == {"blob", "gitssh", "gh"}
+    assert scripts == {"`blob`", "`gitssh`", "`gh`"}
     entries = provenance._pnpm_lock(text)
     assert sorted(e.name for e in entries) == sorted(
         ["blob", "under", "paren", "gitssh", "gitplain", "gh", "@scope/scoped"])
@@ -1274,8 +1277,8 @@ def test_scp_style_specs_with_a_password_are_masked_whole(tmp_path):
         d.model_copy(update={"direct": True}) for d in deps]))
     assert _leaks(found, notes, SECRET, PART_A, PART_B) == []
     rows = {(e.path, e.note) for e in found[SOURCES].evidence}
-    assert ("package.json", "b: from git or another version-control repository: "
-            "***@h.example:o/r.git") in rows  # npm reads git over ssh from the scp form
+    assert ("package.json", "`b`: from git or another version-control repository: "
+            "`***@h.example:o/r.git`") in rows  # npm reads git over ssh from the scp form
     assert any(p == "rs/Cargo.toml" and "***@h.example:o/r.git" in n for p, n in rows)
     assert provenance.shown(f"u:{SECRET}@h.example:o/r.git") == "***@h.example:o/r.git"
     assert provenance.spec_kind("npm:lodash@4.17.21", "npm") is None
