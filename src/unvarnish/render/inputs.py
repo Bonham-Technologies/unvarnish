@@ -10,6 +10,7 @@ from unvarnish.analysis.context import context_findings
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import TriageConfig, active_triage
 from unvarnish.phases.base import ToolContext
+from unvarnish.scanners.secrets import redact_model_text
 from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.analysis import ExtractState, Failures, UnitsIndex
 from unvarnish.schemas.delta import Delta
@@ -60,6 +61,16 @@ def _optional[T: BaseModel](path: Path, cls: type[T]) -> T | None:
         return None
 
 
+def _model_findings(path: Path) -> ModelFindings | None:
+    """The model findings, every string passed through the current redactor, as the SARIF
+    and CSV exports pass them: stored text was redacted with the rules of the extract run
+    that wrote it, so a later rule (UNVAR-190) reaches findings.md without asking again."""
+    found = _optional(path, ModelFindings)
+    if found is None:
+        return None
+    return found.model_copy(update={"findings": [redact_model_text(f) for f in found.findings]})
+
+
 def load_render_inputs(ctx: ToolContext) -> RenderInputs:
     p = ctx.paths
     return RenderInputs(
@@ -73,7 +84,7 @@ def load_render_inputs(ctx: ToolContext) -> RenderInputs:
         modules=_optional(p.modules_index, ModulesIndex),
         tool_model=_optional(p.tool_model, ToolModel),
         requirements=_optional(p.capabilities, RequirementsInventory),
-        model_findings=_optional(p.model_findings, ModelFindings),
+        model_findings=_model_findings(p.model_findings),
         failures=_optional(p.failures, Failures),
         ai_usage=_optional(p.ai_usage, AIUsage),
         sensitive_data=_optional(p.sensitive_data, SensitiveData),
