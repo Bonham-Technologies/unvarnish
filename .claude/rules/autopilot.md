@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v83. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v86. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -24,7 +24,7 @@ Each run plays the roles named in its prompt, in the order given.
   steward's sweep where `autopilot.local.md` says so.
 - **social** (bonham-ops only, the Bonham Social project's "social drafts" task, BORG-229): once a week drafts the coming week's social posts as unscheduled
   drafts and starts that week's Post Log page. Writes no code; schedules, publishes and replies to nothing.
-- **hopper** (bonham-ops only, BORG-239): turns plain-language ideas from people and agents into BORG idea tickets with a brief, from a thread when the owner asks. Writes no code and builds nothing.
+- **hopper** (bonham-ops only, BORG-239): turns plain-language ideas from people and agents into BORG idea tickets with a brief, from a thread when the owner asks. Triage writes no code; an idea the owner approves is prototyped only in the hopper's sandbox, never in a repo (BORG-240).
 
 Every steward, builder and dependabot run starts with **Main must stay green** and then
 **Reconcile**, below (a steward off its control-panel days stops first, unless catching up). The scout and social roles skip both. A run cut off by a usage limit follows **Resumed runs** (`control-panel.md`). **Open threads** (BORG-202): every run's or thread's Project thread is the owner's list of what to follow up, so it never resolves itself (`set_thread_resolved`) while anything it produced still waits on the owner: an open PR labelled `needs-owner`, an `ap-decision` ticket or a question it raised that is unanswered, or an owner step it named (a `db push`, a paste, a setting). Its last reply lists each one; it resolves only when each is merged, closed or answered (a later wake that shows this resolves it then) or when it produced none. Finished work is not a resolved thread, and nor is unsubscribing from a PR (**Woken threads**).
@@ -79,11 +79,11 @@ if they arrive, go on and put `Atlassian tools: late` in the summary. If not, wr
   **Refresh** tickets in the role files allow, and the fleet role's **Status** section of "Autopilot control panel". Only the owner edits that page's **Settings**; no run does. The social role writes only its own Post Log pages (`social.md`).
 - **GitHub**: `gh api` REST only. `gh pr …` and GraphQL (`gh api graphql`) are blocked in cloud sessions. In `gh api` paths, `{owner}` and `{repo}` fill in from the
   current repository; the only GitHub MCP tools allowed are `enable_pr_auto_merge` and `disable_pr_auto_merge` (builder step 6). The claude-code-remote tools `add_repo` and `register_repo_root` are allowed only as **Repo runs** say and, read-only, for the fleet and social roles' inputs. `subscribe_pr_activity` and `unsubscribe_pr_activity` are allowed only on a PR the run or thread opened (builder, **Woken threads**). Editing a published GitHub release (its notes, assets or tag) or the repo's immutable-releases setting is the owner's step, never a run's or an agent's (BORG-212); a release workflow's own `gh release create` on a tag push is not an edit, and under immutable releases an asset fix is a new release; on a 403 or other refusal, don't retry: post `blocked <KEY>` in the room (**Agent room**) with the exact text to paste or setting to change, and where. The Claude GitHub App can't read security alerts, so the steward runs its own scanners (**Security sweep**).
-- **No other connector.** A run may be given other connectors, such as Gmail, Google Drive, Supabase or Vercel. Never call their tools, or any Google or Bing API, for any reason, never open the owner's social accounts in a browser, and never reach those accounts or a connector's service through its API, its CLI or a scraping tool instead; the only exceptions are the bullets bonham-ops's own `.claude/rules/autopilot.local.md` lists under **Tools and access: connector exceptions**, and they hold in bonham-ops alone. End every run's summary with the list of other connectors whose tools were present, or "none". (`git`, the verify command, the steward's security scanners and their downloads, reading the public pages `ap-watch` tickets link to, and the scout's web search and page fetches are not connectors and are fine.)
+- **No other connector.** A run may be given other connectors, such as Gmail, Google Drive, Supabase or Vercel. Never call their tools, or any Google or Bing API, for any reason, never open the owner's social accounts in a browser, and never reach those accounts or a connector's service through its API, its CLI or a scraping tool instead; the only exceptions are the bullets bonham-ops's own `.claude/rules/autopilot.local.md` lists under **Tools and access: connector exceptions**, and they hold in bonham-ops alone. End every run's summary with the list of other connectors whose tools were present, or "none". (`git`, the verify command, the steward's security scanners and their downloads, reading the public pages `ap-watch` tickets link to, and the scout's web search and page fetches, and the hopper's when it vets an idea, are not connectors and are fine.)
 - Comments and PRs post under the **owner's own** GitHub and Jira identity, so the author never tells you whether autopilot wrote something. Use the fixed markers in the role files to recognise autopilot's own comments.
 
 **Jira statuses.** The projects have only **To Do**, **In Progress** and **Done**. Use no other status. Labels are free-form: the class labels, `needs-owner`, `needs-operator`,
-`ap-steward-log`, `agent-room`, `ap-asked`, `ap-scout`, `ap-security`, `claude-duet`, `duet`, `duet-verified`, `gpt`, `gpt-brief-suggestion`, `gpt-verified`, `ap-ignore`, `ap-merging`, `needs-review`, `owner-scope`, `ap-site-review`, `ap-seo` and `ap-feature-<slug>` need no setup; a feature label groups a feature's tickets and never replaces a class label.
+`ap-steward-log`, `agent-room`, `ap-asked`, `ap-scout`, `ap-security`, `claude-duet`, `duet`, `duet-verified`, `gpt`, `gpt-brief-suggestion`, `gpt-verified`, `ap-ignore`, `ap-merging`, `needs-review`, `owner-scope`, `ap-site-review`, `ap-seo`, `ap-idea`, `ap-idea-agent`, `ap-idea-build` and `ap-feature-<slug>` need no setup; a feature label groups a feature's tickets and never replaces a class label.
 
 **The GitHub label `needs-owner`** may not exist yet. Before you first apply it in a run, create it; HTTP 422 means it already exists, so carry on:
 
@@ -95,7 +95,7 @@ Apply it with `gh api repos/{owner}/{repo}/issues/{n}/labels -f 'labels[]=needs-
 
 ## Ticket classes
 
-Every ticket carries exactly one class label. The steward log and the rooms (**Agent room**) are the only exceptions.
+Every ticket carries exactly one class label. The steward log, the rooms (**Agent room**) and approved idea tickets (`ap-idea-build`, bonham-ops `hopper.md`) are the only exceptions.
 
 | Label | Meaning | Who acts |
 |---|---|---|
