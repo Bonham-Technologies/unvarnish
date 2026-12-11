@@ -1017,14 +1017,61 @@ def _mask_after_config_key(text: str) -> str:
     return text[:key.end()] + "…[redacted]"
 
 
+# A secret-named key in any file (`DB_PASSWORD=`, `"api_key": `, `--db-password `) and its
+# separator, then the start of its value (UNVAR-190). A key ending in `_FILE` or `_URL` is
+# not secret-named: the key must end in its secret word.
+LINE_KEY_RE = re.compile(
+    rf"(?i)(?<![\w.-])['\"]?(?P<key>[\w.-]{{0,64}}(?:{_CONFIG_KEYS}))['\"]?"
+    r"(?:(?P<op>[ \t]*+(?:=>|[:=]{1,2})[ \t]*+)|(?P<ws>[ \t]++))(?=\S)")
+# A value already redacted: a marker, with a kept prefix such as `sk-a`, or a value masked
+# for a model (`[masked***]`, UNVAR-109) that the model quoted, quoted or not.
+VALUE_MARKER_RE = re.compile(
+    r"(['\"]?)(?:\S{0,4}…\[redacted(?: \d+ chars)?\]|" + MASK_MARKER_RE + r")\1")
+# One shell-style word: unquoted runs, backslash escapes and quoted strings (a doubled
+# quote stays inside); an unclosed quote runs to the end of the line.
+VALUE_WORD_RE = re.compile(
+    r"""(?:[^\s"'\\]++|\\.?|"(?:[^"\\]++|\\.?)*+(?:"|\Z)|'[^']*+(?:'|\Z))++""")
+SHELL_NAME_RE = re.compile(r"[A-Z0-9_.]+")
+
+
+def mask_named_values(line: str) -> str:
+    """`line` with the value of every secret-named key that is not already a redaction
+    marker shown as `…[redacted]` (UNVAR-190): on a line with a reported secret, a value the
+    rules decline (unquoted outside a config file, or quoted with a space) must not show
+    beside it. `KEY=value` and `key: "value"` lose one word; a flag (`--password value`)
+    loses its next word; an upper-case name and a space (Dockerfile `ENV DB_PASSWORD value`)
+    loses the rest of the line, since that is what Docker reads as the value. A lower-case
+    word and a space is prose, not a key."""
+    parts: list[str] = []
+    kept = pos = 0  # line[kept:] is not yet in parts; keys are looked for from pos
+    while (m := LINE_KEY_RE.search(line, pos)) is not None:
+        start = m.end()
+        if (marker := VALUE_MARKER_RE.match(line, start)) is not None:
+            pos = marker.end()
+            continue
+        key = m.group("key")
+        if m.group("ws") is not None and not key.startswith("-"):
+            if SHELL_NAME_RE.fullmatch(key):
+                return "".join(parts) + line[kept:start] + "…[redacted]"
+            pos = m.end("key")
+            continue
+        word = VALUE_WORD_RE.match(line, start)
+        parts += [line[kept:start], "…[redacted]"]
+        kept = pos = word.end() if word is not None else len(line)
+    return "".join(parts) + line[kept:]
+
+
 def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
-    """Redact every matched value on a line. Never returns a line containing a raw value."""
+    """Redact every matched value on a line, and every other secret-named value on it
+    (`mask_named_values`). Never returns a line containing a raw value."""
     matches = list(matches)
     out = line_text
     for m in sorted(matches, key=lambda m: -len(m.raw)):
         rule = _rule(m.rule)
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""
         out = out.replace(m.raw, f"{keep}…[redacted {len(m.raw)} chars]")
+    if matches:
+        out = mask_named_values(out)
     if any(is_config_path(m.path) for m in matches):
         out = _mask_after_config_key(out)
     out = out.strip()[:200]
@@ -1044,17 +1091,29 @@ def clip_masked(text: str, limit: int) -> str:
 
 
 def redact_text(text: str) -> str:
-    """Redact every secret the rules recognise anywhere in free text (model output, notes),
-    and the user and password of every scheme URL (UNVAR-127)."""
+    """Redact every secret the rules recognise anywhere in free text (model output, notes,
+    a line another scanner quotes), and the user and password of every scheme URL
+    (UNVAR-127). Each line holding one, or a model's quote of a value masked for it
+    (`[masked***]`), also has its other secret-named values masked, as in a secrets finding's
+    excerpt (UNVAR-190)."""
     text = mask_userinfo(text)
     matches = scan_text("", text)
-    if not matches:
+    masked = _MASK_MARKER.search(text) is not None
+    if not matches and not masked:
         return text
     out = text
     for m in sorted(matches, key=lambda m: -len(m.raw)):
         rule = _rule(m.rule)
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""
         out = out.replace(m.raw, f"{keep}…[redacted {len(m.raw)} chars]")
+    lines = out.split("\n")
+    # A line holding a value masked for a model is a model's quote of a reported line.
+    reported = {m.line for m in matches if m.line is not None} | (
+        {n for n, line in enumerate(lines, start=1) if _MASK_MARKER.search(line)}
+        if masked else set())
+    for n in reported:
+        lines[n - 1] = mask_named_values(lines[n - 1])
+    out = "\n".join(lines)
     if any(m.raw in out for m in matches):
         return "[text redacted]"
     return out
