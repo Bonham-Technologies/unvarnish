@@ -176,6 +176,16 @@ Findings by remediation effort: S up to half a day, M up to two days, L up to a 
 {% endif %}
 
 {% endif %}
+{% if imports %}
+## Imported scanner results
+
+Results from scanners the client already runs, imported from SARIF files (`unvarnish add-results`, or `scanners.external.sarif` in `engagement.yaml`). Unvarnish did not rerun those scanners; each finding cites the file and line the scanner reported, in our copy of the source.
+
+{% for i in imports %}
+- {{ i.where }}: {{ i.what }}
+{% endfor %}
+
+{% endif %}
 ## Findings
 
 {% if not severity_groups %}

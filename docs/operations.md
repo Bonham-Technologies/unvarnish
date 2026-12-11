@@ -475,6 +475,42 @@ configuration error.
   if a release drops `--x-ignore-semgrepignore-files` (marked internal), the note says
   `sast: not checked (opengrep failed: ...)`.
 
+## SARIF import
+
+- `unvarnish add-results TOOL FILE` copies a SARIF 2.1.0 file into
+  `tools/<tool>/results/added/` under the engagement lock; the next `unvarnish run` (or
+  `run --phase scan`) imports it. The file must be a regular file (not a link, folder or
+  FIFO) of at most 32 MiB, valid JSON, SARIF version 2.1.0 with a `runs` list; anything else
+  is one error line, exit 2, and nothing is stored.
+- Stored names: the file's base name, lower-cased, reduced to `a-z`, `0-9`, `.`, `_` and `-`
+  (other runs become `-`), at most 64 characters, starting with a letter or digit, plus
+  `.sarif`. A name that reduces to nothing is refused: pass `--as NAME`. The same bytes again
+  are "already imported"; different bytes under a stored name are refused unless
+  `--replace`, or kept beside it with `--as`. At most 50 files per folder are read.
+- `--list` shows every stored name with its origin; `--remove NAME` deletes one added file
+  named exactly as `--list` shows it. Config mirrors go by editing the config.
+- `scanners.external.sarif` lists `{tool, file}` entries, `file` relative to the engagement
+  folder. Each scan copies a listed file to `tools/<tool>/results/config/<hash>-<name>.sarif`
+  when its bytes changed, deletes the mirror of an entry that is gone, missing or refused,
+  and notes why under "Not analysed" (naming only the configured path). An absolute path,
+  `..`, `.` or empty segments, a backslash, control characters, a link anywhere on the path,
+  a folder or a FIFO is refused. A change to a listed file or a stored copy reruns the scan.
+- Results become findings only for files of the census: a path is matched as given, else by
+  the longest census path it ends with (so an absolute path from the client's CI matches);
+  no other path is ever opened. Excerpts come from Unvarnish's own copy of the source, never
+  from the SARIF snippet. Results in excluded, vendored or binary files, and results naming
+  no file of the tool, are counted per file under "Not analysed".
+- A result is suppressed when it carries a suppression whose `status` is absent or
+  `accepted`; `underReview` and `rejected` do not count. Suppressed results stay in their
+  rule's finding and are listed per producer in a low "Suppressions in ...'s imported
+  results" finding (band S).
+- Caps per file: 20 runs, 25,000 results, 5,000 rules per tool component; messages 400
+  characters, names 64, versions 32. Past a cap the rest is counted and noted.
+- Findings carry `scanner: external` and tags `group:<hash>`, `sarif`, `producer:<name>`,
+  `producer-version:<version>` and `count:<n>`; a follow-up review matches them by producer
+  and rule. Triage, the brief, `ask` and the SARIF, CSV and document exports take them like
+  any scanner finding.
+
 ## Client exposure
 
 - `client_exposure` treats `src/`, `public/` and `dist/` as browser-facing. For a monorepo or a

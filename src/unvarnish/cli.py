@@ -84,6 +84,7 @@ from unvarnish.phases.compare import (
     stale_comparison_warning,
 )
 from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta
+from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.schemas.analysis import ExtractState, UnitExtraction
@@ -252,6 +253,85 @@ def add(
     console.print(f"Added [bold]{escape(name)}[/bold] ({kind}) at {escape(str(where))}")
     if meta.commit:
         console.print(f"  commit {meta.commit[:12]} on {meta.branch}")
+
+
+def _shown(text: str) -> str:
+    """A line for the console: redacted, hidden characters escaped, markup escaped."""
+    return escape(sarif_import.clean(text, 300))
+
+
+@app.command("add-results")
+def add_results(
+    tool: str = typer.Argument(..., help="The tool the results belong to."),
+    file: Path | None = typer.Argument(None, help="A SARIF 2.1.0 file to import."),
+    replace: bool = typer.Option(False, "--replace",
+                                 help="Overwrite a different file stored under the same name."),
+    as_name: str | None = typer.Option(None, "--as", help="Store the file under this name."),
+    list_: bool = typer.Option(False, "--list", help="List the tool's stored results files."),
+    remove: str | None = typer.Option(None, "--remove",
+                                      help="Delete one added results file, named as --list "
+                                           "shows it."),
+    engagement: Path | None = EngagementOption,
+) -> None:
+    """Import results from a scanner the client already runs (SARIF 2.1.0); the next scan
+    turns them into findings."""
+    actions = sum([file is not None, list_, remove is not None])
+    if actions != 1:
+        err_console.print("[red]error:[/red] pass exactly one of FILE, --list or --remove",
+                          soft_wrap=True, highlight=False)
+        raise typer.Exit(code=2)
+    if (replace or as_name is not None) and file is None:
+        err_console.print("[red]error:[/red] --replace and --as go with FILE", soft_wrap=True,
+                          highlight=False)
+        raise typer.Exit(code=2)
+    eng = _load_engagement(engagement)
+    paths = eng.tool_paths(tool)
+    if tool not in eng.tool_names() or not paths.meta_file.is_file():
+        err_console.print(f"[red]error:[/red] no tool named {_shown(tool)}; add it first "
+                          "with `unvarnish add`", soft_wrap=True, highlight=False)
+        raise typer.Exit(code=2)
+    options = dict(eng.config.scanners.get(sarif_import.NAME, {}))
+    if list_:
+        stored = sarif_import.list_results(paths, options, tool)
+        if not stored:
+            console.print(f"No results files for {escape(tool)}.")
+        for item in stored:
+            origin = item.origin if item.configured is None else (
+                f"config: {_shown(item.configured)}")
+            console.print(f"{escape(item.name)} ({origin})", soft_wrap=True, highlight=False)
+        return
+    with _engagement_lock(eng, "add-results"):
+        if remove is not None:
+            try:
+                removed = sarif_import.remove_result(paths, remove)
+            except sarif_import.AddResultsError as exc:
+                err_console.print(f"[red]error:[/red] {_shown(str(exc))}", soft_wrap=True,
+                                  highlight=False)
+                raise typer.Exit(code=2) from exc
+            if not removed:
+                err_console.print(f"[red]error:[/red] no added results file named "
+                                  f"{_shown(remove)}; see `unvarnish add-results "
+                                  f"{escape(tool)} --list` for the names",
+                                  soft_wrap=True, highlight=False)
+                raise typer.Exit(code=2)
+            console.print(f"Removed {escape(remove)}; the next scan of {escape(tool)} drops "
+                          "its findings.")
+            return
+        assert file is not None
+        try:
+            stored_as, status = sarif_import.add_result(paths, file, name=as_name,
+                                                        replace=replace)
+        except sarif_import.AddResultsError as exc:
+            err_console.print(f"[red]error:[/red] {_shown(str(exc))}", soft_wrap=True,
+                              highlight=False)
+            raise typer.Exit(code=2) from exc
+    if status == "unchanged":
+        console.print(f"{escape(stored_as)} is already imported for {escape(tool)}; nothing "
+                      "changed.")
+    else:
+        console.print(f"{'Replaced' if status == 'replaced' else 'Imported'} "
+                      f"{escape(stored_as)} for {escape(tool)}; the next scan "
+                      f"(`unvarnish run {escape(tool)}`) turns it into findings.")
 
 
 def _select_tools(eng: Engagement, tools: list[str] | None) -> list[str]:
@@ -978,12 +1058,19 @@ def scanners_list(engagement: Path | None = EngagementOption) -> None:
     table = Table("scanner", "category", "options")
     names = []
     for s in load_scanners():
+        if s.name == sarif_import.NAME:  # reserved for the SARIF import (UNVAR-178)
+            continue
         names.append(s.name)
         opts = cfg.scanners.get(s.name, {})
         rendered = escape(", ".join(f"{k}={_option_text(s.name, k, v)}"
                                     for k, v in opts.items())) or "—"
         table.add_row(s.name, str(s.category), rendered)
     console.print(table)
+    external = cfg.scanners.get(sarif_import.NAME, {}) or {}
+    shown = escape(", ".join(f"{k}={v}" for k, v in external.items())) or "—"
+    console.print(f"{sarif_import.LABEL}: imports SARIF 2.1.0 files added with `unvarnish "
+                  f"add-results` or listed in scanners.external.sarif; options: {shown}",
+                  soft_wrap=True, highlight=False)
     for s in load_scanners():
         rules = getattr(s, "rules", None)
         if not isinstance(rules, dict):
