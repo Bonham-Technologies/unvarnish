@@ -1244,3 +1244,61 @@ def test_masking_named_values_stays_linear_on_a_long_line():
         start = time.perf_counter()
         secrets_mod.mask_named_values(line)
         assert time.perf_counter() - start < 1, unit
+
+
+def test_a_model_quote_of_a_masked_line_hides_its_other_values():
+    """A model is shown the reported value as `[masked***]` (UNVAR-109) and told to quote the
+    line as shown, so its quote carries the marker, not the value: the redactor reads the
+    marker as a reported secret and masks the line's other secret-named values (UNVAR-190)."""
+    from unvarnish.scanners.secret_mask import mask_marker
+
+    marker = mask_marker(len(LINE_TOKEN))
+    quoted = f'ENV DB_PASSWORD={LINE_PW} API_TOKEN="{marker}"'
+    assert secrets_mod.redact_text(quoted) == f'ENV DB_PASSWORD=…[redacted] API_TOKEN="{marker}"'
+    assert secrets_mod.redact_text(f"one\n{quoted}\nthree").split("\n")[1] == (
+        f'ENV DB_PASSWORD=…[redacted] API_TOKEN="{marker}"')
+    # a line with no marker and no reported secret is untouched
+    assert secrets_mod.redact_text(f"DB_PASSWORD={LINE_PW}") == f"DB_PASSWORD={LINE_PW}"
+
+
+def test_verify_reads_a_masked_named_value_as_a_redaction():
+    """A model excerpt masked by `mask_named_values` still grounds against its source, and its
+    value is not read as a placeholder (UNVAR-190)."""
+    from unvarnish.phases.verify import _cited_values, is_verbatim
+
+    source = f'FROM alpine\nENV DB_PASSWORD={LINE_PW} API_TOKEN="{LINE_TOKEN}"\n'
+    excerpt = secrets_mod.redact_text(source.splitlines()[1])
+    assert LINE_PW not in excerpt and "…[redacted]" in excerpt
+    assert is_verbatim(excerpt, source)
+    assert _cited_values("DB_PASSWORD=…[redacted]") is None
+
+
+def test_a_stored_model_quote_is_masked_in_findings_md_and_the_sarif(engagement: Engagement,
+                                                                     tmp_path: Path):
+    """Model findings stored before UNVAR-190 are not asked again: findings.md and the
+    exports pass them through the redactor when they are written."""
+    from unvarnish.artifacts import write_artifact
+    from unvarnish.export.findings_data import load_findings, sarif_documents
+    from unvarnish.phases.base import PhaseRunner
+    from unvarnish.phases.render import RenderPhase
+    from unvarnish.scanners.secret_mask import mask_marker
+    from unvarnish.schemas.finding import Category, Evidence, Finding, Source
+    from unvarnish.schemas.verify import ModelFindings
+
+    _scan_pile(engagement, tmp_path, {
+        "Dockerfile": f'FROM alpine\nENV DB_PASSWORD={LINE_PW} API_TOKEN="{LINE_TOKEN}"\n'})
+    ctx = build_context(engagement, "pile")
+    quoted = f'ENV DB_PASSWORD={LINE_PW} API_TOKEN="{mask_marker(len(LINE_TOKEN))}"'
+    stored = Finding(tool="pile", category=Category.security, severity=Severity.high,
+                     title="Hardcoded credentials in the image", summary="Two credentials.",
+                     impact="Anyone with the image has them.", remediation="Use secrets.",
+                     evidence=[Evidence(path="Dockerfile", line_start=2, excerpt=quoted)],
+                     source=Source.model)
+    write_artifact(ctx.paths.model_findings, ModelFindings(tool="pile", findings=[stored]),
+                   produced_by="test", inputs_hash="x")
+    PhaseRunner([RenderPhase()]).run(ctx)
+    doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert "Hardcoded credentials in the image" in doc
+    sarif = json.dumps(sarif_documents("pile", load_findings(ctx.paths)))
+    for text in (doc, sarif):
+        assert LINE_PW not in text

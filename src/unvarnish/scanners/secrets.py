@@ -1023,8 +1023,10 @@ def _mask_after_config_key(text: str) -> str:
 LINE_KEY_RE = re.compile(
     rf"(?i)(?<![\w.-])['\"]?(?P<key>[\w.-]{{0,64}}(?:{_CONFIG_KEYS}))['\"]?"
     r"(?:(?P<op>[ \t]*+(?:=>|[:=]{1,2})[ \t]*+)|(?P<ws>[ \t]++))(?=\S)")
-# A value already redacted: a marker, with a kept prefix such as `sk-a`, quoted or not.
-VALUE_MARKER_RE = re.compile(r"(['\"]?)\S{0,4}…\[redacted(?: \d+ chars)?\]\1")
+# A value already redacted: a marker, with a kept prefix such as `sk-a`, or a value masked
+# for a model (`[masked***]`, UNVAR-109) that the model quoted, quoted or not.
+VALUE_MARKER_RE = re.compile(
+    r"(['\"]?)(?:\S{0,4}…\[redacted(?: \d+ chars)?\]|" + MASK_MARKER_RE + r")\1")
 # One shell-style word: unquoted runs, backslash escapes and quoted strings (a doubled
 # quote stays inside); an unclosed quote runs to the end of the line.
 VALUE_WORD_RE = re.compile(
@@ -1091,11 +1093,13 @@ def clip_masked(text: str, limit: int) -> str:
 def redact_text(text: str) -> str:
     """Redact every secret the rules recognise anywhere in free text (model output, notes,
     a line another scanner quotes), and the user and password of every scheme URL
-    (UNVAR-127). Each line holding one also has its other secret-named values masked, as in
-    a secrets finding's excerpt (UNVAR-190)."""
+    (UNVAR-127). Each line holding one, or a model's quote of a value masked for it
+    (`[masked***]`), also has its other secret-named values masked, as in a secrets finding's
+    excerpt (UNVAR-190)."""
     text = mask_userinfo(text)
     matches = scan_text("", text)
-    if not matches:
+    masked = _MASK_MARKER.search(text) is not None
+    if not matches and not masked:
         return text
     out = text
     for m in sorted(matches, key=lambda m: -len(m.raw)):
@@ -1103,7 +1107,11 @@ def redact_text(text: str) -> str:
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""
         out = out.replace(m.raw, f"{keep}…[redacted {len(m.raw)} chars]")
     lines = out.split("\n")
-    for n in {m.line for m in matches if m.line is not None}:
+    # A line holding a value masked for a model is a model's quote of a reported line.
+    reported = {m.line for m in matches if m.line is not None} | (
+        {n for n, line in enumerate(lines, start=1) if _MASK_MARKER.search(line)}
+        if masked else set())
+    for n in reported:
         lines[n - 1] = mask_named_values(lines[n - 1])
     out = "\n".join(lines)
     if any(m.raw in out for m in matches):

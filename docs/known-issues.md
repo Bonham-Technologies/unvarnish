@@ -154,7 +154,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no
   built-in rule or gitleaks recognises (a password passed to a function with no
   secret-named key, a value split across string fragments) still reaches the model, and so
-  does a value of under 8 characters where no rule matched it. A multi-line gitleaks match
+  does a value of under 8 characters where no rule matched it. A model can repeat such a
+  value: its quote of a line that holds a masked value has the line's other secret-named
+  values masked (UNVAR-190), but the value named in prose, or a quote of the line without
+  the masked part, is not. A multi-line gitleaks match
   is masked from its StartLine to its EndLine, at most 200 lines; a private key
   is masked from its header to its END line (at most 200 lines below it) only when the
   built-in rule reports it. Scanner findings in prompts (prose facts, `ask` results) keep

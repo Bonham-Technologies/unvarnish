@@ -3495,9 +3495,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   a harmless value after such a key (`password: str = ...` in a type annotation) is masked
   on a line that already holds a secret, and a lower-case word and a space in prose is not
   read as a key.
-- **Stored model text is not redacted again.** `MODEL_TEXT_REDACTION` stays, so no
-  extract unit is asked again: the model is shown source with its secrets masked
-  (UNVAR-109), and the SARIF and CSV exports and the rendered prose pass `redact_text` when
-  they are written. *Cost if wrong:* a model-written line that repeats an unreported value
-  beside a reported one keeps it in the stored model findings, and in findings.md, until
-  extract reruns for another reason; the exports mask it.
+- **A model's quote of a masked line is masked the same way, and stored model text is
+  redacted when it is written out, not asked again.** The model is shown the reported value
+  as `[masked***]` (UNVAR-109) but an unreported one in clear, and quotes the line as shown,
+  so `redact_text` treats a line holding that marker as a reported line. The SARIF and CSV
+  exports, the rendered prose and now findings.md pass model findings through `redact_text`
+  when they are written, so findings stored before this change are masked without a model
+  call; `MODEL_TEXT_REDACTION` stays, since it re-asks only units with URL credentials.
+  `verify` reads `…[redacted]` as a redaction, so a masked excerpt still grounds against its
+  source. *Cost if wrong:* the stored model findings keep such a value until extract reruns
+  for another reason (no document shows it), and a model that names the unreported value in
+  prose, or quotes the line without its marker, is not masked (see UNVAR-109's known issue).
