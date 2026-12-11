@@ -14,6 +14,8 @@ from unvarnish.scanners.base import ScanContext, Scanner
 from unvarnish.scanners.cwe import CWE_RULES
 from unvarnish.scanners.duplication import NAME as DUPLICATION
 from unvarnish.scanners.effort import EFFORT_RULES
+from unvarnish.scanners.external import NAME as EXTERNAL
+from unvarnish.scanners.external import external_inputs_digest, run_import
 from unvarnish.scanners.sensitive_data import NAME as SENSITIVE_DATA
 from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, is_evidence_path
 from unvarnish.schemas.git import GitStats
@@ -26,8 +28,8 @@ from unvarnish.util.plural import is_are, plural
 # text or findings (UNVAR-57, UNVAR-67, UNVAR-81, UNVAR-82, UNVAR-90, UNVAR-91, UNVAR-92,
 # UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-136,
 # UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176,
-# UNVAR-177).
-SCANNER_TEXT_VERSION = "2026-12-10.3"
+# UNVAR-177, UNVAR-178).
+SCANNER_TEXT_VERSION = "2026-12-10.4"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -101,8 +103,13 @@ class ScanPhase:
     def __init__(self, scanners: Sequence[Scanner] | None = None) -> None:
         self._scanners = list(scanners) if scanners is not None else None
 
-    def scanners(self) -> list[Scanner]:
+    def _all_scanners(self) -> list[Scanner]:
         return self._scanners if self._scanners is not None else load_scanners()
+
+    def scanners(self) -> list[Scanner]:
+        """The scanners to run. A plugin named `external` is left out: the name is reserved
+        for the SARIF import (UNVAR-178), which runs after them."""
+        return [s for s in self._all_scanners() if s.name != EXTERNAL]
 
     def _artifacts(self, ctx: ToolContext) -> list[Path]:
         return [ctx.paths.census, ctx.paths.metrics, ctx.paths.git, ctx.paths.dependencies]
@@ -118,8 +125,14 @@ class ScanPhase:
         extra = [digest(dict(ctx.config.scanners.get(s.name, {})), ctx.engagement.root)
                  for s in self.scanners()
                  if (digest := getattr(s, "inputs_digest", None)) is not None]
+        # The SARIF import (UNVAR-178): its options and every file it reads. Never raises.
+        external_options = dict(ctx.config.scanners.get(EXTERNAL, {}))
+        external = external_inputs_digest(ctx.engagement.root, ctx.paths, ctx.tool,
+                                          external_options)
         return hash_inputs([hash_files(self._artifacts(ctx)), ",".join(names), options, bands,
-                            cwes, SCANNER_TEXT_VERSION, *[e for e in extra if e]])
+                            cwes, SCANNER_TEXT_VERSION, *[e for e in extra if e],
+                            json.dumps(external_options, sort_keys=True, default=str),
+                            external])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
         # An inventory is written only when its scanner is registered (UNVAR-91, UNVAR-100).
@@ -143,6 +156,9 @@ class ScanPhase:
         oversized_functions: dict[str, int] = {}
         run_names: list[str] = []
         inventories: dict[str, object] = {}
+        if any(s.name == EXTERNAL for s in self._all_scanners()):
+            notes.append(f"scanner plugin '{EXTERNAL}' ignored: the name is reserved for SARIF "
+                         "import")
         for scanner in self.scanners():
             run_names.append(scanner.name)
             sctx = ScanContext(
@@ -165,6 +181,21 @@ class ScanPhase:
                 skipped.append(SkippedScanner(name=scanner.name, error=repr(exc)))
             notes.extend(getattr(scanner, "notes", None) or [])
 
+        # Results files from the client's own scanners (UNVAR-178), after the scanners and in
+        # their own guard: a broken import is recorded, never fatal.
+        imports = []
+        try:
+            outcome = run_import(ScanContext(
+                tool=ctx.tool, source_root=ctx.source_root, census=census, metrics=metrics,
+                git=git, dependencies=deps,
+                options=dict(ctx.config.scanners.get(EXTERNAL, {})),
+                engagement_root=ctx.engagement.root), ctx.paths)
+            findings.extend(outcome.findings)
+            notes.extend(outcome.notes)
+            imports = outcome.imports
+        except Exception as exc:
+            skipped.append(SkippedScanner(name=EXTERNAL, error=repr(exc)))
+
         # Each inventory (the AI services, UNVAR-91; sensitive data, UNVAR-100) is absent when
         # its scanner did not run or failed, which the documents show as "not checked", never
         # as an empty inventory.
@@ -179,7 +210,7 @@ class ScanPhase:
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,
                               scanners_run=run_names, notes=notes, coverage=coverage,
                               coverage_files=coverage_files,
-                              oversized_functions=oversized_functions)
+                              oversized_functions=oversized_functions, imports=imports)
         write_artifact(ctx.paths.scanner_findings, out, produced_by=self.name,
                        inputs_hash=self.inputs_hash(ctx))
         return PhaseResult(

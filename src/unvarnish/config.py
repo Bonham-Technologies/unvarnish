@@ -61,6 +61,9 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     "deployment_exposure": {"compose": True, "dockerfile": True, "kubernetes": True,
                             "terraform": True, "github_actions": True, "gitlab_ci": True,
                             "ignore_rules": [], "max_evidence": 25, "include_tests": False},
+    # SARIF import (UNVAR-178), not a registered scanner: `sarif` lists {tool, file} entries,
+    # each file relative to the engagement folder.
+    "external": {"sarif": [], "max_evidence": 25},
     # Field-name patterns (UNVAR-100): engagement.yaml merges into the bundled set.
     "sensitive_data": {"patterns": bundled_sensitive_patterns(), "include_tests": False},
 }
@@ -560,11 +563,21 @@ class EngagementConfig(BaseModel):
     @classmethod
     def _merge_scanner_defaults(cls, v: Any) -> Any:
         from unvarnish.scanners.effort import validate_effort_overrides  # import cycle
+        from unvarnish.scanners.external import (  # import cycle
+            validate_external_effort,
+            validate_sarif_entries,
+        )
 
         if v is not None and not isinstance(v, dict):
             return v  # the field's own type check names scanners (UNVAR-50)
-        return validate_effort_overrides(deep_merge(copy.deepcopy(DEFAULT_SCANNER_OPTIONS),
-                                                    v or {}))
+        merged = validate_effort_overrides(deep_merge(copy.deepcopy(DEFAULT_SCANNER_OPTIONS),
+                                                      v or {}))
+        external = merged.get("external")
+        if isinstance(external, dict) and "sarif" in external:
+            validate_sarif_entries(external["sarif"])
+        if isinstance(external, dict):
+            validate_external_effort(external.get("effort"))
+        return merged
 
 
 def user_config_path() -> Path:
@@ -622,6 +635,9 @@ def load_config(engagement_file: Path) -> EngagementConfig:
 
 
 FREE_FORM = {"scanners"}  # scanner options are each scanner's own
+# Options checked by their own validator, not by their default's type: the SARIF import's
+# list of {tool, file} entries (UNVAR-178).
+OWN_CHECK = {("external", "sarif")}
 
 
 def _option_type(default: Any) -> tuple[str, Any] | None:
@@ -651,7 +667,7 @@ def scanner_option_problems(scanners: dict[str, Any]) -> list[tuple[str, str]]:
         if not isinstance(options, dict):
             continue
         for key, default in defaults.items():
-            if key not in options:
+            if key not in options or (scanner, key) in OWN_CHECK:
                 continue
             kind = _option_type(default)
             if kind is None:

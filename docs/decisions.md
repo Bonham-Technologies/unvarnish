@@ -3429,3 +3429,57 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   record's id and summary, the other ids are made up. *Cost if wrong:* if osv-scanner emits
   MAL records in another shape, the test passes while a real run does not; the parser reads
   only ids and aliases, which every OSV record has.
+
+## SARIF import (UNVAR-178)
+
+- **An importer, not a registered scanner (owner's choice, option A: full SARIF import).**
+  `scanners/external.py` runs after the registered scanners, in its own guard, and adds its
+  findings and notes to `scanner-findings.json`, which already feeds triage, the baseline
+  delta, the brief, `ask` and the exports. The registry, `EFFORT_RULES` and the README's
+  Scanners table are unchanged; `scanners list` prints an "external (SARIF import)" line and
+  a plugin named `external` is ignored with a note. *Cost if wrong:* the import has no rule
+  table in `scanners list`, and its effort band is set in the importer, not the table.
+- **Titles hold only charset-limited names, in code spans.** ``Imported scanner result:
+  `<producer>` rule `<rule id>` ``: the producer keeps `[A-Za-z0-9._-]`, the rule id
+  `[A-Za-z0-9._:/@+-]`, anything else `_`, at most 64 characters, empty `unknown`. Finding
+  ids, the baseline match, the SARIF export's rule id and the executive summary's headline
+  findings all read the title, so file-authored text (rule names, messages) stays out of
+  them and out of every prose prompt; it goes in the summary and evidence notes only, and
+  impact and remediation are fixed text. Neither part can hold a backtick, and the producer
+  has no `:`, `/`, `@` or `+`, so no part renders as a link. *Cost if wrong:* changing this
+  format changes every imported finding's id, so a baseline and its triage entries no longer
+  match the new ids (the group match by producer and rule still pairs them in the delta).
+- **Every other string is untrusted text.** Each is put on one line, its hidden characters
+  (UNVAR-92) and control characters shown as `[U+XXXX]`, redacted by the secrets rules,
+  capped (messages 400, names 64, versions 32), then escaped with `plain_text`, UNVAR-135's
+  inline Markdown escaper, or set in a code span; notes are built the same way. Only the
+  first 4,096 characters of a string are read, and a word that limit cuts is dropped, so a
+  secret cut short (too short to redact) never shows in part. *Cost if
+  wrong:* the exports show the escaping backslashes (known-issues.md).
+- **Severity from `security-severity`, else `level`.** A finite score (the result's, then the
+  rule's), clamped to 0-10: 9 and up critical, 7 high, 4 medium, above 0 low; otherwise the
+  level (the result's, the rule's default, else SARIF's default `warning`): error high,
+  warning medium, note and none low. A group takes its worst. *Cost if wrong:* a producer
+  whose scores mean something else (not CVSS-like) is rated off; triage re-rates it.
+- **Suppressions count only when accepted or without a status.** SARIF's `underReview` and
+  `rejected` are not suppressions in force. A suppressed result stays in its rule's finding,
+  marked, and each producer with any gets one low finding listing them, band S. *Cost if
+  wrong:* a suppression under review is not listed as one; its result is still reported.
+- **Paths select census files only.** A location is percent-decoded once; only no scheme or
+  `file:` is read; control characters, backslashes and empty, `.` or `..` segments are
+  refused; the path itself, else the longest census path it ends with, is the file. Nothing
+  is opened through a SARIF path. *Cost if wrong:* see known-issues.md (another repository's
+  file of the same relative name).
+- **Default effort band M** for a rule's finding (`scanners.external.effort.rule` overrides),
+  S for the suppressions finding (`...effort.suppression`); any other key under
+  `scanners.external.effort` fails the configuration, as a built-in scanner's typo does. *Cost if wrong:* an imported rule
+  whose fix is larger shows as M until re-rated.
+- **Config-listed files are copied, not read in place.** Mirrors in `results/config/` are
+  named by a hash of the configured path, rewritten when the bytes differ and deleted when the
+  entry, or its file, goes; `add-results` copies live in `results/added/`, so pruning one
+  never touches the other. *Cost if wrong:* a large SARIF file is stored twice.
+- **One file's failure is that file's note.** Each results file is read inside its own guard:
+  an unexpected error, including a run date whose offset carries it past the date range in
+  UTC, becomes "was not imported" for that file (its type name only), and the other files'
+  findings still import. *Cost if wrong:* a file that a parser bug trips is skipped whole, not
+  partly imported.

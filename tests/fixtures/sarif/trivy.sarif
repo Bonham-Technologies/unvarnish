@@ -1,0 +1,64 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "fullName": "Trivy Vulnerability Scanner",
+          "informationUri": "https://github.com/aquasecurity/trivy",
+          "name": "Trivy",
+          "rules": [
+            {
+              "id": "CVE-2023-32681",
+              "name": "LanguageSpecificPackageVulnerability",
+              "shortDescription": {"text": "python-requests: Unintended leak of Proxy-Authorization header"},
+              "fullDescription": {"text": "Requests is a HTTP library. Since Requests 2.3.0, Requests has been leaking Proxy-Authorization headers to destination servers when redirected to an HTTPS endpoint."},
+              "defaultConfiguration": {"level": "warning"},
+              "helpUri": "https://avd.aquasec.com/nvd/cve-2023-32681",
+              "help": {"text": "Vulnerability CVE-2023-32681\nSeverity: MEDIUM\nPackage: requests\nFixed Version: 2.31.0"},
+              "properties": {"precision": "very-high", "security-severity": "6.1", "tags": ["vulnerability", "security", "MEDIUM"]}
+            },
+            {
+              "id": "DS002",
+              "name": "Misconfiguration",
+              "shortDescription": {"text": "Image user should not be 'root'"},
+              "fullDescription": {"text": "Running containers with 'root' user can lead to a container escape situation."},
+              "defaultConfiguration": {"level": "error"},
+              "helpUri": "https://avd.aquasec.com/misconfig/ds002",
+              "help": {"text": "Misconfiguration DS002\nType: Dockerfile Security Check\nSeverity: HIGH"},
+              "properties": {"precision": "very-high", "security-severity": "8.0", "tags": ["misconfiguration", "security", "HIGH"]}
+            }
+          ],
+          "version": "0.50.1"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "CVE-2023-32681",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {"text": "Package: requests\nInstalled Version: 2.25.0\nVulnerability CVE-2023-32681\nSeverity: MEDIUM\nFixed Version: 2.31.0"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "requirements.txt", "uriBaseId": "ROOTPATH"}, "region": {"startLine": 2, "startColumn": 1, "endLine": 2, "endColumn": 1}}, "message": {"text": "requirements.txt: requests@2.25.0"}}]
+        },
+        {
+          "ruleId": "DS002",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {"text": "Artifact: Dockerfile\nType: dockerfile\nVulnerability DS002\nSeverity: HIGH\nMessage: Specify at least 1 USER command in Dockerfile with non-root user as argument"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "Dockerfile", "uriBaseId": "ROOTPATH"}, "region": {"startLine": 1, "startColumn": 1, "endLine": 1, "endColumn": 1}}, "message": {"text": "Dockerfile"}}]
+        },
+        {
+          "ruleId": "CVE-2023-32681",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {"text": "Package: requests\nInstalled Version: 2.25.0\nVulnerability CVE-2023-32681\nSeverity: MEDIUM\nFixed Version: 2.31.0"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "node_modules/leftpad/index.js", "uriBaseId": "ROOTPATH"}, "region": {"startLine": 1, "startColumn": 1, "endLine": 1, "endColumn": 1}}, "message": {"text": "node_modules/leftpad/index.js"}}]
+        }
+      ],
+      "columnKind": "utf16CodeUnits",
+      "originalUriBaseIds": {"ROOTPATH": {"uri": "file:///home/runner/work/acme/acme/"}},
+      "invocations": [{"executionSuccessful": true, "startTimeUtc": "2026-11-28T09:15:00Z", "endTimeUtc": "2026-11-28T09:15:42Z"}]
+    }
+  ]
+}

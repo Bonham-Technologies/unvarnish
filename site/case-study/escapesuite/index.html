@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Case study: we ran Unvarnish on our own product | Unvarnish</title>
+    <meta name="description" content="A real, unattended Unvarnish review of ESCAPE Suite, our own product: what it found, what a reviewer changed, and what Unvarnish got wrong.">
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)">
+    <link rel="canonical" href="https://unvarnish.tech/case-study/escapesuite/">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <meta property="og:title" content="We ran Unvarnish on our own product">
+    <meta property="og:description" content="What it found, what a reviewer changed, and what Unvarnish got wrong.">
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="https://unvarnish.tech/case-study/escapesuite/">
+    <meta property="og:image" content="https://unvarnish.tech/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Unvarnish: the unvarnished truth about internally built software">
+    <meta property="og:site_name" content="Unvarnish">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="preload" href="/fonts/archivo-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="top">
+    <div class="container bar">
+        <a class="logo" href="/" aria-label="Unvarnish, by Bonham Technologies"><b>UNVARNISH</b><span>by Bonham Technologies</span></a>
+        <nav aria-label="Main">
+            <ul class="nav-links">
+                <li><a href="/#finds">What it finds</a></li>
+                <li><a href="/#how">How it works</a></li>
+                <li><a href="/#run">Run it</a></li>
+                <li><a href="/demo/">Demo</a></li>
+                <li><a href="/case-study/escapesuite/" aria-current="page">Case study</a></li>
+            </ul>
+        </nav>
+    </div>
+</header>
+
+<main id="main">
+    <section class="page-head">
+        <div class="container">
+            <p class="eyebrow">Case study · December 2026</p>
+            <h1>We ran Unvarnish on <em>our own product</em></h1>
+            <p class="lede">ESCAPE Suite is our browser-based screen recorder and video editor.
+                It has about 110,000 lines of code, written mostly by AI coding agents. We
+                pointed Unvarnish at it and let it run unattended. It took 31 minutes and about
+                $39 of Anthropic API usage. It wrote an architecture document, a
+                requirements document, a findings report and a leadership brief. Here is what
+                it found, what it got wrong, and what we changed because of it.</p>
+            <div class="downloads">
+                <a class="btn btn-primary" href="https://bonham.tech/samples/escapesuite-sample-report-2026-12.pdf">Read the sample report (PDF)</a>
+            </div>
+        </div>
+    </section>
+
+    <section class="section">
+        <div class="container narrow prose">
+            <h2>The run</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th scope="col">Measure</th><th scope="col">Value</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>Code reviewed</td><td><a href="https://github.com/Bonham-Technologies/ESCAPESUITE/tree/f7e321cb4c4b532c1e4c61999cd4146e5acbcc62">ESCAPE Suite at commit f7e321c</a>, 1,548 files</td></tr>
+                        <tr><td>Unvarnish</td><td>0.1.1 from <code>main</code> at 15e0547; the report re-rendered at ba571f1 after a fix</td></tr>
+                        <tr><td>Models</td><td>Claude Sonnet 5.5 to read the code, Claude Opus 5.5 to summarise and check</td></tr>
+                        <tr><td>Tokens</td><td>20.9 million</td></tr>
+                        <tr><td>Cost</td><td>$39.12 at most, including the re-renders after review (cache writes priced as input)</td></tr>
+                        <tr><td>Time</td><td>27.5 minutes for the analysis, 3 more for the PDF, Word, SARIF and CSV exports</td></tr>
+                        <tr><td>Where it ran</td><td>A MacBook, with the API key kept in the macOS Keychain</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <section class="section alt">
+        <div class="container narrow prose">
+            <h2>What it found</h2>
+            <p>Unvarnish found no critical issues and three high ones. All three concern how
+                the product is built, not security holes:</p>
+            <ul class="caveats">
+                <li>One author accounts for 99% of the changed lines.</li>
+                <li>Five functions run past 150 lines. The longest, the export dialog, is 1,451
+                    lines.</li>
+                <li>Sixteen files run past 1,500 lines.</li>
+            </ul>
+            <p>Below those, 95 medium findings held real work. We filed these from the
+                report:</p>
+            <ul class="caveats">
+                <li>Crash recovery could delete an unfinished recording when its journal
+                    couldn't be read.</li>
+                <li>A keyboard shortcut could act on stale clip data.</li>
+                <li>Converting a recording could hang on a webcam track that never loads.</li>
+                <li>CI ran no secret scan on pull requests.</li>
+                <li>A release workflow put step output straight into shell and JavaScript.</li>
+                <li>The Node.js version reaches end of life on 30 April 2027.</li>
+            </ul>
+        </div>
+    </section>
+
+    <section class="section">
+        <div class="container narrow prose">
+            <h2>What a reviewer changed</h2>
+            <p>Unvarnish's report is a starting point for a consultant, not a verdict. We
+                checked every high and medium security finding against the code, then used
+                Unvarnish's reviewer triage to record what we decided. We dismissed 8 findings
+                and moved 51 from medium to low, each with a written reason:</p>
+            <ul class="caveats">
+                <li>The five "credential-like values" were test fixtures and placeholders, not
+                    credentials.</li>
+                <li>Some findings described design documents and plans as if they were shipped
+                    code.</li>
+                <li>Some described documented, deliberate design choices. Examples are the
+                    local-only render server and the embedding API's trust model; the hosted
+                    site refuses to be framed by other sites.</li>
+            </ul>
+            <p>The brief now puts nothing in "fix now" and 98 items in "fix before
+                scaling".</p>
+        </div>
+    </section>
+
+    <section class="section alt">
+        <div class="container narrow prose">
+            <h2>What Unvarnish got wrong, and what we're fixing in it</h2>
+            <p>A first pass with the scanners alone read test fixtures as secrets and a
+                source folder named <code>build</code> as build output. We fixed both in
+                Unvarnish before the full run. The full run showed us more weak spots, and we
+                filed each one as an Unvarnish ticket:</p>
+            <ul class="caveats">
+                <li>It reads design documents as code. About a quarter of the high and medium
+                    findings rested only on plans in <code>docs/</code>.</li>
+                <li>It reports one root cause many times. One embedding design choice showed up
+                    about 20 times.</li>
+                <li>Its cost estimate ran low: the dry run said $34, and extraction used 42%
+                    more tokens than estimated.</li>
+                <li>It counted a scanner-ignore file as a secret, and the summary then said a
+                    secret was present when none was. We fixed this one before publishing.</li>
+                <li>A reviewer can't add a note to a finding without changing its
+                    severity.</li>
+            </ul>
+        </div>
+    </section>
+
+    <section class="section">
+        <div class="container narrow prose">
+            <h2>About the top finding</h2>
+            <p>The "one author" finding is accurate about git, but there is more to it. Our AI
+                agents commit under the owner's identity, so git sees one person. The point
+                still stands: one human holds the knowledge of how the product works, and that
+                is the risk to fix.</p>
+            <h2>See the report</h2>
+            <p>The full sample report is on bonham.tech:
+                <a href="https://bonham.tech/samples/escapesuite-sample-report-2026-12.pdf">Sample Unvarnish report</a>
+                (PDF, the leadership brief and the findings report).</p>
+        </div>
+    </section>
+</main>
+
+<footer class="foot">
+    <div class="container foot-bar">
+        <p>© 2026 Bonham Technologies, LLC</p>
+        <p><a href="https://github.com/Bonham-Technologies/unvarnish">GitHub</a> · <a href="https://bonham.tech/">bonham.tech</a></p>
+    </div>
+</footer>
+</body>
+</html>

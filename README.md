@@ -94,6 +94,43 @@ Deterministic, no model needed; options live under `scanners:` in `engagement.ya
 | `hidden_text` | characters that display as nothing: bidirectional controls (Trojan Source), Unicode tag characters and long runs of variation selectors or private-use characters (high), zero-width characters (medium) in source and config; bidirectional controls or tag characters (high) and zero-width characters (medium) in any directory or file name, one finding each listing the paths; any of them in an AI rule file (`.cursorrules`, `.windsurfrules`, `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`, `.cursor/rules/`, `.claude/` and others, high); and MCP configs that start a server from an unpinned package or a piped download (review). Shown as `[U+XXXX]` escapes, never raw, in every document, export and model prompt | `long_run`, `max_evidence`, `include_tests` |
 | `sast` | code-level flaws (SQL injection, `eval` of request input and whatever else your rules cover) from [Opengrep](https://github.com/opengrep/opengrep), when `opengrep` is on PATH and `rules` names a local rules directory; otherwise listed as not checked. Local rules only, never a registry; one finding per rule, excerpts redacted; `.semgrepignore` files and `nosem` comments are disregarded and reported as suppressions | `rules`, `max_evidence` |
 
+### Results from the client's own scanners
+
+The client may already run scanners such as Trivy, Checkov, CodeQL or Bandit. Import their
+SARIF 2.1.0 output and the next scan turns it into findings beside Unvarnish's own:
+
+```bash
+unvarnish add-results alpha trivy.sarif            # copied into tools/alpha/results/added/
+unvarnish add-results alpha codeql.sarif --as codeql-nightly
+unvarnish add-results alpha trivy.sarif --replace  # a newer file under a stored name
+unvarnish add-results alpha --list                 # stored names, added and from the config
+unvarnish add-results alpha --remove trivy.sarif   # an exact name from --list
+```
+
+Or list files in `engagement.yaml`, relative to the engagement folder; each scan copies them
+into `tools/<tool>/results/config/` and picks up a changed file:
+
+```yaml
+scanners:
+  external:
+    sarif:
+      - {tool: alpha, file: scans/alpha/trivy.sarif}
+    max_evidence: 25
+```
+
+One finding per producer and rule ("Imported scanner result: `Trivy` rule `DS002`"), with the
+producer's name and version, the rule, each `file:line` and the scanner's message; severity
+from the result's or rule's `security-severity` (9 critical, 7 high, 4 medium, above 0 low),
+else its `level` (error high, warning medium, note low); CWE ids from the rule's CWE tags;
+effort band M (`scanners.external.effort.rule` sets another). Results in files the census
+excludes, or naming no file of the tool, are counted under "Not analysed"; results the
+client's scan suppressed stay in their rule's finding and are listed in a "Suppressions in
+`<producer>`'s imported results" finding. findings.md lists each imported file with its tool,
+version and run date. Every string from a SARIF file is redacted and escaped, a file over
+32 MiB or one that is not SARIF 2.1.0 is a note, and the name `external` is reserved for
+this import (`unvarnish scanners list` shows it as "external (SARIF import)"). Details:
+`docs/operations.md`, "SARIF import".
+
 ## Model configuration
 
 Without a model configured, `unvarnish run` still produces the scanner-based `findings.md` and

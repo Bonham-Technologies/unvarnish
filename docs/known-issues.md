@@ -570,6 +570,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-94] Batch mode has not run against the live Message Batches API. Structured output
   (`output_config.format`), `effort` and `cache_control` inside a batch request's params, and
   the shapes of its results, are checked only against fakes built from the SDK's own types.
+- [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
+  SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
+  `a \[b\](c)`. The documents render it as written.
+- [UNVAR-178] The scan's inputs hash reads at most 256 MiB of SARIF per tool; past that, a
+  file counts by its name, size and modification time, so an edit that keeps both is missed
+  until `run --phase scan --force`. The config mirror itself always compares the bytes.
+- [UNVAR-178] A SARIF path that is not a census path is matched by the longest census path
+  it ends with, so a result for another repository's `src/app.py` lands on this tool's
+  `src/app.py` when the client's file names the wrong tool.
 
 ## Fixed
 
