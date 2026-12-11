@@ -39,9 +39,9 @@ from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, CensusTotals, Dependencies, Metrics
 
 FIXTURE = Path(__file__).parent / "data" / "osv" / "malicious-packages.json"
-TINY = "Known malicious package: @ctrl/tinycolor 4.1.1"
-COLOUR = "Known malicious package: colour-helpers 2.0.7"
-REQESTS = "Known malicious package: reqests 2.31.0"
+TINY = "Known malicious package: `@ctrl/tinycolor` `4.1.1`"
+COLOUR = "Known malicious package: `colour-helpers` `2.0.7`"
+REQESTS = "Known malicious package: `reqests` `2.31.0`"
 PACKAGE_LOCK = """{
   "name": "tool",
   "lockfileVersion": 3,
@@ -153,9 +153,9 @@ def test_malicious_advisories_are_not_folded_into_the_grouped_advisory_finding(t
     root = _tool_root(tmp_path)
     found = _findings(root)
     grouped = [f for f in found.values() if f.title.startswith("Known vulnerabilities in")]
-    assert sorted(f.title for f in grouped) == ["Known vulnerabilities in flask 2.3.2",
-                                                "Known vulnerabilities in reqests 2.31.0"]
-    reqests = found["Known vulnerabilities in reqests 2.31.0"]
+    assert sorted(f.title for f in grouped) == ["Known vulnerabilities in `flask` `2.3.2`",
+                                                "Known vulnerabilities in `reqests` `2.31.0`"]
+    reqests = found["Known vulnerabilities in `reqests` `2.31.0`"]
     assert reqests.severity == Severity.high
     assert "GHSA-7h5r-q3xw-c4m9" in reqests.summary
     for f in grouped:
@@ -186,7 +186,7 @@ def test_malicious_findings_are_not_ordered_by_epss(tmp_path):
     deps = _deps(root, advisories)
     deps.exploit_data_date = fetched
     found = _findings(root, deps)
-    flask = found["Known vulnerabilities in flask 2.3.2"]
+    flask = found["Known vulnerabilities in `flask` `2.3.2`"]
     assert flask.severity == Severity.critical and "known-exploited" in flask.tags
     ordered = sorted(found.values(), key=finding_order)
     assert {f.title for f in ordered[:3]} == {COLOUR, REQESTS, TINY}
@@ -343,7 +343,7 @@ def _now():
 def test_scanner_text_version_is_bumped_so_scans_rerun_once():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
-    assert SCANNER_TEXT_VERSION == "2026-12-10.4"
+    assert SCANNER_TEXT_VERSION == "2026-12-11.2"
 
 
 def test_dismissing_a_malicious_package_takes_its_kev_advisory_out_of_the_count(tmp_path):

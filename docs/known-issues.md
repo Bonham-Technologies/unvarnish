@@ -579,6 +579,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-178] A SARIF path that is not a census path is matched by the longest census path
   it ends with, so a result for another repository's `src/app.py` lands on this tool's
   `src/app.py` when the client's file names the wrong tool.
+- [UNVAR-192] Repository text in scanner findings is set as code spans or escaped before it
+  is stored, so the SARIF and CSV exports (and `ask`) show the backticks around package
+  names and versions, and the backslashes in an escaped git author name or commit message
+  (`jane\_doe`). Finding ids for "Known vulnerabilities in", "Known malicious package:" and
+  "Dependency licence outside the allowlist:" changed with their titles: a baseline still
+  matches them on title and path, but a `triage` entry keyed by an old id no longer applies.
 
 ## Fixed
 

@@ -64,7 +64,8 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     shared code (UNVAR-136), the code spans around file names in summaries (UNVAR-131), the
     CWE ids on the meta line (UNVAR-95) and the churn hotspots (UNVAR-177: the "Where change
     concentrates" table, the low "Oversized file that changes often" finding and the
-    comparison's "Hotspot files" row).
+    comparison's "Hotspot files" row), and the code spans around package names, versions and
+    function names (UNVAR-192).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()

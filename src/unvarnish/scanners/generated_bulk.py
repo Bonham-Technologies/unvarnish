@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from unvarnish.render.markdown import plain_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
@@ -22,11 +23,13 @@ class GeneratedBulkScanner:
         share = f", {bulk / everything:.0%} of all changed lines" if everything else ""
         trailers = g.ai_fingerprints.coauthor_trailers
         ai = (" The history carries AI co-author trailers ("
-              + ", ".join(f"{name} ×{n}" for name, n in trailers.items())
+              + ", ".join(f"{plain_text(name)} ×{n}" for name, n in trailers.items())
               + "), consistent with generated code committed in bulk.") if trailers else ""
+        # author and message are the repository's: plain text, never Markdown (UNVAR-192)
         evidence = [Evidence(path=".", note=(
-            f"{c.sha[:12]} {c.date.date()} {c.author}: +{c.lines_added:,} -{c.lines_deleted:,} "
-            f"in {plural(c.files, 'file')}: {c.message_head[:80]}")) for c in commits[:MAX_LISTED]]
+            f"{c.sha[:12]} {c.date.date()} {plain_text(c.author)}: +{c.lines_added:,} "
+            f"-{c.lines_deleted:,} in {plural(c.files, 'file')}: "
+            f"{plain_text(c.message_head[:80])}")) for c in commits[:MAX_LISTED]]
         return [Finding(
             tool=ctx.tool, category=self.category, severity=Severity.medium,
             title="Bulk commits",

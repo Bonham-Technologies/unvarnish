@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.secrets import mask_userinfo, redact_text, shannon_entropy
@@ -489,10 +490,11 @@ class HardcodedInfraScanner:
             # in an output shows no excerpt, only the value and "in cell output".
             evidence = [Evidence(path=p, cell=cell, line_start=n, line_end=n,
                                  excerpt=None if output else scrub_text(t.strip())[:200] or None,
-                                 note=f"value: {redact_text(v)}"
+                                 note=f"value: {code_span(redact_text(v))}"
                                       + (OUTPUT_NOTE if output else ""))
                         for v, p, cell, n, t, output in located[:max_evidence]]
-            sample = redact_text(", ".join(list(values)[:5]))
+            # values are the repository's: code spans, so a URL is no link (UNVAR-192)
+            sample = ", ".join(code_span(redact_text(v)) for v in list(values)[:5])
             # Evidence rows are occurrences (a line with two values has two); the cap counts them.
             shown = (f" Showing the first {max_evidence} of {len(located)} occurrences."
                      if len(located) > max_evidence else "")

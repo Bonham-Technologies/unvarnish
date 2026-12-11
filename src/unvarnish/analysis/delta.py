@@ -147,7 +147,7 @@ def _snapshot(tool: str, info: BaselineInfo, findings: list[Finding]) -> Baselin
 
 # Part of the render phase's inputs hash when there is a baseline: bump it whenever a change to
 # the matching changes what a delta says, so a resumed run re-renders delta.json (UNVAR-49).
-MATCH_VERSION = "2026-11-13.1"
+MATCH_VERSION = "2026-12-11.1"
 
 # Findings written before scanners tagged their groups (UNVAR-49), recognised by scanner and
 # title: the oversized titles follow the count. hardcoded_infra's groups carry their kind in a
@@ -207,9 +207,16 @@ def _near(b: Finding, c: Finding, drift: int) -> int | None:
     return d if d <= drift else None
 
 
+def _title_key(title: str) -> str:
+    """A title without its code-span backticks: the dependency titles set package names and
+    versions as code spans since UNVAR-192, so a baseline written before still matches."""
+    return title.replace("`", "")
+
+
 def _same_place(b: Finding, c: Finding, drift: int) -> int | None:
     """Same title and path, within the drift, and not two different secrets."""
-    if b.title != c.title or b.evidence[0].path != c.evidence[0].path:
+    if (_title_key(b.title) != _title_key(c.title)
+            or b.evidence[0].path != c.evidence[0].path):
         return None
     fb, fc = _fingerprint(b), _fingerprint(c)
     if fb and fc and fb != fc:
