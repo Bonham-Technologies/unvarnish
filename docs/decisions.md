@@ -3551,3 +3551,13 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Hardcoded-value notes keep their `value: ` prefix with the value in a code span;**
   architecture.md's "Hardcoded values" table unwraps that span before setting the value in
   its own, so the table reads as before. *Cost if wrong:* none known.
+
+## unvarnish.tech: the raw demo report stays out of search (UNVAR-160)
+
+- **`noindex` on the report files, not an edited report page.** The `.md` and `.pdf` are
+  served `noindex`, the `.html` `noindex, nofollow`, and the sitemap lists only the pages
+  written for the site (with no hand-typed `lastmod`). The other route, keeping the `.html`
+  indexed with a site title, header and `nofollow` links, would mean editing a report the
+  site publishes as the run wrote it. The walkthrough at `/demo/` stays the indexed proof and
+  links to all three files. *Cost if wrong:* the report itself no longer appears in search;
+  undo by removing its header entry and adding its URL back to the sitemap.

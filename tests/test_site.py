@@ -232,6 +232,41 @@ def test_security_txt_names_a_contact_that_expires_within_a_year():
     assert f"Canonical: {SITE_URL}/.well-known/security.txt" in text
 
 
+def _robots_tags(path: str) -> list[str]:
+    """The X-Robots-Tag values vercel.json sends for a path (every matching entry applies)."""
+    config = json.loads((SITE / "vercel.json").read_text(encoding="utf-8"))
+    tags = []
+    for entry in config["headers"]:
+        # Vercel sources are path-to-regexp; the ones here are plain regexes as well.
+        if re.fullmatch(entry["source"], path):
+            tags += [h["value"] for h in entry["headers"] if h["key"] == "X-Robots-Tag"]
+    return tags
+
+
+def test_raw_demo_report_files_are_kept_out_of_search():
+    # UNVAR-160: the report's .md and .pdf duplicate its .html, and the .html is the run's
+    # output unedited (no site header, a generated title, 26 links copied from NodeGoat), so
+    # all three are served noindex and the walkthrough at /demo/ is the indexed page.
+    for name in ("nodegoat-findings.md", "nodegoat-findings.pdf"):
+        tags = _robots_tags(f"/demo/{name}")
+        assert any("noindex" in t for t in tags), name
+        assert not any("nofollow" in t for t in tags), name
+    html = _robots_tags("/demo/nodegoat-findings.html")
+    assert any("noindex" in t and "nofollow" in t for t in html)
+    robots = (SITE / "robots.txt").read_text(encoding="utf-8")
+    # A crawler must be allowed to fetch the files to see the header at all.
+    disallowed = re.findall(r"(?im)^Disallow:\s*(\S+)", robots)
+    assert not any("/demo/".startswith(d) or d.startswith("/demo") for d in disallowed)
+
+
+def test_no_sitemap_page_is_served_noindex_and_none_has_a_typed_lastmod():
+    sitemap = (SITE / "sitemap.xml").read_text(encoding="utf-8")
+    for loc in re.findall(r"<loc>([^<]+)</loc>", sitemap):
+        assert not any("noindex" in t for t in _robots_tags(urlparse(loc).path)), loc
+    # UNVAR-160: hand-typed dates went stale; with none, crawlers use their own.
+    assert "<lastmod>" not in sitemap
+
+
 def test_every_sitemap_page_names_itself_as_canonical():
     # BORG-96: `bin/seo-check` SEO-9 failed on demo/nodegoat-findings.html (no canonical tag).
     locs = re.findall(r"<loc>([^<]+)</loc>", (SITE / "sitemap.xml").read_text(encoding="utf-8"))
