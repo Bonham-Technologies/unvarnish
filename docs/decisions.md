@@ -3488,9 +3488,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 
 - **A failed structured call charges what it spent, in the phase's own ledger entry.**
   `StructuredOutputError` and `ModelRefusal` carry the usage of the whole conversation (both
-  attempts, a doubled-room retry and the repair call, up to the refusal); every model phase,
-  `ask` and the `config check` probe add it to the budget and to the same ledger entry and
-  artifact `usage` as the phase's successful calls, with no "failed" flag. `failures.json`
+  attempts, a doubled-room retry and the repair call, up to the refusal); every model phase
+  and `ask` add it to the budget and to the same ledger entry and artifact `usage` as the
+  phase's successful calls, with no "failed" flag. The `config check` probe has no budget and
+  writes it to its ledger entry only. `failures.json`
   records it per failure as an optional `usage` (absent in older records). The cap therefore
   trips on failures alone. *Cost if wrong:* `unvarnish cost` cannot split failed spend from
   useful spend; `failures.json` holds the per-item figure if that is ever needed.
