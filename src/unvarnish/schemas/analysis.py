@@ -152,6 +152,9 @@ class FailureRecord(BaseModel):
     path: str | None = None
     error: str
     attempts: int = 1
+    # Tokens the failed call spent (UNVAR-191); None for a failure that made no model call,
+    # and in records written before it.
+    usage: Usage | None = None
 
 
 class Failures(BaseModel):

@@ -17,6 +17,9 @@ FAILING = "File: static/index.html\\nUnit: script_block render"  # this unit nev
 BROKEN = "not json at all"
 LATER = ("rollup_modules", "rollup_tool", "verify", "render")
 ANSWER_FAILING = {"on": False}  # let the failing unit succeed, as a model might on another effort
+# The failing unit's conversation (two attempts and the repair call, 120 tokens each) is never
+# cached, so every run sends it again and pays for it (UNVAR-191); every other unit is cached.
+FAILING_UNIT_TOKENS = 3 * 120
 
 
 def _configure(eng, fake, effort: str) -> None:
@@ -63,10 +66,12 @@ def test_reverting_the_effort_with_a_failing_unit_reruns_the_rollups(ingested, f
     state = read_artifact(paths.extract_state, ExtractState)
     assert state.data.units_failed > 0 and state.meta.inputs_hash == ""
     _run(eng, fake_llm, "high")                            # B
-    _run(eng, fake_llm, "high")                            # B again: zero usage
-    assert read_artifact(paths.extract_state, ExtractState).data.usage.total() == 0
+    _run(eng, fake_llm, "high")                            # B again: only the failing unit
+    usage = read_artifact(paths.extract_state, ExtractState).data.usage
+    assert usage.total() == FAILING_UNIT_TOKENS
     _run(eng, fake_llm, "low")                             # back to A, from the response cache
-    assert read_artifact(paths.extract_state, ExtractState).data.usage.total() == 0
+    usage = read_artifact(paths.extract_state, ExtractState).data.usage
+    assert usage.total() == FAILING_UNIT_TOKENS
 
     statuses = _statuses(paths)
     assert statuses["extract"][0] != "skipped", statuses["extract"]
@@ -137,7 +142,7 @@ def test_a_failed_units_stale_artifact_enters_the_digest(ingested, fake_llm):
     _always(fake_llm)
     paths = eng.tool_paths(tool)
     _run(eng, fake_llm, "low")
-    _run(eng, fake_llm, "low")                             # zero usage
+    _run(eng, fake_llm, "low")                             # only the failing unit's usage
     _run(eng, fake_llm, "low")                             # rollups settled
     assert _statuses(paths)["rollup_modules"] == ("skipped", "fresh")
     ANSWER_FAILING["on"] = True
@@ -150,5 +155,5 @@ def test_a_failed_units_stale_artifact_enters_the_digest(ingested, fake_llm):
         ANSWER_FAILING["on"] = False
     _run(eng, fake_llm, "low")                             # the unit fails again
     state = read_artifact(paths.extract_state, ExtractState)
-    assert state.data.units_failed > 0 and state.data.usage.total() == 0
+    assert state.data.units_failed > 0 and state.data.usage.total() == FAILING_UNIT_TOKENS
     assert _statuses(paths)["rollup_modules"] != ("skipped", "fresh")

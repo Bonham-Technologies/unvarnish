@@ -41,13 +41,17 @@ log = logging.getLogger("unvarnish.structured")
 
 
 class StructuredOutputError(BackendError):
-    def __init__(self, attempts: int, last_error: str, last_text: str) -> None:
+    def __init__(self, attempts: int, last_error: str, last_text: str, *,
+                 usage: Usage | None = None) -> None:
         super().__init__(
             f"structured output failed after {attempts} attempts: {last_error[:200]}"
         )
         self.attempts = attempts
         self.last_error = last_error
         self.last_text = last_text
+        # Every call of the failed conversation, retries and repair included: the tokens were
+        # spent, so the caller charges them to the budget and the ledger (UNVAR-191).
+        self.usage = usage or Usage()
 
 
 @dataclass
@@ -282,7 +286,7 @@ def _complete_structured[T: BaseModel](
         resp = backend.complete(req_n)
         usage = usage + resp.usage
         if resp.refusal_category is not None or resp.stop_reason == "refusal":
-            raise ModelRefusal(resp.refusal_category)
+            raise ModelRefusal(resp.refusal_category, usage=usage)
         try:
             parsed = _parse(model_cls, resp.text, resp.stop_reason, reasoning=resp.reasoning,
                             backend=backend.name)
@@ -305,7 +309,7 @@ def _complete_structured[T: BaseModel](
         forget = getattr(backend, "forget", None)
         if callable(forget):
             forget(sent)
-        raise StructuredOutputError(2, last_error, "")
+        raise StructuredOutputError(2, last_error, "", usage=usage)
 
     repair = CompletionRequest(
         system=REPAIR_SYSTEM,
@@ -318,7 +322,7 @@ def _complete_structured[T: BaseModel](
     resp = backend.complete(repair)
     usage = usage + resp.usage
     if resp.refusal_category is not None:
-        raise ModelRefusal(resp.refusal_category)
+        raise ModelRefusal(resp.refusal_category, usage=usage)
     try:
         parsed = _parse(model_cls, resp.text, resp.stop_reason)
         return StructuredResult(parsed, usage, 3, resp.text)
@@ -326,4 +330,4 @@ def _complete_structured[T: BaseModel](
         forget = getattr(backend, "forget", None)
         if callable(forget):  # a failed conversation must not be pinned by the cache
             forget(sent)
-        raise StructuredOutputError(3, str(exc)[:1500], resp.text) from exc
+        raise StructuredOutputError(3, str(exc)[:1500], resp.text, usage=usage) from exc

@@ -86,6 +86,8 @@ Prices are per model, so mixed-model runs cost correctly:
 
 Use `unvarnish run --dry-run` for a per-phase token estimate before spending, and set
 `budget.max_tokens` for unattended runs; a capped run exits 3 and resumes on the next `run`.
+The cap and `unvarnish cost` count failed calls too: retries, repair calls and refusals spend
+tokens whether or not the item succeeds (UNVAR-191).
 The dry run lists each stale phase and every phase downstream of it, so it may list a phase
 the real run then skips because its inputs came out unchanged. Freshness follows content, not
 timestamps (UNVAR-34): after a `git checkout`, a re-clone or a `touch` that leaves the files'

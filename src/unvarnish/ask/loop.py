@@ -180,7 +180,10 @@ def run_question(eng: Engagement, backend: Backend, tools: AskTools, index: AskI
             res = complete_structured(backend, build_ask_request(system, messages, effort),
                                       AskStep)
         except (ModelRefusal, StructuredOutputError) as exc:
-            result.steps.append(StepRecord(kind="error", result_preview=str(exc)[:PREVIEW_CHARS]))
+            result.usage = result.usage + exc.usage  # a failed call still spent its tokens
+            budget.add(exc.usage)
+            result.steps.append(StepRecord(kind="error", result_preview=str(exc)[:PREVIEW_CHARS],
+                                           usage=exc.usage))
             result.answer = f"No answer: {exc}"
             return result
         except BackendError as exc:
