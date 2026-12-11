@@ -12,8 +12,8 @@ launch is a recorded walkthrough plus static sample output, with no live model c
 | `site.css` | Styles, built on the Bonham Technologies design system (see Design, below) |
 | `fonts/` | Archivo and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font Licence texts |
 | `og-image.png`, `favicon.svg` | Link-preview image (1200×630) and icon, both drawn from the stripped-layers motif |
-| `robots.txt`, `sitemap.xml` | Crawling |
-| `vercel.json` | Security headers and CSP, and the ignored-build step |
+| `robots.txt`, `sitemap.xml` | Crawling: the sitemap lists the pages, with no hand-typed dates |
+| `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, and the ignored-build step |
 | `.vercelignore` | Keeps this README off the deployed site |
 
 ## Design (UNVAR-74)
@@ -74,6 +74,14 @@ The repository went public on 2026-11-18 (UNVAR-37). The licence section and bot
 `https://github.com/Bonham-Technologies/unvarnish`, and
 `test_every_page_links_the_public_repository` keeps it that way.
 
+## Search (UNVAR-160)
+
+The three report files in `demo/` are the run's output unedited: the `.md` and `.pdf`
+duplicate the `.html`, and the `.html` has a generated title, no site header and links
+copied from NodeGoat's own report. `vercel.json` serves the `.md` and `.pdf` with
+`X-Robots-Tag: noindex` and the `.html` with `noindex, nofollow`, and `sitemap.xml` leaves
+them out. The walkthrough at `/demo/` is the indexed page and links to all three.
+
 ## Refreshing the demo
 
 The demo was recorded on 2026-11-22 with Unvarnish at `main`, gitleaks 8.30.1 and
@@ -91,7 +99,7 @@ from `docker/weasyprint.txt` (the image's, so the PDF is tagged) for the exports
 
 Copy `tools/nodegoat/docs/findings.md` and the two exports into `demo/`, add the canonical
 link and description lines after the author meta in `nodegoat-findings.html`'s head (the
-search checks need them; the export does not write them), paste the new
+export does not write them), paste the new
 terminal output and the report's summary, remediation outlook and first critical finding
 into `demo/index.html`, and update the four numbers in `index.html`'s demo section;
 `tests/test_site.py` fails until they match the report. It also fails when the scanner table

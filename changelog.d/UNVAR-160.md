@@ -1,0 +1,1 @@
+- unvarnish.tech: the raw demo report files (Markdown, PDF and HTML) are served `noindex`, the HTML report `nofollow` too, and the sitemap drops the report and its hand-typed dates, so search lands on the walkthrough (UNVAR-160)
