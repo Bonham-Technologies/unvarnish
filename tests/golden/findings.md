@@ -136,7 +136,7 @@ Database connection string with embedded password found in `app.py`. The value i
 
 `maintainability` · source: scanner (oversized_files) · effort: L · id `e1809cafbfc34103`
 
-process_everything in `app.py` is 3,002 lines (threshold 150).
+`process_everything` in `app.py` is 3,002 lines (threshold 150).
 
 **Impact.** A function this long cannot be unit tested or reasoned about; defects hide in it.
 
@@ -145,7 +145,7 @@ process_everything in `app.py` is 3,002 lines (threshold 150).
 **Effort.** L: restructure a function far beyond any reviewable size (scanner rule oversized_files.very_large_function)
 
 **Evidence.**
-- `app.py:7-3008` (process_everything: 3,002 lines)
+- `app.py:7-3008` (`process_everything`: 3,002 lines)
 
 #### Hardcoded credential
 
@@ -322,7 +322,7 @@ No CI pipeline definition was found.
 **Effort.** S: commit a lockfile or pin versions (scanner rule dependencies.unpinned)
 
 **Evidence.**
-- `requirements.txt` (unpinned: requests >=2.31)
+- `requirements.txt` (unpinned: `requests` `>=2.31`)
 
 #### Mixed responsibilities
 

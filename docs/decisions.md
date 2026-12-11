@@ -3484,6 +3484,74 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   findings still import. *Cost if wrong:* a file that a parser bug trips is skipped whole, not
   partly imported.
 
+## Every secret-named value on a reported line is masked (UNVAR-190)
+
+- **A reported line hides every value after a secret-named key, in any file.** Once a
+  secret is found on a line, the excerpt (and any line another scanner quotes through
+  `redact_text`) shows each other value after a key ending in a secret word as
+  `…[redacted]`: one shell word after `=`, `:` or a flag, the rest of the line after an
+  upper-case name and a space, as Docker reads `ENV KEY value`. A value that is already a
+  redaction marker is kept, so the reported value still shows its length. *Cost if wrong:*
+  a harmless value after such a key (`password: str = ...` in a type annotation) is masked
+  on a line that already holds a secret, and a lower-case word and a space in prose is not
+  read as a key.
+- **A model's quote of a masked line is masked the same way, and stored model text is
+  redacted when it is written out, not asked again.** The model is shown the reported value
+  as `[masked***]` (UNVAR-109) but an unreported one in clear, and quotes the line as shown,
+  so `redact_text` treats a line holding that marker as a reported line. The SARIF and CSV
+  exports, the rendered prose and now findings.md pass model findings through `redact_text`
+  when they are written, so findings stored before this change are masked without a model
+  call; `MODEL_TEXT_REDACTION` stays, since it re-asks only units with URL credentials.
+  `verify` reads `…[redacted]` as a redaction, so a masked excerpt still grounds against its
+  source. *Cost if wrong:* the stored model findings keep such a value until extract reruns
+  for another reason (no document shows it), and a model that names the unreported value in
+  prose, or quotes the line without its marker, is not masked (see UNVAR-109's known issue).
+
+## Failed calls are charged (UNVAR-191)
+
+- **A failed structured call charges what it spent, in the phase's own ledger entry.**
+  `StructuredOutputError` and `ModelRefusal` carry the usage of the whole conversation (both
+  attempts, a doubled-room retry and the repair call, up to the refusal); every model phase
+  and `ask` add it to the budget and to the same ledger entry and artifact `usage` as the
+  phase's successful calls, with no "failed" flag. The `config check` probe has no budget and
+  writes it to its ledger entry only. `failures.json`
+  records it per failure as an optional `usage` (absent in older records). The cap therefore
+  trips on failures alone. *Cost if wrong:* `unvarnish cost` cannot split failed spend from
+  useful spend; `failures.json` holds the per-item figure if that is ever needed.
+- **Only these two exceptions carry usage.** A transport error (`BackendError`, an outage, an
+  interrupt while waiting for a model slot) raised on a conversation's second or third call
+  still loses the earlier calls' tokens. *Cost if wrong:* a run that fails mid-conversation on
+  the network under-reports by at most two calls per item.
+
+## Repository text in scanner findings (UNVAR-192)
+
+- **A name or value the vetted repository chose goes through `code_span`; prose it chose
+  goes through `plain_text`.** Package names, versions, constraints and licence expressions
+  (every dependency rule, titles included), routes and credential keys (client exposure),
+  hardcoded values (note and summary), function names (oversized files) and end-of-life
+  declarations are code spans; git author names and commit messages (bus factor, bulk
+  commits) are escaped plain text, since a name reads oddly in code. A name like
+  `[Fix now](https://evil.example/fix)` then shows as written and no export holds an `<a>`
+  built from it. `code_span` writes a backtick as an apostrophe, as UNVAR-131 does; no
+  longer-fence helper exists and one was not added. Advisory ids, summaries and ecosystems
+  come from the advisory databases and stay as they were. `SCANNER_TEXT_VERSION` is
+  2026-12-11.2. *Cost if wrong:* a backtick in a package name reads as an apostrophe.
+- **Titles change, ids do not; the baseline title match ignores backticks.** "Known
+  vulnerabilities in", "Known malicious package:" and "Dependency licence outside the
+  allowlist:" now hold code spans, and the finding id hashes the title, so each sets its id
+  from the title as written before (`Known vulnerabilities in <name> <version>`, the raw
+  text) with the same tool, category and first evidence: the id is the one earlier versions
+  gave, and a `triage` entry (UNVAR-132) and a baseline keep applying. The delta's title and
+  path match compares titles without backticks (`MATCH_VERSION` 2026-12-11.1) for the one
+  case the id cannot cover, a malicious package whose declaration line moved, against a
+  baseline written before. *Cost if wrong:* the id no longer follows the shown title for
+  these three (a future change to their wording must keep the raw form); two titles that
+  differ only in backticks pair; the SARIF rule id still follows the title
+  (known-issues.md).
+- **Hardcoded-value notes keep their `value: ` prefix with the value in a code span;**
+  architecture.md's "Hardcoded values" table unwraps that span before setting the value in
+  its own, so the table reads as before. *Cost if wrong:* none known.
+
 ## unvarnish.tech: the raw demo report stays out of search (UNVAR-160)
 
 - **`noindex` on the report files, not an edited report page.** The `.md` and `.pdf` are

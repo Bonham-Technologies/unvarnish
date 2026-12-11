@@ -63,7 +63,7 @@ def test_advisories_are_grouped_per_package():
     findings = DependenciesScanner().run(ctx_with(deps))
     assert len(findings) == 1
     f = findings[0]
-    assert f.title == "Known vulnerabilities in flask 2.3.2" and f.severity == Severity.high
+    assert f.title == "Known vulnerabilities in `flask` `2.3.2`" and f.severity == Severity.high
     assert "GHSA-1" in f.summary and "GHSA-2" in f.summary
     assert f.evidence[0].path == "requirements.txt" and "GHSA-2" in f.evidence[0].note
 

@@ -293,7 +293,7 @@ def test_annotate_marks_kev_and_epss_per_advisory(tmp_path: Path):
 
 def test_kev_advisory_is_critical_and_shows_known_exploited(tmp_path: Path):
     findings, scanner = _scan(_deps(_bundle(tmp_path)))
-    log4j = findings["Known vulnerabilities in log4j-core 2.14.1"]
+    log4j = findings["Known vulnerabilities in `log4j-core` `2.14.1`"]
     assert log4j.severity == Severity.critical
     assert "Known exploited (CISA KEV, added 2021-12-10)" in log4j.summary
     assert "EPSS 94.36%, percentile 99.97" in log4j.summary
@@ -306,7 +306,7 @@ def test_kev_advisory_is_critical_and_shows_known_exploited(tmp_path: Path):
 
 def test_epss_orders_advisories_but_never_changes_severity(tmp_path: Path):
     findings, _ = _scan(_deps(_bundle(tmp_path)))
-    req = findings["Known vulnerabilities in requests 2.0.0"]
+    req = findings["Known vulnerabilities in `requests` `2.0.0`"]
     assert req.severity == Severity.medium  # EPSS 0.5 is shown, not a severity
     s = req.summary
     assert s.index("GHSA-bbbb") < s.index("GHSA-aaaa") < s.index("PYSEC-2020-1")
@@ -365,7 +365,7 @@ def test_truncated_scores_are_unreadable_not_partial(tmp_path: Path):
 def test_old_bundle_adds_a_note_and_still_marks(tmp_path: Path):
     deps = _deps(_bundle(tmp_path))
     findings, scanner = _scan(deps, today=FETCHED + timedelta(days=45))
-    assert findings["Known vulnerabilities in log4j-core 2.14.1"].severity == Severity.critical
+    assert findings["Known vulnerabilities in `log4j-core` `2.14.1`"].severity == Severity.critical
     assert len(scanner.notes) == 1
     assert scanner.notes[0].startswith(
         f"dependencies: exploit data dated {FETCHED.isoformat()} is 45 days old, older than "
@@ -393,12 +393,12 @@ def test_refreshed_bundle_rerates_without_a_new_identity(tmp_path: Path):
     no_kev = {**KEV, "vulnerabilities": KEV["vulnerabilities"][1:]}
     before, _ = _scan(_deps(_bundle(tmp_path / "old", kev=no_kev)))
     after, _ = _scan(_deps(_bundle(tmp_path / "new")))
-    title = "Known vulnerabilities in log4j-core 2.14.1"
+    title = "Known vulnerabilities in `log4j-core` `2.14.1`"
     assert before[title].severity == Severity.high and after[title].severity == Severity.critical
     assert before[title].id == after[title].id
     entries = match_findings(list(before.values()), list(after.values()), drift=50)
     statuses = {e.finding.title: e.status.value for e in entries}
-    assert statuses == {title: "changed", "Known vulnerabilities in requests 2.0.0":
+    assert statuses == {title: "changed", "Known vulnerabilities in `requests` `2.0.0`":
                         "persistent"}
     changed = next(e for e in entries if e.status.value == "changed")
     assert _delta_row(changed)["change"] == "re-rated from high"
@@ -457,7 +457,8 @@ def test_exploit_data_reaches_every_output(engagement, monkeypatch, tmp_path: Pa
     assert "EPSS 0.04%, percentile 10" in req["Description"]
     sarif = findings_data.sarif_documents("svc", findings)[0]
     rules = sarif["runs"][0]["tool"]["driver"]["rules"]
-    props = {rules[r["ruleIndex"]]["shortDescription"]["text"].split(" ")[3]: r["properties"]
+    props = {rules[r["ruleIndex"]]["shortDescription"]["text"].split(" ")[3].strip("`"):
+             r["properties"]
              for r in sarif["runs"][0]["results"] if "exploits" in r["properties"]}
     log4j = props["log4j-core"]["exploits"][0]
     assert log4j == {"advisory": "GHSA-jfh8-c2jp-5v3q", "cves": ["CVE-2021-44228"],

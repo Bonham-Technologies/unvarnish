@@ -547,7 +547,7 @@ class EndOfLifeScanner:
         decls = sorted(decls, key=lambda d: (d.path, d.line or 0, d.what))
         evidence = []
         for d in decls[:MAX_EVIDENCE]:
-            parts = [d.what]
+            parts = [code_span(d.what)]  # the repository's own text (UNVAR-192)
             if d.ranged and d.version:
                 lowest = ".".join(str(p) for p in d.version)
                 parts.append(f"a range, judged by its lowest allowed version, {lowest}")

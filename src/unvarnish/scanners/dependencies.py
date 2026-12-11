@@ -25,6 +25,7 @@ from unvarnish.schemas.finding import (
     Finding,
     Severity,
     Source,
+    compute_finding_id,
 )
 from unvarnish.schemas.inventory import DependencyRecord
 from unvarnish.util.plural import is_are, plural, pluralize
@@ -106,6 +107,21 @@ def is_pinned(rec: DependencyRecord) -> bool:
     if rec.ecosystem == "maven":
         return not any(t in c for t in ("[", "(", "LATEST", "RELEASE"))
     return True
+
+
+def _pkg(name: str, version: str | None = None) -> str:
+    """A package name and version from the vetted repository as code spans (UNVAR-192): a
+    name the repository chose, such as `[Fix now](https://...)`, never becomes a link, an
+    image or emphasis in a document."""
+    return code_span(name) + (f" {code_span(version)}" if version else "")
+
+
+def _kept_id(ctx: ScanContext, category: Category, raw_title: str,
+             evidence: Evidence) -> str:
+    """The id from the title as written before its names became code spans (UNVAR-192). The
+    id hashes the title, and a reviewer's triage (UNVAR-132) and a baseline are keyed by id,
+    so a finding keeps the id it had: `raw_title` is the old text, never shown."""
+    return compute_finding_id(ctx.tool, category, raw_title, evidence)
 
 
 def _severity(value: str | None) -> Severity:
@@ -217,9 +233,10 @@ class DependenciesScanner:
         for h in hits:
             words = provenance.KIND_WORDS[h.kind]
             if h.lockfile:
-                note = f"{plural(h.count, 'package')} from {words}: {h.shown}"
+                note = f"{plural(h.count, 'package')} from {words}: {code_span(h.shown)}"
             else:
-                note = f"{h.name + ': ' if h.name else ''}from {words}: {h.shown}"
+                note = (f"{code_span(h.name) + ': ' if h.name else ''}from {words}: "
+                        f"{code_span(h.shown)}")
             evidence.append(Evidence(path=h.path, line_start=h.line, line_end=h.line,
                                      note=note))
         limit = self._max_evidence(ctx)
@@ -277,9 +294,8 @@ class DependenciesScanner:
                          "`npm ci --ignore-scripts` and allow scripts only for the packages that "
                          "need them (pnpm's `onlyBuiltDependencies`, or an allowlist tool)."),
             evidence=[Evidence(path=path, line_start=e.line, line_end=e.line,
-                               note=f"{e.name} {e.version or ''} "
-                                    f"({'direct' if e.direct else 'transitive'})".replace(
-                                        "  ", " "))
+                               note=f"{_pkg(e.name, e.version)} "
+                                    f"({'direct' if e.direct else 'transitive'})")
                       for path, e in found[:limit]],
             source=Source.scanner, scanner=self.name, tags=["install-scripts", f"count:{n}"],
             **rule_effort(ctx, self.name, "install_scripts"),
@@ -295,8 +311,7 @@ class DependenciesScanner:
             missing += len(bare)
             if not bare:
                 continue
-            listed = ", ".join(f"{e.name} {e.version}" if e.version else e.name
-                               for e in bare[:MAX_LISTED])
+            listed = ", ".join(_pkg(e.name, e.version) for e in bare[:MAX_LISTED])
             extra = f" (+{len(bare) - MAX_LISTED} more)" if len(bare) > MAX_LISTED else ""
             first = next((e.line for e in bare if e.line), None)
             rows.append(Evidence(path=path, line_start=first, line_end=first,
@@ -355,8 +370,9 @@ class DependenciesScanner:
             for name in names:
                 line = provenance.declaration_line(
                     text, name.rpartition(":")[2] if eco == "maven" else name)
-                evidence.append(Evidence(path=manifest, line_start=line, line_end=line,
-                                         note=f"{name}: not on {REGISTRY_NAMES.get(eco, eco)}"))
+                evidence.append(Evidence(
+                    path=manifest, line_start=line, line_end=line,
+                    note=f"{code_span(name)}: not on {REGISTRY_NAMES.get(eco, eco)}"))
             n = len(names)
             listed = ", ".join(code_span(x) for x in names[:MAX_UNPINNED])
             extra = f" (+{n - MAX_UNPINNED} more)" if n > MAX_UNPINNED else ""
@@ -463,7 +479,7 @@ class DependenciesScanner:
             expr = expression(p.licences)
             if expr is not None and satisfied(expr, lambda lic: lic.lower() in allowed):
                 continue
-            shown = f"{p.name} {p.version}"
+            shown = _pkg(p.name, p.version)
             key = (p.manifest or ".", expr or "")
             if shown not in groups[key]:
                 groups[key].append(shown)
@@ -475,8 +491,9 @@ class DependenciesScanner:
             pkgs = plural(n, "package")
             verb = "is" if n == 1 else "are"
             if expr:
-                title = f"Dependency licence outside the allowlist: {expr}"
-                what = f"{verb} licensed {expr}, which the licence allowlist does not include"
+                title = f"Dependency licence outside the allowlist: {code_span(expr)}"
+                what = (f"{verb} licensed {code_span(expr)}, which the licence allowlist does "
+                        f"not include")
             else:
                 title = "Dependency licence not known"
                 what = (f"{'has' if n == 1 else 'have'} no licence deps.dev can name, so it "
@@ -488,7 +505,13 @@ class DependenciesScanner:
                       "legal has cleared it." if strong else
                       "The licence's terms have not been approved for this use, so the tool "
                       "should not be distributed until they are reviewed.")
+            evidence = [Evidence(path=manifest, note=(f"licence {code_span(expr) or 'not known'}"
+                                                      f": {listed}{extra}"))]
             out.append(Finding(
+                # the id from main's title, which held the expression as written (UNVAR-192)
+                id=_kept_id(ctx, Category.compliance,
+                            f"Dependency licence outside the allowlist: {expr}"
+                            if expr else title, evidence[0]),
                 tool=ctx.tool, category=Category.compliance,
                 severity=Severity.medium if strong else Severity.low,
                 title=title,
@@ -499,14 +522,14 @@ class DependenciesScanner:
                              "distributed, or replace the package with one under an approved "
                              "licence; add licences legal accepts to "
                              "scanners.dependencies.licences."),
-                evidence=[Evidence(path=manifest,
-                                   note=f"licence {expr or 'not known'}: {listed}{extra}")],
+                evidence=evidence,
                 source=Source.scanner, scanner=self.name, tags=["licence"],
                 **rule_effort(ctx, self.name, "licences"),
             ))
         # A declared dependency osv-scanner resolved no version for (a range without a
         # lockfile, say) has no licence to check: say so, rather than let it pass silently.
-        unresolved = list(dict.fromkeys(f"{r.name} ({r.manifest})" for r in deps.dependencies
+        unresolved = list(dict.fromkeys(f"{code_span(r.name)} ({code_span(r.manifest)})"
+                                        for r in deps.dependencies
                                         if r.licences is None and r.direct))
         if unresolved:
             n = len(unresolved)
@@ -567,16 +590,19 @@ class DependenciesScanner:
             if known:
                 impact += (f" CISA's Known Exploited Vulnerabilities catalog lists "
                            f"{', '.join(known)} as exploited in the wild.")
+            evidence = [Evidence(path=manifest, note="advisories: " + ", ".join(ids))]
             out.append(Finding(
+                id=_kept_id(ctx, self.category, f"Known vulnerabilities in {pkg} {ver}",
+                            evidence[0]),
                 tool=ctx.tool, category=self.category, severity=sev,
-                title=f"Known vulnerabilities in {pkg} {ver}",
-                summary=(f"{count} {pkg} {ver} ({eco}), declared in {code_span(manifest)}: "
+                title=f"Known vulnerabilities in {_pkg(pkg, ver)}",
+                summary=(f"{count} {_pkg(pkg, ver)} ({eco}), declared in {code_span(manifest)}: "
                          f"{listed}{more}."),
                 impact=impact,
-                remediation=(f"Upgrade {pkg} to a release that fixes these advisories, then "
-                             "re-run the scan. Check the advisories for configuration "
-                             "workarounds if an upgrade must wait."),
-                evidence=[Evidence(path=manifest, note="advisories: " + ", ".join(ids))],
+                remediation=(f"Upgrade {code_span(pkg)} to a release that fixes these "
+                             "advisories, then re-run the scan. Check the advisories for "
+                             "configuration workarounds if an upgrade must wait."),
+                evidence=evidence,
                 source=Source.scanner, scanner=self.name,
                 tags=["advisory", *(["known-exploited"] if known else []), *ids[:5]],
                 exploits=_exploits(advs), **rule_effort(ctx, self.name, "advisories"),
@@ -608,9 +634,13 @@ class DependenciesScanner:
             except OSError:
                 text = ""
             line = provenance.declaration_line(text, pkg) if text else None
+            evidence = [Evidence(path=manifest, line_start=line, line_end=line,
+                                 note="malicious: " + ", ".join(ids))]
             out.append(Finding(
+                id=_kept_id(ctx, Category.security, f"Known malicious package: {pkg} {ver}",
+                            evidence[0]),
                 tool=ctx.tool, category=Category.security, severity=Severity.critical,
-                title=f"Known malicious package: {pkg} {ver}",
+                title=f"Known malicious package: {_pkg(pkg, ver)}",
                 summary=(f"OpenSSF's Malicious Packages database lists {code_span(pkg)} "
                          f"{code_span(ver)} ({eco}), declared in {code_span(manifest)}, as "
                          f"malicious: {', '.join(mal)}{aliases}{said}."),
@@ -629,8 +659,7 @@ class DependenciesScanner:
                              "tokens, SSH keys, registry and CI secrets), rebuild it from a "
                              "clean image, and check what the credentials were used for since "
                              "it was installed."),
-                evidence=[Evidence(path=manifest, line_start=line, line_end=line,
-                                   note="malicious: " + ", ".join(ids))],
+                evidence=evidence,
                 source=Source.scanner, scanner=self.name,
                 tags=[MALICIOUS_TAG, *ids[:5]],
                 # carried so a dismissal leaves the known-exploited count, never to order it
@@ -651,8 +680,10 @@ class DependenciesScanner:
             by_manifest[d.manifest].append(d)
         evidence = []
         for manifest, ds in sorted(by_manifest.items()):
-            shown = ", ".join(f"{d.name} {scrub_text(d.constraint or '(any version)')}"
-                              for d in ds[:MAX_UNPINNED])
+            shown = ", ".join(
+                f"{code_span(d.name)} "
+                f"{code_span(scrub_text(d.constraint)) if d.constraint else '(any version)'}"
+                for d in ds[:MAX_UNPINNED])
             extra = f" (+{len(ds) - MAX_UNPINNED} more)" if len(ds) > MAX_UNPINNED else ""
             evidence.append(Evidence(path=manifest, note=f"unpinned: {shown}{extra}"))
         n = len(loose)

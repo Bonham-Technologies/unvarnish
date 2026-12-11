@@ -240,12 +240,16 @@ class ExtractPhase:
                     except ModelRefusal as exc:
                         module_failures.append(FailureRecord(
                             phase=self.name, unit_id=uid, path=unit.path,
-                            error=f"refused ({exc.category})", attempts=1))
+                            error=f"refused ({exc.category})", attempts=1, usage=exc.usage))
+                        budget.add(exc.usage)  # a failed call still spent its tokens
+                        module_usage = module_usage + exc.usage
                         continue
                     except StructuredOutputError as exc:
                         module_failures.append(FailureRecord(
                             phase=self.name, unit_id=uid, path=unit.path,
-                            error=exc.last_error[:500], attempts=exc.attempts))
+                            error=exc.last_error[:500], attempts=exc.attempts, usage=exc.usage))
+                        budget.add(exc.usage)
+                        module_usage = module_usage + exc.usage
                         continue
                     except BackendUnavailable:
                         stop.set()  # nothing else can succeed; let the other workers drain

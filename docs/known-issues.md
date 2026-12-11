@@ -154,7 +154,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no
   built-in rule or gitleaks recognises (a password passed to a function with no
   secret-named key, a value split across string fragments) still reaches the model, and so
-  does a value of under 8 characters where no rule matched it. A multi-line gitleaks match
+  does a value of under 8 characters where no rule matched it. A model can repeat such a
+  value: its quote of a line that holds a masked value has the line's other secret-named
+  values masked (UNVAR-190), but the value named in prose, or a quote of the line without
+  the masked part, is not. A multi-line gitleaks match
   is masked from its StartLine to its EndLine, at most 200 lines; a private key
   is masked from its header to its END line (at most 200 lines below it) only when the
   built-in rule reports it. Scanner findings in prompts (prose facts, `ask` results) keep
@@ -481,12 +484,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   line (`'C:\dir\' # note`) is therefore read past its real end and reported, and redacted,
   to the end of the line, so its fingerprint differs from the value's. A value with
   whitespace is reported only when an escaped quote comes before the whitespace (it is then
-  reported to its closing quote); otherwise it is not reported, and in a source file it
-  shows in the excerpt when another secret on the line is reported. Python's implicit
+  reported to its closing quote); otherwise it is not reported, and when another secret on
+  the line is reported it is shown as `…[redacted]` (UNVAR-190). Python's implicit
   concatenation across a space (`'abc' 'def'`) is reported as its first part only.
 - [UNVAR-142] The unquoted secret rule reads YAML, INI, `.cfg`, `.conf`, `.properties`,
   `.env*`, `.npmrc`, `.pypirc` and `.yarnrc` files only, never source code, Dockerfiles
-  (`ENV DB_PASSWORD=...`) or shell scripts. Its key must end in a secret word (`password`,
+  (`ENV DB_PASSWORD=...`) or shell scripts, so such a value is not reported on its own;
+  on a line with a reported secret, in any file, every other value after a secret-named key
+  (`KEY=value`, `key: value`, `--password value`, quoted or not) is shown as `…[redacted]`:
+  one shell word (outside a config file, the later words of an unquoted value with spaces
+  still show), or the rest of the line after an upper-case name and a space (Docker's
+  `ENV KEY value`) (UNVAR-190). A lower-case word and a space (`the token is ...`) is read
+  as prose, so a value after one still shows. Its key must end in a secret word (`password`,
   `token`, `api_key`, `secret_key`, ...), so `SECRET_KEY_BASE` or a key ending in `_KEY`
   alone is missed, and a non-secret key ending in one (`num_token: 12345678`) is reported.
   The value must be one unquoted token running to the end of the line or a ` #` comment
@@ -579,6 +588,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-178] A SARIF path that is not a census path is matched by the longest census path
   it ends with, so a result for another repository's `src/app.py` lands on this tool's
   `src/app.py` when the client's file names the wrong tool.
+- [UNVAR-192] Repository text in scanner findings is set as code spans or escaped before it
+  is stored, so the SARIF and CSV exports (and `ask`) show the backticks around package
+  names and versions, and the backslashes in an escaped git author name or commit message
+  (`jane\_doe`). "Known vulnerabilities in", "Known malicious package:" and "Dependency
+  licence outside the allowlist:" keep their finding ids (and so their `triage` entries and
+  baseline pairs), but the SARIF export's rule id for each hashes the new title, so GitHub
+  code scanning closes those alerts once and opens them again under the new rule, and a
+  dismissal made in GitHub (not in `triage`) does not carry over.
 
 ## Fixed
 

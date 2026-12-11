@@ -62,7 +62,10 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
             value = (e.note or "").removeprefix("value: ")
             output = value.endswith(OUTPUT_NOTE)
             location = evidence_location(e, end=False)
-            hardcoded.append({"kind": kind, "value": value.removesuffix(OUTPUT_NOTE),
+            value = value.removesuffix(OUTPUT_NOTE)
+            if len(value) > 1 and value[0] == value[-1] == "`":  # the note's code span
+                value = value[1:-1]
+            hardcoded.append({"kind": kind, "value": value,
                               "location": f"{location}, output" if output else location})
     ai_services = _ai_services(inp)
     git = inp.git
