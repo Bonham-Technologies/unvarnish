@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -1166,3 +1167,80 @@ def test_deployment_config_and_deep_files_are_not_translations(path: str, text: 
 def test_a_locale_directory_counts_as_the_parent_or_grandparent(path: str):
     assert secrets_mod.is_locale_path(path), path
     assert scan_text(path, LOCALE_DE) == [], path
+
+
+# --- UNVAR-190: every secret-named value on a line with a reported secret is redacted -------
+# Built from fragments, like every credential-shaped fixture, so no scanner flags this file.
+LINE_PW = "Fk9" + "Lm2Qx7Rv4Tz8"  # unquoted, or quoted with a space: never reported itself
+LINE_PW_SPACED = "Fk9Lm2" + " Qx7Rv4Tz8"
+LINE_TOKEN = "tk_" + "9Hq2Wm7Rx4Lp8Vz3Nc6Bj1Ks5D"  # quoted: reported, 29 characters
+LINE_TOKEN2 = "tk_" + "4Vb8Nm2Qw6Er9Ty3Ui7Op1As5F"
+LINE_SHAPES = [
+    ("Dockerfile", f'ENV DB_PASSWORD={LINE_PW} API_TOKEN="{LINE_TOKEN}"\n'),
+    ("Dockerfile", f'ENV API_TOKEN="{LINE_TOKEN}" DB_PASSWORD={LINE_PW}\n'),
+    ("Dockerfile", f"ENV DB_PASSWORD {LINE_PW} API_TOKEN='{LINE_TOKEN}'\n"),
+    ("deploy.sh", f'export DB_PASSWORD={LINE_PW}; export API_TOKEN="{LINE_TOKEN}"\n'),
+    ("deploy.sh", f"run --db-password {LINE_PW} --api-token='{LINE_TOKEN}'\n"),
+    ("app/settings.py", f'DB_PASSWORD = "{LINE_PW_SPACED}"; API_TOKEN = "{LINE_TOKEN}"\n'),
+    ("app/client.ts", f'connect({{password: {LINE_PW}, "api_key": "{LINE_TOKEN}"}})\n'),
+]
+
+
+@pytest.mark.parametrize(("path", "text"), LINE_SHAPES)
+def test_every_secret_named_value_on_a_reported_line_is_redacted(path: str, text: str):
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, f"+++ b/{path}",
+                                       *("+" + line for line in text.splitlines())]))
+    for found in (scan_text(path, text), history):
+        assert [m.raw for m in found] == [LINE_TOKEN], (path, text)
+        excerpt = redact_line(found[0].line_text, found)
+        for fragment in (LINE_PW, LINE_PW_SPACED, "Qx7Rv4Tz8", LINE_TOKEN):
+            assert fragment not in excerpt, (fragment, excerpt)
+        assert "…[redacted]" in excerpt or excerpt.endswith("…[redacted]"), excerpt
+    # A scanner that quotes the line through `redact_text` (SAST, imported SARIF) hides it too
+    out = secrets_mod.redact_text(text.rstrip("\n"))
+    for fragment in (LINE_PW, "Qx7Rv4Tz8", LINE_TOKEN):
+        assert fragment not in out, (fragment, out)
+
+
+def test_the_reported_value_keeps_its_marker_beside_a_masked_one():
+    text = f'ENV DB_PASSWORD={LINE_PW} API_TOKEN="{LINE_TOKEN}"\n'
+    found = scan_text("Dockerfile", text)
+    assert redact_line(found[0].line_text, found) == (
+        'ENV DB_PASSWORD=…[redacted] API_TOKEN="…[redacted 29 chars]"')
+    shell = f'export DB_PASSWORD={LINE_PW}; export API_TOKEN="{LINE_TOKEN}"\n'
+    found = scan_text("deploy.sh", shell)
+    assert redact_line(found[0].line_text, found) == (
+        'export DB_PASSWORD=…[redacted] export API_TOKEN="…[redacted 29 chars]"')
+    # a line with nothing else secret-named is unchanged
+    lone = f'  API_TOKEN="{LINE_TOKEN}" make build\n'
+    found = scan_text("Makefile", lone)
+    assert redact_line(found[0].line_text, found) == 'API_TOKEN="…[redacted 29 chars]" make build'
+
+
+def test_no_unreported_line_value_reaches_the_artifact_or_the_sarif(engagement: Engagement,
+                                                                   tmp_path: Path):
+    from unvarnish.export.findings_data import load_findings, sarif_documents
+
+    out = _scan_pile(engagement, tmp_path, {
+        "Dockerfile": f'FROM alpine\nENV DB_PASSWORD={LINE_PW} API_TOKEN="{LINE_TOKEN}"\n',
+        "deploy.sh": f'export DB_PASSWORD={LINE_PW}; export API_TOKEN="{LINE_TOKEN2}"\n',
+    })
+    assert {f.evidence[0].path for f in out.findings} >= {"Dockerfile", "deploy.sh"}
+    paths = engagement.tool_paths("pile")
+    raw_json = paths.scanner_findings.read_text(encoding="utf-8")
+    sarif = json.dumps(sarif_documents("pile", load_findings(paths)))
+    for text in (raw_json, sarif):
+        for fragment in (LINE_PW, LINE_TOKEN, LINE_TOKEN2):
+            assert fragment not in text, fragment
+
+
+def test_masking_named_values_stays_linear_on_a_long_line():
+    import time
+
+    units = ("token=a1 ", "token ", "--password x ", "'api_key': '…[redacted 9 chars]', ",
+             "t\\", "pwd:")
+    for unit in units:
+        line = unit * (200_000 // len(unit))
+        start = time.perf_counter()
+        secrets_mod.mask_named_values(line)
+        assert time.perf_counter() - start < 1, unit

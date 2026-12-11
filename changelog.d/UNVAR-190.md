@@ -1,0 +1,1 @@
+- A secrets finding no longer shows another secret-named value on the same line in clear: in a Dockerfile, shell script or source file, every value after a secret-named key beside the reported one is shown as `…[redacted]` in findings.md, scanner-findings.json and the SARIF and CSV exports, and so is a line another scanner quotes; cached scans rerun once (UNVAR-190)

@@ -3483,3 +3483,21 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   UTC, becomes "was not imported" for that file (its type name only), and the other files'
   findings still import. *Cost if wrong:* a file that a parser bug trips is skipped whole, not
   partly imported.
+
+## Every secret-named value on a reported line is masked (UNVAR-190)
+
+- **A reported line hides every value after a secret-named key, in any file.** Once a
+  secret is found on a line, the excerpt (and any line another scanner quotes through
+  `redact_text`) shows each other value after a key ending in a secret word as
+  `…[redacted]`: one shell word after `=`, `:` or a flag, the rest of the line after an
+  upper-case name and a space, as Docker reads `ENV KEY value`. A value that is already a
+  redaction marker is kept, so the reported value still shows its length. *Cost if wrong:*
+  a harmless value after such a key (`password: str = ...` in a type annotation) is masked
+  on a line that already holds a secret, and a lower-case word and a space in prose is not
+  read as a key.
+- **Stored model text is not redacted again.** `MODEL_TEXT_REDACTION` stays, so no
+  extract unit is asked again: the model is shown source with its secrets masked
+  (UNVAR-109), and the SARIF and CSV exports and the rendered prose pass `redact_text` when
+  they are written. *Cost if wrong:* a model-written line that repeats an unreported value
+  beside a reported one keeps it in the stored model findings, and in findings.md, until
+  extract reruns for another reason; the exports mask it.

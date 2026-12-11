@@ -481,12 +481,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   line (`'C:\dir\' # note`) is therefore read past its real end and reported, and redacted,
   to the end of the line, so its fingerprint differs from the value's. A value with
   whitespace is reported only when an escaped quote comes before the whitespace (it is then
-  reported to its closing quote); otherwise it is not reported, and in a source file it
-  shows in the excerpt when another secret on the line is reported. Python's implicit
+  reported to its closing quote); otherwise it is not reported, and when another secret on
+  the line is reported it is shown as `…[redacted]` (UNVAR-190). Python's implicit
   concatenation across a space (`'abc' 'def'`) is reported as its first part only.
 - [UNVAR-142] The unquoted secret rule reads YAML, INI, `.cfg`, `.conf`, `.properties`,
   `.env*`, `.npmrc`, `.pypirc` and `.yarnrc` files only, never source code, Dockerfiles
-  (`ENV DB_PASSWORD=...`) or shell scripts. Its key must end in a secret word (`password`,
+  (`ENV DB_PASSWORD=...`) or shell scripts, so such a value is not reported on its own;
+  on a line with a reported secret, in any file, every other value after a secret-named key
+  (`KEY=value`, `key: value`, `--password value`, quoted or not) is shown as `…[redacted]`:
+  one shell word (outside a config file, the later words of an unquoted value with spaces
+  still show), or the rest of the line after an upper-case name and a space (Docker's
+  `ENV KEY value`) (UNVAR-190). A lower-case word and a space (`the token is ...`) is read
+  as prose, so a value after one still shows. Its key must end in a secret word (`password`,
   `token`, `api_key`, `secret_key`, ...), so `SECRET_KEY_BASE` or a key ending in `_KEY`
   alone is missed, and a non-secret key ending in one (`num_token: 12345678`) is reported.
   The value must be one unquoted token running to the end of the line or a ` #` comment
