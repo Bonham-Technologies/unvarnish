@@ -107,6 +107,8 @@ Reviewer's triage (`triage` in `engagement.yaml`): {{ triage.added }} added by t
 | Languages (source lines) | {% for lang, n in numbers.languages %}{{ lang }} {{ n | fmt_int }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
 | Frameworks | {{ census.frameworks | join(", ") if census.frameworks else "none detected" }} |
 | Automated tests | {{ "present" if numbers.tests_present else "**none**" }} |
+| Test lines / source lines | {{ numbers.tests.lines }} |
+| Test functions (tree-sitter) | {{ numbers.tests.functions }} |
 | Secrets (current / history only) | {{ numbers.secrets_current }} / {{ numbers.secrets_history }} |
 | Client-exposed credentials / open tables | {% if numbers.client_exposure is none %}not checked{% else %}{{ numbers.client_exposure.credentials }} / {{ numbers.client_exposure.open_tables }}{% endif %} |
 | Dependencies declared | {{ numbers.dependencies.declared }}{% if numbers.dependencies.lockfiles %}; {{ numbers.dependencies.resolved | plural("package") }} resolved from {{ numbers.dependencies.lockfiles | plural("lockfile") }} ({{ numbers.dependencies.direct }} direct, {{ numbers.dependencies.transitive }} transitive){% endif %} |

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from unvarnish.analysis.comparison import normalise_name
 from unvarnish.analysis.context import verdict_fact
+from unvarnish.analysis.testquality import lines_ratio
 from unvarnish.analysis.triage import dismissed_kev, live_findings, without_dismissed
 from unvarnish.config import ConsolidationConstraints, ToolBusinessContext, TriageConfig
 from unvarnish.scanners.end_of_life import eol_counts
@@ -19,6 +20,7 @@ from unvarnish.schemas.comparison import MatrixRow, RiskRow, SharedCode, ToolVer
 from unvarnish.schemas.finding import Effort, Severity
 from unvarnish.schemas.inventory import Dependencies
 from unvarnish.schemas.scan import ScannerFindings
+from unvarnish.util.plural import plural
 
 if TYPE_CHECKING:
     from unvarnish.phases.compare import ToolInputs
@@ -66,6 +68,11 @@ class VerdictInputs:
     bus_factor: int | None
     # The consultant's business context (UNVAR-135); None when none is recorded for the tool.
     context: ToolBusinessContext | None = None
+    # What the tests check (UNVAR-180), from the risk row: cited as a fact, never a rule input.
+    source_lines: int | None = None
+    test_lines: int | None = None
+    test_functions: int | None = None
+    assertion_free_tests: int | None = None
 
 
 def exposure_checks(scan: ScannerFindings, deps: Dependencies,
@@ -91,7 +98,8 @@ def verdict_inputs(i: ToolInputs, risk: RiskRow) -> VerdictInputs:
         critical_large=sum(1 for f in findings
                            if f.severity == Severity.critical and f.effort in LARGE_BANDS),
         kev=kev, eol_past=eol["past"] if eol else None, bus_factor=risk.bus_factor,
-        context=i.context)
+        context=i.context, source_lines=risk.source_lines, test_lines=risk.test_lines,
+        test_functions=risk.test_functions, assertion_free_tests=risk.assertion_free_tests)
 
 
 def _named(tool: str, names: list[str]) -> bool:
@@ -267,6 +275,8 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
                                          f"({share:.0%} of `{smaller}`)")  # before bus factor
             why += (f" The duplication scanner backs it: {lines:,} lines of code, {share:.0%} "
                     f"of `{smaller}`, are in both tools.")
+        if (tests := _tests_fact(i)) is not None:  # after the overlap fact's index (UNVAR-180)
+            facts.append(tests)
         if with_context:  # only when the engagement records any, so facts are as before
             facts.append(verdict_fact(i.context))
         if keep:  # the brief shows only this line, so the constraint is stated here too
@@ -309,6 +319,22 @@ def _shared(rows: list[SharedCode] | None, tool: str,
                 and r.share >= SHARED_CODE_CITE_SHARE):
             return r.lines, r.share, r.smaller
     return None
+
+
+def _tests_fact(i: VerdictInputs) -> str | None:
+    """What the tests check (UNVAR-180), when measured: cited evidence, never a reason."""
+    if i.test_lines is None:
+        return None
+    if not i.test_lines:
+        return "tests: no test code"
+    if i.source_lines:
+        fact = f"tests: {lines_ratio(i.test_lines, i.source_lines)} test lines per source line"
+    else:
+        fact = f"tests: {i.test_lines:,} test lines and no source lines"
+    if i.test_functions is not None and i.assertion_free_tests is not None:
+        fact += (f", {i.assertion_free_tests} of {plural(i.test_functions, 'test function')} "
+                 f"{'asserts' if i.test_functions == 1 else 'assert'} nothing")
+    return fact
 
 
 def _checked(n: int | None) -> str:

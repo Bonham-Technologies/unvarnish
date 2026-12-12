@@ -1,12 +1,24 @@
 from __future__ import annotations
 
+import logging
 import re
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
+from unvarnish.analysis.testquality import (
+    count_test_lines,
+    find_test_runners,
+    measure_test_functions,
+)
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
+from unvarnish.scanners.secrets import redact_text
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
+from unvarnish.schemas.scan import SuiteQuality
+from unvarnish.util.plural import plural
+
+log = logging.getLogger(__name__)
 
 CI_PATHS = [".github/workflows", ".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml",
             ".circleci", "bitbucket-pipelines.yml", ".travis.yml", "cloudbuild.yaml"]
@@ -20,7 +32,10 @@ README_NAMES = {"readme", "readme.md", "readme.rst", "readme.txt"}
 LICENSE_NAMES = {"license", "license.md", "license.txt", "licence", "licence.md", "copying"}
 TODO_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 TODO_PER_KLOC_THRESHOLD = 5
-MAX_EVIDENCE = 20
+MAX_EVIDENCE = 20  # TODO and swallowed-error evidence; assertion_free has `max_evidence`
+NAME_CHARS = 80  # a test's name as cited in an assertion_free note
+UNNAMED = "<unnamed>"  # a test whose name is empty, such as `it("", ...)`
+EXCERPT_CHARS = 120
 
 EMPTY_HANDLER_PATTERNS: dict[str, re.Pattern[str]] = {
     "python": re.compile(r"^\s*except(?:\s+[\w.(), ]+)?\s*:\s*\n\s*pass\b", re.MULTILINE),
@@ -43,6 +58,12 @@ def _pyproject_has_linter(ctx: ScanContext) -> bool:
 
 
 
+def _excerpt(text: str) -> str:
+    """A stored excerpt: redacted as a scanner excerpt is, then cut (UNVAR-198). A TODO line
+    can hold the credential it asks to rotate."""
+    return redact_text(text.strip())[:EXCERPT_CHARS]
+
+
 def todo_lines(text: str) -> list[tuple[int, str]]:
     """(line number, line) for TODO/FIXME/HACK lines. Lines split on newlines only, so form
     feeds and Unicode line separators do not shift numbers away from the editor's."""
@@ -53,6 +74,11 @@ class HygieneScanner:
     name = "hygiene"
     category = Category.process
 
+    def __init__(self) -> None:
+        # What the tests check (UNVAR-180), for findings.md and the comparison; None when the
+        # step did not run or failed, which the documents show as "not checked".
+        self.test_quality: SuiteQuality | None = None
+
     def _presence(self, ctx: ScanContext, rule: str, title: str, severity: Severity,
                   category: Category, summary: str, impact: str, remediation: str) -> Finding:
         return Finding(tool=ctx.tool, category=category, severity=severity, title=title,
@@ -62,12 +88,17 @@ class HygieneScanner:
                        **rule_effort(ctx, self.name, rule))
 
     def run(self, ctx: ScanContext) -> list[Finding]:
+        self.test_quality = None
+        max_evidence = int(ctx.options.get("max_evidence", 25))
+        if max_evidence < 1:
+            raise ValueError(f"scanners.{self.name}.max_evidence must be at least 1")
         root = ctx.source_root
         files = [f for f in ctx.census.files if not f.excluded]
         names_lower = {f.path.lower() for f in files}
         findings: list[Finding] = []
 
-        if not any(f.classification == Classification.test for f in files):
+        no_tests = not any(f.classification == Classification.test for f in files)
+        if no_tests:
             findings.append(self._presence(
                 ctx, "no_tests", "No automated tests", Severity.medium, Category.process,
                 "The tool has no test files of any kind.",
@@ -133,14 +164,14 @@ class HygieneScanner:
             for lineno, line in todo_lines(text):
                 todo_count += 1
                 if len(todo_evidence) < MAX_EVIDENCE:
-                    todo_evidence.append(place(lineno, line.strip()[:120]))
+                    todo_evidence.append(place(lineno, _excerpt(line)))
             pattern = EMPTY_HANDLER_PATTERNS.get((nb.language if nb else f.language) or "")
             if pattern:
                 for m in pattern.finditer(text):
                     if len(handler_evidence) >= MAX_EVIDENCE:
                         break
                     lineno = text.count("\n", 0, m.start()) + 1
-                    handler_evidence.append(place(lineno, m.group(0).strip()[:120]))
+                    handler_evidence.append(place(lineno, _excerpt(m.group(0))))
 
         if todo_evidence and (todo_count * 1000 / total_lines) > TODO_PER_KLOC_THRESHOLD:
             findings.append(Finding(
@@ -166,4 +197,75 @@ class HygieneScanner:
                 tags=["group:swallowed_errors", f"count:{len(handler_evidence)}"],
                 **rule_effort(ctx, self.name, "swallowed_errors"),
             ))
+        # What the tests check (UNVAR-180), in its own guard: a failure costs these two
+        # rules and leaves test_quality None, never the findings above.
+        try:
+            findings += self._test_quality(ctx, no_tests, max_evidence)
+        except Exception as exc:
+            self.test_quality = None
+            log.warning("hygiene: test quality not checked for %s: %r", ctx.tool, exc)
+        return findings
+
+    def _test_quality(self, ctx: ScanContext, no_tests: bool,
+                      max_evidence: int) -> list[Finding]:
+        test_files, test_lines = count_test_lines(ctx.census)
+        measure = measure_test_functions(ctx.census, ctx.source_root)
+        runners = find_test_runners(ctx.census, ctx.source_root)
+        free = sorted(measure.assertion_free, key=lambda f: (f.path, f.line_start, f.name))
+        quality = SuiteQuality(
+            test_files=test_files, test_lines=test_lines, functions=len(measure.functions),
+            assertion_free=len(free), skipped=measure.skipped,
+            measured_languages=measure.measured, not_measured=measure.not_measured,
+            runners=runners.runners)
+        findings: list[Finding] = []
+        if not no_tests and free:
+            summary = (f"{len(free)} of {plural(len(measure.functions), 'test function')} "
+                       "assert nothing: no assertion, no assertion helper in the same file, "
+                       "and not skipped.")
+            if measure.not_measured:
+                summary += (" Test functions in " + ", ".join(measure.not_measured)
+                            + " were not measured.")
+            if len(free) > max_evidence:
+                summary += f" The first {max_evidence} are listed."
+            findings.append(Finding(
+                tool=ctx.tool, category=Category.process, severity=Severity.low,
+                title="Tests that assert nothing", summary=summary,
+                impact=("A test without an assertion passes whatever the code does, so the "
+                        "suite reports checks it does not make."),
+                remediation="Add an assertion to each of these tests, or delete it.",
+                evidence=[Evidence(path=f.path, line_start=f.line_start,
+                                   line_end=f.line_end,
+                                   note=(f"{code_span(f.name[:NAME_CHARS] or UNNAMED)} "
+                                         "has no assertion"))
+                          for f in free[:max_evidence]],
+                source=Source.scanner, scanner=self.name,
+                tags=["group:assertion_free", f"count:{len(free)}"],
+                **rule_effort(ctx, self.name, "assertion_free"),
+            ))
+        if not no_tests and test_lines and not runners.runners:
+            summary = (f"{test_lines:,} lines of test code in {plural(test_files, 'file')}. "
+                       "No CI file or package script was found that runs them; ")
+            if runners.read:
+                summary += "read: " + ", ".join(code_span(p) for p in runners.read) + "."
+            else:
+                summary += ("there is no CI file, package.json, Makefile, tox.ini, "
+                            "noxfile.py, pyproject.toml, composer.json, justfile or Taskfile "
+                            "to read.")
+            if runners.skipped:
+                summary += (" Not read (over 1 MB or unreadable): "
+                            + ", ".join(code_span(p) for p in runners.skipped) + ".")
+            if runners.capped:
+                summary += f" Only the first {len(runners.read)} candidate files were read."
+            findings.append(Finding(
+                tool=ctx.tool, category=Category.process, severity=Severity.medium,
+                title="Tests not run by any pipeline or script", summary=summary,
+                impact=("Tests nobody runs drift out of date and stop catching regressions; "
+                        "a failing test goes unnoticed."),
+                remediation=("Run the test suite in the CI pipeline, or at least from a "
+                             "package script, on every change."),
+                evidence=[Evidence(path=".", note="repository root")],
+                source=Source.scanner, scanner=self.name,
+                **rule_effort(ctx, self.name, "tests_not_run"),
+            ))
+        self.test_quality = quality
         return findings

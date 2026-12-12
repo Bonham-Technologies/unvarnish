@@ -1065,6 +1065,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | hygiene | `no_tests` | XL |
   | hygiene | `no_ci`, `todo_density`, `swallowed_errors` | M |
   | hygiene | `no_readme`, `no_license`, `no_linter` | S |
+  | hygiene | `assertion_free`, `tests_not_run` (UNVAR-180) | S |
   | bus_factor | `single_author` | L |
   | bus_factor | `low_bus_factor` | M |
   | dependencies | `advisories`, `unpinned` | S |
@@ -3561,6 +3562,97 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   site publishes as the run wrote it. The walkthrough at `/demo/` stays the indexed proof and
   links to all three files. *Cost if wrong:* the report itself no longer appears in search;
   undo by removing its header entry and adding its URL back to the sitemap.
+
+## Test quality measures in hygiene (UNVAR-180)
+
+- **Folded into `hygiene`, not a new scanner.** The two rules and the measures are hygiene's
+  `assertion_free` and `tests_not_run`, and `ScannerFindings.test_quality` carries the
+  numbers. A new registered scanner would need a row on unvarnish.tech, which
+  `tests/test_site.py` requires and which waits on the owner. *Cost if wrong:* the measures
+  cannot be switched off apart from hygiene; split them out with the next site change.
+- **Definitions, not cases.** A test function is a definition (`def test_x`, an `it(...)`
+  call with a callback, a `@Test` method), counted once however many cases a
+  parametrisation gives it, and a test asserts when its body, a same-file helper it calls
+  (followed to a fixed point) or its declaration (`@Test(expected=...)`,
+  `[ExpectedException]`) does. An assertion is matched by name (`assert*`, `expect*`,
+  `verify*`, `check*`, `ensure*`, `should*`, the verb ending the name or followed by `_`, a
+  digit or a capital, AVA's and tap's `t.is` and the like, and each language's own forms),
+  so a call such as `check_output` counts as one (it raises when the command fails) and
+  `checkout`, `expected_value` and `asyncio.ensure_future` do not: the finding errs towards
+  silence. A skipped test is
+  counted and never listed as asserting nothing. *Cost if wrong:* a suite of a few heavily
+  parametrised tests reads as small; a test that asserts only through another file's
+  helper is listed (known-issues.md).
+- **What counts as a runner.** A CI file, or a package script (`package.json` and
+  `composer.json` scripts, Makefile recipes, `tox.ini`, `noxfile.py` sessions,
+  `pyproject.toml` `scripts` and `tasks` tables, `justfile`, `Taskfile.yml`), whose line
+  invokes a known runner, a script named for tests, or any tool with a bare `test`
+  argument (`python manage.py test`, `pnpm -r test`, `bazel test //...`; `--test` and
+  `nextest` too), with a CI step's `npm run X` and `make X` followed two levels. The bare
+  `test` rule leaves out shell builtins and file, container and VCS commands (`test -f x`,
+  `cd test`, `docker build -t test .`), an option's value, YAML keys (`stage: test`) and a
+  list item that is the word alone (a stage or branch). A command that installs a package
+  (`pip install pytest`, `npm i -D jest`, `pipenv install`) and a line that only labels or
+  lists (`name:`, `desc:`, tox's `deps`) run nothing, so they never silence the finding; in
+  `tox.ini` only `commands` are read. A build tool's convention alone (a `pom.xml`, a
+  `src/test/` folder) is no runner; a CI step that invokes it is. A package script counts
+  even when no CI runs it, because a developer can run it with one command. *Cost if
+  wrong:* a suite run only by a CI include, a reusable workflow or a server-side job is
+  reported as not run, and a script given a bare `test` argument for another reason
+  (`./deploy.sh test`) counts as running the tests.
+- **Runner files come from the census, and are read defensively.** Every file read is a
+  live census record (no glob, no path built from repository text), never a symlink or a
+  file reached through a symlinked folder, never one outside the tool, at most 1 MB and at
+  most 200 files, CI files first; the summary names what was read, what was too large and
+  when the cap was hit. The runner patterns have bounded repeats only, so a long line costs
+  linear time; each script and target is resolved once per name and depth, so scripts that
+  call themselves cost no more; and the tree walk records each call on the innermost
+  function only, carrying assertions outwards and through a reverse call index once, so a
+  hostile test file costs about linear time. *Cost if wrong:* a runner in the 201st file
+  is missed, and the summary says so.
+- **`no_ci` and `tests_not_run` both fire** when there is no CI and no script: one says no
+  pipeline exists, the other that the tests exist and nothing runs them, which a package
+  script alone would fix. `no_ci` still checks the filesystem at the root, as before, while
+  runner detection reads census records only, so a CI folder the census excludes (a
+  gitignored workflow) counts for `no_ci` and not as a runner. Neither new rule fires beside
+  `no_tests`. *Cost if wrong:* two findings for one missing pipeline; dismiss one in `triage`.
+- **The test fact is evidence, not a rule input.** A candidate verdict cites "tests: 0.42
+  test lines per source line, 3 of 20 test functions assert nothing" (a comma, because the
+  documents join facts with "; ") after the bus factor and before the business context;
+  no verdict rule reads it and `VERDICT_RULES_VERSION` is unchanged. *Cost if wrong:* a
+  tool with tests that check nothing can still be kept; the consultant reads the fact.
+- **`max_evidence` covers `assertion_free` only.** The TODO and swallowed-error findings keep
+  their fixed cap of 20, so existing reports do not change. `SCANNER_TEXT_VERSION` is
+  2026-12-12.2 and `RISK_ROW_VERSION` 2026-12-12.1, so stored scans and comparisons gain the
+  measures once. *Cost if wrong:* one more option name that does not apply to every rule.
+
+## TODO evidence and private keys in free text are redacted (UNVAR-198)
+
+- **Hygiene excerpts go through `redact_text`, then are cut to 120 characters.** A TODO line
+  (`# TODO rotate: API_TOKEN="..."`) or a swallowed-error match is stored as evidence, so it
+  is redacted the way `sast` and other scanners redact the lines they quote, before the cut,
+  so a value is never left half-shown. `SCANNER_TEXT_VERSION` is 2026-12-12.1, so cached
+  scans rerun once. *Cost if wrong:* a TODO line that only mentions a secret-named key with a
+  quoted, credential-shaped value (an example in a comment) loses that value in the excerpt;
+  an unquoted value is still shown (known-issues.md).
+- **A private key in free text is masked from its header to its `-----END` marker, or to the
+  end of the text.** `redact_text` used to replace only the header, leaving the base64 body
+  lines in clear. Now, on each line where the rule reports a header, the header becomes
+  `…[redacted private key]` and the rest of its line (an inline `\n` body included)
+  `…[redacted]`, each following line is `…[redacted]` until a line holding `-----END`, whose
+  text before the marker is masked and the marker and what follows are kept. With no END, every line to the end of the text is
+  masked: a body cut short is still a body. The line count is kept, and the text is read in
+  one pass with forward-only searches, so many headers cost no more than one. *Cost if
+  wrong:* prose after a quoted header with no END (a model summary that names the header and
+  goes on) is masked to its end, and text after a header on its own line is masked even when
+  it is not key material.
+- **Verify reads the key mask as an elision.** `is_verbatim` splits a quoted excerpt on the
+  redaction markers it knows; `…[redacted private key]` is now one of them, as the old
+  `…[redacted N chars]` header mask was, so a model finding that quotes a key keeps its
+  excerpt as a quote instead of moving it to the note. `VERIFY_LOGIC_VERSION` is unchanged:
+  the marker reaches verify only in findings extracted after this change, whose inputs
+  already differ. *Cost if wrong:* an excerpt from before this change that a model wrote
+  with that exact marker text would read as a quote; no model writes it.
 
 ## unvarnish.tech: search terms in the home page title (UNVAR-162)
 

@@ -4,12 +4,13 @@ import logging
 
 from unvarnish.analysis.context import prompt_facts, table_cells
 from unvarnish.analysis.effort import days_text, effort_text
+from unvarnish.analysis.testquality import lines_ratio
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import EffortDays
 from unvarnish.engagement import Engagement
 from unvarnish.render.diagram import Diagram, Edge, Node, to_mermaid
 from unvarnish.render.findings import generated_at
-from unvarnish.schemas.comparison import Comparison
+from unvarnish.schemas.comparison import Comparison, RiskRow
 from unvarnish.schemas.delta import Delta
 
 log = logging.getLogger("unvarnish.compare")
@@ -55,6 +56,16 @@ def ai_services_cell(services: dict[str, list[str]] | None) -> str:
     return "; ".join(f"{hosting}: {', '.join(names)}" for hosting, names in services.items())
 
 
+def _test_functions(r: RiskRow) -> str:
+    if r.test_lines is None:
+        return "—"
+    if not r.test_lines:
+        return "none"
+    if r.test_functions is None:
+        return "not checked"
+    return f"{r.test_functions:,} ({r.assertion_free_tests} / {r.skipped_tests})"
+
+
 def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict]:
     rows = cmp.risk_table
     severities = ("critical", "high", "medium", "low", "info")
@@ -66,6 +77,11 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
         ("Hotspot files (oversized and most changed)",
          ["—" if r.hotspot_files is None else str(r.hotspot_files) for r in rows]),
         ("Automated tests", ["present" if r.tests_present else "**none**" for r in rows]),
+        # What the tests check (UNVAR-180); "—" in a comparison from before the measures.
+        ("Test lines per source line",
+         ["—" if r.test_lines is None else lines_ratio(r.test_lines, r.source_lines)
+          for r in rows]),
+        ("Test functions (no assertion / skipped)", [_test_functions(r) for r in rows]),
         ("Secrets in working tree", [str(r.secrets_current) for r in rows]),
         ("Secrets in history", [str(r.secrets_history) for r in rows]),
         ("Client-exposed credentials / open tables",

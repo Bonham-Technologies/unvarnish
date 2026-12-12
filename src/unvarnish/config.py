@@ -34,6 +34,9 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     # Clone groups by token window (UNVAR-136); min_lines for languages without a grammar.
     "duplication": {"min_tokens": 100, "min_lines": 10, "medium_share": 0.05,
                     "max_evidence": 25, "include_tests": False},
+    # Evidence rows of the assertion_free finding (UNVAR-180); TODO and swallowed-error
+    # evidence keeps its fixed cap.
+    "hygiene": {"max_evidence": 25},
     "bus_factor": {"single_author_share": 0.9},
     "generated_bulk": {"commit_lines": 2000},
     # Rules can be switched off, and private package names kept from the registry check

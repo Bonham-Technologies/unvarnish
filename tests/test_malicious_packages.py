@@ -343,7 +343,7 @@ def _now():
 def test_scanner_text_version_is_bumped_so_scans_rerun_once():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
-    assert SCANNER_TEXT_VERSION == "2026-12-11.2"
+    assert SCANNER_TEXT_VERSION == "2026-12-12.2"
 
 
 def test_dismissing_a_malicious_package_takes_its_kev_advisory_out_of_the_count(tmp_path):
