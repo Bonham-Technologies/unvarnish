@@ -594,6 +594,60 @@ configuration error.
   note under "Not analysed". Other CI systems (Jenkins, CircleCI, Azure Pipelines,
   Bitbucket) are not read; the hygiene scanner still notes whether any CI exists.
 
+## Test quality
+
+- The `hygiene` scanner says how much a tool's tests check, from the source alone: no test
+  runs, no process starts, no model is asked and no grammar is downloaded (UNVAR-180).
+- **Test lines / source lines** (findings.md's "By the numbers", the comparison's "Test
+  lines per source line"): census lines of live test files in a programming language
+  (fixture JSON, YAML, data and docs under a test folder are left out) against the source
+  lines. Without source lines the ratio shows `—`.
+- **Test functions (tree-sitter)**: Python `test*` functions at module level or in a class;
+  JavaScript and TypeScript `it`, `test`, `specify`, `xit` and `xtest` calls with a callback
+  (a parametrised `it.each(...)` counts once, `it.todo` counts as skipped); Go `Test*`
+  functions in `_test.go` files; Java methods annotated `@Test`, `@ParameterizedTest`,
+  `@RepeatedTest`, `@TestFactory` or `@TestTemplate`, and JUnit 3 `test*` methods of a
+  `TestCase`; C# methods with `[Test]`, `[TestCase]`, `[TestCaseSource]`, `[Fact]`,
+  `[Theory]`, `[TestMethod]` or `[DataTestMethod]`. A test asserts something when it holds an
+  assertion (`assert`, `expect`, `self.assert*`, `pytest.raises`, AVA's `t.is`,
+  `t.Error`/`Fatal`, testify, gomega, `assertEquals`, `verify`, MockMvc's `andExpect`,
+  REST-assured's `then().statusCode(...)`, `Assert.*`, `.Should()` and the like), declares
+  one (`@Test(expected=...)`, `[ExpectedException]`) or calls a helper in the same file that
+  does. Comments never count. Skipped and disabled tests (`@pytest.mark.skip`,
+  `pytest.skip()`, `xit`, `.skip`, `describe.skip`, `t.Skip`, `@Ignore`, `@Disabled`,
+  `[Ignore]`, `Skip =`) are counted and never reported as asserting nothing. Test code in
+  other languages is named "not measured"; a measured language whose grammar is not on disk
+  is named "not measured (grammar not installed)": run `unvarnish grammars fetch`.
+- **Tests that assert nothing** (low, effort S): one finding listing each such test with its
+  `file:line` range, at most `scanners.hygiene.max_evidence` (default 25) rows; the TODO and
+  swallowed-error findings keep their own cap of 20.
+- **Tests not run by any pipeline or script** (medium, effort S): the tool has test code but
+  no CI file or package script runs it. The scanner reads, from the census only (never a
+  symlink, never a file outside the tool, never one over 1 MB, at most 200 files, CI files
+  first): CI files (`.github/workflows/`, `.circleci/`, `.gitlab-ci.yml`, `Jenkinsfile`,
+  `azure-pipelines.yml`, `bitbucket-pipelines.yml`, `.travis.yml`, `cloudbuild.yaml`), and at
+  any depth `package.json` and `composer.json` scripts, Makefile recipes, `tox.ini`,
+  `noxfile.py` sessions, `pyproject.toml` `scripts` and `tasks` tables, `justfile` and
+  `Taskfile.yml`. A line runs the tests when, comments removed, it invokes a known runner
+  (`pytest`, `go test`, `npm test`, `jest`, `vitest`, `mvn verify`, `gradle test`,
+  `make test`, `dotnet test`, `phpunit` and others; `unvarnish scanners list` does not show
+  them, `src/unvarnish/analysis/testquality.py` does), a script named for tests
+  (`./scripts/test.sh`, `bash run_tests.sh`), or any tool given a bare `test` argument
+  (`python manage.py test`, `bin/rails test`, `pnpm -r test`, `bazel test //...`, also
+  `node --test` and `cargo nextest`), except a shell builtin or a file, container or VCS
+  command (`test -f x`, `cd test`, `docker build -t test .`), an option's value, a YAML key
+  (`stage: test`) or a list item that is the word alone; a CI step's `npm run X` or
+  `make X` is followed through the scripts and targets, two levels deep. A command that
+  installs a package (`pip install pytest`, `npm i -D jest`, `pipenv install`,
+  `composer require phpunit`) and a line that only labels or lists (a step's `name:`, a
+  task's `desc:`, tox's `deps`) do not count; in `tox.ini` only the `commands` keys are
+  read. npm's "no test specified" placeholder, a build tool's own convention and test files' own
+  fixture apps do not count. The summary names the files read. With no CI at all this finding and
+  "No continuous integration configuration" both appear; neither new finding appears beside "No
+  automated tests".
+- A measured step that fails leaves the other hygiene findings in place and shows "not
+  checked" in findings.md and the comparison.
+
 ## Sensitive data
 
 - `sensitive_data` writes `inventory/sensitive-data.json` and the "Sensitive data" section of

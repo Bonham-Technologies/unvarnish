@@ -106,6 +106,13 @@ class RiskRow(BaseModel):
     # scanner's hotspot finding (UNVAR-177); None without git history, when the scanner did
     # not run, or in a comparison written before the count existed.
     hotspot_files: int | None = None
+    # What the tests check (UNVAR-180): test lines from the census; test functions, those
+    # asserting nothing and those skipped from the hygiene scanner, None when it did not
+    # measure them. All None in a comparison written before the measures existed.
+    test_lines: int | None = None
+    test_functions: int | None = None
+    assertion_free_tests: int | None = None
+    skipped_tests: int | None = None
 
 
 class AbstractRequirement(BaseModel):

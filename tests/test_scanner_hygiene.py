@@ -41,7 +41,8 @@ def test_well_kept_tool_has_no_hygiene_findings(engagement: Engagement, tmp_path
     (pile / "README.md").write_text("# ok\n")
     (pile / "LICENSE").write_text("MIT\n")
     (pile / "ruff.toml").write_text("line-length = 100\n")
-    (pile / ".github" / "workflows" / "ci.yml").write_text("on: push\n")
+    (pile / ".github" / "workflows" / "ci.yml").write_text("on: push\njobs:\n  t:\n    steps:\n"
+                                                           "      - run: pytest\n")
     (pile / "tests" / "test_x.py").write_text("def test_x():\n    assert True\n")
     (pile / "src" / "x.py").write_text("def x():\n    return 1\n")
     ingest_tool(engagement, "pile", str(pile), "files")
