@@ -3561,3 +3561,16 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   site publishes as the run wrote it. The walkthrough at `/demo/` stays the indexed proof and
   links to all three files. *Cost if wrong:* the report itself no longer appears in search;
   undo by removing its header entry and adding its URL back to the sitemap.
+
+## unvarnish.tech: search terms in the home page title (UNVAR-162)
+
+- **The search terms go in the title, the description and one plain sentence under the
+  H1; the H1 keeps its tagline.** The title is the ticket's draft wording, "Unvarnish: Code
+  Review CLI for AI-Generated Internal Tools" (58 characters), and the description (142)
+  leads with "Command-line code review" and says "online or offline", not "fully offline",
+  because model phases still need a model server and some data sets are fetched online
+  first. The tagline stays because `og-image.png` renders it. The final wording is the
+  owner's call at merge; the test matches the terms case-insensitively, so a rewording
+  needs no test edit. *Cost if wrong:* the title departs from the other pages' "... |
+  Unvarnish" pattern, and "AI-Generated Internal Tools" can read as internal tools that are
+  all AI-generated; both are one-line edits.

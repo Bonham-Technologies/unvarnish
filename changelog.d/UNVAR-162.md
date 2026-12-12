@@ -1,0 +1,1 @@
+- unvarnish.tech: the home page's title, description and the line under its heading now say what the tool is, command-line code review for AI-generated and internal tools, in the words people search with, and the description fits a search result (UNVAR-162)

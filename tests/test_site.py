@@ -1,6 +1,7 @@
 """The unvarnish.tech static site under site/ (UNVAR-38): links resolve, pages carry the
 metadata and headers the launch needs, and the demo's numbers match its published report."""
 
+import html
 import json
 import re
 from datetime import date, timedelta
@@ -339,3 +340,25 @@ def test_the_home_page_names_doctor_selftest_verdicts_and_the_newer_checks():
     assert "file and directory names" in row("hidden_text")
     assert "GitHub Actions" in row("deployment_exposure")
     assert ".gitlab-ci.yml" in row("deployment_exposure")
+
+
+def _text(fragment: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", "", fragment).split())
+
+
+def test_home_page_title_and_description_carry_the_search_terms():
+    """UNVAR-162: the title and the line under the H1 say what people search for (code
+    review, AI-generated and internal tools), and the description fits a search result."""
+    source = (SITE / "index.html").read_text(encoding="utf-8")
+    page = _parse("index.html")
+    title = _text(html.unescape(re.search(r"<title>(.*?)</title>", source, re.S).group(1)))
+    assert 50 <= len(title) <= 60, title
+    assert "code review" in title.lower() and "ai-generated" in title.lower(), title
+    description = page.meta["description"]
+    assert len(description) <= 155, len(description)
+    assert "code review" in description.lower() and "offline" in description.lower()
+    assert page.meta["og:title"] == title and page.meta["twitter:title"] == title
+    lede = _text(re.search(r'<p class="lede">(.*?)</p>', source, re.S).group(1))
+    assert "code review for ai-generated and internal tools" in lede.lower(), lede
+    # The H1 stays: og-image.png renders the same tagline.
+    assert "<em>unvarnished</em> truth about internally built software" in source
