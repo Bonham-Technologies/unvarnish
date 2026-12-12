@@ -3666,3 +3666,38 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   needs no test edit. *Cost if wrong:* the title departs from the other pages' "... |
   Unvarnish" pattern, and "AI-Generated Internal Tools" can read as internal tools that are
   all AI-generated; both are one-line edits.
+
+## unvarnish.tech/docs/: generated from the user docs, committed (UNVAR-165)
+
+- **The docs pages are generated from the repository's Markdown and committed, so the site
+  keeps no build step.** `scripts/build_site_docs.py` renders named sections of `README.md`,
+  `docs/site-kit.md`, `docs/operations.md` and `docs/faq.md` into static HTML under
+  `site/docs/` (`uv run python scripts/build_site_docs.py`); `--check` exits 1 when the
+  committed pages differ from what the sources produce, and `tests/test_site_docs.py` runs it.
+  A Vercel build step would have needed a build command and Python on the site's project.
+  *Cost if wrong:* every edit to a published section needs a regeneration in the same pull
+  request; the test fails until it has one.
+- **An edit to a published section changes `site/`, so that pull request is `ap-owner-merge`.**
+  The manifest (`PAGES` in the script) names each published section by heading, so a README
+  edit outside those sections leaves `site/` alone, and one inside them is a change to the
+  public site like any other. *Cost if wrong:* more README edits wait for the owner than
+  before.
+- **The same files ship with each release.** They are in the sdist, and `scripts/site-kit.sh`
+  copies them into the air-gapped kit: `README.md` at the root, `docs/faq.md` and
+  `docs/operations.md` under `docs/` (so README's links to docs/operations.md resolve), beside
+  `RUNBOOK.md`. The kit's checksums now walk every file, subfolders included, in place of
+  `sha256sum ./*`, which stopped at a directory under `set -euo pipefail`. The Docker image
+  is unchanged. *Cost if wrong:* the kit carries about 130 KB more Markdown.
+- **Internal docs are never sources.** `decisions.md`, `known-issues.md`, `superpowers/`,
+  `research/` and `.claude/` stay off the site; a published sentence that links one of them,
+  or a section the site does not publish, links the file on GitHub instead. A link to a
+  section that is published goes to its docs page, and the build fails on a link to a
+  heading or file that does not exist. *Cost if wrong:* a reader of a docs page follows some
+  links to GitHub.
+- **markdown-it-py, pinned exactly in the dev group (4.2.0), renders them,** with raw HTML
+  escaped and tables on; it was already locked as a dependency of rich, so no new package
+  is installed. The pin keeps the HTML stable between machines; a bump means running the
+  script again, and `--check` says so. Heading ids follow GitHub's (lower case, punctuation
+  dropped, duplicates numbered -1, -2), so a link that works on GitHub works on the site.
+  *Cost if wrong:* GitHub's slugs for non-ASCII headings may differ; none of the sources has
+  one.

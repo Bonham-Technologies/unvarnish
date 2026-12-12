@@ -123,8 +123,8 @@ code { font-size: 0.9em; color: var(--ink-primary); }
 .logo span { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink-muted); }
 .nav-links { display: flex; gap: var(--space-2) var(--space-6); list-style: none; flex-wrap: wrap; }
 .nav-links a { display: inline-block; padding: var(--space-3) 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--ink-muted); text-decoration: none; }
-.nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--ink-primary); }
-.nav-links a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--product-accent); }
+.nav-links a:hover, .nav-links a[aria-current] { color: var(--ink-primary); }
+.nav-links a[aria-current] { box-shadow: inset 0 -2px 0 var(--product-accent); }
 
 /* Hero */
 .hero { padding: var(--space-24) 0 0; }
@@ -254,6 +254,42 @@ tbody tr:last-child td { border-bottom: 0; }
 .prose > :last-child { margin-bottom: 0; }
 .prose * + h2 { margin-top: var(--space-12); }
 
+/* Docs: pages generated from the repository's Markdown (scripts/build_site_docs.py) */
+.eyebrow a { color: inherit; }
+.docs-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-12); align-items: start; }
+.docs-nav { position: sticky; top: 96px; }
+.docs-nav ul { list-style: none; border-top: 2px solid var(--ink-primary); }
+.docs-nav a { display: block; padding: var(--space-2) 0; border-bottom: 1px solid var(--line-hairline); font-size: 14px; line-height: 20px; font-weight: 500; color: var(--ink-muted); text-decoration: none; }
+.docs-nav a:hover, .docs-nav a[aria-current] { color: var(--ink-primary); }
+.docs-nav a[aria-current] { box-shadow: inset 2px 0 0 var(--product-accent); padding-left: var(--space-3); }
+.doc { min-width: 0; overflow-wrap: break-word; }
+.doc > * { max-width: 760px; }
+.doc > :first-child { margin-top: 0; }
+.doc h2 { margin-top: var(--space-16); }
+.doc h3 { margin-top: var(--space-8); }
+.doc h4 { font-size: 16px; line-height: 24px; font-weight: 600; margin: var(--space-6) 0 var(--space-2); }
+.doc p, .doc ul, .doc ol, .doc pre, .doc .table-wrap { margin-bottom: var(--space-4); }
+.doc ul, .doc ol { padding-left: var(--space-6); }
+.doc li + li { margin-top: var(--space-1); }
+.doc li > p { margin-bottom: var(--space-2); }
+.doc :not(pre) > code { overflow-wrap: anywhere; }
+.doc pre {
+    padding: var(--space-4);
+    background: var(--bg-sunken);
+    border: 1px solid var(--line-hairline);
+    overflow-x: auto;
+    font-size: 14px;
+    line-height: 22px;
+}
+.doc pre code { font-size: inherit; }
+.doc .table-wrap { max-width: 100%; }
+.doc td:first-child { white-space: normal; }
+.doc .doc-source { margin-top: var(--space-12); padding-top: var(--space-4); border-top: 1px solid var(--line-hairline); }
+.docs-index h2 { font-size: 24px; line-height: 30px; margin-bottom: var(--space-2); }
+.docs-index h2 a { color: var(--ink-primary); text-decoration: none; }
+.docs-index h2 a:hover { text-decoration: underline; }
+.docs-index-note { margin-top: var(--space-12); max-width: 720px; }
+
 /* Footer */
 .foot { border-top: 1px solid var(--line-hairline); padding: var(--space-8) 0; color: var(--ink-subtle); font-size: 14px; line-height: 20px; }
 .foot-bar { display: flex; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
@@ -262,6 +298,11 @@ tbody tr:last-child td { border-bottom: 0; }
 
 @media (max-width: 960px) {
     .grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .docs-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-8); }
+    .docs-nav { position: static; }
+    .docs-nav ul { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); border-bottom: 1px solid var(--line-hairline); }
+    .docs-nav a { border-bottom: 0; }
+    .docs-nav a[aria-current] { box-shadow: inset 0 -2px 0 var(--product-accent); padding-left: 0; }
     .demo-teaser { grid-template-columns: 1fr; gap: var(--space-12); }
     .steps li { grid-template-columns: 48px 1fr; }
     .step-text { grid-column: 2; }
@@ -282,4 +323,5 @@ tbody tr:last-child td { border-bottom: 0; }
     .logo span { display: none; }
     .nav-links { gap: 0 var(--space-4); }
     .term { font-size: 13px; padding: var(--space-4); }
+    .doc pre { font-size: 13px; line-height: 20px; padding: var(--space-3); }
 }

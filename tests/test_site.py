@@ -13,11 +13,16 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
-PAGES = ["index.html", "demo/index.html", "case-study/escapesuite/index.html"]
+# The docs pages are generated from the repository's Markdown (UNVAR-165); every check below
+# runs on them too.
+DOCS = ["install", "offline", "quickstart", "configuration", "export", "faq"]
+PAGES = ["index.html", "demo/index.html", "case-study/escapesuite/index.html",
+         "docs/index.html", *(f"docs/{slug}/index.html" for slug in DOCS)]
 SITE_URL = "https://unvarnish.tech"
 ESCAPESUITE_COMMIT_URL = (
     "https://github.com/Bonham-Technologies/ESCAPESUITE/tree/f7e321cb4c4b532c1e4c61999cd4146e5acbcc62"
 )
+REPO_BLOB_URL = "https://github.com/Bonham-Technologies/unvarnish/blob/main/"
 
 pytestmark = pytest.mark.skipif(not SITE.exists(), reason="needs the repository checkout")
 
@@ -150,7 +155,8 @@ def test_internal_notes_are_not_served():
 def test_every_page_links_the_public_repository():
     # The repository went public on 2026-11-18 (UNVAR-37): every page's footer links it, and
     # it is the only Bonham Technologies repository the pages link (the demo also links the
-    # project it scanned).
+    # project it scanned). Docs pages (UNVAR-165) may also deep-link a file on main, where a
+    # source sentence points at a file or section the site does not publish.
     for rel in PAGES:
         text = (SITE / rel).read_text(encoding="utf-8")
         assert 'href="https://github.com/Bonham-Technologies/unvarnish"' in text, rel
@@ -160,7 +166,10 @@ def test_every_page_links_the_public_repository():
         reviewed = {u for u in ours if u.startswith(ESCAPESUITE_COMMIT_URL)}
         if rel == "case-study/escapesuite/index.html":
             assert reviewed == {ESCAPESUITE_COMMIT_URL}, rel
-        assert set(ours) - reviewed == {"https://github.com/Bonham-Technologies/unvarnish"}, rel
+        deep = {u for u in ours if rel.startswith("docs/") and u.startswith(REPO_BLOB_URL)
+                and len(u) > len(REPO_BLOB_URL)}
+        repo = "https://github.com/Bonham-Technologies/unvarnish"
+        assert set(ours) - reviewed - deep == {repo}, rel
 
 
 def test_demo_numbers_match_the_published_report():

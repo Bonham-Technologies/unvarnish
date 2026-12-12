@@ -9,6 +9,8 @@ launch is a recorded walkthrough plus static sample output, with no live model c
 | `index.html` | The writeup: what Unvarnish finds, who it is for, how it works, how to run it, licence |
 | `demo/index.html` | The walkthrough: a real run on OWASP NodeGoat, command by command |
 | `demo/nodegoat-findings.{md,html,pdf}` | The findings document that run wrote, and its HTML and PDF exports, unedited |
+| `docs/` | The user docs (UNVAR-165), generated from the repository's Markdown: never edit by hand (see Docs, below) |
+| `../scripts/build_site_docs.py` | The generator for `docs/` and its manifest of published sections |
 | `site.css` | Styles, built on the Bonham Technologies design system (see Design, below) |
 | `fonts/` | Archivo and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font Licence texts |
 | `og-image.png`, `favicon.svg` | Link-preview image (1200×630) and icon, both drawn from the stripped-layers motif |
@@ -81,6 +83,26 @@ duplicate the `.html`, and the `.html` has a generated title, no site header and
 copied from NodeGoat's own report. `vercel.json` serves the `.md` and `.pdf` with
 `X-Robots-Tag: noindex` and the `.html` with `noindex, nofollow`, and `sitemap.xml` leaves
 them out. The walkthrough at `/demo/` is the indexed page and links to all three.
+
+## Docs (UNVAR-165)
+
+`docs/` holds seven generated pages: an index, install, offline and air-gapped install,
+quickstart, configuration, export formats and FAQ. `scripts/build_site_docs.py` builds them
+from named sections of `README.md`, `docs/site-kit.md`, `docs/operations.md` and
+`docs/faq.md` (its `PAGES` manifest), the same files every release's sdist and the site kit
+carry. The site still has no build step: the output is committed.
+
+    uv run python scripts/build_site_docs.py           # regenerate after editing a source
+    uv run python scripts/build_site_docs.py --check   # exit 1 if docs/ is stale
+
+`tests/test_site_docs.py` fails while the committed pages differ from what the sources
+produce, so an edit to a published section of those files must regenerate `docs/` in the
+same pull request; that pull request then changes `site/` and is `ap-owner-merge`. A
+markdown-it-py bump (pinned exactly in the dev group) also means regenerating. Internal
+docs (`decisions.md`, `known-issues.md`, plans, research, autopilot rules) are never
+sources; a published sentence that links one, or a section the site does not publish, links
+the file on GitHub, and `test_every_page_links_the_public_repository` allows exactly those
+deep links on docs pages. Each page's title, description and summary live in the manifest.
 
 ## Refreshing the demo
 

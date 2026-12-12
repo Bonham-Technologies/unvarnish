@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the air-gapped site kit: an Unvarnish image with every common ecosystem's offline
 # advisory database, the end-of-life data bundle and the exploit data bundle (CISA KEV and
-# EPSS), saved as a tarball with checksums, a runbook, and an example on-prem engagement
-# config. Run on a machine with internet access; carry dist/site-kit-<version>/ to the client
-# site.
+# EPSS), saved as a tarball with checksums, a runbook, the user docs, and an example on-prem
+# engagement config. Run on a machine with internet access; carry dist/site-kit-<version>/
+# to the client site.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -40,7 +40,17 @@ echo "Saving the image"
 docker save "$IMAGE" | gzip > "$OUT/unvarnish-$VERSION.tar.gz"
 cp docs/site-kit.md "$OUT/RUNBOOK.md"
 cp examples/engagement-onprem.yaml "$OUT/engagement-onprem.yaml"
-(cd "$OUT" && if command -v sha256sum >/dev/null; then sha256sum ./*; else shasum -a 256 ./*; fi \
-    | grep -v SHA256SUMS > SHA256SUMS)
+# The user docs unvarnish.tech/docs/ is built from, for a site that cannot reach it: README.md
+# at the root and the rest under docs/, so README's links to docs/operations.md resolve.
+mkdir -p "$OUT/docs"
+cp README.md "$OUT/README.md"
+cp docs/faq.md docs/operations.md "$OUT/docs/"
+
+# Every file in the kit, subfolders included, by its path relative to the kit.
+checksums() {
+    find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z |
+        if command -v sha256sum >/dev/null; then xargs -0 sha256sum; else xargs -0 shasum -a 256; fi
+}
+(cd "$OUT" && checksums > SHA256SUMS)
 echo "Site kit written to $OUT:"
 ls -lh "$OUT"

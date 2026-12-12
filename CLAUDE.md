@@ -29,10 +29,11 @@ Markdown to DOCX, HTML, and PDF.
   templates and context builders), `export/` (pandoc pipeline and bundled style), `ask/`
   (index, tools, loop), `schemas/` (Pydantic artifact models), `util/`.
 - `tests/`: pytest suite; `tests/fake_llm.py` and `tests/stub_backend.py` stand in for models.
-- `docs/`: `decisions.md`, `known-issues.md`, `operations.md`, `site-kit.md`,
+- `docs/`: `decisions.md`, `known-issues.md`, `operations.md`, `site-kit.md`, `faq.md`,
   `research/` (dated research notes), and `superpowers/` (spec and implementation plans).
 - `scripts/`: `smoke.sh` (live end-to-end run), `site-kit.sh` (air-gapped image bundle),
-  `build-reference-docx.py` (Word export style).
+  `build-reference-docx.py` (Word export style), `build_site_docs.py` (generates
+  `site/docs/` from the user docs; rerun it after editing a published section).
 - `branding/bonham/`: editable export style. `examples/`: on-prem engagement config.
 - `site/`: unvarnish.tech (unvarnish.com redirects to it), static HTML deployed by its own Vercel project; see `site/README.md`.
 - `Dockerfile`: the distributable image (scanners, pandoc, fonts, optional offline advisories);

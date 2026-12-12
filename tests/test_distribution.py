@@ -351,3 +351,88 @@ def test_operations_has_a_before_you_travel_checklist():
     assert "## Before you travel" in text
     section = text.split("## Before you travel", 1)[1].split("\n## ", 1)[0]
     assert "unvarnish doctor" in section
+
+
+# ---------------------------------------------------------------- docs in each release (UNVAR-165)
+
+
+def _docs_sources() -> list[str]:
+    """The Markdown files scripts/build_site_docs.py publishes on unvarnish.tech/docs/."""
+    import importlib.util
+    import sys
+
+    path = ROOT / "scripts" / "build_site_docs.py"
+    spec = importlib.util.spec_from_file_location("build_site_docs", path)
+    assert spec and spec.loader, f"{path} is missing"
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["build_site_docs"] = module
+    spec.loader.exec_module(module)
+    return module.source_files()
+
+
+def test_site_kit_copies_every_published_docs_source():
+    # Air-gapped users cannot reach the site, so the kit carries the same Markdown it is built
+    # from: README.md at the kit root and the rest under docs/, so README's links still work.
+    script = (ROOT / "scripts" / "site-kit.sh").read_text(encoding="utf-8")
+    copies = re.findall(r'^cp ((?:\S+ )+)"\$OUT/([^"]*)"$', script, re.M)
+    copied: dict[str, str] = {}
+    for sources, dest in copies:
+        for src in sources.split():
+            copied[src] = dest + Path(src).name if dest.endswith("/") or not dest else dest
+    for source in _docs_sources():
+        assert source in copied, f"site-kit.sh does not copy {source}"
+        expected = "RUNBOOK.md" if source == "docs/site-kit.md" else source
+        assert copied[source] == expected, (source, copied[source])
+    runbook = (ROOT / "docs" / "site-kit.md").read_text(encoding="utf-8")
+    table = runbook.split("\n## ", 1)[0]
+    for name in ("`README.md`", "`docs/faq.md`", "`docs/operations.md`"):
+        assert name in table, f"the runbook's file table does not list {name}"
+
+
+def _checksum_function() -> str:
+    script = (ROOT / "scripts" / "site-kit.sh").read_text(encoding="utf-8")
+    m = re.search(r"^checksums\(\) \{\n.*?^\}\n", script, re.M | re.S)
+    assert m, "site-kit.sh has no checksums() function"
+    assert "(cd \"$OUT\" && checksums > SHA256SUMS)" in script
+    return m.group(0)
+
+
+@pytest.mark.parametrize("tool", ["sha256sum", "shasum"])
+def test_site_kit_checksums_cover_files_in_subfolders(tmp_path: Path, tool: str):
+    import shutil
+
+    if not shutil.which(tool) or not shutil.which("sha256sum"):
+        pytest.skip(f"{tool} is not installed")
+    kit = tmp_path / "kit"
+    (kit / "docs").mkdir(parents=True)
+    for name, text in {"RUNBOOK.md": "runbook", "README.md": "readme",
+                       "docs/faq.md": "faq", "docs/operations.md": "ops"}.items():
+        (kit / name).write_text(text, encoding="utf-8")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    # Hide sha256sum to exercise the macOS branch, which has only shasum.
+    for name in ("find", "sort", "xargs", tool):
+        (bindir / name).symlink_to(shutil.which(name))
+    script = f"set -euo pipefail\n{_checksum_function()}\ncd {kit} && checksums > SHA256SUMS\n"
+    result = subprocess.run(["/bin/bash", "-c", script], env={"PATH": str(bindir)},
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    sums = (kit / "SHA256SUMS").read_text(encoding="utf-8")
+    listed = sorted(line.split()[-1].removeprefix("./") for line in sums.splitlines())
+    assert listed == ["README.md", "RUNBOOK.md", "docs/faq.md", "docs/operations.md"]
+    check = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=kit, capture_output=True,
+                           text=True, timeout=30)
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
+@pytest.mark.skipif(not (ROOT / ".git").exists(), reason="needs the repository")
+def test_sdist_holds_the_published_docs_sources(tmp_path: Path):
+    import tarfile
+
+    subprocess.run(["uv", "build", "--sdist", "--out-dir", str(tmp_path)], cwd=ROOT, check=True,
+                   capture_output=True, timeout=300)
+    sdist = next(tmp_path.glob("unvarnish-*.tar.gz"))
+    with tarfile.open(sdist) as tar:
+        names = {n.split("/", 1)[1] for n in tar.getnames() if "/" in n}
+    for source in _docs_sources():
+        assert source in names, f"the sdist lacks {source}"

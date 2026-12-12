@@ -1,13 +1,17 @@
 # Unvarnish site kit: running at an air-gapped client site
 
-The kit holds everything needed to vet tools on a network with no internet access:
+The kit holds everything needed to vet tools on a network with no internet access, and the
+same user docs that unvarnish.tech/docs/ is built from:
 
 | File | What it is |
 |---|---|
 | `unvarnish-<version>.tar.gz` | The Docker image: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores |
 | `engagement-onprem.yaml` | Model settings for the client's own model server |
-| `SHA256SUMS` | Checksums for the files above |
 | `RUNBOOK.md` | This page |
+| `README.md` | Installing, using and configuring Unvarnish, its documents and exports |
+| `docs/faq.md` | Short answers to common questions |
+| `docs/operations.md` | Operating notes: keys, cost, Docker, the scanners' data, on-prem models and known traps |
+| `SHA256SUMS` | Checksums for every other file in the kit, `docs/` included |
 
 Build it on a connected machine with `scripts/site-kit.sh` (about 2 GB). The advisory databases,
 the end-of-life data and the exploit data are dated: the build prints every date, then runs
