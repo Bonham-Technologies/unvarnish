@@ -6,6 +6,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
+from unvarnish.scanners.secrets import redact_text
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 
 CI_PATHS = [".github/workflows", ".gitlab-ci.yml", "Jenkinsfile", "azure-pipelines.yml",
@@ -21,6 +22,7 @@ LICENSE_NAMES = {"license", "license.md", "license.txt", "licence", "licence.md"
 TODO_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 TODO_PER_KLOC_THRESHOLD = 5
 MAX_EVIDENCE = 20
+EXCERPT_CHARS = 120
 
 EMPTY_HANDLER_PATTERNS: dict[str, re.Pattern[str]] = {
     "python": re.compile(r"^\s*except(?:\s+[\w.(), ]+)?\s*:\s*\n\s*pass\b", re.MULTILINE),
@@ -41,6 +43,12 @@ def _pyproject_has_linter(ctx: ScanContext) -> bool:
     return any(k in text for k in ("[tool.ruff", "[tool.black", "[tool.flake8",
                                    "[tool.pylint", "[tool.mypy"))
 
+
+
+def _excerpt(text: str) -> str:
+    """A stored excerpt: redacted as a scanner excerpt is, then cut (UNVAR-198). A TODO line
+    can hold the credential it asks to rotate."""
+    return redact_text(text.strip())[:EXCERPT_CHARS]
 
 
 def todo_lines(text: str) -> list[tuple[int, str]]:
@@ -133,14 +141,14 @@ class HygieneScanner:
             for lineno, line in todo_lines(text):
                 todo_count += 1
                 if len(todo_evidence) < MAX_EVIDENCE:
-                    todo_evidence.append(place(lineno, line.strip()[:120]))
+                    todo_evidence.append(place(lineno, _excerpt(line)))
             pattern = EMPTY_HANDLER_PATTERNS.get((nb.language if nb else f.language) or "")
             if pattern:
                 for m in pattern.finditer(text):
                     if len(handler_evidence) >= MAX_EVIDENCE:
                         break
                     lineno = text.count("\n", 0, m.start()) + 1
-                    handler_evidence.append(place(lineno, m.group(0).strip()[:120]))
+                    handler_evidence.append(place(lineno, _excerpt(m.group(0))))
 
         if todo_evidence and (todo_count * 1000 / total_lines) > TODO_PER_KLOC_THRESHOLD:
             findings.append(Finding(

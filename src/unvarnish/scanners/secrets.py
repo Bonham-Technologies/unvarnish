@@ -1090,18 +1090,66 @@ def clip_masked(text: str, limit: int) -> str:
     return mask_userinfo(text[:limit + URL_CLIP_MARGIN])[:limit]
 
 
+PEM_END = "-----END"
+PEM_KEY_MASK = "…[redacted private key]"
+PEM_LINE_MASK = "…[redacted]"
+
+
+def _mask_pem_line(line: str, inside: bool, starts: bool) -> tuple[str, bool]:
+    """One line of free text with private key material masked (UNVAR-198), and whether a key
+    block is still open at its end. `inside`: a block opened above runs into this line up to
+    `-----END`; `starts`: a reported private key header is on this line, so everything after
+    each header is masked up to its `-----END` (an inline body, `...-----\\nMIIE...`) or the
+    end of the line. The `-----END` marker and the text after it are kept. Every search
+    starts where the last one stopped, so a line is read a bounded number of times."""
+    if not inside and not starts:
+        return line, False
+    header = _rule("private_key").pattern
+    parts: list[str] = []
+    pos = 0
+    while True:
+        if inside:
+            stop = line.find(PEM_END, pos)
+            if stop < 0:
+                parts.append(PEM_LINE_MASK if line[pos:].strip() else line[pos:])
+                return "".join(parts), True
+            parts.append(PEM_LINE_MASK if line[pos:stop].strip() else line[pos:stop])
+            pos, inside = stop, False
+        m = header.search(line, pos) if starts else None
+        if m is None:
+            break
+        parts += [line[pos:m.start()], PEM_KEY_MASK]
+        pos, inside = m.end(), True
+    parts.append(line[pos:])
+    return "".join(parts), False
+
+
+def _mask_pem_blocks(text: str, starts: set[int]) -> str:
+    """`text` with each reported private key masked from its header through the text before
+    its `-----END` line, or to the end of the text when no END follows (UNVAR-198). One pass
+    over the lines, however many headers there are; the line count is kept."""
+    out: list[str] = []
+    inside = False
+    for n, line in enumerate(text.split("\n"), start=1):
+        masked, inside = _mask_pem_line(line, inside, n in starts)
+        out.append(masked)
+    return "\n".join(out)
+
+
 def redact_text(text: str) -> str:
     """Redact every secret the rules recognise anywhere in free text (model output, notes,
     a line another scanner quotes), and the user and password of every scheme URL
     (UNVAR-127). Each line holding one, or a model's quote of a value masked for it
     (`[masked***]`), also has its other secret-named values masked, as in a secrets finding's
-    excerpt (UNVAR-190)."""
+    excerpt (UNVAR-190). A private key is masked from its header through its END line, body
+    included (UNVAR-198)."""
     text = mask_userinfo(text)
     matches = scan_text("", text)
     masked = _MASK_MARKER.search(text) is not None
     if not matches and not masked:
         return text
-    out = text
+    keys = {m.line for m in matches if m.rule == "private_key" and m.line is not None}
+    out = _mask_pem_blocks(text, keys) if keys else text
     for m in sorted(matches, key=lambda m: -len(m.raw)):
         rule = _rule(m.rule)
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""

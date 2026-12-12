@@ -3561,3 +3561,31 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   site publishes as the run wrote it. The walkthrough at `/demo/` stays the indexed proof and
   links to all three files. *Cost if wrong:* the report itself no longer appears in search;
   undo by removing its header entry and adding its URL back to the sitemap.
+
+## TODO evidence and private keys in free text are redacted (UNVAR-198)
+
+- **Hygiene excerpts go through `redact_text`, then are cut to 120 characters.** A TODO line
+  (`# TODO rotate: API_TOKEN="..."`) or a swallowed-error match is stored as evidence, so it
+  is redacted the way `sast` and other scanners redact the lines they quote, before the cut,
+  so a value is never left half-shown. `SCANNER_TEXT_VERSION` is 2026-12-12.1, so cached
+  scans rerun once. *Cost if wrong:* a TODO line that only mentions a secret-named key with a
+  quoted, credential-shaped value (an example in a comment) loses that value in the excerpt;
+  an unquoted value is still shown (known-issues.md).
+- **A private key in free text is masked from its header to its `-----END` marker, or to the
+  end of the text.** `redact_text` used to replace only the header, leaving the base64 body
+  lines in clear. Now, on each line where the rule reports a header, the header becomes
+  `…[redacted private key]` and the rest of its line (an inline `\n` body included)
+  `…[redacted]`, each following line is `…[redacted]` until a line holding `-----END`, whose
+  text before the marker is masked and the marker and what follows are kept. With no END, every line to the end of the text is
+  masked: a body cut short is still a body. The line count is kept, and the text is read in
+  one pass with forward-only searches, so many headers cost no more than one. *Cost if
+  wrong:* prose after a quoted header with no END (a model summary that names the header and
+  goes on) is masked to its end, and text after a header on its own line is masked even when
+  it is not key material.
+- **Verify reads the key mask as an elision.** `is_verbatim` splits a quoted excerpt on the
+  redaction markers it knows; `…[redacted private key]` is now one of them, as the old
+  `…[redacted N chars]` header mask was, so a model finding that quotes a key keeps its
+  excerpt as a quote instead of moving it to the note. `VERIFY_LOGIC_VERSION` is unchanged:
+  the marker reaches verify only in findings extracted after this change, whose inputs
+  already differ. *Cost if wrong:* an excerpt from before this change that a model wrote
+  with that exact marker text would read as a quote; no model writes it.
