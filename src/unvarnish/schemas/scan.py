@@ -33,6 +33,21 @@ class ImportedSarif(BaseModel):
     error: str | None = None
 
 
+class SuiteQuality(BaseModel):
+    """What a tool's tests check (UNVAR-180), measured by the hygiene scanner from the source
+    alone: no test runs and no model is asked."""
+
+    test_files: int = 0  # live test files in a programming language
+    test_lines: int = 0  # their census lines (fixture data, config and docs left out)
+    functions: int = 0  # test functions found with tree-sitter
+    assertion_free: int = 0  # of those, not skipped and asserting nothing
+    skipped: int = 0  # skipped or disabled (skip, xit, @Ignore, t.Skip)
+    measured_languages: list[str] = Field(default_factory=list)
+    # Test-code languages not measured, by name: "rust", or "java (grammar not installed)".
+    not_measured: list[str] = Field(default_factory=list)
+    runners: list[str] = Field(default_factory=list)  # CI files and scripts that run the suite
+
+
 class ScannerFindings(BaseModel):
     tool: str
     findings: list[Finding] = Field(default_factory=list)
@@ -52,3 +67,6 @@ class ScannerFindings(BaseModel):
                                                 exclude_if=lambda v: not v)
     # The SARIF files the scan imported (UNVAR-178); left out of the artifact when none.
     imports: list[ImportedSarif] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # What the tests check (UNVAR-180); None, and left out of the artifact, when the hygiene
+    # scanner did not run or its test-quality step failed: "not checked".
+    test_quality: SuiteQuality | None = Field(default=None, exclude_if=lambda v: v is None)

@@ -20,7 +20,7 @@ from unvarnish.scanners.sensitive_data import NAME as SENSITIVE_DATA
 from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, is_evidence_path
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
-from unvarnish.schemas.scan import ScannerFindings, SkippedScanner
+from unvarnish.schemas.scan import ScannerFindings, SkippedScanner, SuiteQuality
 from unvarnish.util.plural import is_are, plural
 
 # Bump when scanner summaries, notes or detection rules change, so a scan written by an
@@ -28,8 +28,8 @@ from unvarnish.util.plural import is_are, plural
 # text or findings (UNVAR-57, UNVAR-67, UNVAR-81, UNVAR-82, UNVAR-90, UNVAR-91, UNVAR-92,
 # UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-136,
 # UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176,
-# UNVAR-177, UNVAR-178, UNVAR-190, UNVAR-192, UNVAR-198).
-SCANNER_TEXT_VERSION = "2026-12-12.1"
+# UNVAR-177, UNVAR-178, UNVAR-190, UNVAR-192, UNVAR-198, UNVAR-180).
+SCANNER_TEXT_VERSION = "2026-12-12.2"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -154,6 +154,7 @@ class ScanPhase:
         coverage: dict[str, dict[str, int]] = {}
         coverage_files: dict[str, dict[str, list[str]]] = {}
         oversized_functions: dict[str, int] = {}
+        test_quality: SuiteQuality | None = None
         run_names: list[str] = []
         inventories: dict[str, object] = {}
         if any(s.name == EXTERNAL for s in self._all_scanners()):
@@ -177,6 +178,8 @@ class ScanPhase:
                     coverage_files[scanner.name] = {k: list(v) for k, v in paths.items()}
                 if (counts := getattr(scanner, "oversized_functions", None)) is not None:
                     oversized_functions = dict(counts)  # oversized_files (UNVAR-177)
+                if (quality := getattr(scanner, "test_quality", None)) is not None:
+                    test_quality = quality  # hygiene (UNVAR-180)
             except Exception as exc:  # a broken scanner is recorded, never fatal
                 skipped.append(SkippedScanner(name=scanner.name, error=repr(exc)))
             notes.extend(getattr(scanner, "notes", None) or [])
@@ -210,7 +213,8 @@ class ScanPhase:
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,
                               scanners_run=run_names, notes=notes, coverage=coverage,
                               coverage_files=coverage_files,
-                              oversized_functions=oversized_functions, imports=imports)
+                              oversized_functions=oversized_functions, imports=imports,
+                              test_quality=test_quality)
         write_artifact(ctx.paths.scanner_findings, out, produced_by=self.name,
                        inputs_hash=self.inputs_hash(ctx))
         return PhaseResult(

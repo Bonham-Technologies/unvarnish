@@ -13,6 +13,7 @@ from unvarnish.analysis.effort import (
 )
 from unvarnish.analysis.hotspots import code_churn, code_files
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.testquality import count_test_lines, lines_ratio
 from unvarnish.config import EffortDays
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.inputs import RenderInputs
@@ -314,6 +315,29 @@ def hotspots_context(census: Census, git: GitStats, scan: ScannerFindings,
     return {"unavailable": None, "rows": rows, "files": len(code_files(census)), "n": n}
 
 
+def suite_numbers(census: Census, scan: ScannerFindings) -> dict[str, str]:
+    """findings.md's two test-quality rows (UNVAR-180): test lines against source lines, and
+    the test functions tree-sitter found; "none" without test code, "not checked" when the
+    hygiene scanner did not measure them."""
+    live = [f for f in census.files if not f.excluded]
+    source = sum(f.lines for f in live if f.classification == Classification.source)
+    test_lines = count_test_lines(census)[1]
+    lines = f"{test_lines:,} / {source:,}"
+    if test_lines:
+        lines += f" ({lines_ratio(test_lines, source)})"
+    q = scan.test_quality
+    if not test_lines:
+        functions = "none"
+    elif q is None:
+        functions = "not checked"
+    else:
+        functions = (f"{q.functions:,}; {q.assertion_free:,} with no assertion; "
+                     f"{q.skipped:,} skipped")
+        if q.not_measured:
+            functions += "; not measured: " + ", ".join(q.not_measured)
+    return {"lines": lines, "functions": functions}
+
+
 def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     census, metrics, git, deps, scan = inp.census, inp.metrics, inp.git, inp.deps, inp.scan
     live = [f for f in census.files if not f.excluded]
@@ -387,6 +411,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "longest_function": longest,
         "languages": languages,
         "tests_present": any(f.classification == Classification.test for f in live),
+        "tests": suite_numbers(census, scan),
         "secrets_current": secrets_current,
         "secrets_history": secrets_history,
         "ai_indicators": indicators,

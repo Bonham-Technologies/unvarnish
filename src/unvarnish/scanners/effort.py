@@ -43,6 +43,9 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "no_linter": (S, "adopt the language's standard linter"),
         "todo_density": (M, "triage the markers into tracked issues"),
         "swallowed_errors": (M, "handle or surface each swallowed error"),
+        # What the tests check (UNVAR-180).
+        "assertion_free": (S, "add an assertion to each test or delete it"),
+        "tests_not_run": (S, "run the test suite in the pipeline or a package script"),
     },
     "bus_factor": {
         "single_author": (L, "pair a second maintainer and document the design"),

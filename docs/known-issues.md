@@ -4,6 +4,21 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-180] Test quality is read per file: a helper or fixture in another file (a
+  `conftest.py` helper, a Go assertion helper in another `_test.go` file, a shared JavaScript
+  `expectOk`) does not make a test assert, so such a test is listed as asserting nothing.
+  Tests built at run time (a loop that registers `it` calls, `pytest_generate_tests`
+  factories) count once or not at all. Fixture programs under a test folder count as test
+  lines. Runner detection does not follow CI includes, reusable workflows or actions, Jenkins
+  shared libraries or jobs defined only on the CI server, so a suite run that way is reported
+  as not run. A runner named in a line that is no command (a Jenkins `stage('pytest')`, a
+  linter's `--plugin jest`) counts as running it, and so does any command given a bare `test`
+  word for another reason: a script argument (`./deploy.sh test`), a database, stage, mode or
+  branch named `test` (`createdb test`, `psql -d test`, `--stage test`, `--mode test`,
+  `when { branch 'test' }`). Each silences `tests_not_run`; none raises a false finding.
+  Assertions are matched by name, so a
+  helper named `check_*` or `verify_*` that checks nothing makes its test count as asserting.
+  Test files over 5 MB are not parsed.
 - [UNVAR-198] TODO and swallowed-error excerpts (`hygiene`) are redacted by Unvarnish's own
   secret rules, as `sast` excerpts are: an unquoted value outside a config file
   (`# TODO API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In
