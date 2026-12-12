@@ -1,0 +1,1 @@
+- unvarnish.tech/docs/: install, offline and air-gapped install, quickstart, configuration, export formats and a new FAQ (`docs/faq.md`), generated from the repository's Markdown by `scripts/build_site_docs.py`; the same files now ship in the site kit, whose checksums cover its subfolders (UNVAR-165)
