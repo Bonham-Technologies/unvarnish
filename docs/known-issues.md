@@ -4,6 +4,20 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-198] TODO and swallowed-error excerpts (`hygiene`) are redacted by Unvarnish's own
+  secret rules, as `sast` excerpts are: an unquoted value outside a config file
+  (`# TODO API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In
+  free text (model output, a quoted line), a private key is masked from its header through
+  the text before its `-----END` line only when the built-in rule reports the header: one
+  whose first body line reads as a placeholder (`MIIE...`, fewer than 40 base64 characters)
+  keeps its later body lines in clear. A reported header with no END after it masks every
+  line to the end of the text, prose included, and the rest of the header's own line is
+  masked whether or not it is key material. Any `-----END` line closes the block, so a body
+  line after a mismatched END (`-----END CERTIFICATE-----`) shows. Masking follows the
+  rule's detection: an `ENCRYPTED PRIVATE KEY` header is not one the rule knows, and a key
+  on one line whose body follows its header with no separator (no newline, no `\n`) is judged
+  by the next line, so either can stay in clear in free text.
+
 - [UNVAR-179] Reasoning models: only a think block at the start of a reply is split off; a
   template-opened block (a bare `</think>`) before a prose reply (render prose, `ask`) stays
   in the text, so start vLLM with `--reasoning-parser` or set `reasoning: off` for such

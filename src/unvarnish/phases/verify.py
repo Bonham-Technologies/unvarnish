@@ -280,10 +280,12 @@ def whole_file_evidence(source_root: Path, f: Finding,
 # "https://***@host"); a redaction marker stands in for source text the way an elision does.
 URL_MASK = r"(?<=://)\*\*\*(?=@)"  # mask_userinfo's (UNVAR-127)
 # And a value masked before a model call (UNVAR-109): "[masked****]", the value's length; and
-# a secret-named value beside a reported one, "…[redacted]" (UNVAR-190).
-REDACTION_RE = re.compile(r"\[redacted \d+ chars\]|…\[redacted\]|\[(?:line|text) redacted\]|"
-                          + URL_MASK + "|" + MASK_MARKER_RE)
-ELISION_RE = re.compile(r"…?\[redacted(?: \d+ chars)?\]|\[(?:line|text) redacted\]|\.\.\.|…|"
+# a secret-named value beside a reported one, "…[redacted]" (UNVAR-190); a private key's
+# header, "…[redacted private key]" (UNVAR-198).
+REDACTION_RE = re.compile(r"\[redacted \d+ chars\]|…\[redacted(?: private key)?\]|"
+                          r"\[(?:line|text) redacted\]|" + URL_MASK + "|" + MASK_MARKER_RE)
+ELISION_RE = re.compile(r"…?\[redacted(?: \d+ chars| private key)?\]|\[(?:line|text) redacted\]|"
+                        r"\.\.\.|…|"
                         + URL_MASK + "|" + MASK_MARKER_RE)
 WHITESPACE_RE = re.compile(r"\s+")
 

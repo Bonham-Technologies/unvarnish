@@ -1302,3 +1302,70 @@ def test_a_stored_model_quote_is_masked_in_findings_md_and_the_sarif(engagement:
     sarif = json.dumps(sarif_documents("pile", load_findings(ctx.paths)))
     for text in (doc, sarif):
         assert LINE_PW not in text
+
+
+# --- UNVAR-198: a private key in free text is masked from BEGIN through END -------------
+PEM_END = "-----END RSA " + "PRIVATE KEY-----"
+PEM_BODY = [REAL_PEM_BODY, "q1w2e3r4t5y6u7i8o9p0asdfghjklzxcvbnmQWERTYU" + "1234abcd+/==",
+            "Zx9" + "Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe"]
+
+
+def _body_shown(out: str) -> list[str]:
+    return [b for b in PEM_BODY if b in out or b[:12] in out]
+
+
+def test_redact_text_masks_a_private_key_block_through_its_end_line():
+    text = ("The model summary quotes the key:\n" + f"key = '''{PEM}\n"
+            + "\n".join(PEM_BODY) + f"\n{PEM_END}''' was committed.\nAfter the key.")
+    out = secrets_mod.redact_text(text)
+    assert _body_shown(out) == [], out
+    assert out.startswith("The model summary quotes the key:\nkey = '''")
+    assert "''' was committed.\nAfter the key." in out
+    assert len(out.split("\n")) == len(text.split("\n"))
+
+
+def test_redact_text_masks_a_private_key_block_to_the_end_without_an_end_line():
+    text = f"note: {PEM}\n" + "\n".join(PEM_BODY) + "\nmore text"
+    out = secrets_mod.redact_text(text)
+    assert _body_shown(out) == [], out
+    assert "more text" not in out  # no END: everything after the header is masked
+    assert out.startswith("note: ")
+
+
+def test_redact_text_masks_an_inline_private_key_body():
+    text = f'k = "{PEM}\\n{PEM_BODY[0]}\\n{PEM_BODY[1]}\\n{PEM_END}"\nx = 1'
+    out = secrets_mod.redact_text(text)
+    assert _body_shown(out) == [], out
+    assert out.endswith("\nx = 1") and out.startswith('k = "')
+
+
+def test_redact_text_pem_masking_is_linear_with_many_headers():
+    import time
+
+    text = (f"{PEM}\n{REAL_PEM_BODY}\n" * 3000) + "tail"
+    start = time.perf_counter()
+    out = secrets_mod.redact_text(text)
+    assert time.perf_counter() - start < 5
+    assert REAL_PEM_BODY not in out and REAL_PEM_BODY[:12] not in out
+
+
+def test_a_redacted_private_key_excerpt_is_still_a_verbatim_quote():
+    """UNVAR-198 QC: the key mask must be a marker verify reads as an elision, or every model
+    finding quoting a key loses its excerpt to the note."""
+    from unvarnish.phases.verify import is_verbatim
+
+    block = f"{PEM}\n" + "\n".join(PEM_BODY) + f"\n{PEM_END}"
+    source = f"x = 1\nkey = '''{block}'''\ny = 2\n"
+    for excerpt in (f"key = '''{PEM}", f"key = '''{block}'''",
+                    f'k = "{PEM}\\n{PEM_BODY[0]}\\n{PEM_END}"'):
+        src = source if not excerpt.startswith("k =") else excerpt + "\n"
+        assert is_verbatim(secrets_mod.redact_text(excerpt), src), secrets_mod.redact_text(excerpt)
+
+
+def test_redact_text_masks_two_private_key_blocks_with_end_lines():
+    one = f"{PEM}\n" + "\n".join(PEM_BODY) + f"\n{PEM_END}"
+    text = f"first:\n{one}\nbetween\n{one}\nlast"
+    out = secrets_mod.redact_text(text)
+    assert _body_shown(out) == [], out
+    assert "\nbetween\n" in out and out.endswith("\nlast")
+    assert len(out.split("\n")) == len(text.split("\n"))

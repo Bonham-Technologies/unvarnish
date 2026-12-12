@@ -84,3 +84,52 @@ def test_linter_config_in_subpackage_counts(engagement: Engagement, tmp_path: Pa
     ingest_tool(engagement, "mono", str(pile), "files")
     out = _scan(engagement, "mono")
     assert "No linter or formatter configuration" not in {f.title for f in out.findings}
+
+
+# --- UNVAR-198: TODO and handler evidence is redacted before it is stored ---------------
+TODO_TOKEN = "Zq8" + "mN2vX5pL7rT4wY9b"  # built from pieces so no tracked file holds it
+
+
+def test_todo_evidence_with_a_secret_is_redacted_in_json_and_findings_md(
+        engagement: Engagement, tmp_path: Path):
+    from tests.test_render_documents import _stub
+    from unvarnish.model.budget import BudgetTracker
+    from unvarnish.phases.base import PhaseRunner
+    from unvarnish.phases.extract import ExtractPhase
+    from unvarnish.phases.render import RenderPhase
+    from unvarnish.phases.rollup_modules import RollupModulesPhase
+    from unvarnish.phases.rollup_tool import RollupToolPhase
+    from unvarnish.phases.split import SplitPhase
+    from unvarnish.phases.verify import VerifyPhase
+
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "a.py").write_text(
+        f'# TODO rotate: API_TOKEN="{TODO_TOKEN}"\n# FIXME two\nx = 1\n', encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile", budget=BudgetTracker(None))
+    stub = _stub()
+    phases = [InventoryPhase(), GitPhase(), ScanPhase(), SplitPhase(),
+              ExtractPhase(backend=stub), RollupModulesPhase(backend=stub),
+              RollupToolPhase(backend=stub), VerifyPhase(backend=stub),
+              RenderPhase(backend=stub)]
+    assert all(r.status == PhaseStatus.ok for r in PhaseRunner(phases).run(ctx))
+    out = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+    todo = next(f for f in out.findings
+                if f.title == "High density of TODO/FIXME/HACK markers")
+    assert todo.evidence[0].excerpt.startswith("# TODO rotate: API_TOKEN=")
+    assert TODO_TOKEN not in ctx.paths.scanner_findings.read_text(encoding="utf-8")
+    assert TODO_TOKEN[:8] not in ctx.paths.scanner_findings.read_text(encoding="utf-8")
+    assert TODO_TOKEN not in ctx.paths.findings_doc.read_text(encoding="utf-8")
+
+
+def test_handler_evidence_with_a_secret_is_redacted(engagement: Engagement, tmp_path: Path):
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "b.js").write_text(
+        f'try {{ f(); }} catch ({{ token = "{TODO_TOKEN}" }}) {{}}\n', encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    out = _scan(engagement, "pile")
+    empty = next(f for f in out.findings if f.title == "Swallowed errors")
+    assert empty.evidence[0].excerpt.startswith("catch (")
+    assert all(TODO_TOKEN not in (e.excerpt or "") for e in empty.evidence)
