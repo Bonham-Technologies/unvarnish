@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v86. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v88. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -226,8 +226,8 @@ For each one:
 3. The record's convention is one child page per decision. Create a child of the
    Decision Log, titled `Unvarnish — <the decision, in a few words>`. The body says:
    - what was decided, in a sentence, and the options if the ticket listed any;
-   - **when**: the date the owner relabelled or closed the ticket, from its change
-     history; if the connector doesn't show history, the date of the owner's answering
+   - **when**: the date of the newest change that removed `ap-decision` (while the ticket still carries it, the one that moved it to Done), from its change history:
+     `executeRead` `listJiraIssueChangelogs`, oldest-first and paged, so read to the last page, diffing the labels' from and to sets (BORG-201); if that tool is missing or refused or shows no such change, the date of the owner's answering
      comment or the ticket's last update, marked "about";
    - **why**: the owner's reason from the ticket's comments, or "no reason given";
    - the ticket, linked.

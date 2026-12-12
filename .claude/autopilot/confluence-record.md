@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v86. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v88. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: the Confluence record (steward and scout)
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -43,7 +43,7 @@ link them, add this run's entry to that page, in the record's convention:
   `dryRun: true` first, and send it only if the preview puts the whole entry above the first existing one, else **Fallback**. Omit `draft` on the write too, whatever the connector's guidance says. Read the title back from the response; if it differs, stop
   writing to Confluence and report it in the run summary. On `snapshot_stale`, fetch the published version again and retry once.
 - **Fallback:** if the edit is refused or the page has no local ids, fetch the published version again as markdown (`content_format: markdown`), **Rotate** if the page needs it,
-  then rewrite the whole body (`body.format: markdown`) with the entry inserted unless it is already there. If that is refused too, write nothing more to Confluence and report it.
+  then rewrite the whole body (`body.format: markdown`) with the entry inserted unless it is already there. If that is refused too, write nothing more to Confluence and report it. **Restore** (BORG-201): note the page's version N before a whole-body rewrite; after it, read the page back as markdown, and if an entry that was there before (except those **Rotate** moved and step 3 verified in the archive) or the new one is missing or cut, and the latest version is exactly N+1 (from the read-back or `executeRead` `listConfluenceContentVersions`), `executeWrite` `restoreConfluenceContentVersion` to N (`restoreTitle: true`; `executeRead` `diffConfluenceContentVersions` is optional evidence, never a blocker), then write nothing more to Confluence and report it, saying whether this run's entry is gone (the next run adds it) and linking any archive. No N, no proof the latest is N+1, or the restore missing or refused: don't restore; write nothing more and report N to restore by hand.
 - **Once per day and role:** if the body already has a heading for today ending in
   this role (`· autopilot steward` or `· autopilot scout`), this run's entry is
   there: an earlier run, or a retry whose response was lost. Don't add another. Check
@@ -63,7 +63,7 @@ after the entry is in, or before a **Fallback** rewrite. Local sessions follow t
 3. Fetch the archive back and check that every moved entry is there whole, its heading and everything under it, in order. If any is missing, stop: leave the live page untouched, write nothing
    more to Confluence this run, and report it.
 4. Only then, on the live page, with its latest `snapshotToken` (the insert's response, else a fresh published read) and `dryRun` first (send it only if the preview keeps every staying entry whole and in order), `removeNodes` the moved entries and put the archive's link first in the paragraph "Older entries are on the archive pages
-   under this one:" (`replaceNode`, or `insertNodeAfter` the intro if it is missing), in one edit; after a refusal, in the **Fallback** rewrite, which adds no entry twice.
+   under this one:" (`replaceNode`, or `insertNodeAfter` the intro if it is missing), in one edit; after a refusal, in the **Fallback** rewrite, which adds no entry twice. After either, read the page back and **Restore** as after a **Fallback** rewrite, N being the version that edit replaced.
 
 Never edit an archive page after step 3. Rotation moves entries: it never deletes, reorders or reformats one.
 
