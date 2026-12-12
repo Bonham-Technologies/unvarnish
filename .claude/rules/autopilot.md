@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v86. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v89. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -194,7 +194,7 @@ model `fable`, read-only plus web):
 
 Either way, the session itself files the tickets and writes to Jira and Confluence: the
 analyst only reads. The builder's subagents follow `.claude/rules/subagent-routing.md`:
-`builder` sonnet, `reviewer` opus, `qc` fable, the **Plan check** critic a model other than the plan's author's.
+`builder` sonnet, `reviewer` opus, `qc` fable, the **Plan check** critic a model other than the plan's author's (a declared one-model setup: the same model, **Plan check**).
 
 **Fallback.** When the Agent tool doesn't offer a vendored type (`analyst`, `builder`,
 `reviewer`, `qc`), use the built-in `general-purpose` type with the model the vendored
