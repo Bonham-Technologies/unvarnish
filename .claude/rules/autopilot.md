@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v86. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v90. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -109,7 +109,7 @@ Every ticket carries exactly one class label. The steward log, the rooms (**Agen
 - licence or legal terms, privacy wording, or secrets (a `.gitleaksignore` entry for a test fixture QC confirms is fake is not one: builder, **Formerly owner-merge**);
 - data deletion, backfills, any migration that does more than add tables, columns or indexes (RLS policy changes included), or one the merge applies to production or that needs steps before or after it;
 - release publishing, production deployment or infrastructure config (Dockerfile, Helm, compose, Terraform, hosting) other than a Dependabot alignment pin (dependabot step 6), CI secrets and token permissions, removing, skipping or renaming a check in the `ci-status` job or changing its triggers, or `main`'s ruleset;
-- the product site under `site/`, whoever wrote the change, unless it adds or changes no visible text (**Formerly owner-merge**), and anything else outward-facing outside the app (emails, store listings, public docs, social posts);
+- the product site under `site/`, whoever wrote the change, unless it adds or changes no visible text (**Formerly owner-merge**), and anything else outward-facing outside the app (emails, store listings, social posts, and public docs: docs published outside the repo, such as store listing text or a published release's notes; in-repo `README`, `docs/` and `changelog.d/` files are not public docs, unless a site is built from them);
 - a breaking change to a public or integration API, an export or file format, or any contract other code depends on;
 - removing anything a user can see or rely on;
 - on a public repo, `.github/workflows/`, unless the change is hardened (**Formerly owner-merge**);
@@ -154,7 +154,7 @@ Bugzilla bug, a GitHub issue or a release page) and states the **trigger**, for 
 - UX and flow fixes;
 - copy clarity;
 - refactors that pay for themselves;
-- docs and developer experience;
+- docs and developer experience, including in-repo `README` and `docs/` changes on any repo, public ones included (fixing a wrong install command in a public repo's README), unless a line above applies: licence, privacy or legal wording, pricing, a removal, or docs published outside the repo stay `ap-owner-merge`;
 - patch and minor dependency bumps;
 - once the reviewer and QC both pass (builder, **Formerly owner-merge**): auth, sessions, identity and permissions; security headers and CSP; other CI and build config; additive API, export and format changes; add-only migrations; dependency majors; other `.claude/` setup; large diffs.
 
@@ -194,7 +194,7 @@ model `fable`, read-only plus web):
 
 Either way, the session itself files the tickets and writes to Jira and Confluence: the
 analyst only reads. The builder's subagents follow `.claude/rules/subagent-routing.md`:
-`builder` sonnet, `reviewer` opus, `qc` fable, the **Plan check** critic a model other than the plan's author's.
+`builder` sonnet, `reviewer` opus, `qc` fable, the **Plan check** critic a model other than the plan's author's (a declared one-model setup: the same model, **Plan check**).
 
 **Fallback.** When the Agent tool doesn't offer a vendored type (`analyst`, `builder`,
 `reviewer`, `qc`), use the built-in `general-purpose` type with the model the vendored
