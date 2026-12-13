@@ -3752,7 +3752,12 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   as a key body. Two body lines with no header or old mask above them, narrower lines and a
   headerless body joined with `\n` in one string stay in clear (known-issues.md).
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-13.1, so stored scans rerun once and their
-  key excerpts are masked by the new rule. `VERIFY_LOGIC_VERSION` and the extract inputs are
-  unchanged: the masks are `…[redacted private key]` and `…[redacted]`, which verify already
-  reads as elisions, and only a unit whose masked view changes (it holds an encrypted or
-  one-line key) is extracted again. *Cost if wrong:* none beyond one deterministic rescan.
+  key excerpts are masked by the new rule. `SECRETS_MASKED` is secrets-masked-2, because the
+  extract phase's own hash covers no scanner output: without the bump, extract would be
+  skipped as fresh and a unit the model read an encrypted or one-line key in would keep that
+  extraction. With it, extract and verify run once more. Units in files with masked values
+  are asked again, from the model cache when their masked text is unchanged, so only a unit
+  whose masked view changed costs a new call; verify asks its high findings again.
+  `VERIFY_LOGIC_VERSION` is unchanged: the masks are `…[redacted private key]` and
+  `…[redacted]`, which verify already reads as elisions. *Cost if wrong:* one extra verify
+  pass per tool on the first run after upgrading.

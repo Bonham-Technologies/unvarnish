@@ -1582,3 +1582,33 @@ def test_key_body_lines_behind_quote_list_and_line_number_prefixes_are_masked():
         assert out.startswith("Quoted:\n") and out.endswith("\nend")
     prose = "\n".join(f"- item {n}: see the notes" for n in range(4))
     assert secrets_mod.redact_text(prose) == prose
+
+
+def test_a_line_number_equal_to_a_short_last_body_line_keeps_the_number():
+    """The mask lands on the body after the prefix, never on a line number that reads the
+    same as the body's short last line."""
+    body = _key_body("numbered")[:4] + ["14"]
+    text = "\n".join(f"  {n + 10} | {b}" for n, b in enumerate(body))
+    out = secrets_mod.redact_text(text)
+    assert _shown(out, body[:4]) == [], out
+    assert out.splitlines()[-1].startswith("  14 | "), out
+
+
+def test_secrets_masked_is_bumped_so_units_the_model_read_a_key_in_are_asked_again(
+    engagement: Engagement, tmp_path: Path, monkeypatch
+):
+    """UNVAR-201 masks encrypted and one-line keys before the model call. A unit extracted
+    before that was shown the key in clear, so the extract phase must run again: its phase
+    hash, not only the unit's, changes with SECRETS_MASKED (UNVAR-109)."""
+    from unvarnish.phases import extract
+    from unvarnish.scanners.secret_mask import SECRETS_MASKED
+
+    assert SECRETS_MASKED == "secrets-masked-2"
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "app.py").write_text("x = 1\n")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile")
+    before = extract.ExtractPhase().inputs_hash(ctx)
+    monkeypatch.setattr(extract, "SECRETS_MASKED", "secrets-masked-1")
+    assert extract.ExtractPhase().inputs_hash(ctx) != before

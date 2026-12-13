@@ -1251,7 +1251,10 @@ def _body_run_has_symbols(cores: list[str]) -> bool:
 def _mask_body_line(line: str, core: str) -> str:
     """`line` with its body masked: the core, and a `+`, `/` or `=` at either end of it that
     the punctuation strip took off, so no base64 character is left beside the mask."""
-    start = line.find(core)
+    prefix = BODY_PREFIX_RE.match(line)
+    start = line.find(core, prefix.end() if prefix else 0)
+    if start < 0:
+        start = line.find(core)
     end = start + len(core)
     while start > 0 and line[start - 1] in "+/=":
         start -= 1
