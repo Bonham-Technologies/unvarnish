@@ -1023,6 +1023,11 @@ rewrites:
    triage.
 3. Read the warnings: an id no tool has means the finding moved (its id holds its first line)
    or was fixed; update the entry or delete it.
+   Findings that share one root cause are one finding with an "Also seen at" list
+   (UNVAR-185): triage its own id, which acts on the whole group. An entry on an id listed
+   under "Also seen at" changes nothing, and the warning names the id to move it to; a
+   dismissed or re-rated finding that has members gets a warning saying how many locations
+   it now covers.
 
 A missing reason, or no reviewer name (`by`, `triage.reviewer` or `consultant`), refuses the
 configuration with the id in the message. Ids are per tool, so one block serves every tool.

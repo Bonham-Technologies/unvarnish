@@ -136,8 +136,9 @@ def test_verify_downgrades_and_writes_findings(ingested):
     assert medium.verification == Verification.not_required
     tool_level = next(f for f in mf.findings if f.title == "No auth anywhere")
     assert tool_level.verification is None and "tool-level" in tool_level.verification_note
-    assert mf.verified == len(highs) == mf.downgraded and mf.unverified == 1
-    assert stub.count("Verdict") == len(highs)
+    # one finding per root cause (UNVAR-185); the counts are of the findings as reported
+    assert len(highs) == 1 and len(highs[0].also_seen_at) == stub.count("Verdict") - 1
+    assert mf.verified == stub.count("Verdict") == mf.downgraded and mf.unverified == 1
     assert is_fresh(VerifyPhase(backend=stub), ctx)
     # dedupe collapsed the per-unit duplicates in app.py into one finding
     assert sum(1 for f in mf.findings if f.title == "Hardcoded credential"
@@ -168,7 +169,8 @@ def test_verify_keeps_finding_when_verification_fails(ingested):
     highs = [f for f in mf.findings if f.title == "Hardcoded credential"]
     assert highs and all(f.verification is None for f in highs)
     assert all("verification failed" in (f.verification_note or "") for f in highs)
-    assert mf.unverified == len(highs) + 1 and mf.verified == 0  # +1 tool-level finding
+    reported = len(highs) + len(highs[0].also_seen_at)  # grouped by root cause (UNVAR-185)
+    assert mf.unverified == reported + 1 and mf.verified == 0  # +1 tool-level finding
     items = read_artifact(ctx.paths.failures, Failures).data.items
     assert {f.phase for f in items} >= {"verify"}
 
@@ -190,3 +192,45 @@ def test_verify_budget_stop(ingested):
 def test_verify_skipped_without_model(ingested):
     eng, tool = ingested
     assert VerifyPhase().run(build_context(eng, tool)).status == PhaseStatus.skipped
+
+
+def _pattern_reply(req) -> str:
+    """One design choice reported once per file, the title worded after where it is."""
+    user = req.messages[0].content
+    if "lines " not in user:
+        return "garbage"
+    path = user.split("File: ", 1)[1].split("\n", 1)[0]
+    rng = user.split("lines ", 1)[1].split("\n", 1)[0].split(" ", 1)[0]
+    lo = int(rng.split("-")[0])
+    where = "documentation" if path.endswith(".md") else "code"
+    return json.dumps({
+        "purpose": "Does a thing.", "interface": [], "external_calls": [], "data_read": [],
+        "data_written": [], "auth_behaviour": None, "error_handling": None, "risks": [],
+        "candidate_findings": [{
+            "category": "security", "severity": "medium",
+            "title": f"Embedded editor posts messages to any origin ({where})",
+            "summary": "s", "impact": "i", "remediation": "r", "line_start": lo,
+            "line_end": lo, "excerpt": "x", "confidence": 0.9, "cwe": ["CWE-942"]}],
+        "confidence": 0.8,
+    })
+
+
+def test_verify_groups_one_root_cause_into_one_finding(ingested):
+    eng, tool = ingested
+    stub = StubBackend({"UnitExtraction": _pattern_reply, "ModuleRollup": MODULE,
+                        "ToolRollup": TOOL})
+    ctx = _pipeline(eng, tool, stub)
+    res = VerifyPhase(backend=stub).run(ctx)
+    assert res.status == PhaseStatus.ok, res
+    mf = read_artifact(ctx.paths.model_findings, ModelFindings).data
+    grouped = [f for f in mf.findings if f.title.startswith("Embedded editor")]
+    assert len(grouped) == 1
+    g = grouped[0]
+    assert g.evidence[0].path == "app.py" and g.also_seen_at
+    paths = {e.path for e in g.evidence}
+    assert {"app.py", "README.md"} <= paths
+    assert {a.path for a in g.also_seen_at} >= {"README.md"}
+    assert "grouped into" in res.message
+    raw = json.loads(ctx.paths.model_findings.read_text(encoding="utf-8"))
+    assert sum("also_seen_at" in f for f in raw["data"]["findings"]
+               if f["title"].startswith("Embedded editor")) == 1

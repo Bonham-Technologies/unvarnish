@@ -65,7 +65,8 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     CWE ids on the meta line (UNVAR-95) and the churn hotspots (UNVAR-177: the "Where change
     concentrates" table, the low "Oversized file that changes often" finding and the
     comparison's "Hotspot files" row), and the code spans around package names, versions and
-    function names (UNVAR-192).
+    function names (UNVAR-192), and the findings grouped by root cause (UNVAR-185: the
+    "Hardcoded credential" findings in several files are one, with an "Also seen at" list).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()
@@ -636,3 +637,68 @@ def test_snapshot_from_another_schema_version_is_a_recorded_failure(ingested):
         inputs_hash="")
     results = PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), RenderPhase()]).run(ctx)
     assert any("schema version 2" in f for f in results[-1].failures)
+
+
+# --- root-cause groups (UNVAR-185) ------------------------------------------------------------
+
+def _model(title: str, path: str, line: int, severity: str = "medium") -> Finding:
+    return _f(title, path, line, severity=severity, source="model")
+
+
+def _ungrouped() -> list[Finding]:
+    return [_model("Editor posts messages to any origin", "src/editor.js", 40),
+            _model("Editor posts messages to any origin", "tests/editor.test.js", 12),
+            _model("Editor posts messages to any origin", "README.md", 30)]
+
+
+def _grouped(findings: list[Finding]) -> list[Finding]:
+    from unvarnish.analysis.grouping import group_root_causes
+
+    return group_root_causes(findings, None)
+
+
+def test_a_grouped_current_review_resolves_nothing_its_group_covers():
+    base = _ungrouped()
+    cur = _grouped(_ungrouped())
+    assert len(cur) == 1
+    entries = match_findings(base, cur, drift=50)
+    assert _counts(entries) == {"persistent": 1}
+    assert entries[0].matched_by == "id"
+
+
+def test_an_ungrouped_current_review_adds_nothing_the_baseline_group_covered():
+    base = _grouped(_ungrouped())
+    entries = match_findings(base, _ungrouped(), drift=50)
+    assert "new" not in _counts(entries) and "resolved" not in _counts(entries)
+    members = [e for e in entries if e.matched_by == "root-cause"]
+    assert len(members) == 2 and all(e.previous_id == base[0].id for e in members)
+
+
+def test_a_primary_flip_is_one_entry_neither_new_nor_resolved():
+    title = "Editor posts messages to any origin"
+    base = _grouped([_model(title, "src/a.js", 1), _model(title, "src/b.js", 1)])
+    cur = _grouped([_model(title, "src/a.js", 1), _model(title, "src/b.js", 1, "high")])
+    assert base[0].also_seen_at[0].id == cur[0].id and cur[0].also_seen_at[0].id == base[0].id
+    entries = match_findings(base, cur, drift=50)
+    assert len(entries) == 1 and entries[0].status == "changed"
+    assert entries[0].matched_by == "root-cause" and entries[0].previous_id == base[0].id
+
+
+def test_members_of_two_different_primaries_pair_them():
+    base = _grouped(_ungrouped())
+    other = _model("Editor posts messages to *", "src/other.js", 1, severity="high")
+    cur = _grouped([other, *_ungrouped()[1:]])
+    assert len(cur) == 1 and cur[0].id != base[0].id
+    cur[0].also_seen_at = [a for a in cur[0].also_seen_at if a.id != base[0].id]
+    entries = match_findings(base, cur, drift=50)
+    assert _counts(entries) == {"changed": 1} and entries[0].matched_by == "root-cause"
+
+
+def test_a_baseline_snapshot_round_trips_also_seen_at_and_loads_without_it():
+    base = _grouped(_ungrouped())
+    snap = BaselineSnapshot(tool="t", info=BaselineInfo(source="prior"), findings=base)
+    again = BaselineSnapshot.model_validate_json(snap.model_dump_json())
+    assert again.findings[0].also_seen_at == base[0].also_seen_at
+    old = snap.model_dump(mode="json")
+    old["findings"][0].pop("also_seen_at")
+    assert BaselineSnapshot.model_validate(old).findings[0].also_seen_at == []

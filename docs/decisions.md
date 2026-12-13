@@ -3701,3 +3701,51 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   dropped, duplicates numbered -1, -2), so a link that works on GitHub works on the site.
   *Cost if wrong:* GitHub's slugs for non-ASCII headings may differ; none of the sources has
   one.
+
+## Findings that share one root cause are one finding (UNVAR-185)
+
+A case-study run reported one design choice (an embedded editor that trusts its framing parent
+and posts messages to `*`) about twenty times, across the source file, its tests, an upload
+path, READMEs, CHANGELOGs and plans, each with a slightly different title and CWE; a server's
+missing authentication appeared six times. The counts were inflated and the distinct issues
+buried.
+
+- **A deterministic pass after verification groups them** (`analysis/grouping.py`, called in
+  `verify.run` once verdicts are applied). Only model findings the verifier did not reject
+  take part; scanner and reviewer findings never do. No model call: a grouping a reviewer
+  cannot reproduce would be worse than the duplicates. *Cost if wrong:* rephrasings the rule
+  misses stay separate findings, as before.
+- **The rule is leader-only and needs the same category.** Findings are ordered code before
+  tests before documents (the census's classification of each first evidence path, else the
+  path's own), then by severity, confirmed before unverified, path and line; each finding not
+  yet grouped leads, and a later one joins it on an equal normalised title or title-word
+  Jaccard of at least 0.5. A shared CWE only corroborates: it admits a member whose title
+  Jaccard is at least 0.3, or one in a test or documentation file, or one citing a file the
+  leader cites. Two code findings in different files never merge on a CWE alone, and there is
+  no chaining (A like B like C does not make A and C one). The thresholds are constants in
+  the module. *Cost if wrong:* a false merge hides a count, not information: every member's
+  evidence, title, severity and id stay on the primary under "Also seen at". Same-titled
+  findings in different code files (one "Hardcoded credential" per file) now count once.
+- **The primary keeps its own id, first evidence, severity and verification; no member
+  lifts it.** A group without code findings takes its best test finding, else its best
+  document. Members' evidence is appended (each location once), CWEs are unioned and the
+  `occurrences:` tags summed. *Cost if wrong:* a confirmed high in a test file grouped under a
+  medium code finding shows as medium; its own severity is still listed under "Also seen at".
+- **Counts follow the artifact.** `findings.json` holds the groups, so severity counts, the
+  brief, the comparison, verdicts, CSV and SARIF count each group once. The verify message and
+  `ModelFindings`' verification counts are of the findings as reported, with "grouped into N
+  findings by root cause" added. SARIF keeps every location (members' as related locations
+  with "also seen at: <title>") and lists member ids in `properties.alsoSeenAt`; CSV appends
+  `AlsoSeenAt` as its last column. `Finding.also_seen_at` is additive and left out of the dump
+  when empty, so ungrouped artifacts and ids are unchanged; `VERIFY_LOGIC_VERSION` is
+  `2026-12-13.2`, so verify reruns once.
+- **Triage acts through the primary's id.** An entry on a member's id changes nothing and
+  `run` warns with the primary's id to move it to (also when an old primary became a member);
+  an entry on a primary that has members warns how many locations it now covers, and the
+  dismissed table says "covers N locations". *Cost if wrong:* a reviewer who dismissed one
+  member must move the entry, as for a moved id today.
+- **The re-audit delta pairs groups** (`matched_by: root-cause`, `MATCH_VERSION`
+  `2026-12-13.1`): a baseline finding now listed under a current finding's `also_seen_at` is
+  not resolved, a current finding listed under a baseline finding's is not new, two groups
+  sharing a member pair, and a primary flip is one changed entry.
+- **No split yet.** A reviewer cannot take a member out of a group (known-issues.md).

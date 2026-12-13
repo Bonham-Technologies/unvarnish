@@ -15,8 +15,9 @@ from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_export_sarif_csv import SCHEMA, schema_errors
 from tests.test_render_documents import _phases, _stub
 from unvarnish.analysis.delta import compute_delta
+from unvarnish.analysis.grouping import group_root_causes
 from unvarnish.analysis.triage import triage_findings, triage_warnings
-from unvarnish.artifacts import read_artifact
+from unvarnish.artifacts import read_artifact, write_artifact
 from unvarnish.cli import app
 from unvarnish.config import ConfigError, EngagementConfig, TriageConfig, load_config
 from unvarnish.export.exporter import export_engagement
@@ -32,6 +33,7 @@ from unvarnish.schemas.comparison import Comparison
 from unvarnish.schemas.delta import BaselineInfo, BaselineSnapshot
 from unvarnish.schemas.finding import Evidence, Finding, Severity, Source
 from unvarnish.schemas.scan import ScannerFindings
+from unvarnish.schemas.verify import ModelFindings
 
 cli = CliRunner()
 
@@ -306,6 +308,66 @@ def test_triage_warnings_list_unknown_ids_and_tools(engagement, synthetic_repo):
     assert triage_warnings(engagement) == []
 
 
+# --- root-cause groups (UNVAR-185) -----------------------------------------------------------
+
+def _group() -> tuple[Finding, Finding, Finding]:
+    """A code finding with a test and a README member: one finding after grouping."""
+    code = _f("Editor posts messages to any origin", "src/editor.js", 4, source="model")
+    test = _f("Editor posts messages to any origin", "tests/editor.test.js", 2,
+              source="model")
+    doc = _f("Editor posts messages to any origin", "README.md", 9, severity="high",
+             source="model")
+    (group,) = group_root_causes([doc, test, code], None)
+    return group, test, doc
+
+
+def test_triage_of_the_primary_applies_to_the_whole_group():
+    group, test, _ = _group()
+    t = triage_findings("t", [], [group], _triage(reviewer="R", findings={
+        group.id: {"status": "false_positive", "reason": "Sandboxed."}}))
+    assert t.findings == [] and [f.id for f in t.dismissed] == [group.id]
+    assert len(t.dismissed[0].also_seen_at) == 2
+    t = triage_findings("t", [], [group], _triage(reviewer="R", findings={
+        group.id: {"severity": "low", "reason": "Internal only."}}))
+    assert [(f.id, f.severity) for f in t.findings] == [(group.id, Severity.low)]
+
+
+def test_a_member_ids_triage_changes_nothing():
+    group, test, _ = _group()
+    t = triage_findings("t", [], [group], _triage(reviewer="R", findings={
+        test.id: {"status": "false_positive", "reason": "Only a test."}}))
+    assert [f.id for f in t.findings] == [group.id] and t.dismissed == []
+
+
+def _grouped_tool(engagement, synthetic_repo):
+    ctx, _ = _scanner_only(engagement, synthetic_repo)
+    group, test, doc = _group()
+    group = group.model_copy(update={"tool": "alpha"})
+    write_artifact(ctx.paths.model_findings, ModelFindings(tool="alpha", findings=[group]),
+                   produced_by="test", inputs_hash="x")
+    return group, test, doc
+
+
+def test_triage_warnings_name_the_primary_for_a_member_id(engagement, synthetic_repo):
+    group, test, _ = _grouped_tool(engagement, synthetic_repo)
+    engagement.config.triage = _triage(reviewer="R", findings={
+        test.id: {"status": "false_positive", "reason": "Only a test."}})
+    warnings = triage_warnings(engagement)
+    assert len(warnings) == 1, warnings
+    assert test.id in warnings[0] and group.id in warnings[0]
+    assert "no finding has the id" not in warnings[0]
+
+
+def test_triage_warnings_say_how_many_locations_a_triaged_primary_covers(engagement,
+                                                                         synthetic_repo):
+    group, _, _ = _grouped_tool(engagement, synthetic_repo)
+    engagement.config.triage = _triage(reviewer="R", findings={
+        group.id: {"severity": "low", "reason": "Internal only."}})
+    assert triage_warnings(engagement) == [
+        f"triage.findings: {group.id} now covers 3 locations (findings that share its root "
+        "cause are grouped under it); the entry applies to all of them"]
+
+
 # --- exports ---------------------------------------------------------------------------------
 
 def _export(eng, fmt):
@@ -341,7 +403,8 @@ def test_csv_gains_a_trailing_triage_column(engagement, synthetic_repo):
     plain = _export(engagement, "csv").read_text(encoding="utf-8")
     header = plain.splitlines()[0]
     assert header == ("Summary,Description,Severity,Tool,Category,Source,Path,Lines,FindingId,"
-                      "Verification,Triage,CWE")  # CWE appended after Triage (UNVAR-95)
+                      "Verification,Triage,CWE,AlsoSeenAt")  # CWE (UNVAR-95), AlsoSeenAt
+    # (UNVAR-185) appended after Triage
     rows = list(csv.DictReader(plain.splitlines(keepends=True)))
     assert len(rows) == len(scan) and all(r["Triage"] == "" for r in rows)
     for p in engagement.exports_dir.iterdir():
