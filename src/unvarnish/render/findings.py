@@ -400,6 +400,10 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "scanner_findings": len(scan_live) + len(without_dismissed(inp.extra_findings,
                                                                    inp.triage)),
         "model_findings": None if mf is None else len(model_live),
+        # Counted from the triaged findings, so dismissals are respected (UNVAR-184).
+        "documentation_only": sum(1 for f in model_live if f.basis == "documentation"),
+        "documentation_rerated": sum(1 for f in model_live if f.basis == "documentation"
+                                     and f.triage and f.triage.original_severity),
         # what the model findings stand for as reported, before the root-cause groups
         # (UNVAR-185), so the verification counts below add up
         "model_reported": None if mf is None else sum(1 + len(f.also_seen_at)
@@ -447,11 +451,15 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "findings": {"total": len(all_findings), "by_severity": dict(by_sev),
                      "scanner": numbers["scanner_findings"],
                      "model": numbers["model_findings"],
-                     "verification": numbers["verification"]},
+                     "verification": numbers["verification"],
+                     **({"documentation_only": numbers["documentation_only"]}
+                        if numbers["documentation_only"] else {})},
         "headline_findings": [{
             "title": f.title, "severity": f.severity.value, "category": f.category.value,
             "source": f.source.value, "impact": f.impact,
-            "verification": f.verification.value if f.verification else "unverified"}
+            "verification": f.verification.value if f.verification else "unverified",
+            # only when set, so the facts of a tool without one are what they were
+            **({"basis": f.basis} if f.basis else {})}
             for f in all_findings[:HEADLINE_FINDINGS]],
         "tests_present": numbers["tests_present"],
         "secrets": {"current": numbers["secrets_current"],

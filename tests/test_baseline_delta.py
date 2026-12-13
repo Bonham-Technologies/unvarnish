@@ -65,8 +65,10 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     CWE ids on the meta line (UNVAR-95) and the churn hotspots (UNVAR-177: the "Where change
     concentrates" table, the low "Oversized file that changes often" finding and the
     comparison's "Hotspot files" row), and the code spans around package names, versions and
-    function names (UNVAR-192), and the findings grouped by root cause (UNVAR-185: the
-    "Hardcoded credential" in CLAUDE.md is listed under the code finding's "Also seen at").
+    function names (UNVAR-192), the findings grouped by root cause (UNVAR-185: the
+    "Hardcoded credential" in CLAUDE.md is listed under the code finding's "Also seen at"),
+    and README.md's model finding folded into a code finding (UNVAR-184: documentation
+    evidence, so no longer verified and rejected on its own).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()

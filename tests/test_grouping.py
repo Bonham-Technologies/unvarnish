@@ -232,3 +232,34 @@ def test_a_finding_without_members_is_unchanged_and_dumps_as_before():
     out = group_root_causes([f], CENSUS)
     assert out == [f]
     assert "also_seen_at" not in out[0].model_dump()
+
+
+def test_a_documentation_capped_leader_takes_no_member_with_code_evidence():
+    """UNVAR-184 caps a finding resting on documentation alone at low and labels it; a later
+    document finding that also cites code is not capped, so it must not join that group and
+    sit, with its code evidence, under a low "documentation" label."""
+    plan = _f("Render server has no authentication", "docs/plan.md", 3, severity=Severity.low,
+              cwe=["CWE-306"])
+    plan.basis = "documentation"
+    # low as the model rated it, so the capped plan (same severity, earlier path) leads
+    mixed = _f("Render server has no authentication", "docs/server.md", 9,
+               severity=Severity.low, cwe=["CWE-306"])
+    mixed.evidence.append(Evidence(path="server/render.js", line_start=20, line_end=20))
+    census = _census(("docs/plan.md", Classification.docs),
+                     ("docs/server.md", Classification.docs),
+                     ("server/render.js", Classification.source))
+    out = group_root_causes([plan, mixed], census)
+    assert len(out) == 2
+    assert {f.id for f in out} == {plan.id, mixed.id}
+    assert all(not f.also_seen_at for f in out)
+
+
+def test_a_documentation_capped_leader_still_groups_other_capped_documents():
+    a = _f("Render server has no authentication", "docs/plan.md", 3, severity=Severity.low)
+    b = _f("Render server has no authentication", "docs/server.md", 9, severity=Severity.low)
+    a.basis = b.basis = "documentation"
+    census = _census(("docs/plan.md", Classification.docs),
+                     ("docs/server.md", Classification.docs))
+    out = group_root_causes([a, b], census)
+    assert len(out) == 1 and out[0].basis == "documentation"
+    assert [s.id for s in out[0].also_seen_at] == [b.id]

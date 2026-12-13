@@ -6,6 +6,7 @@ from unvarnish.analysis.languages import (
     classify,
     detect_language,
     is_binary,
+    is_documentation_path,
 )
 
 P = PurePosixPath
@@ -58,6 +59,49 @@ def test_classify_rules():
     assert classify(P("data/rows.csv"), None, b"a,b") == Classification.data
     assert classify(P("app.py"), "python", b"") == Classification.source
     assert classify(P("notes.unknownext"), None, b"text") == Classification.data
+
+
+def test_documentation_paths_are_classified_as_docs_before_tests():
+    """UNVAR-184: design specs and plans are documentation, though spec/specs is a test
+    folder name; a test folder's README is documentation too."""
+    docs = ["docs/superpowers/specs/2026-10-15-design.md", "plans/x.md", "CHANGELOG.md",
+            "tests/README.md", "tests/docs/x.md", "spec/overview.md", "specs/api.rst",
+            "docs/superpowers/plans/2026-11-01-plan.md", "changelog.d/UNVAR-1.md",
+            "design/auth.adoc", "rfcs/0001-auth.md", "adr/0002.md", "ROADMAP.md",
+            "CONTRIBUTING.md", "HISTORY.rst", "README.txt", "docs/notes.txt",
+            "documentation/guide.mdx"]
+    for path in docs:
+        lang = detect_language(P(path), b"")
+        assert is_documentation_path(path, lang), path
+        assert classify(P(path), lang, b"") == Classification.docs, path
+
+
+def test_documentation_is_never_decided_by_extension_alone():
+    not_docs = ["src/prompts/system.md", "app/templates/email.md", "notes.md",
+                "prompts/review.txt", "docs/requirements.txt", "requirements-dev.txt",
+                "docs/conf.py", "specs/test_api.py", "spec/models_spec.rb",
+                "tests/test_app.py", "docs/package.json"]
+    for path in not_docs:
+        assert not is_documentation_path(path, detect_language(P(path), b"")), path
+    assert classify(P("specs/test_api.py"), "python", b"") == Classification.test
+    assert classify(P("spec/models_spec.rb"), "ruby", b"") == Classification.test
+    assert classify(P("docs/requirements.txt"), "text", b"") == Classification.config
+    assert not is_documentation_path(".")
+    assert not is_documentation_path("")
+
+
+def test_generic_documentation_names_count_only_at_the_root():
+    """README, CHANGELOG, CONTRIBUTING and ROADMAP name documentation anywhere; the generic
+    stems (plan, design, news, history, changes) only at the tool's root or under a docs-like
+    folder, so a shipped prompt named plan.md is not documentation (UNVAR-184)."""
+    for path in ["src/prompts/plan.md", "src/design.md", "data/news.txt", "app/history.txt",
+                 "lib/changes.txt", "tests/fixtures/plan.md"]:
+        assert not is_documentation_path(path, detect_language(P(path), b"")), path
+    for path in ["PLAN.md", "DESIGN.md", "NEWS.md", "HISTORY.rst", "CHANGES.txt",
+                 "src/README.md", "pkg/CHANGELOG.md", "pkg/CONTRIBUTING.md", "app/ROADMAP.md",
+                 "docs/plan.md", "docs/history.txt"]:
+        assert is_documentation_path(path, detect_language(P(path), b"")), path
+    assert classify(P("tests/fixtures/plan.md"), "markdown", b"") == Classification.test
 
 
 def test_excluder_gitignore_and_vendored(tmp_path: Path):

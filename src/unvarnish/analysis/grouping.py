@@ -17,7 +17,9 @@ they are two places to fix (one "Hardcoded credential" per file is two credentia
 rotate), not one problem restated. That leaves no case where the plan's "shared CWE and 30%
 of title words" clause decides anything (a code member already needs a shared file, a test
 or document member is admitted by its CWE), so it is not coded. The primary keeps its own
-id, evidence, severity and verification: no member lifts the group.
+id, evidence, severity and verification: no member lifts the group. So a leader capped for
+resting on documentation alone (`basis: documentation`, UNVAR-184) takes only members so
+capped.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from unvarnish.schemas.inventory import Census
 from unvarnish.util.cwe import normalise_cwe
 from unvarnish.util.titles import jaccard, normalised_title, title_words
 
+DOCUMENTATION_BASIS = "documentation"  # Finding.basis of a capped finding (UNVAR-184)
 TITLE_JACCARD = 0.5       # title words in common that alone make two findings one
 TIER_CODE, TIER_TEST, TIER_DOCS = 0, 1, 2
 VERIFICATION_RANK = {Verification.confirmed: 0, Verification.downgraded: 1,
@@ -97,6 +100,11 @@ class _Grouper:
 
     def joins(self, leader: Finding, f: Finding) -> bool:
         if leader.category != f.category:
+            return False
+        # A group led by a finding capped for resting on documentation (UNVAR-184) takes only
+        # others so capped: one with code evidence would sit under a low "documentation"
+        # label it does not deserve, and no member lifts the group.
+        if leader.basis == DOCUMENTATION_BASIS and f.basis != DOCUMENTATION_BASIS:
             return False
         shared_file = bool({e.path for e in leader.evidence} & {e.path for e in f.evidence})
         # The order puts code first, so a code member means a code leader: in another file

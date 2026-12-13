@@ -27,7 +27,15 @@ from unvarnish.schemas.render import RenderState
 
 def _verdict(req) -> str:
     body = req.messages[0].content
-    verdict = "rejected" if "README.md" in body else "confirmed"  # the README credential
+    # README.md's credential finding now folds into a code finding's evidence, which the
+    # verifier never sees (UNVAR-184), so this rejects nothing; the goldens keep this stub.
+    verdict = "rejected" if "README.md" in body else "confirmed"
+    return json.dumps({"verdict": verdict, "reason": "checked the lines"})
+
+
+def _reject_claude_md(req) -> str:
+    body = req.messages[0].content
+    verdict = "rejected" if "CLAUDE.md" in body else "confirmed"
     return json.dumps({"verdict": verdict, "reason": "checked the lines"})
 
 
@@ -56,7 +64,7 @@ def _run_all(eng, tool, stub):
 
 def test_all_three_documents_render(ingested):
     eng, tool = ingested
-    stub = _stub()
+    stub = _stub(Verdict=_reject_claude_md)
     ctx, results = _run_all(eng, tool, stub)
     assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
     p = ctx.paths
@@ -73,7 +81,10 @@ def test_all_three_documents_render(ingested):
     assert "No auth anywhere" in findings and "**unverified**" in findings  # tool-level
     from unvarnish.schemas.verify import ModelFindings
     mf = read_artifact(p.model_findings, ModelFindings).data
-    assert mf.rejected == 1  # the README.md credential finding
+    assert mf.rejected == 1  # the CLAUDE.md credential finding
+    # README.md is documentation: its finding folded into the same claim on code (UNVAR-184)
+    assert not any(f.evidence[0].path == "README.md" for f in mf.findings)
+    assert any(e.path == "README.md" for f in mf.findings for e in f.evidence[1:])
     n_cred = sum(1 for f in mf.findings if f.title == "Hardcoded credential")
     assert findings.count("#### Hardcoded credential") == n_cred - 1  # rejected one excluded
     assert "rejected on verification and is excluded" in findings

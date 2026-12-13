@@ -31,5 +31,9 @@ class ModelFindings(BaseModel):
     downgraded: int = 0
     rejected: int = 0
     unverified: int = 0
+    # Findings whose only evidence is documentation, labelled and capped at low (UNVAR-184),
+    # counted as `findings` holds them, one per root-cause group (UNVAR-185). For the CLI's
+    # status; the documents count them from the triaged findings.
+    documentation_only: int = 0
     usage: Usage = Field(default_factory=Usage)
     stopped_for_budget: bool = False

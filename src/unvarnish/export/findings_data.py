@@ -28,6 +28,7 @@ from unvarnish.schemas.finding import (
     Evidence,
     Finding,
     Severity,
+    documentation_note,
     evidence_location,
 )
 from unvarnish.schemas.scan import ScannerFindings
@@ -159,6 +160,8 @@ def _result(f: Finding, rid: str, index: int) -> dict:
                    "category": f.category.value, "verification": _verification(f)}
     if f.confidence is not None:
         props["confidence"] = f.confidence
+    if f.basis is not None:  # rests on documentation alone, capped at low (UNVAR-184)
+        props["basis"] = f.basis
     if f.exploits is not None:  # per advisory: CISA KEV and EPSS (UNVAR-90)
         props["exploits"] = [e.model_dump(mode="json") for e in f.exploits]
     if f.also_seen_at:  # the findings grouped under this one by root cause (UNVAR-185)
@@ -242,7 +245,7 @@ def sarif_documents(tool: str, findings: list[Finding]) -> list[dict]:
 # --- CSV --------------------------------------------------------------------------------------
 
 def _description(f: Finding) -> str:
-    parts = [f.summary, f.impact and f"Impact: {f.impact}",
+    parts = [documentation_note(f), f.summary, f.impact and f"Impact: {f.impact}",
              f.remediation and f"Remediation: {f.remediation}"]
     if len(f.evidence) > 1:
         further = []

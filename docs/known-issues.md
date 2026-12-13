@@ -4,6 +4,17 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-184] A model finding is capped at low for resting on documentation only when every
+  cited file is documentation: a rollup finding that cites a plan and any one code file keeps
+  its severity, and a medium one is never verified. Design documents outside the docs-like
+  folders and names (`architecture/overview.md`, `src/auth/plan.md`) are not documentation,
+  so their findings are not capped. A documentation finding folded into a code finding loses
+  its id, so a triage entry on it becomes a stale-id warning. A model finding about a live
+  credential or a hostile instruction found only in documentation is capped at low and
+  unverified like any other (the secrets scanner still reports the credential). A finding
+  about drift between a document and the code is verified against its code lines only.
+  Against a baseline written before this change, a documentation finding now folded into a
+  code finding is reported in the delta as resolved, though the source did not change.
 - [UNVAR-185] Root-cause grouping matches titles by shared words, so two findings that word
   one root cause differently (no shared CWE, few shared words) stay separate, and one design
   choice in two source files stays two findings (code findings merge only with a cited file

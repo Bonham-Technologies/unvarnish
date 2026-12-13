@@ -3822,3 +3822,102 @@ buried.
   the delta's notes name the primary to accept instead. *Cost if wrong:* the client's
   acceptance of a restatement does not carry to the group until the entry is moved.
 - **No split yet.** A reviewer cannot take a member out of a group (known-issues.md).
+
+## Findings that rest on documentation alone (UNVAR-184)
+
+- **Documentation is a path rule; verify's is narrower than the census's.**
+  `is_documentation_path` (analysis/languages.py) is true for a file in a documentation
+  format (`.md`, `.markdown`, `.mdx`, `.rst`, `.adoc`, `.txt`, or a Markdown, reStructuredText
+  or text language) that sits under a docs-like folder (`docs`, `doc`, `documentation`,
+  `spec(s)`, `plan(s)`, `rfc(s)`, `adr(s)`, `design(s)`, `changelog.d`) or has a doc name:
+  README, CHANGELOG, CONTRIBUTING or ROADMAP anywhere, and the generic CHANGES, HISTORY,
+  DESIGN, PLAN or NEWS only at the tool's root, so a shipped `src/prompts/plan.md` or a
+  `data/news.txt` is not documentation. Never by its extension alone, and never a manifest
+  such as `requirements.txt`: `src/prompts/system.md` (a prompt the tool ships), a root
+  `notes.md`, `CLAUDE.md` and `AGENTS.md` are not documentation to verify, which calls it
+  with the path alone. The census is broader: `classify` asks it first (with the file's
+  language), before the test-folder rule, so `docs/superpowers/specs/*.md`, which
+  `spec`/`specs` in `TEST_DIRS` classed as tests, is documentation; and its older rule still
+  classes every other Markdown or text file (`notes.md`, `src/prompts/system.md`,
+  `CLAUDE.md`) as docs, unchanged by this ticket. So a census `docs` class does not by itself
+  cap a finding: only verify's rule does. *Cost if wrong:* a design document outside those
+  folders and names (`architecture/overview.md`, `src/auth/plan.md`) is not documentation to
+  verify, so its findings are not capped; Markdown or text fixtures under `spec/` or `specs/` (`spec/fixtures/input.txt`)
+  and a test folder's `README.md` or `tests/docs/` now class as documentation, not tests:
+  the scanners that include test files only on request (`include_tests`) and the test-lines
+  count no longer see them, and "Automated tests: present" no longer counts a test folder
+  that holds nothing but a README. A census written before this keeps the old classes until
+  the source changes; verify does not read the census, so the cap applies at once.
+- **A model finding whose every cited file is documentation is capped at low and labelled.**
+  `cap_documentation_findings` runs in verify after `dedupe_findings` and `ground_evidence`
+  and before the high list, so such a finding is never sent to the verifier
+  (`not_required`), never counts in "N high or critical", and the verify artifact records it
+  as `basis: documentation` with a `capped-from:<severity>` tag holding what the model said
+  (low and info keep their severity and get the label only). `ModelFindings.documentation_only`
+  counts them for `unvarnish status`; findings.md, the brief and the exports count them from
+  the triaged findings, so a dismissal or re-rating is respected. Only model findings are
+  capped: scanner findings keep their own rules (the secrets scanner's documentation example
+  rule, UNVAR-157). The finding's id is unchanged (`basis` is not in it), so a triage entry
+  still matches, and a reviewer can re-rate a capped finding back up: it then counts at its
+  new severity, keeps the label, and shows "re-rated from low". `VERIFY_LOGIC_VERSION` is
+  2026-12-13.3 (after UNVAR-185's .2), so every verify artifact recomputes once. *Cost if
+  wrong:* a real risk stated
+  only in a design document (a plan that admits "we pass jobId to the shell") gets less
+  weight: it is reported at low, unverified, and a reader must open it to see it. The ticket
+  run found 36 of 153 high and medium findings were of this kind, so the cap removes far
+  more noise than signal; the reviewer's re-rating is the way back for the rest. The same
+  holds for a model finding about a live credential or a hostile instruction to an AI agent
+  that sits only in a README or under `docs/`: it is reported at low and unverified, not
+  exempted by category (its category is `security`, as most of the case-study's capped
+  findings were). The secrets scanner still reports a credential there on its own rules, so
+  the credential itself is not lost; a hostile instruction in documentation is seen only
+  through the capped finding. findings.md and the brief say verification capped these
+  findings at low, and add how many the reviewer has re-rated since, so the sentence stays
+  true of one now rated higher.
+- **The label is "documentation", not "design document".** README, CHANGELOG and
+  `changelog.d` findings are capped too, and "design document" would misname them. *Cost if
+  wrong:* the label is broader than the case-study's specs and plans, so a reader cannot tell
+  a plan from a README without opening the evidence, which the finding lists.
+- **A documentation finding that repeats a claim on code folds into it.** When another model
+  finding has the same category and normalised title and cites code, the documentation
+  finding's evidence is appended to it (one more occurrence) and the documentation finding
+  is dropped: the code finding keeps its id, severity, wording, confidence and CWE ids, so a
+  plan's wording never strengthens or relabels what the code shows (a title alone joins
+  them, so a plan's claim about another place with the same title only adds a location to
+  the code finding, which the verifier does not see). Its id disappears, so a
+  triage entry written against it becomes a stale-id warning (`triage_warnings`). *Cost if
+  wrong:* the same issue worded differently in the plan and the code stays two findings, the
+  plan's one capped at low; a stale triage entry needs rewriting against the code finding.
+- **The verifier is shown code evidence only.** A finding that cites code and documentation
+  is verified against its code lines alone (`for_verifier`), so a plan or README that repeats
+  the claim never stands in for the code. *Cost if wrong:* a finding about drift between a
+  document and the code ("the README says the token is rotated; the code never rotates it")
+  is verified without the README's lines, so the verifier may downgrade or reject a true
+  drift claim it cannot see half of.
+- **Whole-tool evidence (`.`) is neither documentation nor code.** It never makes a finding
+  documentation-only on its own (a finding citing only `.` is unchanged) and never lifts the
+  cap off one whose other evidence is all documentation. *Cost if wrong:* none known; no
+  model finding cites `.` today.
+- **Any one code path lifts the cap.** A rollup (tool-level) finding that cites a plan and
+  any single code file is not documentation-only, keeps its severity and, as a medium, is
+  never verified, so a claim drawn from a plan can still reach the report at medium if the
+  model also names one source file. *Cost if wrong:* some plan-driven findings escape the
+  cap; recorded in known-issues.md.
+- **With UNVAR-185's root-cause groups, the fold runs first and a capped group stays
+  documentation.** The cap and fold run before verification; `group_root_causes` runs after
+  it, on what is left. So a document finding with a code finding's title is folded into it
+  (its evidence added, no "Also seen at" entry, its id gone), and a capped document finding
+  whose title differs can still be listed under a code finding's "Also seen at" by the
+  grouping rules. A group led by a capped finding takes only other capped findings: a
+  document finding that also cites code is not capped, and under a low "documentation" leader
+  its code evidence would be hidden under a label it does not deserve (no member lifts a
+  group). `ModelFindings.documentation_only` (`unvarnish status`) counts the capped findings
+  the artifact holds after grouping, one per group, as findings.md does: a capped finding
+  listed under a code finding's "Also seen at" no longer counts, since the finding it is part
+  of cites code. The verify phase's message counts them as reported, before grouping, like
+  its verification counts. *Cost if wrong:* two findings of one root cause stay separate when
+  the capped one sorts first (same or lower severity, earlier path) and the other cites code
+  too.
+- **Prose written before verify is out of scope.** The tool rollup's own descriptions in
+  `tool.json` (purpose, actors, the architecture document) may still draw on design
+  documents; only findings are capped.

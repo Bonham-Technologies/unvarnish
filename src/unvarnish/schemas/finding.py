@@ -203,6 +203,11 @@ class Finding(BaseModel):
     # left out of the artifact) without an exploit data bundle (UNVAR-90).
     exploits: list[AdvisoryExploit] | None = Field(default=None,
                                                    exclude_if=lambda v: v is None)
+    # "documentation" when every piece of evidence is documentation (UNVAR-184): the finding
+    # describes a design spec, plan, README or changelog, not shipped code, and verify capped
+    # it at low. Left out of the artifact when None, and never part of the id.
+    basis: Literal["documentation"] | None = Field(default=None,
+                                                   exclude_if=lambda v: v is None)
     # The findings grouped under this one as sharing its root cause (UNVAR-185), their
     # evidence appended to this one's. Left out of the artifact when empty; never in the id.
     also_seen_at: list[AlsoSeen] = Field(default_factory=list, exclude_if=lambda v: not v)
@@ -221,3 +226,24 @@ class Finding(BaseModel):
         if self.source == Source.scanner and self.verification is None:
             self.verification = Verification.not_required
         return self
+
+
+CAPPED_FROM = "capped-from:"
+
+
+def capped_from(f: Finding) -> str | None:
+    """The severity the model gave a finding verify capped for resting on documentation alone
+    (UNVAR-184); None when it was not capped."""
+    return next((t.removeprefix(CAPPED_FROM) for t in f.tags if t.startswith(CAPPED_FROM)),
+                None)
+
+
+def documentation_note(f: Finding) -> str | None:
+    """One plain sentence saying a finding rests on documentation, not code (UNVAR-184), for
+    the exports; None for any other finding."""
+    if f.basis != "documentation":
+        return None
+    was = capped_from(f)
+    tail = f"capped at low from {was}" if was else "never rated above low"
+    return ("Documentation only: every piece of evidence is documentation, so this describes "
+            f"a plan or a document, not shipped code; {tail}.")
