@@ -418,3 +418,36 @@ def test_the_verifier_is_shown_code_evidence_only():
     assert for_verifier(code) is code
     doc_only = _f()
     assert for_verifier(doc_only) is doc_only
+
+
+def test_documentation_only_counts_a_root_cause_group_once(engagement, tmp_path):
+    """Two documents stating one claim are capped, then grouped by root cause (UNVAR-185)
+    into one finding: `unvarnish status` must count it once, as findings.md does, not once
+    per document beside a findings count that already counts the group once."""
+    from unvarnish.cli import _phase_cell
+
+    root = _repo(tmp_path)
+    (root / "docs" / "runner.md").write_text(PLAN_TEXT, encoding="utf-8")
+    ingest_tool(engagement, "jobs", str(root), "files")
+    stub = StubBackend({
+        "UnitExtraction": _unit, "ModuleRollup": NO_FINDINGS_MODULE, "ToolRollup": TOOL,
+        "DirectoryRollup": DIRECTORY,
+        "Verdict": json.dumps({"verdict": "confirmed", "reason": "checked the lines"}),
+        "prose": "PROSE"})
+    ctx = build_context(engagement, "jobs", budget=BudgetTracker(None))
+    phases = [InventoryPhase(), GitPhase(), ScanPhase(), SplitPhase(),
+              ExtractPhase(backend=stub), RollupModulesPhase(backend=stub),
+              RollupToolPhase(backend=stub), VerifyPhase(backend=stub),
+              RenderPhase(backend=stub)]
+    results = PhaseRunner(phases).run(ctx)
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    mf = read_artifact(ctx.paths.model_findings, ModelFindings).data
+    capped = [f for f in mf.findings if f.basis == "documentation"]
+    assert len(capped) == 1 and len(capped[0].also_seen_at) == 1  # one group of two
+    assert mf.documentation_only == 1
+    verify = next(r for r in results if r.phase == "verify")
+    # the message counts findings as reported, as its other counts do
+    assert "2 on documentation only (capped at low)" in verify.message
+    assert ", 1 on documentation only" in _phase_cell(VerifyPhase(), ctx)
+    doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert "1 model finding rests only on documentation" in doc

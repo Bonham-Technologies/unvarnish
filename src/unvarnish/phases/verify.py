@@ -629,7 +629,12 @@ class VerifyPhase:
         mf = ModelFindings(tool=ctx.tool, findings=findings, verified=sum(counts.values()),
                            confirmed=counts["confirmed"], downgraded=counts["downgraded"],
                            rejected=counts["rejected"], unverified=unverified,
-                           documentation_only=documentation_only, usage=usage,
+                           # per finding as grouped, like findings.md: a capped group counts
+                           # once, and a capped finding listed under a code finding's
+                           # also_seen_at no longer rests on documentation alone
+                           documentation_only=sum(1 for f in findings
+                                                  if f.basis == DOCUMENTATION),
+                           usage=usage,
                            stopped_for_budget=outcome.stopped_for_budget)
         write_artifact(ctx.paths.model_findings, mf, produced_by=self.name,
                        inputs_hash="" if outcome.stopped else self.inputs_hash(ctx))

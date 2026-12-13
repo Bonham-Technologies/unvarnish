@@ -17,7 +17,9 @@ they are two places to fix (one "Hardcoded credential" per file is two credentia
 rotate), not one problem restated. That leaves no case where the plan's "shared CWE and 30%
 of title words" clause decides anything (a code member already needs a shared file, a test
 or document member is admitted by its CWE), so it is not coded. The primary keeps its own
-id, evidence, severity and verification: no member lifts the group.
+id, evidence, severity and verification: no member lifts the group. So a leader capped for
+resting on documentation alone (`basis: documentation`, UNVAR-184) takes only members so
+capped.
 """
 
 from __future__ import annotations

@@ -3911,8 +3911,13 @@ buried.
   grouping rules. A group led by a capped finding takes only other capped findings: a
   document finding that also cites code is not capped, and under a low "documentation" leader
   its code evidence would be hidden under a label it does not deserve (no member lifts a
-  group). *Cost if wrong:* two findings of one root cause stay separate when the capped one
-  sorts first (same or lower severity, earlier path) and the other cites code too.
+  group). `ModelFindings.documentation_only` (`unvarnish status`) counts the capped findings
+  the artifact holds after grouping, one per group, as findings.md does: a capped finding
+  listed under a code finding's "Also seen at" no longer counts, since the finding it is part
+  of cites code. The verify phase's message counts them as reported, before grouping, like
+  its verification counts. *Cost if wrong:* two findings of one root cause stay separate when
+  the capped one sorts first (same or lower severity, earlier path) and the other cites code
+  too.
 - **Prose written before verify is out of scope.** The tool rollup's own descriptions in
   `tool.json` (purpose, actors, the architecture document) may still draw on design
   documents; only findings are capped.

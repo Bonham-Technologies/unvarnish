@@ -141,10 +141,15 @@ def test_verify_downgrades_and_writes_findings(ingested):
     # first code finding
     grouped = [f for f in highs if f.also_seen_at]
     assert len(grouped) == 1 and grouped[0].evidence[0].path == "app.py"
-    assert sorted(a.path for a in grouped[0].also_seen_at) == ["CLAUDE.md", "README.md"]
+    # README.md repeats the code finding's title on documentation alone, so verify folds it
+    # into that finding first (evidence only, UNVAR-184); CLAUDE.md is not documentation to
+    # verify, so it is grouped
+    assert sorted(a.path for a in grouped[0].also_seen_at) == ["CLAUDE.md"]
+    assert "README.md" in {e.path for e in grouped[0].evidence}
     assert sorted(f.evidence[0].path for f in highs if not f.also_seen_at) == [
         "requirements.txt", "static/app.min.js", "static/index.html"]
-    assert len(highs) + 2 == stub.count("Verdict")
+    # each high as reported is verified once: the grouped CLAUDE.md too, not the folded README
+    assert len(highs) + 1 == stub.count("Verdict")
     assert mf.verified == stub.count("Verdict") == mf.downgraded and mf.unverified == 1
     assert is_fresh(VerifyPhase(backend=stub), ctx)
     # dedupe collapsed the per-unit duplicates in app.py into one finding
@@ -237,7 +242,9 @@ def test_verify_groups_one_root_cause_into_one_finding(ingested):
     assert g.evidence[0].path == "app.py"
     # the documents restating it join the first code finding; each other code file is its
     # own place to fix and stays its own finding
-    assert {a.path for a in g.also_seen_at} == {"README.md", "CLAUDE.md"}
+    # README.md, documentation with the code finding's title, is folded into it before
+    # grouping (UNVAR-184): its evidence is there, but it is not listed as a member
+    assert {a.path for a in g.also_seen_at} == {"CLAUDE.md"}
     assert {"app.py", "README.md", "CLAUDE.md"} <= {e.path for e in g.evidence}
     others = [f.evidence[0].path for f in editor if f is not g]
     assert others and len(set(others)) == len(others)
