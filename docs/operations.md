@@ -422,12 +422,13 @@ configuration error.
 - Units in a file with masked values are extracted again once after upgrading, from the model
   cache when the request was seen before; other units keep their extraction. To see a value,
   open the cited line in the source.
-- An `ENCRYPTED PRIVATE KEY` block, and a key written on one line (header, body and END with
-  no separator, as in a `.env` file), are private keys to the built-in rule since UNVAR-201:
-  they are reported, masked before any model call, and a unit holding one is extracted again
-  once after upgrading. In findings, notes and the exports, a run of three or more key body
-  lines quoted without a header is shown as `…[redacted]`, so a stored extraction from before
-  UNVAR-198 needs no new extract.
+- An `ENCRYPTED PRIVATE KEY` block, and a key written on one line (header, body and END
+  joined with nothing, spaces or an escaped line break, as in a `.env` file), are private
+  keys to the built-in rule since UNVAR-201: they are reported, masked before any model call,
+  and a unit holding one is extracted again once after upgrading. In findings, notes and the
+  exports, a run of three or more key body lines quoted without a header, and any body under
+  a header mask stored before UNVAR-198, is shown as `…[redacted]`, so such an extraction
+  needs no new extract.
 
 ## gitleaks
 

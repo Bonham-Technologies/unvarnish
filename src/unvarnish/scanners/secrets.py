@@ -117,18 +117,50 @@ def pem_body_is_placeholder(body: str) -> bool:
             or len(PEM_BODY_CHARS_RE.findall(body)) < MIN_PEM_BODY_CHARS)
 
 
+# The escaped line breaks a one-line key is written with: `\n`, `\r\n`, and each of them
+# escaped twice (a JSON string holding a string literal), longest first.
+ESCAPED_NEWLINES = ("\\\\r\\\\n", "\\r\\n", "\\\\n", "\\n")
+PEM_BODY_WORD_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+
+
+def _escaped_newline(text: str) -> int:
+    """The length of the escaped line break `text` starts with, or 0."""
+    return next((len(e) for e in ESCAPED_NEWLINES if text.startswith(e)), 0)
+
+
+def _cut_escaped_newline(text: str) -> str:
+    """`text` without the escaped line break it ends with."""
+    return next((text[:-len(e)] for e in ESCAPED_NEWLINES if text.endswith(e)), text)
+
+
+def _spaced_body(rest: str) -> bool:
+    """The text after a header is a key body with spaces for its newlines, as a key flattened
+    by an unquoted `echo $KEY` reads: base64 words up to `-----END`, one of them a full body
+    line. Prose after a header ("... and ends with -----END") has no 40-character word."""
+    if rest[:1] not in (" ", "\t") or "-----END" not in rest:
+        return False
+    words = rest.split("-----END", 1)[0].split()
+    return (bool(words) and all(PEM_BODY_WORD_RE.fullmatch(w) for w in words)
+            and max(map(len, words)) >= MIN_PEM_BODY_CHARS)
+
+
 def _pem_inline_body(line: str, header: str) -> str:
-    """The body after a PEM header on the same line, as in "-----BEGIN ...-----\\nMIIE...",
-    or with no separator at all, as a one-line key in a `.env` file is written
+    """The body after a PEM header on the same line, as in "-----BEGIN ...-----\\nMIIE..."
+    (or `\\r\\n`, or either escaped twice), with spaces for its newlines (`_spaced_body`), or
+    with no separator at all, as a one-line key in a `.env` file is written
     ("-----BEGIN ...-----MIIE...-----END ...", UNVAR-201); or "" when the header ends its
     string ('...-----\\n' + or '...-----" +') and the body is on the next line."""
     rest = line.split(header, 1)[1] if header in line else ""
-    if rest.startswith("\\n"):
-        rest = rest[2:]
+    if (sep := _escaped_newline(rest)) > 0:
+        rest = rest[sep:]
+    elif _spaced_body(rest):
+        rest = rest.lstrip(" \t")
     elif not PEM_BODY_CHARS_RE.match(rest):
         return ""
-    first = rest.split("-----END", 1)[0].split("\\n", 1)[0]
-    return first.strip().strip(PEM_PUNCTUATION)
+    first = rest.split("-----END", 1)[0].split("\\n", 1)[0].strip().strip(PEM_PUNCTUATION)
+    while first.endswith("\\r"):  # the CR of an escaped CRLF
+        first = first[:-2].rstrip(PEM_PUNCTUATION)
+    return first
 
 
 def _plausible_generic_value(raw: str) -> bool:
@@ -1164,12 +1196,46 @@ LEGACY_HEADER_MASK_RE = re.compile(
     r"…\[redacted (?:" + "|".join(map(str, LEGACY_HEADER_LENGTHS)) + r") chars\]")
 
 
+BODY_EDGE_PUNCTUATION = PEM_PUNCTUATION + "[]}"  # a JSON or Python list of body lines
+BODY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
+# What a quote puts before each line: Markdown quote marks, a list bullet, a line number
+# (`12: `, `  12 | `). Each part needs its separator, so a body line itself is never cut.
+BODY_PREFIX_RE = re.compile(r"[ \t]*(?:>[ \t]*)*(?:[-*][ \t]+)?(?:\d+[ \t]*[:|][ \t]*)?")
+
+
 def _body_core(line: str) -> str:
-    """A line's possible key body: quotes, concatenation and a trailing `\\n` taken off."""
-    core = line.strip().strip(PEM_PUNCTUATION)
-    if core.endswith("\\n"):
-        core = core[:-2].strip(PEM_PUNCTUATION)
-    return core
+    """A line's possible key body: a quote, list or line-number prefix, quotes, brackets,
+    concatenation and a trailing escaped line break taken off."""
+    core = line[BODY_PREFIX_RE.match(line).end():]  # type: ignore[union-attr]
+    core = core.strip().strip(BODY_EDGE_PUNCTUATION)
+    return _cut_escaped_newline(core).strip(BODY_EDGE_PUNCTUATION)
+
+
+def _right_core(line: str, punctuation: str = BODY_EDGE_PUNCTUATION) -> str:
+    """`line` up to its last string's end: closing quotes, brackets, concatenation and a
+    trailing escaped line break taken off the right only, so it is a prefix of `line`."""
+    return _cut_escaped_newline(line.rstrip(punctuation)).rstrip(punctuation)
+
+
+def _lead_body(line: str) -> tuple[int, int] | None:
+    """The span of a full body line quoted at the end of the line above a run, after a key
+    or a list's `[` (`"key": "MIIE...",`, `k = ["MIIE...",`). Read from the right one
+    character at a time, so a long line costs one pass."""
+    core = _right_core(line)
+    start = len(core)
+    while start > 0 and core[start - 1] in BODY_CHARS:
+        start -= 1
+    if start == 0 or core[start - 1] not in "\"'`[":
+        return None
+    return (start, len(core)) if _full_body_line(core[start:]) else None
+
+
+def _after_legacy_mask(line: str) -> bool:
+    """`line` ends with a header mask stored before UNVAR-198 (`key = '''…[redacted 27
+    chars]`, `"…[redacted 31 chars]\\n" +`): the body below it is a key's, however short."""
+    core = _right_core(line, PEM_PUNCTUATION)
+    m = LEGACY_HEADER_MASK_RE.search(core, max(0, len(core) - 32))
+    return m is not None and m.end() == len(core)
 
 
 def _full_body_line(core: str) -> bool:
@@ -1204,12 +1270,16 @@ def _body_tail(core: str, below: str) -> bool:
 
 def _mask_legacy_inline(line: str) -> str:
     """A line whose key header was stored as `…[redacted N chars]` with its body after it on
-    the same line (`\\nMIIE...`, or no separator): the body masked up to `-----END`."""
+    the same line (`\\nMIIE...`, an escaped CRLF, spaces as in `_spaced_body`, or no
+    separator): the body masked up to `-----END`."""
     m = LEGACY_HEADER_MASK_RE.search(line)
     if m is None:
         return line
     rest = line[m.end():]
-    body = rest[2:] if rest.startswith("\\n") else rest
+    if (sep := _escaped_newline(rest)) > 0:
+        body = rest[sep:]
+    else:
+        body = rest.lstrip(" \t") if _spaced_body(rest) else rest
     if not PEM_BODY_CHARS_RE.match(body):
         return line
     stop = body.find(PEM_END)
@@ -1234,9 +1304,14 @@ def _mask_key_bodies(text: str) -> str:
             j += 1
         if j < len(lines) and _body_tail(cores[j], lines[j + 1] if j + 1 < len(lines) else ""):
             j += 1  # the last line of a body is shorter
-        if j - i >= MIN_BODY_RUN and _body_run_has_symbols(cores[i:j]):
+        # under an old header mask one line is a key's whole body (an Ed25519 key)
+        need = 1 if i > 0 and _after_legacy_mask(lines[i - 1]) else MIN_BODY_RUN
+        if j - i >= need and _body_run_has_symbols(cores[i:j]):
             for k in range(i, j):
                 lines[k] = _mask_body_line(lines[k], cores[k])
+            lead = _lead_body(lines[i - 1]) if i > 0 else None
+            if lead is not None:  # the first body line, quoted after a key or a `[`
+                lines[i - 1] = lines[i - 1][:lead[0]] + PEM_LINE_MASK + lines[i - 1][lead[1]:]
         i = j
     return "\n".join(lines)
 

@@ -1508,3 +1508,77 @@ def test_stored_key_bodies_are_masked_in_findings_md_sarif_and_csv(engagement: E
     sarif = json.dumps(sarif_documents("pile", found))
     for text in (doc, sarif, csv_text(found)):
         assert _shown(text, legacy + split) == [], text
+
+
+def test_a_space_separated_one_line_private_key_is_reported_and_masked():
+    """A key flattened onto one line with spaces for its newlines (`echo $KEY` unquoted) is
+    judged by its own body, not by the next line, and masked to its END."""
+    body = _key_body("spaced")
+    line = f"DEPLOY_KEY={PEM} {' '.join(body)} {PEM_END}"
+    found = scan_text("app.env", f"{line}\nDEBUG=1\n")
+    assert [m.rule for m in found] == ["private_key"]
+    out = secrets_mod.redact_text(f"quoted: {line}\nnext")
+    assert _shown(out, body) == [], out
+    assert out.endswith(f"{PEM_END}\nnext")
+    excerpt = secrets_mod.redact_line(found[0].line_text, found)
+    assert _shown(excerpt, body) == [], excerpt
+    prose = f"A key file starts with {PEM} and ends with {PEM_END}.\nKeep it out of git.\n"
+    assert scan_text("README.md", prose) == []
+
+
+def test_a_short_body_straight_after_the_old_header_mask_is_masked():
+    """A stored body of one or two lines (an Ed25519 or EC key) right under the old header
+    mask is masked too; a generic value's mask followed by a word is not touched."""
+    one = _key_body("ed25519", 2)[0]
+    two = _key_body("ec", 3)[:2]
+    for text, body in (
+        (f"key = '''…[redacted 27 chars]\n{one}\n-----END " + "PRIVATE KEY-----'''", [one]),
+        (f'k = "…[redacted 30 chars]\\n" +\n  "{two[0]}\\n" +\n  "{two[1]}\\n" +\n'
+         '  "-----END EC ' + 'PRIVATE KEY-----"', two),
+    ):
+        out = secrets_mod.redact_text(f"Summary:\n{text}\nAfter.")
+        assert _shown(out, body) == [], out
+        assert out.endswith("\nAfter.")
+    kept = "token = …[redacted 31 chars]\nSummary\nDetails"
+    assert secrets_mod.redact_text(kept) == kept
+
+
+def test_a_body_quoted_as_a_string_list_masks_its_first_and_last_lines():
+    """A JSON or Python list of body lines: the first line's string after `[` or a key, and
+    the last one before `]`, are body lines too."""
+    body = _key_body("listed")
+    for text in ('k = ["' + '",\n     "'.join(body) + '"]',
+                 '{"key": "' + body[0] + '",\n' + "\n".join(f' "{b}",' for b in body[1:])
+                 + "\n}"):
+        out = secrets_mod.redact_text(text)
+        assert _shown(out, body) == [], out
+    assert secrets_mod.redact_text('{"name": "' + body[0] + '"}') == '{"name": "' + body[0] + '"}'
+
+
+
+@pytest.mark.parametrize("sep", ["\\r\\n", "\\\\n", "\\\\r\\\\n", " "])
+def test_a_one_line_key_with_an_escaped_or_spaced_separator_is_reported_and_masked(sep):
+    """An escaped CRLF, a double-escaped newline and spaces separate a one-line key's lines
+    as an escaped newline does: the key is judged by its own body, and the body is masked in
+    free text, in the excerpt and after an old header mask."""
+    body = _key_body("sep" + sep)
+    line = f'KEY="{PEM}{sep}{sep.join(body)}{sep}{PEM_END}"'
+    found = scan_text("app.env", f"{line}\nDEBUG=1\n")
+    assert [m.rule for m in found] == ["private_key"]
+    assert _shown(secrets_mod.redact_line(found[0].line_text, found), body) == []
+    out = secrets_mod.redact_text(f"{line}\nnext")
+    assert _shown(out, body) == [], out
+    old = line.replace(PEM, f"…[redacted {len(PEM)} chars]")
+    out = secrets_mod.redact_text(f"{old}\nnext")
+    assert _shown(out, body) == [], out
+
+
+def test_key_body_lines_behind_quote_list_and_line_number_prefixes_are_masked():
+    body = _key_body("prefixed")
+    for fmt in ("> {}", "- {}", "{n}: {}", "  {n} | {}", "> > {}", "* {}"):
+        text = "Quoted:\n" + "\n".join(fmt.format(b, n=n + 10) for n, b in enumerate(body))
+        out = secrets_mod.redact_text(text + "\nend")
+        assert _shown(out, body) == [], out
+        assert out.startswith("Quoted:\n") and out.endswith("\nend")
+    prose = "\n".join(f"- item {n}: see the notes" for n in range(4))
+    assert secrets_mod.redact_text(prose) == prose
