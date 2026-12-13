@@ -13,6 +13,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   credential or a hostile instruction found only in documentation is capped at low and
   unverified like any other (the secrets scanner still reports the credential). A finding
   about drift between a document and the code is verified against its code lines only.
+  Against a baseline written before this change, a documentation finding now folded into a
+  code finding is reported in the delta as resolved, though the source did not change.
 - [UNVAR-185] Root-cause grouping matches titles by shared words, so two findings that word
   one root cause differently (no shared CWE, few shared words) stay separate, and one design
   choice in two source files stays two findings (code findings merge only with a cited file
