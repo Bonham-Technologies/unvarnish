@@ -30,18 +30,31 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   helper named `check_*` or `verify_*` that checks nothing makes its test count as asserting.
   Test files over 5 MB are not parsed.
 - [UNVAR-198] TODO and swallowed-error excerpts (`hygiene`) are redacted by Unvarnish's own
-  secret rules, as `sast` excerpts are: an unquoted value outside a config file
-  (`# TODO API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In
-  free text (model output, a quoted line), a private key is masked from its header through
-  the text before its `-----END` line only when the built-in rule reports the header: one
-  whose first body line reads as a placeholder (`MIIE...`, fewer than 40 base64 characters)
-  keeps its later body lines in clear. A reported header with no END after it masks every
-  line to the end of the text, prose included, and the rest of the header's own line is
-  masked whether or not it is key material. Any `-----END` line closes the block, so a body
-  line after a mismatched END (`-----END CERTIFICATE-----`) shows. Masking follows the
-  rule's detection: an `ENCRYPTED PRIVATE KEY` header is not one the rule knows, and a key
-  on one line whose body follows its header with no separator (no newline, no `\n`) is judged
-  by the next line, so either can stay in clear in free text.
+  secret rules, as `sast` excerpts are: an unquoted value outside a config file (`# TODO
+  API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In free text
+  (model output, a quoted line), a private key is masked from its header through the text
+  before its `-----END` line only when the built-in rule reports the header: one whose first
+  body line reads as a placeholder (`MIIE...`, fewer than 40 base64 characters) is not
+  reported, and its later body lines are masked only as a headerless run (UNVAR-201, below). A
+  reported header with no END after it masks every line to the end of the text, prose
+  included, and the rest of the header's own line is masked whether or not it is key material.
+  Any `-----END` line closes the block, so a body line after a mismatched END (`-----END
+  CERTIFICATE-----`) shows.
+- [UNVAR-201] Key body lines with no header beside them are masked in free text only as a run:
+  three or more lines of 40 or more base64 characters, each with upper and lower case letters,
+  with a digit, `+` or `/` among them, plus the body's shorter last line; a line is read past
+  quote marks (`> `), a bullet (`- `, `* `), a line number (`12: `, `12 | `) and list
+  brackets, and no other prefix. Two body lines with no header or old mask above them, lines
+  narrower than 40 characters, and a headerless body joined into one string with `\n`
+  (`"MIIE...\nAB..."`) stay in clear. The run rule also masks text that is not a key: a
+  certificate body, a wrapped base64 image or other blob, or three or more extensionless
+  paths or long camelCase identifiers with a digit, one per line, show as `…[redacted]`. A
+  stored `…[redacted N chars]` header mask from before UNVAR-198 is read as a key header only
+  for the lengths the rule's headers had then; one cut from a longer marker is not. A
+  one-line key is read by its own body when its lines are joined with nothing, spaces, `\n`
+  or `\r\n` (either escaped once or twice); another separator (a lone `\r`, `|`, `<br>`)
+  leaves it judged by the next line, so it can stay in clear. The secrets scanner itself
+  still reports a key by its header only: a body committed without one is no finding.
 
 - [UNVAR-179] Reasoning models: only a think block at the start of a reply is split off; a
   template-opened block (a bare `</think>`) before a prose reply (render prose, `ask`) stays

@@ -42,7 +42,7 @@ log = logging.getLogger("unvarnish.secret_mask")
 
 # Joins the extract phase's inputs hash, and a unit's when its file had values masked: bump it
 # when masking hides more, so units extracted from the unmasked text are asked again.
-SECRETS_MASKED = "secrets-masked-1"
+SECRETS_MASKED = "secrets-masked-2"  # UNVAR-201: encrypted and one-line keys
 MIN_SHARED_VALUE = 8  # shorter values are hidden only where a rule found them
 MAX_FLAGGED_LINES = 200  # lines one gitleaks finding may span
 MAX_PEM_LINES = 200  # lines a private key body may span under its header
