@@ -141,6 +141,33 @@ def evidence_location(e: Evidence, end: bool = True) -> str:
     return f"{e.path}:{e.line_start}"
 
 
+class AlsoSeen(BaseModel):
+    """A finding grouped under another that shares its root cause (UNVAR-185): what it said
+    and where, so the documents list it as "also seen at" rather than as its own finding.
+    Its evidence is in the primary's; its id is kept so a triage entry on it can be found."""
+
+    id: str
+    title: str
+    severity: Severity  # its own, which never lifts the group's
+    path: str
+    cell: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    line_start: int | None = None
+    line_end: int | None = None
+    cwe: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+    @field_validator("cwe", mode="before")
+    @classmethod
+    def _cwe(cls, value: object) -> list[str]:
+        return normalise_cwe(value)
+
+    def evidence(self) -> Evidence:
+        return Evidence(path=self.path, cell=self.cell, line_start=self.line_start,
+                        line_end=self.line_end)
+
+    def location(self) -> str:
+        return evidence_location(self.evidence())
+
+
 def compute_finding_id(tool: str, category: Category, title: str, evidence: Evidence) -> str:
     # A cell joins the key only when set, so every other finding keeps its id.
     cell = f"|cell {evidence.cell}" if evidence.cell is not None else ""
@@ -176,6 +203,9 @@ class Finding(BaseModel):
     # left out of the artifact) without an exploit data bundle (UNVAR-90).
     exploits: list[AdvisoryExploit] | None = Field(default=None,
                                                    exclude_if=lambda v: v is None)
+    # The findings grouped under this one as sharing its root cause (UNVAR-185), their
+    # evidence appended to this one's. Left out of the artifact when empty; never in the id.
+    also_seen_at: list[AlsoSeen] = Field(default_factory=list, exclude_if=lambda v: not v)
     # The reviewer's triage (UNVAR-132); None, and left out, everywhere but a render.
     triage: FindingTriage | None = Field(default=None, exclude_if=lambda v: v is None)
 

@@ -47,10 +47,11 @@ LEVELS: dict[Severity, str] = {
 SECURITY_SEVERITY: dict[Severity, str] = {
     Severity.critical: "9.5", Severity.high: "8.0", Severity.medium: "5.5", Severity.low: "3.0",
 }
-# Columns are only ever appended (Triage, UNVAR-132; CWE, UNVAR-95), so an import mapping
-# columns by position keeps working.
+# Columns are only ever appended (Triage, UNVAR-132; CWE, UNVAR-95; AlsoSeenAt, the ids of
+# the findings grouped under this one by root cause, UNVAR-185), so an import mapping columns
+# by position keeps working.
 CSV_COLUMNS = ("Summary", "Description", "Severity", "Tool", "Category", "Source", "Path",
-               "Lines", "FindingId", "Verification", "Triage", "CWE")
+               "Lines", "FindingId", "Verification", "Triage", "CWE", "AlsoSeenAt")
 # Categories GitHub ranks as security alerts by `security-severity`: known-vulnerable and
 # end-of-life dependencies too (UNVAR-95). An info finding gets no score.
 SECURITY_CATEGORIES = (Category.security, Category.dependency)
@@ -160,6 +161,8 @@ def _result(f: Finding, rid: str, index: int) -> dict:
         props["confidence"] = f.confidence
     if f.exploits is not None:  # per advisory: CISA KEV and EPSS (UNVAR-90)
         props["exploits"] = [e.model_dump(mode="json") for e in f.exploits]
+    if f.also_seen_at:  # the findings grouped under this one by root cause (UNVAR-185)
+        props["alsoSeenAt"] = [a.id for a in f.also_seen_at]
     if f.triage is not None and f.triage.original_severity is not None:  # (UNVAR-132)
         props["originalSeverity"] = f.triage.original_severity.value
         props["triage"] = triage_text(f)
@@ -176,11 +179,27 @@ def _result(f: Finding, rid: str, index: int) -> dict:
                                    "justification": f.triage.reason or "",
                                    "properties": {"reviewer": f.triage.by}}]
     if len(f.evidence) > 1:
+        texts = _related_texts(f)
         result["relatedLocations"] = [
-            {"id": n, **_location(e), **({"message": {"text": _related_text(e)}}
-                                         if e.note else {})}
-            for n, e in enumerate(f.evidence[1:], start=1)]
+            {"id": n, **_location(e), **({"message": {"text": text}} if text else {})}
+            for n, (e, text) in enumerate(zip(f.evidence[1:], texts, strict=True), start=1)]
     return result
+
+
+def _related_texts(f: Finding) -> list[str | None]:
+    """Each further evidence's message: "also seen at: <title>" where a grouped member's
+    first evidence is (UNVAR-185), else its note, if any."""
+    titles: dict[tuple, list[str]] = {}
+    for a in f.also_seen_at:
+        titles.setdefault((a.path, a.cell, a.line_start, a.line_end), []).append(a.title)
+    out: list[str | None] = []
+    for e in f.evidence[1:]:
+        names = titles.pop((e.path, e.cell, e.line_start, e.line_end), None)
+        if names:
+            out.append("; ".join(f"also seen at: {t}" for t in dict.fromkeys(names)))
+        else:
+            out.append(_related_text(e) if e.note else None)
+    return out
 
 
 def cwe_tags(cwe: Sequence[str]) -> list[str]:
@@ -248,5 +267,5 @@ def csv_text(findings: list[Finding]) -> str:
         writer.writerow([_cell(v) for v in (
             f.title, _description(f), f.severity.value, f.tool, f.category.value,
             f.source.value, e.path, _lines(e), f.id, _verification(f), triage_text(f),
-            "; ".join(f.cwe))])
+            "; ".join(f.cwe), "; ".join(a.id for a in f.also_seen_at))])
     return buf.getvalue()

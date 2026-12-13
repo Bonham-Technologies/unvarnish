@@ -136,6 +136,8 @@ def _snapshot(tool: str, info: BaselineInfo, findings: list[Finding]) -> Baselin
                       "effort_note"):
             if text := getattr(f, field):
                 setattr(f, field, redact_text(text))
+        for a in f.also_seen_at:
+            a.title = redact_text(a.title)
         for e in f.evidence:
             if e.excerpt:
                 e.excerpt = redact_text(e.excerpt)
@@ -147,7 +149,7 @@ def _snapshot(tool: str, info: BaselineInfo, findings: list[Finding]) -> Baselin
 
 # Part of the render phase's inputs hash when there is a baseline: bump it whenever a change to
 # the matching changes what a delta says, so a resumed run re-renders delta.json (UNVAR-49).
-MATCH_VERSION = "2026-12-11.1"
+MATCH_VERSION = "2026-12-13.1"  # root-cause groups pair (UNVAR-185)
 
 # Findings written before scanners tagged their groups (UNVAR-49), recognised by scanner and
 # title: the oversized titles follow the count. hardcoded_infra's groups carry their kind in a
@@ -248,9 +250,9 @@ def _pair(b: Finding, c: Finding, how: str) -> DeltaEntry:
 
 
 def match_findings(base: list[Finding], cur: list[Finding], drift: int) -> list[DeltaEntry]:
-    """Pair each current finding with at most one baseline finding: by id, then grouped
-    scanner findings by scanner and rule, then by title and path within `drift` lines
-    (nearest pairs first), then by secret fingerprint."""
+    """Pair each current finding with at most one baseline finding: by id, then by root-cause
+    group (UNVAR-185), then grouped scanner findings by scanner and rule, then by title and
+    path within `drift` lines (nearest pairs first), then by secret fingerprint."""
     left: list[Finding | None] = list(base)
     entries: list[DeltaEntry | None] = [None] * len(cur)
 
@@ -264,6 +266,7 @@ def match_findings(base: list[Finding], cur: list[Finding], drift: int) -> list[
         j = next((j for j, b in enumerate(left) if b is not None and b.id == c.id), None)
         if j is not None:
             take(i, j, "id")
+    _match_root_causes(base, cur, left, entries)
     for i, c in enumerate(cur):
         group = group_of(c)
         if entries[i] is not None or group is None:
@@ -294,6 +297,65 @@ def match_findings(base: list[Finding], cur: list[Finding], drift: int) -> list[
                        previous_severity=b.severity, previous_path=b.evidence[0].path,
                        previous_line=_line(b))
             for b in left if b is not None]
+    return out
+
+
+def _match_root_causes(base: list[Finding], cur: list[Finding], left: list[Finding | None],
+                       entries: list[DeltaEntry | None]) -> None:
+    """Findings grouped by root cause (UNVAR-185) in either review, or both. A baseline
+    finding now listed under a current one's `also_seen_at` is covered by it, so never
+    resolved: the first pairs with it if still unpaired, the rest are consumed. A current
+    finding listed under a baseline finding's `also_seen_at`, or sharing a member with one, is
+    not new: it pairs with that baseline finding (a primary flip is one entry), even one
+    already paired."""
+    how = "root-cause"
+    for i, c in enumerate(cur):
+        members = {a.id for a in c.also_seen_at}
+        if not members:
+            continue
+        for j, b in enumerate(left):
+            if b is None or b.id not in members:
+                continue
+            if entries[i] is None:
+                entries[i] = _pair(b, c, how)
+            left[j] = None
+    covered_by: dict[str, int] = {}  # a baseline member's id: the first primary listing it
+    for k, b in enumerate(base):
+        for a in b.also_seen_at:
+            covered_by.setdefault(a.id, k)
+    for i, c in enumerate(cur):
+        if entries[i] is not None:
+            continue
+        k = covered_by.get(c.id)
+        if k is None:  # sharing a member: the first such baseline finding
+            k = min((covered_by[a.id] for a in c.also_seen_at if a.id in covered_by),
+                    default=None)
+        if k is None:
+            continue
+        entries[i] = _pair(base[k], c, how)
+        left[k] = None  # `left` is `base` by position
+
+
+def _grouped_acceptances(entries: list[DeltaEntry], ids: set[str]) -> list[str]:
+    """A note for each `baseline.accepted` id that is now only a member of a current
+    root-cause group (UNVAR-185): acceptance acts on the id a current finding pairs with, as
+    triage acts on the primary's, so the entry no longer applies and the note names the id to
+    accept instead. An id some entry is accepted by (its finding's or previous id) applies,
+    so it gets no note; only current groups count, as a baseline group may be ungrouped now."""
+    applied = {i for e in entries if e.status == DeltaStatus.accepted
+               for i in (e.finding.id, e.previous_id) if i}
+    out: list[str] = []
+    seen: set[str] = set()
+    for e in entries:
+        if e.status == DeltaStatus.accepted:
+            continue
+        for a in e.finding.also_seen_at:
+            m = a.id
+            if m in ids and m not in applied and m not in seen:
+                seen.add(m)
+                out.append(f"The risk-accepted id {m} (`baseline.accepted`) is now grouped "
+                           f"under {e.finding.id}, which shares its root cause, so it no "
+                           f"longer applies: list {e.finding.id} to accept the group.")
     return out
 
 
@@ -331,5 +393,6 @@ def compute_delta(tool: str, snapshot: BaselineSnapshot, scan: ScannerFindings,
     for e in entries:
         if e.finding.id in ids or (e.previous_id and e.previous_id in ids):
             e.status = DeltaStatus.accepted
+    notes.extend(_grouped_acceptances(entries, ids))
     return Delta(tool=tool, baseline=snapshot.info, line_drift=drift, compared_sources=sources,
                  notes=notes, entries=entries)

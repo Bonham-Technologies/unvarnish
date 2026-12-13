@@ -3761,3 +3761,64 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `VERIFY_LOGIC_VERSION` is unchanged: the masks are `…[redacted private key]` and
   `…[redacted]`, which verify already reads as elisions. *Cost if wrong:* one extra verify
   pass per tool on the first run after upgrading.
+
+## Findings that share one root cause are one finding (UNVAR-185)
+
+A case-study run reported one design choice (an embedded editor that trusts its framing parent
+and posts messages to `*`) about twenty times, across the source file, its tests, an upload
+path, READMEs, CHANGELOGs and plans, each with a slightly different title and CWE; a server's
+missing authentication appeared six times. The counts were inflated and the distinct issues
+buried.
+
+- **A deterministic pass after verification groups them** (`analysis/grouping.py`, called in
+  `verify.run` once verdicts are applied). Only model findings the verifier did not reject
+  take part; scanner and reviewer findings never do. No model call: a grouping a reviewer
+  cannot reproduce would be worse than the duplicates. *Cost if wrong:* rephrasings the rule
+  misses stay separate findings, as before.
+- **The rule is leader-only and needs the same category.** Findings are ordered code before
+  tests before documents (the census's classification of each first evidence path, else the
+  path's own), then by severity, confirmed before unverified, path and line; each finding not
+  yet grouped leads, and a later one joins it on an equal normalised title or title-word
+  Jaccard of at least 0.5. A shared CWE only corroborates: it admits a member in a test or
+  documentation file, or one citing a file the leader cites. There is no chaining (A like B
+  like C does not make A and C one). The threshold is a constant in the module. *Cost if
+  wrong:* a false merge loses information, not only a count: the member's evidence, title,
+  severity, CWEs and id stay on the primary under "Also seen at", but its summary, impact,
+  remediation, verification status and note, confidence and effort are dropped.
+- **Two code findings with no cited file in common never merge, whatever their titles or
+  CWEs** (tightened in review from the approved plan, which let an equal title or a title
+  Jaccard of 0.5 merge them). One "Hardcoded credential" per file is several credentials to
+  rotate, and "Missing authentication on admin endpoint" and "... on export endpoint" are two
+  fixes, each with its own remediation and verification; the problem the ticket names is one
+  choice restated in its tests and documents, which still group. With this rule the plan's
+  "shared CWE and title Jaccard of 0.3" clause never decides anything (a code member needs a
+  shared file, which admits it with the CWE alone; a test or document member is admitted by
+  the CWE), so it is not coded. *Cost if wrong:* one design choice in two source files stays
+  two findings (the tests and documents restating it join the first), so its count is two.
+- **The primary keeps its own id, first evidence, severity and verification; no member
+  lifts it.** A group without code findings takes its best test finding, else its best
+  document. Members' evidence is appended (each location once), CWEs are unioned and the
+  `occurrences:` tags summed. *Cost if wrong:* a confirmed high in a test file grouped under a
+  medium code finding shows as medium; its own severity is still listed under "Also seen at".
+- **Counts follow the artifact.** `findings.json` holds the groups, so severity counts, the
+  brief, the comparison, verdicts, CSV and SARIF count each group once. The verify message and
+  `ModelFindings`' verification counts are of the findings as reported, with "grouped into N
+  findings by root cause" added. SARIF keeps every location (members' as related locations
+  with "also seen at: <title>") and lists member ids in `properties.alsoSeenAt`; CSV appends
+  `AlsoSeenAt` as its last column. `Finding.also_seen_at` is additive and left out of the dump
+  when empty, so ungrouped artifacts and ids are unchanged; `VERIFY_LOGIC_VERSION` is
+  `2026-12-13.2`, so verify reruns once.
+- **Triage acts through the primary's id.** An entry on a member's id changes nothing and
+  `run` warns with the primary's id to move it to (also when an old primary became a member);
+  an entry on a primary that has members warns how many locations it now covers, and the
+  dismissed table says "covers N locations". *Cost if wrong:* a reviewer who dismissed one
+  member must move the entry, as for a moved id today.
+- **The re-audit delta pairs groups** (`matched_by: root-cause`, `MATCH_VERSION`
+  `2026-12-13.1`): a baseline finding now listed under a current finding's `also_seen_at` is
+  not resolved, a current finding listed under a baseline finding's is not new, two groups
+  sharing a member pair, and a primary flip is one changed entry.
+- **`baseline.accepted` acts on the id a current finding pairs with**, as triage acts on
+  the primary's: an accepted id that is now only a member of a group no longer applies, and
+  the delta's notes name the primary to accept instead. *Cost if wrong:* the client's
+  acceptance of a restatement does not carry to the group until the entry is moved.
+- **No split yet.** A reviewer cannot take a member out of a group (known-issues.md).

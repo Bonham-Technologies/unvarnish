@@ -400,6 +400,10 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "scanner_findings": len(scan_live) + len(without_dismissed(inp.extra_findings,
                                                                    inp.triage)),
         "model_findings": None if mf is None else len(model_live),
+        # what the model findings stand for as reported, before the root-cause groups
+        # (UNVAR-185), so the verification counts below add up
+        "model_reported": None if mf is None else sum(1 + len(f.also_seen_at)
+                                                      for f in model_live),
         "verification": None if mf is None else {
             "confirmed": mf.confirmed, "downgraded": mf.downgraded,
             "rejected": mf.rejected, "unverified": mf.unverified},
@@ -519,6 +523,8 @@ def triage_context(findings: list[Finding], dismissed: list[Finding]) -> dict | 
         return None
     rows = [{"title": f.title, "severity": f.severity.value, "source": f.source.value,
              "location": _location(f.evidence[0].path, f.evidence[0].line_start), "id": f.id,
-             "reason": f.triage.reason if f.triage else "", "by": f.triage.by if f.triage else ""}
+             "reason": f.triage.reason if f.triage else "", "by": f.triage.by if f.triage else "",
+             # a root-cause group (UNVAR-185): the dismissal covers every location in it
+             "covers": len(f.evidence) if f.also_seen_at else None}
             for f in dismissed]
     return {"added": added, "rerated": rerated, "dismissed": rows}

@@ -43,6 +43,8 @@ from unvarnish.schemas.toolmodel import (
 )
 from unvarnish.util.cwe import normalise_cwe
 from unvarnish.util.plural import plural
+from unvarnish.util.titles import STOPWORDS
+from unvarnish.util.titles import title_words as _title_words
 
 log = logging.getLogger("unvarnish.rollup_tool")
 MODULE_MAP_CAP = 60
@@ -123,15 +125,6 @@ def to_tool_findings(cands: Sequence[ToolCandidateFinding], known: set[str], too
             effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
         ))
     return findings, dropped
-
-
-STOPWORDS = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "from", "by",
-             "is", "are", "be", "can", "may", "no", "not", "using", "via", "into", "its", "it"}
-
-
-def _title_words(title: str) -> set[str]:
-    words = re.findall(r"[a-z0-9]+", title.lower())
-    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words} - STOPWORDS
 
 
 def merge_similar_findings(findings: Sequence[Finding]) -> list[Finding]:

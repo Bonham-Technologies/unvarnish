@@ -13,10 +13,10 @@ PROSE Write the executive summary for leadersh
 
 ## Summary
 
-21 findings: 11 high, 7 medium, 3 low.
-Scanner findings: 13. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified; 1 rejected on verification and excluded).
+20 findings: 10 high, 7 medium, 3 low.
+Scanner findings: 13. Model findings: 7 (8 as reported, grouped by root cause; 5 confirmed, 0 downgraded, 1 unverified; 1 rejected on verification and excluded).
 
-**11 findings are critical or high severity and need action before this tool is relied on further.**
+**10 findings are critical or high severity and need action before this tool is relied on further.**
 
 ## By the numbers
 
@@ -36,7 +36,7 @@ Scanner findings: 13. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified
 | Dependencies declared | 2 |
 | Dependency vulnerabilities | not checked (disabled by UNVARNISH_DISABLE_OSV) |
 | End-of-life runtimes and frameworks | not checked (no end-of-life data bundle) |
-| Model findings (after verification) | 8 (1 rejected) |
+| Model findings (after verification) | 7 (1 rejected) |
 | Commits · authors · active days | 4 · 2 · 4 |
 | History span | 2026-01-05 to 2026-02-01 |
 | Top author share · bus factor | 100% · 1 |
@@ -65,14 +65,14 @@ Findings by remediation effort: S up to half a day, M up to two days, L up to a 
 
 | Severity | S | M | L | XL | Not estimated | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| high | 0 | 2 | 3 | 0 | 6 | 11 |
+| high | 0 | 2 | 3 | 0 | 5 | 10 |
 | medium | 1 | 2 | 1 | 1 | 2 | 7 |
 | low | 3 | 0 | 0 | 0 | 0 | 3 |
-| **Total** | 4 | 4 | 4 | 1 | 8 | 21 |
+| **Total** | 4 | 4 | 4 | 1 | 7 | 20 |
 
 ## Findings
 
-### High (11)
+### High (10)
 
 #### Single-author concentration
 
@@ -149,21 +149,6 @@ Database connection string with embedded password found in `app.py`. The value i
 **Evidence.**
 - `app.py:7-3008` (`process_everything`: 3,002 lines)
 
-#### Hardcoded credential
-
-`security` · source: model · verification: confirmed · effort: not estimated · id `d0f49f3bfae0edd7`
-
-s
-
-**Impact.** i
-
-**Remediation.** r
-
-**Verifier.** checked the lines
-
-**Evidence.**
-- `CLAUDE.md:1` (x)
-
 #### No auth anywhere
 
 `security` · source: model · **unverified** · effort: not estimated · id `c339be6eeffe9937`
@@ -197,6 +182,10 @@ s
 - `app.py:1526` — `x`
 - `app.py:2253` — `x`
 - `app.py:2980` — `x`
+- `CLAUDE.md:1` (x)
+
+**Also seen at.** Findings that share this one's root cause, counted once here:
+- Hardcoded credential — `CLAUDE.md:1` (high, id `d0f49f3bfae0edd7`)
 
 #### Hardcoded credential
 

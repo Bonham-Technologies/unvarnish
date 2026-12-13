@@ -262,3 +262,57 @@ def test_inert_block_escapes_a_label_that_runs_onto_the_next_line():
     assert inert_block("[^a\\\nb]: - item") == "\\[^a\\\nb]: - item"
     assert inert_block("[ref\nname]: http://x") == "\\[ref\nname]: http://x"
     assert inert_block("[a link](x) and [b]") == "[a link](x) and [b]"  # closed: unchanged
+
+
+def _grouped_render(eng: Engagement, name: str, triage: dict | None = None):
+    """findings.md with one root-cause group of three findings (UNVAR-185)."""
+    from unvarnish.analysis.grouping import group_root_causes
+    from unvarnish.artifacts import write_artifact
+    from unvarnish.config import TriageConfig
+    from unvarnish.schemas.finding import Evidence, Finding, Severity, Source
+    from unvarnish.schemas.verify import ModelFindings
+
+    def f(path: str, line: int, severity: Severity) -> Finding:
+        return Finding(tool=name, category="security", severity=severity,
+                       title="Editor posts messages to any origin", summary="s", impact="i",
+                       remediation="r", source=Source.model,
+                       evidence=[Evidence(path=path, line_start=line)])
+
+    (group,) = group_root_causes([f("README.md", 3, Severity.high),
+                                  f("app.py", 4, Severity.medium),
+                                  f("tests/test_app.py", 2, Severity.low)], None)
+    ctx = build_context(eng, name)
+    write_artifact(ctx.paths.model_findings, ModelFindings(tool=name, findings=[group]),
+                   produced_by="test", inputs_hash="x")
+    if triage is not None:
+        eng.config.triage = TriageConfig.model_validate(
+            {"reviewer": "R", "findings": {group.id: triage}})
+    results = PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), RenderPhase()]).run(ctx)
+    assert results[-1].status == PhaseStatus.ok, results[-1]
+    return ctx.paths.findings_doc.read_text(encoding="utf-8"), group
+
+
+def test_a_group_renders_once_with_where_else_it_was_seen(ingested):
+    eng, name = ingested
+    plain, _ = _render(eng, name)
+    doc, group = _grouped_render(eng, name)
+    assert doc.count("#### Editor posts messages to any origin") == 1
+    assert "**Also seen at.**" in doc and "**Also seen at.**" not in plain
+    readme = next(a for a in group.also_seen_at if a.path == "README.md")
+    assert (f"- Editor posts messages to any origin — `README.md:3` (high, id `{readme.id}`)"
+            in doc)
+
+    def total(text: str) -> int:
+        line = next(ln for ln in text.splitlines() if ln.endswith(".") and " finding" in ln
+                    and ln.split(" ", 1)[0].isdigit())
+        return int(line.split(" ", 1)[0])
+
+    assert total(doc) == total(plain) + 1  # the group counts once
+
+
+def test_a_dismissed_group_says_how_many_locations_it_covers(ingested):
+    doc, group = _grouped_render(*ingested, triage={"status": "false_positive",
+                                                    "reason": "Sandboxed."})
+    assert "#### Editor posts messages to any origin" not in doc
+    row = next(ln for ln in doc.splitlines() if f"`{group.id}`" in ln)
+    assert "covers 3 locations" in row
