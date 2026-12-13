@@ -3701,3 +3701,63 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   dropped, duplicates numbered -1, -2), so a link that works on GitHub works on the site.
   *Cost if wrong:* GitHub's slugs for non-ASCII headings may differ; none of the sources has
   one.
+
+## Encrypted, one-line and headerless private keys are masked (UNVAR-201)
+
+- **`ENCRYPTED PRIVATE KEY` is a private key header.** The rule now matches PKCS#8's
+  encrypted form beside RSA, EC, DSA, OpenSSH and PGP keys, so it is reported, masked from
+  BEGIN to END in free text, and masked before any model call like the others. Its
+  passphrase often sits in the same repository, and a weak one falls to an offline guess.
+  *Cost if wrong:* an encrypted key whose passphrase is strong and kept elsewhere is rated
+  critical like a plain one; the reviewer can rate it down.
+- **A key on one line is judged by its own body.** When the body follows the header with no
+  separator (`KEY=-----BEGIN ...-----MIIE...-----END ...-----`), with an escaped `\r\n`, with
+  `\n` or `\r\n` escaped twice (a JSON string holding a string literal), or with spaces for
+  its newlines (an unquoted `echo $KEY`), `_pem_inline_body` reads it as the `\n` form already
+  was, instead of judging the key by the next line (often a short `DEBUG=1`, read as a
+  placeholder). The spaced form counts only when every word up to `-----END` is base64 and one
+  is 40 characters or more, so prose after a header ("starts with ... and ends with ...") is
+  still judged by the next line. A header that ends its string (`"...-----" +`, or
+  `'...-----\n' +`) still has the next line judged. The scanner's own excerpt (`redact_line`)
+  now masks the rest of a key's line to its `-----END`, so an inline or one-line body is not
+  shown in the finding; the header there reads `…[redacted private key]`, as in free text.
+  *Cost if wrong:* a header followed directly by prose-shaped text of 40 or more letters is
+  reported as a key, as the next-line rule already did.
+- **A run of headerless key body lines is masked by a rule, not left as a known limit.**
+  Criterion 4 allowed either; a rule is the safer choice and its false positives are cheap. In
+  `redact_text`, three or more consecutive lines of 40 or more base64 characters, each with
+  upper and lower case letters and with a digit, `+` or `/` among them, and the body's shorter
+  last line after them (base64 holding a digit, `+`, `/` or `=`, or followed by its `-----END`
+  line), become `…[redacted]`, quotes and indentation kept. A line is read past a Markdown
+  quote mark, a list bullet or a line number (`> `, `- `, `12: `, `  12 | `), and past the
+  brackets of a JSON or Python list; the line above a run gives up its last quoted string when
+  that is a full body line after a key or a `[` (`"key": "MIIE...",`). This covers a body
+  quoted without its header, a header in another string field, and stored extractions from
+  before UNVAR-198, whose header reads `…[redacted N chars]` and whose body was in clear:
+  findings.md, SARIF and CSV pass every stored string through `redact_text`, so the body is
+  masked when they are written, with no model call and no new extract. Straight under a stored
+  old header mask of a length the rule's headers had then (27, 30, 31, 33, 35, 36, 37 or 41
+  characters: every kind with and without ` BLOCK`), one full body line is enough, so an
+  Ed25519 key's one-line body or a two-line EC body is masked too; an old mask followed on its
+  line by an inline body (an escaped line break, spaces as above, or no separator) has that
+  body masked. Hex digests (one case), long mixed-case words with no digit, and a single
+  base64 line (a hash) are kept. A digit is not asked of each line: one 64-character body line
+  in about 50,000 has none. *Cost if wrong:* a certificate body, a wrapped base64 image or
+  another base64 blob of three lines or more in model output, notes or `ask` tool text shows
+  as `…[redacted]`; none of them is readable as text anyway. Readable text is masked too when
+  three or more lines in a row are each one unbroken run of 40 or more letters, digits, `+`
+  and `/` in both cases with a digit or slash among them: extensionless paths or routes
+  (`src/Main/Services/...`) or long camelCase identifiers listed one per line. A line under a
+  stored mask of a generic value of one of those lengths that is itself such a run is masked
+  as a key body. Two body lines with no header or old mask above them, narrower lines and a
+  headerless body joined with `\n` in one string stay in clear (known-issues.md).
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-13.1, so stored scans rerun once and their
+  key excerpts are masked by the new rule. `SECRETS_MASKED` is secrets-masked-2, because the
+  extract phase's own hash covers no scanner output: without the bump, extract would be
+  skipped as fresh and a unit the model read an encrypted or one-line key in would keep that
+  extraction. With it, extract and verify run once more. Units in files with masked values
+  are asked again, from the model cache when their masked text is unchanged, so only a unit
+  whose masked view changed costs a new call; verify asks its high findings again.
+  `VERIFY_LOGIC_VERSION` is unchanged: the masks are `…[redacted private key]` and
+  `…[redacted]`, which verify already reads as elisions. *Cost if wrong:* one extra verify
+  pass per tool on the first run after upgrading.
