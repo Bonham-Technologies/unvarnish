@@ -119,11 +119,15 @@ def pem_body_is_placeholder(body: str) -> bool:
 
 def _pem_inline_body(line: str, header: str) -> str:
     """The body after a PEM header on the same line, as in "-----BEGIN ...-----\\nMIIE...",
-    or "" when the header ends its string ('...-----\\n' +) and the body is on the next line."""
+    or with no separator at all, as a one-line key in a `.env` file is written
+    ("-----BEGIN ...-----MIIE...-----END ...", UNVAR-201); or "" when the header ends its
+    string ('...-----\\n' + or '...-----" +') and the body is on the next line."""
     rest = line.split(header, 1)[1] if header in line else ""
-    if not rest.startswith("\\n"):
+    if rest.startswith("\\n"):
+        rest = rest[2:]
+    elif not PEM_BODY_CHARS_RE.match(rest):
         return ""
-    first = rest[2:].split("-----END", 1)[0].split("\\n", 1)[0]
+    first = rest.split("-----END", 1)[0].split("\\n", 1)[0]
     return first.strip().strip(PEM_PUNCTUATION)
 
 
@@ -595,9 +599,12 @@ RULES: list[SecretRule] = [
                Severity.critical, "GitHub token", keep_prefix=True),
     SecretRule("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z\-]{10,}\b"),
                Severity.critical, "Slack token", keep_prefix=True),
+    # A PKCS#8 `ENCRYPTED PRIVATE KEY` is a key too (UNVAR-201): its passphrase is often
+    # beside it, and a weak one falls to an offline guess.
     SecretRule(
         "private_key",
-        re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----"),
+        re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?"
+                   r"PRIVATE KEY(?: BLOCK)?-----"),
         Severity.critical, "Private key material",
     ),
     SecretRule(
@@ -1066,6 +1073,9 @@ def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
     (`mask_named_values`). Never returns a line containing a raw value."""
     matches = list(matches)
     out = line_text
+    if any(m.rule == "private_key" for m in matches):
+        # an inline or one-line key: its body follows the header on this line (UNVAR-201)
+        out = _mask_pem_line(out, False, True)[0]
     for m in sorted(matches, key=lambda m: -len(m.raw)):
         rule = _rule(m.rule)
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""
@@ -1136,20 +1146,119 @@ def _mask_pem_blocks(text: str, starts: set[int]) -> str:
     return "\n".join(out)
 
 
+# Key body lines quoted with no header beside them (UNVAR-201): the header in another string
+# field, a quote that starts below it, or a stored text whose header was masked before
+# UNVAR-198 as `…[redacted N chars]`. A full body line is 40 or more base64 characters with
+# upper and lower case letters (a hex digest has one case); a run of full lines, and the
+# shorter last line of a body after them, is masked when it is three lines or more and holds
+# a digit, `+` or `/` (long mixed-case words do not). One full line alone (a hash) is kept.
+BODY_HINT_RE = re.compile(r"[A-Za-z0-9+/]{40}|…\[redacted \d+ chars\]")
+BODY_LINE_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+MIN_BODY_RUN = 3
+# The lengths of every header the private key rule reported before UNVAR-198: a stored
+# `…[redacted N chars]` of one of them, followed on its line by an inline body.
+LEGACY_HEADER_LENGTHS = sorted({len(f"-----BEGIN {kind}PRIVATE KEY{block}-----")
+                                for kind in ("", "RSA ", "EC ", "DSA ", "OPENSSH ", "PGP ")
+                                for block in ("", " BLOCK")})
+LEGACY_HEADER_MASK_RE = re.compile(
+    r"…\[redacted (?:" + "|".join(map(str, LEGACY_HEADER_LENGTHS)) + r") chars\]")
+
+
+def _body_core(line: str) -> str:
+    """A line's possible key body: quotes, concatenation and a trailing `\\n` taken off."""
+    core = line.strip().strip(PEM_PUNCTUATION)
+    if core.endswith("\\n"):
+        core = core[:-2].strip(PEM_PUNCTUATION)
+    return core
+
+
+def _full_body_line(core: str) -> bool:
+    return (len(core) >= MIN_PEM_BODY_CHARS and BODY_LINE_RE.fullmatch(core) is not None
+            and any(c.isupper() for c in core) and any(c.islower() for c in core))
+
+
+def _body_run_has_symbols(cores: list[str]) -> bool:
+    """A key body holds a digit, `+` or `/` somewhere; a run of long mixed-case words not."""
+    return any(c.isdigit() or c in "+/" for core in cores for c in core)
+
+
+def _mask_body_line(line: str, core: str) -> str:
+    """`line` with its body masked: the core, and a `+`, `/` or `=` at either end of it that
+    the punctuation strip took off, so no base64 character is left beside the mask."""
+    start = line.find(core)
+    end = start + len(core)
+    while start > 0 and line[start - 1] in "+/=":
+        start -= 1
+    while end < len(line) and line[end] in "+/=":
+        end += 1
+    return line[:start] + PEM_LINE_MASK + line[end:]
+
+
+def _body_tail(core: str, below: str) -> bool:
+    """The shorter last line of a body after full ones: base64 with a digit, `+`, `/` or `=`
+    in it, or followed by its `-----END` line. A plain word after a body ("end") is prose."""
+    if not core or BODY_LINE_RE.fullmatch(core) is None:
+        return False
+    return PEM_END in below or any(c.isdigit() or c in "+/=" for c in core)
+
+
+def _mask_legacy_inline(line: str) -> str:
+    """A line whose key header was stored as `…[redacted N chars]` with its body after it on
+    the same line (`\\nMIIE...`, or no separator): the body masked up to `-----END`."""
+    m = LEGACY_HEADER_MASK_RE.search(line)
+    if m is None:
+        return line
+    rest = line[m.end():]
+    body = rest[2:] if rest.startswith("\\n") else rest
+    if not PEM_BODY_CHARS_RE.match(body):
+        return line
+    stop = body.find(PEM_END)
+    segment = body if stop < 0 else body[:stop]
+    if len(PEM_BODY_CHARS_RE.findall(segment)) < MIN_PEM_BODY_CHARS:
+        return line
+    return line[:m.end()] + PEM_LINE_MASK + ("" if stop < 0 else body[stop:])
+
+
+def _mask_key_bodies(text: str) -> str:
+    """`text` with every run of key body lines masked, line count kept (UNVAR-201). Each line
+    is read once."""
+    lines = [_mask_legacy_inline(line) for line in text.split("\n")]
+    cores = [_body_core(line) for line in lines]
+    i = 0
+    while i < len(lines):
+        if not _full_body_line(cores[i]):
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and _full_body_line(cores[j]):
+            j += 1
+        if j < len(lines) and _body_tail(cores[j], lines[j + 1] if j + 1 < len(lines) else ""):
+            j += 1  # the last line of a body is shorter
+        if j - i >= MIN_BODY_RUN and _body_run_has_symbols(cores[i:j]):
+            for k in range(i, j):
+                lines[k] = _mask_body_line(lines[k], cores[k])
+        i = j
+    return "\n".join(lines)
+
+
 def redact_text(text: str) -> str:
     """Redact every secret the rules recognise anywhere in free text (model output, notes,
     a line another scanner quotes), and the user and password of every scheme URL
     (UNVAR-127). Each line holding one, or a model's quote of a value masked for it
     (`[masked***]`), also has its other secret-named values masked, as in a secrets finding's
     excerpt (UNVAR-190). A private key is masked from its header through its END line, body
-    included (UNVAR-198)."""
+    included (UNVAR-198), and so is a run of key body lines with no header beside it
+    (UNVAR-201)."""
     text = mask_userinfo(text)
     matches = scan_text("", text)
     masked = _MASK_MARKER.search(text) is not None
-    if not matches and not masked:
+    bodies = BODY_HINT_RE.search(text) is not None
+    if not matches and not masked and not bodies:
         return text
     keys = {m.line for m in matches if m.rule == "private_key" and m.line is not None}
     out = _mask_pem_blocks(text, keys) if keys else text
+    if bodies:
+        out = _mask_key_bodies(out)
     for m in sorted(matches, key=lambda m: -len(m.raw)):
         rule = _rule(m.rule)
         keep = m.raw[:4] if (rule.keep_prefix and len(m.raw) > 8) else ""
