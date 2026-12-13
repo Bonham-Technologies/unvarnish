@@ -97,6 +97,39 @@ def test_a_documentation_finding_merges_into_the_same_issue_in_code():
     assert "occurrences:2" in kept.tags
 
 
+def test_a_folded_documentation_finding_lifts_no_confidence_or_cwe_onto_the_code():
+    """The document only repeats the claim: the code finding keeps its own confidence and CWE
+    ids, so a plan's wording never strengthens what the code shows."""
+    code = _f("Unsanitised jobId", "app.py").model_copy(update={"confidence": 0.5})
+    doc = _f("Unsanitised jobId", PLAN).model_copy(update={"confidence": 0.95,
+                                                           "cwe": ["CWE-78"]})
+    findings = [code, doc]
+    cap_documentation_findings(findings)
+    assert findings == [code]
+    assert code.confidence == 0.5 and code.cwe == []
+    assert [e.path for e in code.evidence] == ["app.py", PLAN]
+
+
+def test_a_triage_entry_on_a_folded_documentation_finding_is_a_stale_id_warning(
+        engagement, tmp_path):
+    from unvarnish.analysis.triage import triage_warnings
+    from unvarnish.artifacts import write_artifact
+
+    ingest_tool(engagement, "jobs", str(_repo(tmp_path)), "files")
+    ctx = build_context(engagement, "jobs", budget=BudgetTracker(None))
+    code = _f("Unsanitised jobId", "app.py")
+    doc = _f("Unsanitised jobId", PLAN)
+    findings = [code, doc]
+    cap_documentation_findings(findings)
+    write_artifact(ctx.paths.model_findings, ModelFindings(tool="jobs", findings=findings),
+                   produced_by="verify", inputs_hash="")
+    engagement.config.triage = TriageConfig.model_validate({"reviewer": "K. Lead", "findings": {
+        doc.id: {"status": "false_positive", "reason": "Plan only."},
+        code.id: {"severity": "medium", "reason": "Internal only."}}})
+    warnings = triage_warnings(engagement)
+    assert len(warnings) == 1 and doc.id in warnings[0] and code.id not in warnings[0]
+
+
 def test_a_documentation_finding_in_another_category_is_capped_not_merged():
     code = _f("Unsanitised jobId", "app.py")
     doc = _f("Unsanitised jobId", PLAN, category=Category.reliability)
@@ -293,6 +326,9 @@ def test_a_rerated_documentation_finding_counts_as_high_in_the_document(engageme
     assert PLAN_TITLE in high and "source: model (documentation)" in high
     assert "**Re-rated.** low → high by K. Lead" in high
     assert ("1 model finding rests only on documentation" in doc)
+    # the summary sentence stays true of a finding no longer at low
+    assert ('so verification capped it at low and marked it "model (documentation)"; the '
+            "reviewer has since re-rated it." in doc)
 
 
 def test_documents_without_documentation_findings_say_nothing_new(ingested):
@@ -346,8 +382,22 @@ def test_brief_counts_documentation_findings_per_tool_and_in_total(engagement, s
     doc = render_document(make_env(), "brief.md.j2",
                           {**ctx, "prose": {"portfolio_summary": "Summary."}})
     assert ("3 of these findings (`alpha` 2, `beta` 1) rest only on documentation (design "
-            "specs, plans, READMEs or changelogs), not on code, and are capped at low."
-            in doc)
+            "specs, plans, READMEs or changelogs), not on code, and verification capped them "
+            "at low." in doc)
+
+    # one re-rated by the reviewer: the sentence says so rather than calling it low, and the
+    # top-findings table, which it now heads, still marks it
+    alpha.triage = TriageConfig.model_validate({"reviewer": "K. Lead", "findings": {
+        capped[0].id: {"severity": "critical", "reason": "The plan is what shipped."}}})
+    ctx = build_brief_context(engagement, [alpha, beta], [])
+    doc = render_document(make_env(), "brief.md.j2",
+                          {**ctx, "prose": {"portfolio_summary": "Summary."}})
+    assert ("not on code, and verification capped them at low (the reviewer has since "
+            "re-rated 1)." in doc)
+    top = doc.split("| # | Severity | Finding |")[1].split("\n\n")[0]
+    assert "| 1 | critical | Plan issue 0 (documentation) | `alpha` |" in top
+    assert "Plan issue 1" not in top and "(documentation)" not in top.replace(
+        "Plan issue 0 (documentation)", "")
 
 
 def test_status_cell_counts_documentation_only_findings(engagement, tmp_path):

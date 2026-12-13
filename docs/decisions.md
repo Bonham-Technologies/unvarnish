@@ -3704,19 +3704,24 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 
 ## Findings that rest on documentation alone (UNVAR-184)
 
-- **Documentation is a path rule, decided the same way in the census and in verify.**
+- **Documentation is a path rule; verify's is narrower than the census's.**
   `is_documentation_path` (analysis/languages.py) is true for a file in a documentation
   format (`.md`, `.markdown`, `.mdx`, `.rst`, `.adoc`, `.txt`, or a Markdown, reStructuredText
   or text language) that sits under a docs-like folder (`docs`, `doc`, `documentation`,
-  `spec(s)`, `plan(s)`, `rfc(s)`, `adr(s)`, `design(s)`, `changelog.d`) or has a doc name
-  (README, CHANGELOG, CHANGES, HISTORY, CONTRIBUTING, ROADMAP, DESIGN, PLAN, NEWS); never by
-  its extension alone, and never a manifest such as `requirements.txt`. So
-  `src/prompts/system.md` (a prompt the tool ships) and a root `notes.md` are not
-  documentation, and neither are `CLAUDE.md` or `AGENTS.md`. `classify` asks it before the
-  test-folder rule, so `docs/superpowers/specs/*.md`, which `spec`/`specs` in `TEST_DIRS`
-  classed as tests, is documentation. *Cost if wrong:* a design document outside those
-  folders and names (`architecture/overview.md`) is not documentation, so its findings are
-  not capped; Markdown or text fixtures under `spec/` or `specs/` (`spec/fixtures/input.txt`)
+  `spec(s)`, `plan(s)`, `rfc(s)`, `adr(s)`, `design(s)`, `changelog.d`) or has a doc name:
+  README, CHANGELOG, CONTRIBUTING or ROADMAP anywhere, and the generic CHANGES, HISTORY,
+  DESIGN, PLAN or NEWS only at the tool's root, so a shipped `src/prompts/plan.md` or a
+  `data/news.txt` is not documentation. Never by its extension alone, and never a manifest
+  such as `requirements.txt`: `src/prompts/system.md` (a prompt the tool ships), a root
+  `notes.md`, `CLAUDE.md` and `AGENTS.md` are not documentation to verify, which calls it
+  with the path alone. The census is broader: `classify` asks it first (with the file's
+  language), before the test-folder rule, so `docs/superpowers/specs/*.md`, which
+  `spec`/`specs` in `TEST_DIRS` classed as tests, is documentation; and its older rule still
+  classes every other Markdown or text file (`notes.md`, `src/prompts/system.md`,
+  `CLAUDE.md`) as docs, unchanged by this ticket. So a census `docs` class does not by itself
+  cap a finding: only verify's rule does. *Cost if wrong:* a design document outside those
+  folders and names (`architecture/overview.md`, `src/auth/plan.md`) is not documentation to
+  verify, so its findings are not capped; Markdown or text fixtures under `spec/` or `specs/` (`spec/fixtures/input.txt`)
   and a test folder's `README.md` or `tests/docs/` now class as documentation, not tests:
   the scanners that include test files only on request (`include_tests`) and the test-lines
   count no longer see them, and "Automated tests: present" no longer counts a test folder
@@ -3738,7 +3743,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   only in a design document (a plan that admits "we pass jobId to the shell") gets less
   weight: it is reported at low, unverified, and a reader must open it to see it. The ticket
   run found 36 of 153 high and medium findings were of this kind, so the cap removes far
-  more noise than signal; the reviewer's re-rating is the way back for the rest.
+  more noise than signal; the reviewer's re-rating is the way back for the rest. The same
+  holds for a model finding about a live credential or a hostile instruction to an AI agent
+  that sits only in a README or under `docs/`: it is reported at low and unverified, not
+  exempted by category (its category is `security`, as most of the case-study's capped
+  findings were). The secrets scanner still reports a credential there on its own rules, so
+  the credential itself is not lost; a hostile instruction in documentation is seen only
+  through the capped finding. findings.md and the brief say verification capped these
+  findings at low, and add how many the reviewer has re-rated since, so the sentence stays
+  true of one now rated higher.
 - **The label is "documentation", not "design document".** README, CHANGELOG and
   `changelog.d` findings are capped too, and "design document" would misname them. *Cost if
   wrong:* the label is broader than the case-study's specs and plans, so a reader cannot tell
@@ -3746,7 +3759,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **A documentation finding that repeats a claim on code folds into it.** When another model
   finding has the same category and normalised title and cites code, the documentation
   finding's evidence is appended to it (one more occurrence) and the documentation finding
-  is dropped: the code finding keeps its id, severity and wording. Its id disappears, so a
+  is dropped: the code finding keeps its id, severity, wording, confidence and CWE ids, so a
+  plan's wording never strengthens or relabels what the code shows (a title alone joins
+  them, so a plan's claim about another place with the same title only adds a location to
+  the code finding, which the verifier does not see). Its id disappears, so a
   triage entry written against it becomes a stale-id warning (`triage_warnings`). *Cost if
   wrong:* the same issue worded differently in the plan and the code stays two findings, the
   plan's one capped at low; a stale triage entry needs rewriting against the code finding.
@@ -3754,7 +3770,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   is verified against its code lines alone (`for_verifier`), so a plan or README that repeats
   the claim never stands in for the code. *Cost if wrong:* a finding about drift between a
   document and the code ("the README says the token is rotated; the code never rotates it")
-  is verified without the README's lines.
+  is verified without the README's lines, so the verifier may downgrade or reject a true
+  drift claim it cannot see half of.
 - **Whole-tool evidence (`.`) is neither documentation nor code.** It never makes a finding
   documentation-only on its own (a finding citing only `.` is unchanged) and never lifts the
   cap off one whose other evidence is all documentation. *Cost if wrong:* none known; no

@@ -135,6 +135,8 @@ def _tool_row(i: ToolInputs, days: EffortDays | None) -> tuple[dict, list[Findin
         "effort": effort, "effort_text": days_cell(effort, days) or effort_text(effort),
         # resting on documentation alone (UNVAR-184), from the triaged findings
         "documentation": sum(1 for f in findings if f.basis == "documentation"),
+        "documentation_rerated": sum(1 for f in findings if f.basis == "documentation"
+                                     and f.triage and f.triage.original_severity),
         "buckets": buckets,
         "bucket_effort": {k: effort_counts(v) for k, v in bucket_effort.items()},
         "context": table_cells(i.context),
@@ -189,6 +191,7 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
                                    len(rows)),
         "kev": _checked_total([r["kev"] for r in rows], len(rows)),
         "documentation": sum(r["documentation"] for r in rows),
+        "documentation_rerated": sum(r["documentation_rerated"] for r in rows),
         "effort_bands": effort_text(effort),
         "effort_days": days_cell(effort, days),
     }

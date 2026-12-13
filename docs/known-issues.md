@@ -7,9 +7,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-184] A model finding is capped at low for resting on documentation only when every
   cited file is documentation: a rollup finding that cites a plan and any one code file keeps
   its severity, and a medium one is never verified. Design documents outside the docs-like
-  folders and names (`architecture/overview.md`) are not documentation, so their findings are
-  not capped. A documentation finding folded into a code finding loses its id, so a triage
-  entry on it becomes a stale-id warning.
+  folders and names (`architecture/overview.md`, `src/auth/plan.md`) are not documentation,
+  so their findings are not capped. A documentation finding folded into a code finding loses
+  its id, so a triage entry on it becomes a stale-id warning. A model finding about a live
+  credential or a hostile instruction found only in documentation is capped at low and
+  unverified like any other (the secrets scanner still reports the credential). A finding
+  about drift between a document and the code is verified against its code lines only.
 - [UNVAR-180] Test quality is read per file: a helper or fixture in another file (a
   `conftest.py` helper, a Go assertion helper in another `_test.go` file, a shared JavaScript
   `expectOk`) does not make a test assert, so such a test is listed as asserting nothing.

@@ -402,6 +402,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "model_findings": None if mf is None else len(model_live),
         # Counted from the triaged findings, so dismissals are respected (UNVAR-184).
         "documentation_only": sum(1 for f in model_live if f.basis == "documentation"),
+        "documentation_rerated": sum(1 for f in model_live if f.basis == "documentation"
+                                     and f.triage and f.triage.original_severity),
         "verification": None if mf is None else {
             "confirmed": mf.confirmed, "downgraded": mf.downgraded,
             "rejected": mf.rejected, "unverified": mf.unverified},

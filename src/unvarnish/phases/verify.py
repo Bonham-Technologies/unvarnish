@@ -112,15 +112,18 @@ def _norm(title: str) -> str:
     return " ".join(title.lower().split())
 
 
-def _merge(kept: Finding, f: Finding) -> None:
+def _merge(kept: Finding, f: Finding, *, evidence_only: bool = False) -> None:
     """Fold `f` into `kept`: its new evidence, the higher confidence, the CWE union, and one
-    more occurrence. `kept` keeps its id, severity and wording."""
+    more occurrence. `kept` keeps its id, severity and wording. With `evidence_only` (a
+    document repeating a code finding's claim, UNVAR-184) the confidence and CWE ids stay
+    `kept`'s own, so the document's wording never strengthens what the code shows."""
     seen = {(e.path, e.cell, e.line_start, e.line_end) for e in kept.evidence}
     kept.evidence.extend(e for e in f.evidence
                          if (e.path, e.cell, e.line_start, e.line_end) not in seen)
-    known = [c for c in (kept.confidence, f.confidence) if c is not None]
-    kept.confidence = max(known) if known else None
-    kept.cwe = normalise_cwe([*kept.cwe, *f.cwe])  # the union (UNVAR-95)
+    if not evidence_only:
+        known = [c for c in (kept.confidence, f.confidence) if c is not None]
+        kept.confidence = max(known) if known else None
+        kept.cwe = normalise_cwe([*kept.cwe, *f.cwe])  # the union (UNVAR-95)
     n = next((int(t.split(":", 1)[1]) for t in kept.tags if t.startswith("occurrences:")), 1)
     kept.tags = [t for t in kept.tags if not t.startswith("occurrences:")]
     kept.tags.append(f"occurrences:{n + 1}")  # how many findings this one stands for
@@ -178,7 +181,7 @@ def cap_documentation_findings(findings: list[Finding]) -> int:
             continue
         target = with_code.get((f.category.value, _norm(f.title)))
         if target is not None:
-            _merge(target, f)
+            _merge(target, f, evidence_only=True)
             continue
         if SEVERITY_ORDER[f.severity] < SEVERITY_ORDER[DOCUMENTATION_CAP]:
             f.tags.append(f"capped-from:{f.severity.value}")

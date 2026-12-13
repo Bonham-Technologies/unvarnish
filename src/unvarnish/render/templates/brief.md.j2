@@ -40,7 +40,7 @@ Scanner findings only (no model analysis): {% for t in scanner_only %}{{ t | cod
 {% endif %}
 
 {% if totals.documentation %}
-{{ totals.documentation }} of these findings ({% for r in rows if r.documentation %}{{ r.tool | code_span }} {{ r.documentation }}{{ ", " if not loop.last }}{% endfor %}) {{ "rests" if totals.documentation == 1 else "rest" }} only on documentation (design specs, plans, READMEs or changelogs), not on code, and {{ "is" if totals.documentation == 1 else "are" }} capped at low.
+{{ totals.documentation }} of these findings ({% for r in rows if r.documentation %}{{ r.tool | code_span }} {{ r.documentation }}{{ ", " if not loop.last }}{% endfor %}) {{ "rests" if totals.documentation == 1 else "rest" }} only on documentation (design specs, plans, READMEs or changelogs), not on code, and verification capped {{ "it" if totals.documentation == 1 else "them" }} at low{% if totals.documentation_rerated %} (the reviewer has since re-rated {{ totals.documentation_rerated }}){% endif %}.
 
 {% endif %}
 Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks.{% if not days %} No engineer-day figures were configured for this engagement.{% else %} Engineer-days are an estimate from the bands, not a quote.{% endif %}{{ "" }}

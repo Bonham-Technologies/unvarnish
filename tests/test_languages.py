@@ -90,6 +90,20 @@ def test_documentation_is_never_decided_by_extension_alone():
     assert not is_documentation_path("")
 
 
+def test_generic_documentation_names_count_only_at_the_root():
+    """README, CHANGELOG, CONTRIBUTING and ROADMAP name documentation anywhere; the generic
+    stems (plan, design, news, history, changes) only at the tool's root or under a docs-like
+    folder, so a shipped prompt named plan.md is not documentation (UNVAR-184)."""
+    for path in ["src/prompts/plan.md", "src/design.md", "data/news.txt", "app/history.txt",
+                 "lib/changes.txt", "tests/fixtures/plan.md"]:
+        assert not is_documentation_path(path, detect_language(P(path), b"")), path
+    for path in ["PLAN.md", "DESIGN.md", "NEWS.md", "HISTORY.rst", "CHANGES.txt",
+                 "src/README.md", "pkg/CHANGELOG.md", "pkg/CONTRIBUTING.md", "app/ROADMAP.md",
+                 "docs/plan.md", "docs/history.txt"]:
+        assert is_documentation_path(path, detect_language(P(path), b"")), path
+    assert classify(P("tests/fixtures/plan.md"), "markdown", b"") == Classification.test
+
+
 def test_excluder_gitignore_and_vendored(tmp_path: Path):
     (tmp_path / ".gitignore").write_text("*.log\nbuild/\n")
     ex = Excluder(tmp_path)

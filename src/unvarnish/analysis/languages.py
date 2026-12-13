@@ -89,8 +89,11 @@ TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing"}
 DOC_FORMAT_EXTS = {".md", ".markdown", ".mdx", ".rst", ".adoc", ".txt"}
 DOC_DIRS = {"docs", "doc", "documentation", "spec", "specs", "plan", "plans", "rfc", "rfcs",
             "adr", "adrs", "design", "designs", "changelog.d"}
-DOC_NAMES = {"readme", "changelog", "changes", "history", "contributing", "roadmap", "design",
-             "plan", "news"}
+# README, CHANGELOG, CONTRIBUTING and ROADMAP name documentation wherever they are; the
+# generic stems only at the tool's root (under a docs-like folder DOC_DIRS already holds), so
+# a shipped prompt such as src/prompts/plan.md is not documentation.
+DOC_NAMES = {"readme", "changelog", "contributing", "roadmap"}
+ROOT_DOC_NAMES = {"changes", "history", "design", "plan", "news"}
 
 # A build directory name that is also a common name for a source folder (a Vite plugin's
 # src/build/, a CLI's lib/build/ command): below a source root it is build output only when
@@ -138,8 +141,9 @@ GENERATED_NAME_RE = re.compile(r"(\.min\.(js|css)$)|(\.pb\.go$)|(_pb2(_grpc)?\.p
 def is_documentation_path(path: str, language: str | None = None) -> bool:
     """True when the file at `path` (POSIX, relative to the tool) is documentation
     (UNVAR-184): a doc-format file (DOC_FORMAT_EXTS, or a markdown/rst/text `language`) under
-    a docs-like folder (DOC_DIRS) or with a doc name (DOC_NAMES: README, CHANGELOG ...), and
-    no manifest such as requirements.txt. `.` (the tool as a whole) is not documentation."""
+    a docs-like folder (DOC_DIRS) or with a doc name (DOC_NAMES: README, CHANGELOG ...
+    anywhere; ROOT_DOC_NAMES: PLAN, DESIGN ... at the root only), and no manifest such as
+    requirements.txt. `.` (the tool as a whole) is not documentation."""
     rel = PurePosixPath(path)
     if not rel.name or rel.name in (".", ".."):
         return False
@@ -150,7 +154,8 @@ def is_documentation_path(path: str, language: str | None = None) -> bool:
         return False
     if any(part.lower() in DOC_DIRS for part in rel.parts[:-1]):
         return True
-    return name.split(".", 1)[0].lower() in DOC_NAMES
+    stem = name.split(".", 1)[0].lower()
+    return stem in DOC_NAMES or (len(rel.parts) == 1 and stem in ROOT_DOC_NAMES)
 
 
 def is_binary(sample: bytes) -> bool:
