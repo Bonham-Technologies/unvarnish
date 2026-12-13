@@ -5,12 +5,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 ## Open
 
 - [UNVAR-185] Root-cause grouping matches titles by shared words, so two findings that word
-  one root cause differently (no shared CWE, few shared words) stay separate, and two
-  distinct problems with the same title in different files (one "Hardcoded credential" per
-  file) become one finding with several locations. A reviewer cannot split a group: triage
-  acts on the primary's id only, and an entry on a member's id is warned about and ignored.
-  A group's severity is its primary's, so a more severe member in a test or document is
-  listed under "Also seen at" without raising it.
+  one root cause differently (no shared CWE, few shared words) stay separate, and one design
+  choice in two source files stays two findings (code findings merge only with a cited file
+  in common). A grouped member's summary, impact, remediation, verification status and effort
+  are dropped; a test or document member with a shared CWE joins whatever its title, and two
+  findings in one source file merge on a similar title or a shared CWE. A reviewer cannot
+  split a group: triage acts on the primary's id only, and an entry on a member's id is
+  warned about and ignored; a `baseline.accepted` id that is now a member no longer applies
+  (the delta notes name the primary). A group's severity is its primary's, so a more severe
+  member in a test or document is listed under "Also seen at" without raising it.
 - [UNVAR-180] Test quality is read per file: a helper or fixture in another file (a
   `conftest.py` helper, a Go assertion helper in another `_test.go` file, a shared JavaScript
   `expectOk`) does not make a test assert, so such a test is listed as asserting nothing.

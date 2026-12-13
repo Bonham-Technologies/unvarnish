@@ -1056,7 +1056,8 @@ configuration with the id in the message. Ids are per tool, so one block serves 
 5. Risks the client accepted: list their finding ids (shown in `findings.md` and the delta
    tables) under `baseline.accepted` in `engagement.yaml` and run again; only `render`
    reruns. A finding that moved further than 50 lines shows as resolved plus new: raise
-   `baseline.line_drift`.
+   `baseline.line_drift`. An accepted id that is now listed under another finding's "Also
+   seen at" (UNVAR-185) no longer applies; the delta's note names the id to list instead.
 
 6. False positives the reviewer dismissed under `triage.findings` (README, "Reviewer triage")
    are left out of both sides: a finding dismissed now is neither resolved nor new, even if

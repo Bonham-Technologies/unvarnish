@@ -95,6 +95,59 @@ def test_two_code_findings_sharing_a_cwe_in_two_files_stay_separate():
     assert len(group_root_causes([a, b], CENSUS)) == 2
 
 
+def test_same_titled_code_findings_in_two_files_stay_two_findings():
+    """Two code files with one title are two places to fix (two credentials to rotate), so
+    they never merge without a file in common; a document restating it joins the first."""
+    a = _f("Hardcoded credential", "src/a.js", severity=Severity.high, cwe=["CWE-798"])
+    b = _f("Hardcoded credential", "src/b.js", severity=Severity.high, cwe=["CWE-798"])
+    near = _f("Hardcoded credentials", "src/c.js", severity=Severity.high, cwe=["CWE-798"])
+    doc = _f("Hardcoded credential", "README.md", severity=Severity.high, cwe=["CWE-798"])
+    out = group_root_causes([doc, near, b, a], CENSUS)
+    assert sorted(f.evidence[0].path for f in out) == ["src/a.js", "src/b.js", "src/c.js"]
+    first = next(f for f in out if f.id == a.id)
+    assert [m.id for m in first.also_seen_at] == [doc.id]
+    same_file = _f("Hardcoded credential", "src/a.js", 90, severity=Severity.high)
+    assert len(group_root_causes([a, same_file], CENSUS)) == 1
+
+
+def test_similar_titles_in_two_code_files_stay_apart():
+    """Title-word Jaccard of 0.5 or more is not enough across code files: each is its own
+    fix, with its own summary, remediation and verification."""
+    pairs = [("Missing authentication on admin endpoint", "src/admin.js",
+              "Missing authentication on export endpoint", "src/export.js", "CWE-306"),
+             ("SQL injection in login", "src/login.js",
+              "SQL injection in search", "src/search.js", "CWE-89")]
+    for t1, p1, t2, p2, cwe in pairs:
+        a = _f(t1, p1, severity=Severity.high, cwe=[cwe])
+        b = _f(t2, p2, severity=Severity.high, cwe=[cwe])
+        assert len(group_root_causes([a, b], CENSUS)) == 2, (t1, t2)
+        # in one file, the same pair is one finding
+        same = _f(t2, p1, 80, severity=Severity.high, cwe=[cwe])
+        assert len(group_root_causes([a, same], CENSUS)) == 1, (t1, t2)
+
+
+def test_a_shared_cwe_merges_unlike_titles_only_with_a_shared_cited_file():
+    a = _f("Session cookie lacks the Secure flag", "src/server.js", 10, cwe=["CWE-614"])
+    b = _f("Login response sets a plain-HTTP token", "src/server.js", 90, cwe=["CWE-614"])
+    assert len(group_root_causes([a, b], CENSUS)) == 1
+    b_other_cwe = _f(b.title, "src/server.js", 90, cwe=["CWE-319"])
+    assert len(group_root_causes([a, b_other_cwe], CENSUS)) == 2
+    b_elsewhere = _f(b.title, "src/login.js", 90, cwe=["CWE-614"])
+    assert len(group_root_causes([a, b_elsewhere], CENSUS)) == 2
+    # a cited file in common counts, not only the first evidence's
+    b_cites = _f(b.title, "src/login.js", 90, cwe=["CWE-614"])
+    b_cites.evidence.append(Evidence(path="src/server.js", line_start=12, line_end=12))
+    assert len(group_root_causes([a, b_cites], CENSUS)) == 1
+
+
+def test_a_shared_cwe_and_some_title_words_do_not_merge_two_code_files():
+    """The plan's "shared CWE and 30% of title words" clause: across code files the shared
+    file rule refuses it; in one file the shared file admits the pair on its CWE alone."""
+    a = _f("Editor trusts its framing parent", "src/editor.js", cwe=["CWE-346"])
+    b = _f("Uploader trusts any parent origin", "src/upload.js", cwe=["CWE-346"])
+    assert len(group_root_causes([a, b], CENSUS)) == 2
+
+
 def test_a_test_member_with_another_title_and_a_shared_cwe_joins_and_keeps_its_severity():
     code = _f("Server accepts requests without authentication", "src/server.js",
               cwe=["CWE-306"])
@@ -137,10 +190,10 @@ def test_a_tests_member_leads_a_group_without_code():
 
 
 def test_the_primary_is_the_most_severe_code_finding_and_confirmed_wins_a_tie():
-    low = _f("Editor posts messages to *", "src/a.js", severity=Severity.low)
-    unconfirmed = _f("Editor posts messages to *", "src/b.js", severity=Severity.high,
+    low = _f("Editor posts messages to *", "src/editor.js", 10, severity=Severity.low)
+    unconfirmed = _f("Editor posts messages to *", "src/editor.js", 20, severity=Severity.high,
                      verification=None)
-    confirmed = _f("Editor posts messages to *", "src/c.js", severity=Severity.high,
+    confirmed = _f("Editor posts messages to *", "src/editor.js", 30, severity=Severity.high,
                    verification=Verification.confirmed)
     out = group_root_causes([low, unconfirmed, confirmed], CENSUS)
     assert len(out) == 1

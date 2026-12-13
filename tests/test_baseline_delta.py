@@ -66,7 +66,7 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     concentrates" table, the low "Oversized file that changes often" finding and the
     comparison's "Hotspot files" row), and the code spans around package names, versions and
     function names (UNVAR-192), and the findings grouped by root cause (UNVAR-185: the
-    "Hardcoded credential" findings in several files are one, with an "Also seen at" list).
+    "Hardcoded credential" in CLAUDE.md is listed under the code finding's "Also seen at").
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()
@@ -676,8 +676,8 @@ def test_an_ungrouped_current_review_adds_nothing_the_baseline_group_covered():
 
 def test_a_primary_flip_is_one_entry_neither_new_nor_resolved():
     title = "Editor posts messages to any origin"
-    base = _grouped([_model(title, "src/a.js", 1), _model(title, "src/b.js", 1)])
-    cur = _grouped([_model(title, "src/a.js", 1), _model(title, "src/b.js", 1, "high")])
+    base = _grouped([_model(title, "src/a.js", 1), _model(title, "src/a.js", 50)])
+    cur = _grouped([_model(title, "src/a.js", 1), _model(title, "src/a.js", 50, "high")])
     assert base[0].also_seen_at[0].id == cur[0].id and cur[0].also_seen_at[0].id == base[0].id
     entries = match_findings(base, cur, drift=50)
     assert len(entries) == 1 and entries[0].status == "changed"
@@ -692,6 +692,27 @@ def test_members_of_two_different_primaries_pair_them():
     cur[0].also_seen_at = [a for a in cur[0].also_seen_at if a.id != base[0].id]
     entries = match_findings(base, cur, drift=50)
     assert _counts(entries) == {"changed": 1} and entries[0].matched_by == "root-cause"
+
+
+def test_an_accepted_id_now_grouped_under_another_finding_gets_a_note_naming_it():
+    """baseline.accepted acts on the id paired with the current finding, as triage acts on
+    the primary's: an accepted id that is now only a member is named with its primary."""
+    base = _ungrouped()
+    cur = _grouped(_ungrouped())
+    member = base[2].id  # README's restatement, now under the code finding
+    mf = ModelFindings(tool="t", findings=cur)
+    delta = compute_delta("t", _snap(base, model=True, scanner=False),
+                          ScannerFindings(tool="t", findings=[]), mf, accepted=[member],
+                          drift=50)
+    assert delta.counts()["accepted"] == 0 and delta.counts()["persistent"] == 1
+    assert any(member in n and cur[0].id in n and "baseline.accepted" in n
+               for n in delta.notes), delta.notes
+    # accepting the primary's id accepts the group, and no note
+    both = compute_delta("t", _snap(base, model=True, scanner=False),
+                         ScannerFindings(tool="t", findings=[]), mf, accepted=[cur[0].id],
+                         drift=50)
+    assert both.counts()["accepted"] == 1
+    assert not any("baseline.accepted" in n for n in both.notes)
 
 
 def test_a_baseline_snapshot_round_trips_also_seen_at_and_loads_without_it():

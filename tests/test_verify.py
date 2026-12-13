@@ -137,7 +137,11 @@ def test_verify_downgrades_and_writes_findings(ingested):
     tool_level = next(f for f in mf.findings if f.title == "No auth anywhere")
     assert tool_level.verification is None and "tool-level" in tool_level.verification_note
     # one finding per root cause (UNVAR-185); the counts are of the findings as reported
-    assert len(highs) == 1 and len(highs[0].also_seen_at) == stub.count("Verdict") - 1
+    # (code findings in different files stay apart; the documents' restatements join one)
+    assert len({f.evidence[0].path for f in highs}) == len(highs) > 1
+    members = [a.path for f in highs for a in f.also_seen_at]
+    assert members and set(members) <= {"README.md", "CLAUDE.md"}
+    assert len(highs) + len(members) == stub.count("Verdict")
     assert mf.verified == stub.count("Verdict") == mf.downgraded and mf.unverified == 1
     assert is_fresh(VerifyPhase(backend=stub), ctx)
     # dedupe collapsed the per-unit duplicates in app.py into one finding
@@ -223,13 +227,18 @@ def test_verify_groups_one_root_cause_into_one_finding(ingested):
     res = VerifyPhase(backend=stub).run(ctx)
     assert res.status == PhaseStatus.ok, res
     mf = read_artifact(ctx.paths.model_findings, ModelFindings).data
-    grouped = [f for f in mf.findings if f.title.startswith("Embedded editor")]
+    editor = [f for f in mf.findings if f.title.startswith("Embedded editor")]
+    grouped = [f for f in editor if f.also_seen_at]
     assert len(grouped) == 1
     g = grouped[0]
-    assert g.evidence[0].path == "app.py" and g.also_seen_at
-    paths = {e.path for e in g.evidence}
-    assert {"app.py", "README.md"} <= paths
-    assert {a.path for a in g.also_seen_at} >= {"README.md"}
+    assert g.evidence[0].path == "app.py"
+    # the documents restating it join the first code finding; each other code file is its
+    # own place to fix and stays its own finding
+    assert {a.path for a in g.also_seen_at} == {"README.md", "CLAUDE.md"}
+    assert {"app.py", "README.md", "CLAUDE.md"} <= {e.path for e in g.evidence}
+    others = [f.evidence[0].path for f in editor if f is not g]
+    assert others and len(set(others)) == len(others)
+    assert not any(p.endswith(".md") for p in others)
     assert "grouped into" in res.message
     raw = json.loads(ctx.paths.model_findings.read_text(encoding="utf-8"))
     assert sum("also_seen_at" in f for f in raw["data"]["findings"]

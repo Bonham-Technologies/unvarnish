@@ -60,11 +60,11 @@ flowchart LR
 | AI services used | none found | none found | 
 | Bus factor | 1 | 1 | 
 | Top author share | 100% | 100% | 
-| Critical or high findings | 7 | 7 | 
-| Findings: high | 7 | 7 | 
-| Findings: medium | 6 | 6 | 
+| Critical or high findings | 10 | 10 | 
+| Findings: high | 10 | 10 | 
+| Findings: medium | 7 | 7 | 
 | Findings: low | 3 | 3 | 
-| Cost to fix (effort bands) | 4 S · 4 M · 4 L · 1 XL; 3 not estimated | 4 S · 4 M · 4 L · 1 XL; 3 not estimated | 
+| Cost to fix (effort bands) | 4 S · 4 M · 4 L · 1 XL; 7 not estimated | 4 S · 4 M · 4 L · 1 XL; 7 not estimated | 
 | AI tooling indicators | 2 | 2 | 
 | Dependency vulnerabilities | not checked | not checked | 
 
@@ -114,5 +114,5 @@ The consultant's starting point, not a decision: each verdict comes from fixed r
 
 | Tool | Candidate verdict | Why | Facts |
 |---|---|---|---|
-| `alpha` | **fix** (rule 4) | It has critical or high findings to fix before it can be relied on. | 0 critical, 7 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `beta`; bus factor 1; tests: no test code |
-| `beta` | **merge** into `alpha` (rule 2) | Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there. The duplication scanner backs it: 3,003 lines of code, 100% of `alpha`, are in both tools. | 0 critical, 7 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `alpha`; 3,003 lines of code also in `alpha` (100% of `alpha`); bus factor 1; tests: no test code |
+| `alpha` | **fix** (rule 4) | It has critical or high findings to fix before it can be relied on. | 0 critical, 10 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `beta`; bus factor 1; tests: no test code |
+| `beta` | **merge** into `alpha` (rule 2) | Most of its capabilities already exist in `alpha`, which ranks ahead of it (fewer critical or high findings, then more capabilities, then listed first): merge there. The duplication scanner backs it: 3,003 lines of code, 100% of `alpha`, are in both tools. | 0 critical, 10 high findings; known-exploited advisories: not checked, past end-of-life runtimes: not checked; 2 of 2 capabilities also in `alpha`; 3,003 lines of code also in `alpha` (100% of `alpha`); bus factor 1; tests: no test code |

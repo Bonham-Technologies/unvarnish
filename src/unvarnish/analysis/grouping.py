@@ -10,9 +10,13 @@ The match is deterministic and leader-only (no chaining): findings are taken in 
 code before tests before documents, then by severity, verification, path and line; each one
 not yet grouped leads a group, and a later finding joins it when it has the same category and
 - the same title, or a title sharing at least TITLE_JACCARD of its words with the leader's; or
-- at least one CWE in common with the leader and either CWE_TITLE_JACCARD of title words, or
-  evidence in a test or documentation file, or an evidence file the leader cites too.
-Two code findings in different files never merge on a CWE alone. The primary keeps its own
+- at least one CWE in common with the leader and either evidence in a test or documentation
+  file, or an evidence file the leader cites too.
+Two code findings with no evidence file in common never merge, whatever their titles or CWEs:
+they are two places to fix (one "Hardcoded credential" per file is two credentials to
+rotate), not one problem restated. That leaves no case where the plan's "shared CWE and 30%
+of title words" clause decides anything (a code member already needs a shared file, a test
+or document member is admitted by its CWE), so it is not coded. The primary keeps its own
 id, evidence, severity and verification: no member lifts the group.
 """
 
@@ -34,7 +38,6 @@ from unvarnish.util.cwe import normalise_cwe
 from unvarnish.util.titles import jaccard, normalised_title, title_words
 
 TITLE_JACCARD = 0.5       # title words in common that alone make two findings one
-CWE_TITLE_JACCARD = 0.3   # enough when a CWE is shared too
 TIER_CODE, TIER_TEST, TIER_DOCS = 0, 1, 2
 VERIFICATION_RANK = {Verification.confirmed: 0, Verification.downgraded: 1,
                      Verification.not_required: 1}
@@ -72,9 +75,19 @@ def _evidence_key(e) -> tuple:
 class _Grouper:
     def __init__(self, census: Census | None) -> None:
         self.known = _tiers(census)
+        self._tier: dict[str, int] = {}
+        self._words: dict[str, set[str]] = {}
 
     def tier(self, f: Finding) -> int:
-        return path_tier(f.evidence[0].path, self.known)
+        path = f.evidence[0].path
+        if path not in self._tier:
+            self._tier[path] = path_tier(path, self.known)
+        return self._tier[path]
+
+    def words(self, title: str) -> set[str]:
+        if title not in self._words:
+            self._words[title] = title_words(title)
+        return self._words[title]
 
     def key(self, f: Finding) -> tuple:
         e = f.evidence[0]
@@ -85,15 +98,18 @@ class _Grouper:
     def joins(self, leader: Finding, f: Finding) -> bool:
         if leader.category != f.category:
             return False
+        shared_file = bool({e.path for e in leader.evidence} & {e.path for e in f.evidence})
+        # The order puts code first, so a code member means a code leader: in another file
+        # it is another place to fix, never a restatement.
+        if self.tier(f) == TIER_CODE and not shared_file:
+            return False
         if normalised_title(leader.title) == normalised_title(f.title):
             return True
-        similar = jaccard(title_words(leader.title), title_words(f.title))
-        if similar >= TITLE_JACCARD:
+        if jaccard(self.words(leader.title), self.words(f.title)) >= TITLE_JACCARD:
             return True
-        if not set(leader.cwe) & set(f.cwe):
-            return False
-        return (similar >= CWE_TITLE_JACCARD or self.tier(f) != TIER_CODE
-                or bool({e.path for e in leader.evidence} & {e.path for e in f.evidence}))
+        # A shared CWE corroborates: it admits a test or documentation member, or a code
+        # member in a file the leader cites (any other code member was refused above).
+        return bool(set(leader.cwe) & set(f.cwe))
 
 
 def _merge(leader: Finding, members: list[Finding]) -> Finding:

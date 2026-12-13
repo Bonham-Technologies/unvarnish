@@ -13,10 +13,10 @@ PROSE Write the executive summary for leadersh
 
 ## Summary
 
-16 findings: 7 high, 6 medium, 3 low.
-Scanner findings: 13. Model findings: 3 (8 as reported, grouped by root cause; 5 confirmed, 0 downgraded, 1 unverified; 1 rejected on verification and excluded).
+20 findings: 10 high, 7 medium, 3 low.
+Scanner findings: 13. Model findings: 7 (8 as reported, grouped by root cause; 5 confirmed, 0 downgraded, 1 unverified; 1 rejected on verification and excluded).
 
-**7 findings are critical or high severity and need action before this tool is relied on further.**
+**10 findings are critical or high severity and need action before this tool is relied on further.**
 
 ## By the numbers
 
@@ -36,7 +36,7 @@ Scanner findings: 13. Model findings: 3 (8 as reported, grouped by root cause; 5
 | Dependencies declared | 2 |
 | Dependency vulnerabilities | not checked (disabled by UNVARNISH_DISABLE_OSV) |
 | End-of-life runtimes and frameworks | not checked (no end-of-life data bundle) |
-| Model findings (after verification) | 3 (1 rejected) |
+| Model findings (after verification) | 7 (1 rejected) |
 | Commits · authors · active days | 4 · 2 · 4 |
 | History span | 2026-01-05 to 2026-02-01 |
 | Top author share · bus factor | 100% · 1 |
@@ -65,14 +65,14 @@ Findings by remediation effort: S up to half a day, M up to two days, L up to a 
 
 | Severity | S | M | L | XL | Not estimated | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| high | 0 | 2 | 3 | 0 | 2 | 7 |
-| medium | 1 | 2 | 1 | 1 | 1 | 6 |
+| high | 0 | 2 | 3 | 0 | 5 | 10 |
+| medium | 1 | 2 | 1 | 1 | 2 | 7 |
 | low | 3 | 0 | 0 | 0 | 0 | 3 |
-| **Total** | 4 | 4 | 4 | 1 | 3 | 16 |
+| **Total** | 4 | 4 | 4 | 1 | 7 | 20 |
 
 ## Findings
 
-### High (7)
+### High (10)
 
 #### Single-author concentration
 
@@ -182,8 +182,54 @@ s
 - `app.py:1526` — `x`
 - `app.py:2253` — `x`
 - `app.py:2980` — `x`
+- `CLAUDE.md:1` (x)
+
+**Also seen at.** Findings that share this one's root cause, counted once here:
+- Hardcoded credential — `CLAUDE.md:1` (high, id `d0f49f3bfae0edd7`)
+
+#### Hardcoded credential
+
+`security` · source: model · verification: confirmed · effort: not estimated · id `ca09bd6a3e965d35`
+
+s
+
+**Impact.** i
+
+**Remediation.** r
+
+**Verifier.** checked the lines
+
+**Evidence.**
 - `requirements.txt:1` (x)
+
+#### Hardcoded credential
+
+`security` · source: model · verification: confirmed · effort: not estimated · id `2455a1c1e88f0967`
+
+s
+
+**Impact.** i
+
+**Remediation.** r
+
+**Verifier.** checked the lines
+
+**Evidence.**
 - `static/app.min.js:1` (x)
+
+#### Hardcoded credential
+
+`security` · source: model · verification: confirmed · effort: not estimated · id `da21c6daae4f4607`
+
+s
+
+**Impact.** i
+
+**Remediation.** r
+
+**Verifier.** checked the lines
+
+**Evidence.**
 - `static/index.html:1` — `x`
 - `static/index.html:4` — `x`
 - `static/index.html:7` — `x`
@@ -191,15 +237,8 @@ s
 - `static/index.html:19` — `x`
 - `static/index.html:21` — `x`
 - `static/index.html:22` — `x`
-- `CLAUDE.md:1` (x)
 
-**Also seen at.** Findings that share this one's root cause, counted once here:
-- Hardcoded credential — `requirements.txt:1` (high, id `ca09bd6a3e965d35`)
-- Hardcoded credential — `static/app.min.js:1` (high, id `2455a1c1e88f0967`)
-- Hardcoded credential — `static/index.html:1` (high, id `da21c6daae4f4607`)
-- Hardcoded credential — `CLAUDE.md:1` (high, id `d0f49f3bfae0edd7`)
-
-### Medium (6)
+### Medium (7)
 
 #### Bulk commits
 
@@ -288,10 +327,19 @@ s
 
 **Evidence.**
 - `app.py:1` — `x`
-- `static/index.html:1` — `x`
 
-**Also seen at.** Findings that share this one's root cause, counted once here:
-- Mixed responsibilities — `static/index.html:1` (medium, id `70b2f1ab183cbd4b`)
+#### Mixed responsibilities
+
+`maintainability` · source: model · verification: not_required · effort: not estimated · id `70b2f1ab183cbd4b`
+
+s
+
+**Impact.** i
+
+**Remediation.** r
+
+**Evidence.**
+- `static/index.html:1` — `x`
 
 ### Low (3)
 

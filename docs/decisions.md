@@ -3719,13 +3719,22 @@ buried.
   tests before documents (the census's classification of each first evidence path, else the
   path's own), then by severity, confirmed before unverified, path and line; each finding not
   yet grouped leads, and a later one joins it on an equal normalised title or title-word
-  Jaccard of at least 0.5. A shared CWE only corroborates: it admits a member whose title
-  Jaccard is at least 0.3, or one in a test or documentation file, or one citing a file the
-  leader cites. Two code findings in different files never merge on a CWE alone, and there is
-  no chaining (A like B like C does not make A and C one). The thresholds are constants in
-  the module. *Cost if wrong:* a false merge hides a count, not information: every member's
-  evidence, title, severity and id stay on the primary under "Also seen at". Same-titled
-  findings in different code files (one "Hardcoded credential" per file) now count once.
+  Jaccard of at least 0.5. A shared CWE only corroborates: it admits a member in a test or
+  documentation file, or one citing a file the leader cites. There is no chaining (A like B
+  like C does not make A and C one). The threshold is a constant in the module. *Cost if
+  wrong:* a false merge loses information, not only a count: the member's evidence, title,
+  severity, CWEs and id stay on the primary under "Also seen at", but its summary, impact,
+  remediation, verification status and note, confidence and effort are dropped.
+- **Two code findings with no cited file in common never merge, whatever their titles or
+  CWEs** (tightened in review from the approved plan, which let an equal title or a title
+  Jaccard of 0.5 merge them). One "Hardcoded credential" per file is several credentials to
+  rotate, and "Missing authentication on admin endpoint" and "... on export endpoint" are two
+  fixes, each with its own remediation and verification; the problem the ticket names is one
+  choice restated in its tests and documents, which still group. With this rule the plan's
+  "shared CWE and title Jaccard of 0.3" clause never decides anything (a code member needs a
+  shared file, which admits it with the CWE alone; a test or document member is admitted by
+  the CWE), so it is not coded. *Cost if wrong:* one design choice in two source files stays
+  two findings (the tests and documents restating it join the first), so its count is two.
 - **The primary keeps its own id, first evidence, severity and verification; no member
   lifts it.** A group without code findings takes its best test finding, else its best
   document. Members' evidence is appended (each location once), CWEs are unioned and the
@@ -3748,4 +3757,8 @@ buried.
   `2026-12-13.1`): a baseline finding now listed under a current finding's `also_seen_at` is
   not resolved, a current finding listed under a baseline finding's is not new, two groups
   sharing a member pair, and a primary flip is one changed entry.
+- **`baseline.accepted` acts on the id a current finding pairs with**, as triage acts on
+  the primary's: an accepted id that is now only a member of a group no longer applies, and
+  the delta's notes name the primary to accept instead. *Cost if wrong:* the client's
+  acceptance of a restatement does not carry to the group until the entry is moved.
 - **No split yet.** A reviewer cannot take a member out of a group (known-issues.md).
