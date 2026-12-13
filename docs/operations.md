@@ -1344,14 +1344,16 @@ dependency rules also carry `security-severity` (critical 9.5, high 8.0, medium 
 dependency rules carry a `security` tag too (UNVAR-95). A rule whose findings have CWE ids
 carries GitHub's `external/cwe/cwe-<n>` tags, the union over its findings, so code scanning
 can filter and group alerts by CWE. Each result's `properties` carry
-Unvarnish's severity, category, source, verification and confidence. A finding the reviewer
+Unvarnish's severity, category, source, verification and confidence, and `basis:
+documentation` for a model finding that rests on documentation alone (UNVAR-184). A finding the reviewer
 dismissed (`triage` in `engagement.yaml`) is still a result, with a `suppressions` entry
 (kind `external`, status `accepted`, the reason as `justification`, the reviewer under
 `properties`), which code scanning shows as a dismissed alert; a re-rated one carries its
 new level and `originalSeverity`.
 
 **Jira.** The CSV has the columns `Summary`, `Description` (summary, impact and remediation,
-plus any further evidence), `Severity`, `Tool`, `Category`, `Source`, `Path`, `Lines`,
+plus any further evidence, after a "Documentation only:" sentence for a finding that rests on
+documentation alone), `Severity`, `Tool`, `Category`, `Source`, `Path`, `Lines`,
 `FindingId`, `Verification`, `Triage` (empty unless the reviewer dismissed, re-rated or
 added the finding) and `CWE` (the finding's CWE ids joined with "; ", such as
 `CWE-259; CWE-798`, or empty; UNVAR-95). Columns are only ever appended, so a mapping by

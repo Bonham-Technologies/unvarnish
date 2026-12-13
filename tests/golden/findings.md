@@ -14,7 +14,7 @@ PROSE Write the executive summary for leadersh
 ## Summary
 
 21 findings: 11 high, 7 medium, 3 low.
-Scanner findings: 13. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified; 1 rejected on verification and excluded).
+Scanner findings: 13. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified; 0 rejected on verification and excluded).
 
 **11 findings are critical or high severity and need action before this tool is relied on further.**
 
@@ -36,7 +36,7 @@ Scanner findings: 13. Model findings: 8 (5 confirmed, 0 downgraded, 1 unverified
 | Dependencies declared | 2 |
 | Dependency vulnerabilities | not checked (disabled by UNVARNISH_DISABLE_OSV) |
 | End-of-life runtimes and frameworks | not checked (no end-of-life data bundle) |
-| Model findings (after verification) | 8 (1 rejected) |
+| Model findings (after verification) | 8 (0 rejected) |
 | Commits · authors · active days | 4 · 2 · 4 |
 | History span | 2026-01-05 to 2026-02-01 |
 | Top author share · bus factor | 100% · 1 |
@@ -163,6 +163,7 @@ s
 
 **Evidence.**
 - `CLAUDE.md:1` (x)
+- `README.md:1` — `x`
 
 #### No auth anywhere
 
@@ -378,6 +379,4 @@ Scanner notes:
 - end_of_life: no end-of-life data bundle; runtime and framework versions were not checked against end-of-life dates (run `unvarnish eol refresh` while online, or set UNVARNISH_EOL_DIR to a folder holding endoflife.json, then rerun)
 - sast: not checked (no rules directory configured; set scanners.sast.rules to a local Opengrep rules directory)
 - deployment_exposure: not checked (no deployment files found: Compose files, Dockerfiles, Kubernetes manifests, Terraform files, GitHub Actions workflows, GitLab CI files)
-
-1 model finding was rejected on verification and is excluded above; it remains in `analysis/findings.json` for inspection.
 

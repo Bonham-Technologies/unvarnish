@@ -136,7 +136,8 @@ def test_documents_are_byte_identical_with_empty_context(engagement, synthetic_r
     """With no context field set every document is what it was before UNVAR-135 (the
     findings and comparison goldens predate it; brief.md was written by main before it, plus
     UNVAR-136's shared-code sentence on the merge verdict; all three regenerated for
-    UNVAR-177's churn hotspot finding, table and risk row),
+    UNVAR-177's churn hotspot finding, table and risk row; findings.md for UNVAR-184's
+    README.md finding folded into a code finding),
     and nothing reruns when an empty context is added."""
     _freeze(monkeypatch)
     stub = _compare_stub()

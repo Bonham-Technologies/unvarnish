@@ -6,6 +6,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from unvarnish.analysis.languages import is_documentation_path
 from unvarnish.analysis.notebooks import load_notebook, read_source_text
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, CompletionRequest
@@ -63,7 +64,7 @@ WHOLE_FILES_MAX_LINES = 1500
 VerdictItem = tuple[str, Verdict | None, str | None]  # finding id, verdict, error
 # Bump when the phase's own judgement changes (evidence grounding, placeholder rejection), so a
 # verify artifact written by older code is not taken as fresh.
-VERIFY_LOGIC_VERSION = "2026-12-01.1"
+VERIFY_LOGIC_VERSION = "2026-12-13.1"  # documentation-only findings capped (UNVAR-184)
 TOOL_LEVEL_NOTE = ("tool-level finding: not independently verifiable from cited lines; "
                    "review manually")
 
@@ -111,6 +112,20 @@ def _norm(title: str) -> str:
     return " ".join(title.lower().split())
 
 
+def _merge(kept: Finding, f: Finding) -> None:
+    """Fold `f` into `kept`: its new evidence, the higher confidence, the CWE union, and one
+    more occurrence. `kept` keeps its id, severity and wording."""
+    seen = {(e.path, e.cell, e.line_start, e.line_end) for e in kept.evidence}
+    kept.evidence.extend(e for e in f.evidence
+                         if (e.path, e.cell, e.line_start, e.line_end) not in seen)
+    known = [c for c in (kept.confidence, f.confidence) if c is not None]
+    kept.confidence = max(known) if known else None
+    kept.cwe = normalise_cwe([*kept.cwe, *f.cwe])  # the union (UNVAR-95)
+    n = next((int(t.split(":", 1)[1]) for t in kept.tags if t.startswith("occurrences:")), 1)
+    kept.tags = [t for t in kept.tags if not t.startswith("occurrences:")]
+    kept.tags.append(f"occurrences:{n + 1}")  # how many findings this one stands for
+
+
 def dedupe_findings(findings: list[Finding]) -> list[Finding]:
     """Merge findings with the same category, title, and primary path; keep all evidence."""
     by_key: dict[tuple[str, str, str], Finding] = {}
@@ -122,16 +137,66 @@ def dedupe_findings(findings: list[Finding]) -> list[Finding]:
         if kept is None:
             by_key[key] = f.model_copy(deep=True)
             continue
-        seen = {(e.path, e.cell, e.line_start, e.line_end) for e in kept.evidence}
-        kept.evidence.extend(e for e in f.evidence
-                             if (e.path, e.cell, e.line_start, e.line_end) not in seen)
-        known = [c for c in (kept.confidence, f.confidence) if c is not None]
-        kept.confidence = max(known) if known else None
-        kept.cwe = normalise_cwe([*kept.cwe, *f.cwe])  # the union (UNVAR-95)
-        n = next((int(t.split(":", 1)[1]) for t in kept.tags if t.startswith("occurrences:")), 1)
-        kept.tags = [t for t in kept.tags if not t.startswith("occurrences:")]
-        kept.tags.append(f"occurrences:{n + 1}")  # how many findings this one stands for
+        _merge(kept, f)
     return list(by_key.values())
+
+
+# Evidence about the tool as a whole (an interview, its authorship): neither documentation
+# nor code, so it never makes a finding documentation-only and never lifts the cap.
+WHOLE_TOOL_PATHS = {".", ""}
+DOCUMENTATION_CAP = Severity.low
+DOCUMENTATION = "documentation"
+
+
+def is_documentation_only(f: Finding) -> bool:
+    """Every piece of evidence that names a file names documentation (UNVAR-184), and at
+    least one does: a design spec, plan, README or changelog, never shipped code."""
+    paths = [e.path for e in f.evidence if e.path not in WHOLE_TOOL_PATHS]
+    return bool(paths) and all(is_documentation_path(p) for p in paths)
+
+
+def _code_evidence(f: Finding) -> list[Evidence]:
+    return [e for e in f.evidence
+            if e.path not in WHOLE_TOOL_PATHS and not is_documentation_path(e.path)]
+
+
+def cap_documentation_findings(findings: list[Finding]) -> int:
+    """Label the model findings whose only evidence is documentation, in place, and return
+    how many there are (UNVAR-184). One with the same category and title as a finding with
+    code evidence is folded into that finding instead: the code is the evidence, and the
+    document only repeats it. Any other is capped at low (`capped-from:<severity>` keeps what
+    the model said) and marked `basis: documentation`. Scanner findings are left alone."""
+    with_code: dict[tuple[str, str], Finding] = {}
+    for f in findings:
+        if f.source == Source.model and _code_evidence(f):
+            with_code.setdefault((f.category.value, _norm(f.title)), f)
+    out: list[Finding] = []
+    labelled = 0
+    for f in findings:
+        if f.source != Source.model or not is_documentation_only(f):
+            out.append(f)
+            continue
+        target = with_code.get((f.category.value, _norm(f.title)))
+        if target is not None:
+            _merge(target, f)
+            continue
+        if SEVERITY_ORDER[f.severity] < SEVERITY_ORDER[DOCUMENTATION_CAP]:
+            f.tags.append(f"capped-from:{f.severity.value}")
+            f.severity = DOCUMENTATION_CAP
+        f.basis = DOCUMENTATION
+        labelled += 1
+        out.append(f)
+    findings[:] = out
+    return labelled
+
+
+def for_verifier(f: Finding) -> Finding:
+    """The finding as the verifier is shown it: its code evidence only, when it has any, so a
+    plan or README that repeats the claim never stands in for the code (UNVAR-184)."""
+    if not _code_evidence(f):
+        return f
+    kept = [e for e in f.evidence if not is_documentation_path(e.path)]
+    return f if len(kept) == len(f.evidence) else f.model_copy(update={"evidence": kept})
 
 
 def shown_lines(source_root: Path, path: str,
@@ -473,10 +538,14 @@ class VerifyPhase:
         secrets = load_tool_secrets(ctx.source_root, census, ctx.paths.scanner_findings)
         findings = dedupe_findings(collect_model_findings(ctx))
         ground_evidence(findings, ctx.source_root)
+        # Before the high list: a finding resting on documentation alone is low, so it is
+        # never verified and never counted as high (UNVAR-184).
+        documentation_only = cap_documentation_findings(findings)
         high = [f for f in findings if f.severity in VERIFY_SEVERITIES]
+        shown = {f.id: for_verifier(f) for f in high}
         placeholders = 0
         for f in high:
-            reason = placeholder_credential(f, ctx.source_root)
+            reason = placeholder_credential(shown[f.id], ctx.source_root)
             if reason is not None:
                 f.verification, f.verification_note = Verification.rejected, reason
                 placeholders += 1
@@ -486,23 +555,23 @@ class VerifyPhase:
         # small enough to show whole, and is otherwise left visibly unverified.
         whole: dict[str, list[str]] = {}
         for f in checked:
-            if not has_cited_lines(f):
-                shown = whole_file_evidence(ctx.source_root, f, secrets)
-                if shown is not None:
-                    whole[f.id] = shown
-        to_verify = [f for f in checked if has_cited_lines(f) or f.id in whole]
+            if not has_cited_lines(shown[f.id]):
+                files = whole_file_evidence(ctx.source_root, shown[f.id], secrets)
+                if files is not None:
+                    whole[f.id] = files
+        to_verify = [f for f in checked if has_cited_lines(shown[f.id]) or f.id in whole]
         unverified = 0
         for f in findings:
             if f.severity not in VERIFY_SEVERITIES:
                 f.verification = Verification.not_required
-            elif (not has_cited_lines(f) and f.id not in whole
+            elif (not has_cited_lines(shown[f.id]) and f.id not in whole
                   and f.verification != Verification.rejected):
                 f.verification_note = TOOL_LEVEL_NOTE
                 unverified += 1
 
         def request(f: Finding) -> CompletionRequest:
             excerpts = whole.get(f.id) or [evidence_excerpt(ctx.source_root, e, secrets=secrets)
-                                           for e in f.evidence[:MAX_EVIDENCE]]
+                                           for e in shown[f.id].evidence[:MAX_EVIDENCE]]
             return build_verify_request(f, excerpts, effort, system=system)
 
         # Batch mode: the first calls are answered by a message batch into the response cache,
@@ -552,7 +621,8 @@ class VerifyPhase:
         mf = ModelFindings(tool=ctx.tool, findings=findings, verified=sum(counts.values()),
                            confirmed=counts["confirmed"], downgraded=counts["downgraded"],
                            rejected=counts["rejected"], unverified=unverified,
-                           usage=usage, stopped_for_budget=outcome.stopped_for_budget)
+                           documentation_only=documentation_only, usage=usage,
+                           stopped_for_budget=outcome.stopped_for_budget)
         write_artifact(ctx.paths.model_findings, mf, produced_by=self.name,
                        inputs_hash="" if outcome.stopped else self.inputs_hash(ctx))
         if outcome.usage.total():
@@ -566,7 +636,9 @@ class VerifyPhase:
                f"{len(to_verify) + placeholders} verifiable: "
                f"{counts['confirmed']} confirmed, {counts['downgraded']} downgraded, "
                f"{counts['rejected']} rejected, {unverified} unverified, "
-               f"{tokens_text(usage)}")
+               + (f"{documentation_only} on documentation only (capped at low), "
+                  if documentation_only else "")
+               + f"{tokens_text(usage)}")
         status = PhaseStatus.stopped if outcome.stopped_for_budget else PhaseStatus.ok
         if outcome.stopped_for_budget:
             msg = f"{budget.stop_reason}: " + msg

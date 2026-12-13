@@ -4,6 +4,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-184] A model finding is capped at low for resting on documentation only when every
+  cited file is documentation: a rollup finding that cites a plan and any one code file keeps
+  its severity, and a medium one is never verified. Design documents outside the docs-like
+  folders and names (`architecture/overview.md`) are not documentation, so their findings are
+  not capped. A documentation finding folded into a code finding loses its id, so a triage
+  entry on it becomes a stale-id warning.
 - [UNVAR-180] Test quality is read per file: a helper or fixture in another file (a
   `conftest.py` helper, a Go assertion helper in another `_test.go` file, a shared JavaScript
   `expectOk`) does not make a test assert, so such a test is listed as asserting nothing.

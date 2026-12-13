@@ -84,6 +84,9 @@ Findings match by id, then grouped scanner findings by scanner and rule, then by
 {% if numbers.model_findings is not none %}
 Scanner findings: {{ numbers.scanner_findings }}. Model findings: {{ numbers.model_findings }} ({{ numbers.verification.confirmed }} confirmed, {{ numbers.verification.downgraded }} downgraded, {{ numbers.verification.unverified }} unverified; {{ numbers.verification.rejected }} rejected on verification and excluded).
 {% endif %}
+{% if numbers.documentation_only %}
+{{ numbers.documentation_only | plural("model finding") }} {{ "rests" if numbers.documentation_only == 1 else "rest" }} only on documentation (design specs, plans, READMEs or changelogs), not on code: {{ "it describes" if numbers.documentation_only == 1 else "they describe" }} what a document says rather than shipped code, so verification capped {{ "it" if numbers.documentation_only == 1 else "them" }} at low and marked {{ "it" if numbers.documentation_only == 1 else "them" }} "model (documentation)".
+{% endif %}
 {% if triage %}
 Reviewer's triage (`triage` in `engagement.yaml`): {{ triage.added }} added by the reviewer, {{ triage.rerated }} re-rated, {{ triage.dismissed | length }} dismissed as false positives and not counted{% if triage.dismissed %} (see "Dismissed by the reviewer"){% endif %}.
 {% endif %}
@@ -207,17 +210,21 @@ One row per finding. Impact, remediation, and evidence for each are in
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|
 {% for f in group %}
-| {{ f.title | cell }}{% if f.triage and f.triage.original_severity %} (re-rated from {{ f.triage.original_severity }}){% endif %} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% elif f.source == "reviewer" %}reviewer{% else %}model{% endif %} | {{ f.effort or "not estimated" }} | {{ f.evidence[0] | location(false) | code_span | cell }}{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
+| {{ f.title | cell }}{% if f.triage and f.triage.original_severity %} (re-rated from {{ f.triage.original_severity }}){% endif %} | {{ f.category }} | {% if f.source == "scanner" %}scanner{% elif f.source == "reviewer" %}reviewer{% else %}model{% if f.basis %} (documentation){% endif %}{% endif %} | {{ f.effort or "not estimated" }} | {{ f.evidence[0] | location(false) | code_span | cell }}{% if f.evidence | length > 1 %} (+{{ f.evidence | length - 1 }}){% endif %} |{{ "" }}
 {% endfor %}
 {{ "" }}
 {% else %}
 {% for f in group %}
 #### {{ f.title | cell }}
 
-`{{ f.category }}` · source: {% if f.source == "scanner" %}scanner ({{ f.scanner }}){% elif f.source == "reviewer" %}reviewer ({{ f.triage.by if f.triage else "not named" }}){% else %}model{% if f.verification %} · verification: {{ f.verification }}{% else %} · **unverified**{% endif %}{% endif %} · effort: {{ f.effort or "not estimated" }}{% if f.cwe %} · {{ f.cwe | join(", ") }}{% endif %} · id `{{ f.id }}`
+`{{ f.category }}` · source: {% if f.source == "scanner" %}scanner ({{ f.scanner }}){% elif f.source == "reviewer" %}reviewer ({{ f.triage.by if f.triage else "not named" }}){% else %}model{% if f.basis %} (documentation){% endif %}{% if f.verification %} · verification: {{ f.verification }}{% else %} · **unverified**{% endif %}{% endif %} · effort: {{ f.effort or "not estimated" }}{% if f.cwe %} · {{ f.cwe | join(", ") }}{% endif %} · id `{{ f.id }}`
 {% if f.triage and f.triage.original_severity %}
 
 **Re-rated.** {{ f.triage.original_severity }} → {{ f.severity }} by {{ f.triage.by }}: {{ f.triage.reason | inert_block }}
+{% endif %}
+{% if f.basis %}
+
+**Documentation only.** Every piece of evidence is documentation, so this describes a plan or a document, not shipped code; {% if f | capped_from %}capped at low from {{ f | capped_from }}{% else %}never rated above low{% endif %}.
 {% endif %}
 
 {{ f.summary | inert_block }}

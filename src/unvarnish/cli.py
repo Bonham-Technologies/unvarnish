@@ -1021,6 +1021,8 @@ def _phase_cell(p, ctx) -> str:
         cell = f"{plural(len(mf.findings), 'finding')}, {mf.verified} verified"
         if mf.unverified:
             cell += f" ({mf.unverified} unverified)"
+        if mf.documentation_only:  # capped at low (UNVAR-184)
+            cell += f", {mf.documentation_only} on documentation only"
         if mf.stopped_for_budget:
             cell += " budget-stopped"
         colour = "yellow" if (mf.unverified or mf.stopped_for_budget) else "green"

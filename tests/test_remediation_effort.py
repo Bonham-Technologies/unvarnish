@@ -203,7 +203,9 @@ def _verdict_l(req) -> str:
     body = req.messages[0].content
     if "Claim: Hardcoded credential" in body:
         assert "Effort claimed: M (move the value to configuration)" in body
-    verdict = "rejected" if "README.md" in body else "confirmed"
+    # CLAUDE.md, not README.md: README.md is documentation, so its finding folds into a code
+    # finding and is never verified on its own (UNVAR-184)
+    verdict = "rejected" if "CLAUDE.md" in body else "confirmed"
     return json.dumps({"verdict": verdict, "reason": "checked the lines", "effort": "L"})
 
 
