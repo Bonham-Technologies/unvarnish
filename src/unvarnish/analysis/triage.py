@@ -125,35 +125,60 @@ def live_findings(tool: str, scan: list[Finding], model: list[Finding],
     return triage_findings(tool, scan, model, triage, extra).findings
 
 
-def _ids(path, cls) -> set[str]:
+def _findings(path, cls) -> list[Finding]:
     if not path.exists():
-        return set()
+        return []
     try:
-        return {f.id for f in read_artifact(path, cls).data.findings}
+        return list(read_artifact(path, cls).data.findings)
     except Exception:  # an unreadable artifact is reported where it is used
-        return set()
+        return []
+
+
+def _ids(path, cls) -> set[str]:
+    return {f.id for f in _findings(path, cls)}
 
 
 def triage_warnings(eng: Engagement) -> list[str]:
     """One line for the triage ids no tool's findings (or stored baseline) hold, and one for
     reviewer findings naming a tool the engagement does not have. An id changes when its
-    finding moves, so a stale entry is worth a warning, not an error."""
+    finding moves, so a stale entry is worth a warning, not an error.
+
+    Findings grouped by root cause (UNVAR-185): an entry on a member's id changes nothing, so
+    it gets a line naming the primary to move it to; an entry on a primary with members gets
+    a line saying how many locations it now covers."""
     t = active(eng.config.triage)
     if t is None:
         return []
     names = eng.tool_names()
     known: set[str] = set()
+    members: dict[str, str] = {}  # a member's id: its primary's
+    covers: dict[str, int] = {}   # a primary with members: its locations
     for tool in names:
         p = eng.tool_paths(tool)
-        known |= (_ids(p.scanner_findings, ScannerFindings) | _ids(p.model_findings, ModelFindings)
-                  | _ids(p.baseline, BaselineSnapshot)
+        model = _findings(p.model_findings, ModelFindings)
+        baseline = _findings(p.baseline, BaselineSnapshot)
+        for f in model:
+            if f.also_seen_at:
+                covers[f.id] = len(f.evidence)
+                members.update((a.id, f.id) for a in f.also_seen_at)
+        known |= (_ids(p.scanner_findings, ScannerFindings) | {f.id for f in model}
+                  | {f.id for f in baseline}
+                  | {a.id for f in baseline for a in f.also_seen_at}
                   | {f.id for f in context_findings(tool, eng.config)})
+    known |= members.keys()
     out = []
     unknown = sorted(i for i in t.findings if i not in known)
     if unknown:
         out.append(f"triage.findings: no finding has the id {', '.join(unknown)}; these entries "
                    "change nothing (an id changes when its finding moves: check the ids in "
                    "findings.md)")
+    for i in sorted(i for i in t.findings if i in members):
+        out.append(f"triage.findings: {i} is grouped under {members[i]}, which shares its root "
+                   f"cause; this entry changes nothing: move it to {members[i]}")
+    for i in sorted(i for i in t.findings if i in covers):
+        out.append(f"triage.findings: {i} now covers {covers[i]} locations (findings that "
+                   "share its root cause are grouped under it); the entry applies to all of "
+                   "them")
     strays = sorted({a.tool for a in t.added if a.tool not in names})
     if strays:
         out.append(f"triage.added: no tool named {', '.join(strays)} in this engagement; those "

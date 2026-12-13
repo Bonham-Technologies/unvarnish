@@ -269,8 +269,8 @@ def test_csv_round_trips_with_multiline_cells_quoted(tool):
     assert report.items[0].path == "exports/findings-alpha-20261108-120000.csv"
     raw = (tool.root / report.items[0].path).read_text(encoding="utf-8")
     assert raw.splitlines()[0] == ("Summary,Description,Severity,Tool,Category,Source,Path,"
-                                   "Lines,FindingId,Verification,Triage,CWE")
-    # Columns are only appended: Triage (UNVAR-132), then CWE (UNVAR-95).
+                                   "Lines,FindingId,Verification,Triage,CWE,AlsoSeenAt")
+    # Columns are only appended: Triage (UNVAR-132), CWE (UNVAR-95), AlsoSeenAt (UNVAR-185).
     rows = _csv_rows(tool)
     assert [r["FindingId"] for r in rows] == [
         SCAN[0].id, MODEL[0].id, SCAN[1].id, MODEL[1].id, MODEL[3].id]  # by severity
@@ -282,7 +282,7 @@ def test_csv_round_trips_with_multiline_cells_quoted(tool):
                         "Remediation: Use bound parameters."),
         "Severity": "high", "Tool": "alpha", "Category": "security", "Source": "model",
         "Path": "app/db.py", "Lines": "10-12", "FindingId": MODEL[0].id,
-        "Verification": "confirmed", "Triage": "", "CWE": ""}
+        "Verification": "confirmed", "Triage": "", "CWE": "", "AlsoSeenAt": ""}
     assert '"The search handler formats the query string into SQL.\n\nImpact:' in raw
     low = next(r for r in rows if r["FindingId"] == MODEL[1].id)
     assert low["Lines"] == "40" and low["Path"] == "app/report search.py"
@@ -413,3 +413,42 @@ def test_csv_further_evidence_keeps_each_note_on_one_line():
     desc = findings_data._description(f)
     further = desc.split("Further evidence:\n", 1)[1].splitlines()
     assert further == ["- b.py:2 (x # H | a | |---|)", "- c.py:3 (plain)"]
+
+
+# --- root-cause groups (UNVAR-185) ------------------------------------------------------------
+
+def _grouped() -> tuple[Finding, list[Finding]]:
+    from unvarnish.analysis.grouping import group_root_causes
+
+    code = _finding(title="Editor posts messages to any origin", severity=Severity.medium,
+                    verification=Verification.not_required,
+                    evidence=[Evidence(path="src/editor.js", line_start=40)])
+    members = [_finding(title="Editor posts messages to any origin", severity=Severity.high,
+                        verification=Verification.confirmed,
+                        evidence=[Evidence(path=p, line_start=n)])
+               for p, n in (("tests/editor.test.js", 12), ("README.md", 30))]
+    (group,) = group_root_causes([*members, code], None)
+    return group, members
+
+
+def test_sarif_and_csv_count_a_group_once_with_every_location(engagement, synthetic_repo):
+    ingest_tool(engagement, "alpha", str(synthetic_repo), "repo")
+    group, members = _grouped()
+    _write_findings(engagement, "alpha", [], [group])
+    _export(engagement, ["sarif", "csv"])
+    doc = _sarif(engagement)
+    assert schema_errors(doc, SCHEMA) == []
+    (result,) = doc["runs"][0]["results"]
+    assert result["partialFingerprints"]["unvarnishFindingId"] == group.id
+    assert result["level"] == "warning"  # the group's own severity, not a member's
+    assert result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == (
+        "src/editor.js")
+    related = result["relatedLocations"]
+    assert [r["physicalLocation"]["artifactLocation"]["uri"] for r in related] == [
+        "tests/editor.test.js", "README.md"]
+    assert all(r["message"]["text"] == "also seen at: Editor posts messages to any origin"
+               for r in related)
+    assert result["properties"]["alsoSeenAt"] == [m.id for m in members]
+    (row,) = _csv_rows(engagement)
+    assert row["FindingId"] == group.id
+    assert row["AlsoSeenAt"] == "; ".join(m.id for m in members)

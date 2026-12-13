@@ -6,6 +6,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from unvarnish.analysis.grouping import group_root_causes
 from unvarnish.analysis.languages import is_documentation_path
 from unvarnish.analysis.notebooks import load_notebook, read_source_text
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
@@ -64,7 +65,7 @@ WHOLE_FILES_MAX_LINES = 1500
 VerdictItem = tuple[str, Verdict | None, str | None]  # finding id, verdict, error
 # Bump when the phase's own judgement changes (evidence grounding, placeholder rejection), so a
 # verify artifact written by older code is not taken as fresh.
-VERIFY_LOGIC_VERSION = "2026-12-13.1"  # documentation-only findings capped (UNVAR-184)
+VERIFY_LOGIC_VERSION = "2026-12-13.3"  # .3: documentation-only findings capped (UNVAR-184)
 TOOL_LEVEL_NOTE = ("tool-level finding: not independently verifiable from cited lines; "
                    "review manually")
 
@@ -619,6 +620,10 @@ class VerifyPhase:
             adjust_effort(f, verdict)
             if verdict.verdict == "downgraded":
                 f.severity = downgrade(f.severity)
+        # The counts above and in the message are of findings as reported; the artifact holds
+        # one finding per root cause, each with what it stands for under also_seen_at.
+        reported = len(findings)
+        findings = group_root_causes(findings, census)
         findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.evidence[0].path,
                                      f.evidence[0].line_start or 0))
         mf = ModelFindings(tool=ctx.tool, findings=findings, verified=sum(counts.values()),
@@ -635,7 +640,9 @@ class VerifyPhase:
         merge_failures(ctx, self.name, outcome.failures)
         if outcome.fatal is not None:
             raise outcome.fatal
-        msg = (f"{plural(len(findings), 'model finding')}, {len(high)} high or critical, "
+        grouped = (f" (grouped into {plural(len(findings), 'finding')} by root cause)"
+                   if len(findings) != reported else "")
+        msg = (f"{plural(reported, 'model finding')}{grouped}, {len(high)} high or critical, "
                f"{len(to_verify) + placeholders} verifiable: "
                f"{counts['confirmed']} confirmed, {counts['downgraded']} downgraded, "
                f"{counts['rejected']} rejected, {unverified} unverified, "

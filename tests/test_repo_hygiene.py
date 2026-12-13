@@ -336,16 +336,19 @@ def test_gitleaksignore_names_no_archive_only_commit():
     assert stale == []
 
 
-# Fingerprints the owner confirmed are deliberate test fixtures, not credentials (UNVAR-105).
-# Each must sit under tests/ and be named in .gitleaksignore with a comment naming its ticket.
+# Fingerprints confirmed as deliberate test fixtures, not credentials (UNVAR-105 by the owner,
+# UNVAR-189 by QC). Each must sit under tests/ and be named in .gitleaksignore with a comment
+# naming its ticket.
 CONFIRMED_FIXTURE_FINGERPRINTS = {
     "afe8f37a6c57d59a1e1f1da8891d3f472aed386d:tests/test_scanner_ai_usage.py:curl-auth-user:407",
+    "7ed94b9d37fb6123e1cd33d0fe019a8384c63a3c:tests/test_scanner_deployment_exposure.py:"
+    "generic-api-key:579",
 }
 
 
 def test_gitleaksignore_allowlists_only_confirmed_test_fixtures():
-    # The steward's gitleaks sweep reports the AI-usage scanner's fake curl credential every
-    # week unless it is allowlisted; nothing else may be, so a real leak is never hidden.
+    # The steward's gitleaks sweep reports the confirmed test fixtures above every week unless
+    # they are allowlisted; nothing else may be, so a real leak is never hidden.
     path = ROOT / ".gitleaksignore"
     assert path.exists(), ".gitleaksignore is missing"
     lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
@@ -353,7 +356,8 @@ def test_gitleaksignore_allowlists_only_confirmed_test_fixtures():
     assert entries == CONFIRMED_FIXTURE_FINGERPRINTS
     assert all(e.split(":")[1].startswith("tests/") for e in entries)
     comments = [line for line in lines if line.startswith("#")]
-    assert any("UNVAR-105" in line for line in comments), comments
+    for ticket in ("UNVAR-105", "UNVAR-189"):
+        assert any(ticket in line for line in comments), (ticket, comments)
 
 
 def test_readme_install_works_before_a_release():

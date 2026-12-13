@@ -299,11 +299,11 @@ def test_findings_document_shows_the_cwe():
 
 
 def test_csv_has_a_cwe_column_after_triage():
-    assert CSV_COLUMNS[-2:] == ("Triage", "CWE")
+    assert CSV_COLUMNS[-3:] == ("Triage", "CWE", "AlsoSeenAt")  # AlsoSeenAt: UNVAR-185
     text = csv_text([_f(cwe=["CWE-798", "CWE-259"]), _f(title="U", cwe=[])])
     rows = list(csv.reader(io.StringIO(text)))
-    assert rows[0][-1] == "CWE"
-    assert rows[1][-1] == "CWE-259; CWE-798" and rows[2][-1] == ""
+    assert rows[0][-2] == "CWE"
+    assert rows[1][-2] == "CWE-259; CWE-798" and rows[2][-2] == ""
 
 
 def _rules(findings: list[Finding]) -> list[dict]:

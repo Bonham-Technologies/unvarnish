@@ -45,7 +45,9 @@ class BaselineSnapshot(BaseModel):
 class DeltaEntry(BaseModel):
     status: DeltaStatus
     finding: Finding                   # the current finding; the baseline's when resolved
-    matched_by: Literal["id", "group", "title_path", "fingerprint"] | None = None
+    # "group": a grouped scanner finding (UNVAR-49); "root-cause": findings grouped by root
+    # cause in either review (UNVAR-185).
+    matched_by: Literal["id", "group", "title_path", "fingerprint", "root-cause"] | None = None
     previous_id: str | None = None
     previous_severity: Severity | None = None
     previous_path: str | None = None

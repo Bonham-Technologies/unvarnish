@@ -3702,6 +3702,127 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   *Cost if wrong:* GitHub's slugs for non-ASCII headings may differ; none of the sources has
   one.
 
+## Encrypted, one-line and headerless private keys are masked (UNVAR-201)
+
+- **`ENCRYPTED PRIVATE KEY` is a private key header.** The rule now matches PKCS#8's
+  encrypted form beside RSA, EC, DSA, OpenSSH and PGP keys, so it is reported, masked from
+  BEGIN to END in free text, and masked before any model call like the others. Its
+  passphrase often sits in the same repository, and a weak one falls to an offline guess.
+  *Cost if wrong:* an encrypted key whose passphrase is strong and kept elsewhere is rated
+  critical like a plain one; the reviewer can rate it down.
+- **A key on one line is judged by its own body.** When the body follows the header with no
+  separator (`KEY=-----BEGIN ...-----MIIE...-----END ...-----`), with an escaped `\r\n`, with
+  `\n` or `\r\n` escaped twice (a JSON string holding a string literal), or with spaces for
+  its newlines (an unquoted `echo $KEY`), `_pem_inline_body` reads it as the `\n` form already
+  was, instead of judging the key by the next line (often a short `DEBUG=1`, read as a
+  placeholder). The spaced form counts only when every word up to `-----END` is base64 and one
+  is 40 characters or more, so prose after a header ("starts with ... and ends with ...") is
+  still judged by the next line. A header that ends its string (`"...-----" +`, or
+  `'...-----\n' +`) still has the next line judged. The scanner's own excerpt (`redact_line`)
+  now masks the rest of a key's line to its `-----END`, so an inline or one-line body is not
+  shown in the finding; the header there reads `…[redacted private key]`, as in free text.
+  *Cost if wrong:* a header followed directly by prose-shaped text of 40 or more letters is
+  reported as a key, as the next-line rule already did.
+- **A run of headerless key body lines is masked by a rule, not left as a known limit.**
+  Criterion 4 allowed either; a rule is the safer choice and its false positives are cheap. In
+  `redact_text`, three or more consecutive lines of 40 or more base64 characters, each with
+  upper and lower case letters and with a digit, `+` or `/` among them, and the body's shorter
+  last line after them (base64 holding a digit, `+`, `/` or `=`, or followed by its `-----END`
+  line), become `…[redacted]`, quotes and indentation kept. A line is read past a Markdown
+  quote mark, a list bullet or a line number (`> `, `- `, `12: `, `  12 | `), and past the
+  brackets of a JSON or Python list; the line above a run gives up its last quoted string when
+  that is a full body line after a key or a `[` (`"key": "MIIE...",`). This covers a body
+  quoted without its header, a header in another string field, and stored extractions from
+  before UNVAR-198, whose header reads `…[redacted N chars]` and whose body was in clear:
+  findings.md, SARIF and CSV pass every stored string through `redact_text`, so the body is
+  masked when they are written, with no model call and no new extract. Straight under a stored
+  old header mask of a length the rule's headers had then (27, 30, 31, 33, 35, 36, 37 or 41
+  characters: every kind with and without ` BLOCK`), one full body line is enough, so an
+  Ed25519 key's one-line body or a two-line EC body is masked too; an old mask followed on its
+  line by an inline body (an escaped line break, spaces as above, or no separator) has that
+  body masked. Hex digests (one case), long mixed-case words with no digit, and a single
+  base64 line (a hash) are kept. A digit is not asked of each line: one 64-character body line
+  in about 50,000 has none. *Cost if wrong:* a certificate body, a wrapped base64 image or
+  another base64 blob of three lines or more in model output, notes or `ask` tool text shows
+  as `…[redacted]`; none of them is readable as text anyway. Readable text is masked too when
+  three or more lines in a row are each one unbroken run of 40 or more letters, digits, `+`
+  and `/` in both cases with a digit or slash among them: extensionless paths or routes
+  (`src/Main/Services/...`) or long camelCase identifiers listed one per line. A line under a
+  stored mask of a generic value of one of those lengths that is itself such a run is masked
+  as a key body. Two body lines with no header or old mask above them, narrower lines and a
+  headerless body joined with `\n` in one string stay in clear (known-issues.md).
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-13.1, so stored scans rerun once and their
+  key excerpts are masked by the new rule. `SECRETS_MASKED` is secrets-masked-2, because the
+  extract phase's own hash covers no scanner output: without the bump, extract would be
+  skipped as fresh and a unit the model read an encrypted or one-line key in would keep that
+  extraction. With it, extract and verify run once more. Units in files with masked values
+  are asked again, from the model cache when their masked text is unchanged, so only a unit
+  whose masked view changed costs a new call; verify asks its high findings again.
+  `VERIFY_LOGIC_VERSION` is unchanged: the masks are `…[redacted private key]` and
+  `…[redacted]`, which verify already reads as elisions. *Cost if wrong:* one extra verify
+  pass per tool on the first run after upgrading.
+
+## Findings that share one root cause are one finding (UNVAR-185)
+
+A case-study run reported one design choice (an embedded editor that trusts its framing parent
+and posts messages to `*`) about twenty times, across the source file, its tests, an upload
+path, READMEs, CHANGELOGs and plans, each with a slightly different title and CWE; a server's
+missing authentication appeared six times. The counts were inflated and the distinct issues
+buried.
+
+- **A deterministic pass after verification groups them** (`analysis/grouping.py`, called in
+  `verify.run` once verdicts are applied). Only model findings the verifier did not reject
+  take part; scanner and reviewer findings never do. No model call: a grouping a reviewer
+  cannot reproduce would be worse than the duplicates. *Cost if wrong:* rephrasings the rule
+  misses stay separate findings, as before.
+- **The rule is leader-only and needs the same category.** Findings are ordered code before
+  tests before documents (the census's classification of each first evidence path, else the
+  path's own), then by severity, confirmed before unverified, path and line; each finding not
+  yet grouped leads, and a later one joins it on an equal normalised title or title-word
+  Jaccard of at least 0.5. A shared CWE only corroborates: it admits a member in a test or
+  documentation file, or one citing a file the leader cites. There is no chaining (A like B
+  like C does not make A and C one). The threshold is a constant in the module. *Cost if
+  wrong:* a false merge loses information, not only a count: the member's evidence, title,
+  severity, CWEs and id stay on the primary under "Also seen at", but its summary, impact,
+  remediation, verification status and note, confidence and effort are dropped.
+- **Two code findings with no cited file in common never merge, whatever their titles or
+  CWEs** (tightened in review from the approved plan, which let an equal title or a title
+  Jaccard of 0.5 merge them). One "Hardcoded credential" per file is several credentials to
+  rotate, and "Missing authentication on admin endpoint" and "... on export endpoint" are two
+  fixes, each with its own remediation and verification; the problem the ticket names is one
+  choice restated in its tests and documents, which still group. With this rule the plan's
+  "shared CWE and title Jaccard of 0.3" clause never decides anything (a code member needs a
+  shared file, which admits it with the CWE alone; a test or document member is admitted by
+  the CWE), so it is not coded. *Cost if wrong:* one design choice in two source files stays
+  two findings (the tests and documents restating it join the first), so its count is two.
+- **The primary keeps its own id, first evidence, severity and verification; no member
+  lifts it.** A group without code findings takes its best test finding, else its best
+  document. Members' evidence is appended (each location once), CWEs are unioned and the
+  `occurrences:` tags summed. *Cost if wrong:* a confirmed high in a test file grouped under a
+  medium code finding shows as medium; its own severity is still listed under "Also seen at".
+- **Counts follow the artifact.** `findings.json` holds the groups, so severity counts, the
+  brief, the comparison, verdicts, CSV and SARIF count each group once. The verify message and
+  `ModelFindings`' verification counts are of the findings as reported, with "grouped into N
+  findings by root cause" added. SARIF keeps every location (members' as related locations
+  with "also seen at: <title>") and lists member ids in `properties.alsoSeenAt`; CSV appends
+  `AlsoSeenAt` as its last column. `Finding.also_seen_at` is additive and left out of the dump
+  when empty, so ungrouped artifacts and ids are unchanged; `VERIFY_LOGIC_VERSION` is
+  `2026-12-13.2`, so verify reruns once.
+- **Triage acts through the primary's id.** An entry on a member's id changes nothing and
+  `run` warns with the primary's id to move it to (also when an old primary became a member);
+  an entry on a primary that has members warns how many locations it now covers, and the
+  dismissed table says "covers N locations". *Cost if wrong:* a reviewer who dismissed one
+  member must move the entry, as for a moved id today.
+- **The re-audit delta pairs groups** (`matched_by: root-cause`, `MATCH_VERSION`
+  `2026-12-13.1`): a baseline finding now listed under a current finding's `also_seen_at` is
+  not resolved, a current finding listed under a baseline finding's is not new, two groups
+  sharing a member pair, and a primary flip is one changed entry.
+- **`baseline.accepted` acts on the id a current finding pairs with**, as triage acts on
+  the primary's: an accepted id that is now only a member of a group no longer applies, and
+  the delta's notes name the primary to accept instead. *Cost if wrong:* the client's
+  acceptance of a restatement does not carry to the group until the entry is moved.
+- **No split yet.** A reviewer cannot take a member out of a group (known-issues.md).
+
 ## Findings that rest on documentation alone (UNVAR-184)
 
 - **Documentation is a path rule; verify's is narrower than the census's.**
@@ -3739,7 +3860,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   rule, UNVAR-157). The finding's id is unchanged (`basis` is not in it), so a triage entry
   still matches, and a reviewer can re-rate a capped finding back up: it then counts at its
   new severity, keeps the label, and shows "re-rated from low". `VERIFY_LOGIC_VERSION` is
-  2026-12-13.1, so every verify artifact recomputes once. *Cost if wrong:* a real risk stated
+  2026-12-13.3 (after UNVAR-185's .2), so every verify artifact recomputes once. *Cost if
+  wrong:* a real risk stated
   only in a design document (a plan that admits "we pass jobId to the shell") gets less
   weight: it is reported at low, unverified, and a reader must open it to see it. The ticket
   run found 36 of 153 high and medium findings were of this kind, so the cap removes far
@@ -3781,6 +3903,16 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   never verified, so a claim drawn from a plan can still reach the report at medium if the
   model also names one source file. *Cost if wrong:* some plan-driven findings escape the
   cap; recorded in known-issues.md.
+- **With UNVAR-185's root-cause groups, the fold runs first and a capped group stays
+  documentation.** The cap and fold run before verification; `group_root_causes` runs after
+  it, on what is left. So a document finding with a code finding's title is folded into it
+  (its evidence added, no "Also seen at" entry, its id gone), and a capped document finding
+  whose title differs can still be listed under a code finding's "Also seen at" by the
+  grouping rules. A group led by a capped finding takes only other capped findings: a
+  document finding that also cites code is not capped, and under a low "documentation" leader
+  its code evidence would be hidden under a label it does not deserve (no member lifts a
+  group). *Cost if wrong:* two findings of one root cause stay separate when the capped one
+  sorts first (same or lower severity, earlier path) and the other cites code too.
 - **Prose written before verify is out of scope.** The tool rollup's own descriptions in
   `tool.json` (purpose, actors, the architecture document) may still draw on design
   documents; only findings are capped.

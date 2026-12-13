@@ -1369,3 +1369,246 @@ def test_redact_text_masks_two_private_key_blocks_with_end_lines():
     assert _body_shown(out) == [], out
     assert "\nbetween\n" in out and out.endswith("\nlast")
     assert len(out.split("\n")) == len(text.split("\n"))
+
+
+# --- UNVAR-201: encrypted, one-line, body-only and previously redacted private keys ------
+# Bodies are generated at runtime, so no key-shaped literal sits in the source.
+ENC_HEADER = "-----BEGIN ENCRYPTED " + "PRIVATE KEY-----"
+ENC_END = "-----END ENCRYPTED " + "PRIVATE KEY-----"
+
+
+def _key_body(seed: str, lines: int = 6) -> list[str]:
+    """Base64 body lines, 64 characters each but the last, as a PEM body is laid out."""
+    import base64
+    import hashlib
+
+    raw = b"".join(hashlib.sha512(f"{seed}{i}".encode()).digest() for i in range(lines))
+    text = base64.b64encode(raw[: lines * 48 - 20]).decode()
+    return [text[i:i + 64] for i in range(0, len(text), 64)]
+
+
+def _shown(out: str, body: list[str]) -> list[str]:
+    return [b for b in body if b in out or b[:16] in out]
+
+
+def test_an_encrypted_private_key_is_reported_and_masked_through_its_end_line():
+    body = _key_body("enc")
+    block = "\n".join([ENC_HEADER, *body, ENC_END])
+    assert [m.rule for m in scan_text("key.pem", block + "\n")] == ["private_key"]
+    text = f"The model quotes it:\n{block}\nAfter the key."
+    out = secrets_mod.redact_text(text)
+    assert _shown(out, body) == [], out
+    assert out.endswith(f"\n{ENC_END}\nAfter the key.")
+    assert len(out.split("\n")) == len(text.split("\n"))
+
+
+def test_an_encrypted_private_key_is_masked_in_the_scanners_own_report(engagement: Engagement,
+                                                                        tmp_path: Path):
+    body, one = _key_body("enc-file"), _key_body("enc-env")
+    out = _scan_pile(engagement, tmp_path, {
+        "key.pem": "\n".join([ENC_HEADER, *body, ENC_END]) + "\n",
+        "app.env": f"DEPLOY_KEY={ENC_HEADER}{''.join(one)}{ENC_END}\nDEBUG=1\n"})
+    keys = [f for f in out.findings if "private_key" in f.tags]
+    assert sorted(f.evidence[0].path for f in keys) == ["app.env", "key.pem"]
+    dumped = out.model_dump_json()
+    assert _shown(dumped, body + one) == [], dumped
+
+
+def test_a_one_line_private_key_is_reported_and_masked():
+    body = _key_body("one-line")
+    line = f"DEPLOY_KEY={PEM}{''.join(body)}{PEM_END}"
+    text = f"{line}\nDEBUG=1\n"  # the next line is no body: the key is judged by its own line
+    found = scan_text("app.env", text)
+    assert [m.rule for m in found] == ["private_key"]
+    history = scan_history_lines(iter(["\x1e" + "c" * 40, "+++ b/app.env"]
+                                      + ["+" + ln for ln in text.splitlines()]))
+    assert [m.rule for m in history] == ["private_key"]
+    out = secrets_mod.redact_text(f"quoted: {line}\nnext")
+    assert _shown(out, body) == [], out
+    assert out.endswith(f"{PEM_END}\nnext")
+    excerpt = secrets_mod.redact_line(found[0].line_text, found)
+    assert _shown(excerpt, body) == [], excerpt
+
+
+def test_a_header_ending_in_concatenation_is_still_judged_by_the_next_line():
+    body = _key_body("concat")
+    real = f'k = "{PEM}" +\n  "{body[0]}" +\n  "{body[1]}"\n'
+    assert [m.rule for m in scan_text("k.js", real)] == ["private_key"]
+    placeholder = f'k = "{PEM}" +\n  "MIIE..." +\n  "{PEM_END}"\n'
+    assert scan_text("k.js", placeholder) == []
+
+
+def test_a_stored_body_after_the_old_header_mask_is_masked_at_render():
+    """Extractions stored before UNVAR-198 hold `…[redacted N chars]` for the header and the
+    body in clear: the redactor masks the body lines that follow the old mask."""
+    body = _key_body("legacy")
+    old = f"key = '''…[redacted {len(PEM)} chars]\n" + "\n".join(body) + f"\n{PEM_END}'''"
+    text = f"The summary:\n{old}\nAfter the key."
+    out = secrets_mod.redact_text(text)
+    assert _shown(out, body) == [], out
+    assert out.endswith(f"{PEM_END}'''\nAfter the key.")
+    assert len(out.split("\n")) == len(text.split("\n"))
+    inline = f'k = "…[redacted {len(PEM)} chars]\\n{body[0]}\\n{body[1]}\\n{PEM_END}"'
+    out = secrets_mod.redact_text(inline)
+    assert _shown(out, body) == [], out
+
+
+def test_a_body_quoted_without_its_header_is_masked():
+    body = _key_body("body-only")
+    text = "The model quoted three lines:\n" + "\n".join(f"  {b}" for b in body) + "\nend"
+    out = secrets_mod.redact_text(text)
+    assert _shown(out, body) == [], out
+    assert out.startswith("The model quoted three lines:\n") and out.endswith("\nend")
+
+
+def test_base64_like_text_that_is_not_a_key_body_is_kept():
+    import hashlib
+
+    hexes = "\n".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(4))
+    words = "Summary\nDetails\nNotes\nMore"
+    camel = "\n".join(["AbstractSingletonProxyFactoryBeanConfigurer"] * 3)
+    single = _key_body("one")[0]
+    for text in (hexes, words, camel, f"before\n{single}\nafter"):
+        assert secrets_mod.redact_text(text) == text
+
+
+def test_stored_key_bodies_are_masked_in_findings_md_sarif_and_csv(engagement: Engagement,
+                                                                   tmp_path: Path):
+    """A stored model finding with the old header mask, or with the header in one field and
+    the body in another, renders with no body line (no model call, no re-extract)."""
+    from unvarnish.artifacts import write_artifact
+    from unvarnish.export.findings_data import csv_text, load_findings, sarif_documents
+    from unvarnish.phases.base import PhaseRunner
+    from unvarnish.phases.render import RenderPhase
+    from unvarnish.schemas.finding import Category, Evidence, Finding, Source
+    from unvarnish.schemas.verify import ModelFindings
+
+    legacy, split = _key_body("stored-legacy"), _key_body("stored-split")
+    _scan_pile(engagement, tmp_path, {"app.py": "x = 1\n"})
+    ctx = build_context(engagement, "pile")
+    old = f"KEY = '''…[redacted {len(PEM)} chars]\n" + "\n".join(legacy) + f"\n{PEM_END}'''"
+    stored = [
+        Finding(tool="pile", category=Category.security, severity=Severity.high,
+                title="Private key in the source", summary="A key is committed.",
+                impact="Anyone with the code has it.", remediation="Rotate it.",
+                evidence=[Evidence(path="app.py", line_start=1, excerpt=old)],
+                source=Source.model),
+        Finding(tool="pile", category=Category.security, severity=Severity.high,
+                title="Second private key", summary="Its body:\n" + "\n".join(split),
+                impact="Anyone with the code has it.", remediation="Rotate it.",
+                evidence=[Evidence(path="app.py", line_start=1, excerpt=PEM)],
+                source=Source.model),
+    ]
+    write_artifact(ctx.paths.model_findings, ModelFindings(tool="pile", findings=stored),
+                   produced_by="test", inputs_hash="x")
+    PhaseRunner([RenderPhase()]).run(ctx)
+    doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert "Private key in the source" in doc
+    found = load_findings(ctx.paths)
+    sarif = json.dumps(sarif_documents("pile", found))
+    for text in (doc, sarif, csv_text(found)):
+        assert _shown(text, legacy + split) == [], text
+
+
+def test_a_space_separated_one_line_private_key_is_reported_and_masked():
+    """A key flattened onto one line with spaces for its newlines (`echo $KEY` unquoted) is
+    judged by its own body, not by the next line, and masked to its END."""
+    body = _key_body("spaced")
+    line = f"DEPLOY_KEY={PEM} {' '.join(body)} {PEM_END}"
+    found = scan_text("app.env", f"{line}\nDEBUG=1\n")
+    assert [m.rule for m in found] == ["private_key"]
+    out = secrets_mod.redact_text(f"quoted: {line}\nnext")
+    assert _shown(out, body) == [], out
+    assert out.endswith(f"{PEM_END}\nnext")
+    excerpt = secrets_mod.redact_line(found[0].line_text, found)
+    assert _shown(excerpt, body) == [], excerpt
+    prose = f"A key file starts with {PEM} and ends with {PEM_END}.\nKeep it out of git.\n"
+    assert scan_text("README.md", prose) == []
+
+
+def test_a_short_body_straight_after_the_old_header_mask_is_masked():
+    """A stored body of one or two lines (an Ed25519 or EC key) right under the old header
+    mask is masked too; a generic value's mask followed by a word is not touched."""
+    one = _key_body("ed25519", 2)[0]
+    two = _key_body("ec", 3)[:2]
+    for text, body in (
+        (f"key = '''…[redacted 27 chars]\n{one}\n-----END " + "PRIVATE KEY-----'''", [one]),
+        (f'k = "…[redacted 30 chars]\\n" +\n  "{two[0]}\\n" +\n  "{two[1]}\\n" +\n'
+         '  "-----END EC ' + 'PRIVATE KEY-----"', two),
+    ):
+        out = secrets_mod.redact_text(f"Summary:\n{text}\nAfter.")
+        assert _shown(out, body) == [], out
+        assert out.endswith("\nAfter.")
+    kept = "token = …[redacted 31 chars]\nSummary\nDetails"
+    assert secrets_mod.redact_text(kept) == kept
+
+
+def test_a_body_quoted_as_a_string_list_masks_its_first_and_last_lines():
+    """A JSON or Python list of body lines: the first line's string after `[` or a key, and
+    the last one before `]`, are body lines too."""
+    body = _key_body("listed")
+    for text in ('k = ["' + '",\n     "'.join(body) + '"]',
+                 '{"key": "' + body[0] + '",\n' + "\n".join(f' "{b}",' for b in body[1:])
+                 + "\n}"):
+        out = secrets_mod.redact_text(text)
+        assert _shown(out, body) == [], out
+    assert secrets_mod.redact_text('{"name": "' + body[0] + '"}') == '{"name": "' + body[0] + '"}'
+
+
+
+@pytest.mark.parametrize("sep", ["\\r\\n", "\\\\n", "\\\\r\\\\n", " "])
+def test_a_one_line_key_with_an_escaped_or_spaced_separator_is_reported_and_masked(sep):
+    """An escaped CRLF, a double-escaped newline and spaces separate a one-line key's lines
+    as an escaped newline does: the key is judged by its own body, and the body is masked in
+    free text, in the excerpt and after an old header mask."""
+    body = _key_body("sep" + sep)
+    line = f'KEY="{PEM}{sep}{sep.join(body)}{sep}{PEM_END}"'
+    found = scan_text("app.env", f"{line}\nDEBUG=1\n")
+    assert [m.rule for m in found] == ["private_key"]
+    assert _shown(secrets_mod.redact_line(found[0].line_text, found), body) == []
+    out = secrets_mod.redact_text(f"{line}\nnext")
+    assert _shown(out, body) == [], out
+    old = line.replace(PEM, f"…[redacted {len(PEM)} chars]")
+    out = secrets_mod.redact_text(f"{old}\nnext")
+    assert _shown(out, body) == [], out
+
+
+def test_key_body_lines_behind_quote_list_and_line_number_prefixes_are_masked():
+    body = _key_body("prefixed")
+    for fmt in ("> {}", "- {}", "{n}: {}", "  {n} | {}", "> > {}", "* {}"):
+        text = "Quoted:\n" + "\n".join(fmt.format(b, n=n + 10) for n, b in enumerate(body))
+        out = secrets_mod.redact_text(text + "\nend")
+        assert _shown(out, body) == [], out
+        assert out.startswith("Quoted:\n") and out.endswith("\nend")
+    prose = "\n".join(f"- item {n}: see the notes" for n in range(4))
+    assert secrets_mod.redact_text(prose) == prose
+
+
+def test_a_line_number_equal_to_a_short_last_body_line_keeps_the_number():
+    """The mask lands on the body after the prefix, never on a line number that reads the
+    same as the body's short last line."""
+    body = _key_body("numbered")[:4] + ["14"]
+    text = "\n".join(f"  {n + 10} | {b}" for n, b in enumerate(body))
+    out = secrets_mod.redact_text(text)
+    assert _shown(out, body[:4]) == [], out
+    assert out.splitlines()[-1].startswith("  14 | "), out
+
+
+def test_secrets_masked_is_bumped_so_units_the_model_read_a_key_in_are_asked_again(
+    engagement: Engagement, tmp_path: Path, monkeypatch
+):
+    """UNVAR-201 masks encrypted and one-line keys before the model call. A unit extracted
+    before that was shown the key in clear, so the extract phase must run again: its phase
+    hash, not only the unit's, changes with SECRETS_MASKED (UNVAR-109)."""
+    from unvarnish.phases import extract
+    from unvarnish.scanners.secret_mask import SECRETS_MASKED
+
+    assert SECRETS_MASKED == "secrets-masked-2"
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "app.py").write_text("x = 1\n")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile")
+    before = extract.ExtractPhase().inputs_hash(ctx)
+    monkeypatch.setattr(extract, "SECRETS_MASKED", "secrets-masked-1")
+    assert extract.ExtractPhase().inputs_hash(ctx) != before

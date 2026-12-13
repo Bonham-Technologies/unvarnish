@@ -422,6 +422,14 @@ configuration error.
 - Units in a file with masked values are extracted again once after upgrading, from the model
   cache when the request was seen before; other units keep their extraction. To see a value,
   open the cited line in the source.
+- An `ENCRYPTED PRIVATE KEY` block, and a key written on one line (header, body and END
+  joined with nothing, spaces or an escaped line break, as in a `.env` file), are private
+  keys to the built-in rule since UNVAR-201: they are reported, masked before any model call,
+  and the first run after upgrading runs extract and verify again (units in files with masked
+  values are asked again, from the model cache unless their masked text changed). In findings, notes and the
+  exports, a run of three or more key body lines quoted without a header, and any body under
+  a header mask stored before UNVAR-198, is shown as `…[redacted]`, so such an extraction
+  needs no new extract.
 
 ## gitleaks
 
@@ -1023,6 +1031,11 @@ rewrites:
    triage.
 3. Read the warnings: an id no tool has means the finding moved (its id holds its first line)
    or was fixed; update the entry or delete it.
+   Findings that share one root cause are one finding with an "Also seen at" list
+   (UNVAR-185): triage its own id, which acts on the whole group. An entry on an id listed
+   under "Also seen at" changes nothing, and the warning names the id to move it to; a
+   dismissed or re-rated finding that has members gets a warning saying how many locations
+   it now covers.
 
 A missing reason, or no reviewer name (`by`, `triage.reviewer` or `consultant`), refuses the
 configuration with the id in the message. Ids are per tool, so one block serves every tool.
@@ -1051,7 +1064,8 @@ configuration with the id in the message. Ids are per tool, so one block serves 
 5. Risks the client accepted: list their finding ids (shown in `findings.md` and the delta
    tables) under `baseline.accepted` in `engagement.yaml` and run again; only `render`
    reruns. A finding that moved further than 50 lines shows as resolved plus new: raise
-   `baseline.line_drift`.
+   `baseline.line_drift`. An accepted id that is now listed under another finding's "Also
+   seen at" (UNVAR-185) no longer applies; the delta's note names the id to list instead.
 
 6. False positives the reviewer dismissed under `triage.findings` (README, "Reviewer triage")
    are left out of both sides: a finding dismissed now is neither resolved nor new, even if

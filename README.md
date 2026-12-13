@@ -220,9 +220,9 @@ scanner findings and a fallback sentence in each prose block.
 
 `--baseline` takes a previous engagement folder, a tool folder, or one findings artifact
 (`scanner-findings.json` or `findings.json`), resolved per tool by name. Findings match by id,
-then grouped scanner findings (oversized files, hardcoded URLs and the like) by scanner and
-rule, then by title and path within `baseline.line_drift` lines (default 50), then by secret
-fingerprint; a group whose count changed shows as changed, with both counts. Each tool gets
+then by the findings grouped under one root cause, then grouped scanner findings (oversized
+files, hardcoded URLs and the like) by scanner and rule, then by title and path within
+`baseline.line_drift` lines (default 50), then by secret fingerprint; a group whose count changed shows as changed, with both counts. Each tool gets
 `analysis/delta.json`, and `findings.md` opens with "Since the
 previous review (date, commit)": counts by severity (resolved, new, changed, persistent, risk
 accepted), then tables of the resolved, new and changed findings. Exports carry the section,
@@ -276,8 +276,11 @@ dismissal and override needs a `reason`, and a name must resolve (`by`, `triage.
 an added finding for a tool the engagement lacks, is a warning from `run` and `compare`: an
 id changes when its finding moves, so recheck the ids after a code change. SARIF marks a
 dismissed finding with a `suppressions` entry (kind `external`, status `accepted`, the reason
-as justification); CSV lists it last, and its last column, `Triage`, says what the reviewer
-did to each finding. With `--baseline`, a finding dismissed now is neither resolved nor new.
+as justification); CSV lists it last, and its `Triage` column says what the reviewer did to
+each finding. With `--baseline`, a finding dismissed now is neither resolved nor new. Model
+findings that share one root cause (one design choice seen in the code, its tests and the
+docs) are one finding with an "Also seen at" list; its own id triages the whole group, and an
+entry on a listed member's id changes nothing and is a warning naming the id to use.
 Changing `triage` reruns only `render`, `compare`, `render_comparison` and `render_brief`.
 Triage lives in `engagement.yaml` only, one block for every tool.
 

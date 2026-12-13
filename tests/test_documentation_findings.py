@@ -194,7 +194,7 @@ def test_a_capped_finding_rerated_to_high_counts_as_high_and_keeps_its_label():
 
 
 def test_the_verify_logic_version_was_bumped():
-    assert VERIFY_LOGIC_VERSION >= "2026-12-13.1"
+    assert VERIFY_LOGIC_VERSION >= "2026-12-13.3"
 
 
 # --- the fixture repo, through the pipeline -----------------------------------------------
