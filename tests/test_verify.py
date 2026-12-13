@@ -137,11 +137,14 @@ def test_verify_downgrades_and_writes_findings(ingested):
     tool_level = next(f for f in mf.findings if f.title == "No auth anywhere")
     assert tool_level.verification is None and "tool-level" in tool_level.verification_note
     # one finding per root cause (UNVAR-185); the counts are of the findings as reported
-    # (code findings in different files stay apart; the documents' restatements join one)
-    assert len({f.evidence[0].path for f in highs}) == len(highs) > 1
-    members = [a.path for f in highs for a in f.also_seen_at]
-    assert members and set(members) <= {"README.md", "CLAUDE.md"}
-    assert len(highs) + len(members) == stub.count("Verdict")
+    # code findings in different files stay apart; the documents' restatements join the
+    # first code finding
+    grouped = [f for f in highs if f.also_seen_at]
+    assert len(grouped) == 1 and grouped[0].evidence[0].path == "app.py"
+    assert sorted(a.path for a in grouped[0].also_seen_at) == ["CLAUDE.md", "README.md"]
+    assert sorted(f.evidence[0].path for f in highs if not f.also_seen_at) == [
+        "requirements.txt", "static/app.min.js", "static/index.html"]
+    assert len(highs) + 2 == stub.count("Verdict")
     assert mf.verified == stub.count("Verdict") == mf.downgraded and mf.unverified == 1
     assert is_fresh(VerifyPhase(backend=stub), ctx)
     # dedupe collapsed the per-unit duplicates in app.py into one finding

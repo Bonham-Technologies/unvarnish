@@ -336,22 +336,22 @@ def _match_root_causes(base: list[Finding], cur: list[Finding], left: list[Findi
         left[k] = None  # `left` is `base` by position
 
 
-def _grouped_acceptances(entries: list[DeltaEntry], base: list[Finding],
-                         ids: set[str]) -> list[str]:
-    """A note for each `baseline.accepted` id that is now only a member of a root-cause group
-    (UNVAR-185): acceptance acts on the id a current finding pairs with, as triage acts on the
-    primary's, so the entry no longer applies and the note names the id to accept instead."""
-    by_id = {b.id: b for b in base}
+def _grouped_acceptances(entries: list[DeltaEntry], ids: set[str]) -> list[str]:
+    """A note for each `baseline.accepted` id that is now only a member of a current
+    root-cause group (UNVAR-185): acceptance acts on the id a current finding pairs with, as
+    triage acts on the primary's, so the entry no longer applies and the note names the id to
+    accept instead. An id some entry is accepted by (its finding's or previous id) applies,
+    so it gets no note; only current groups count, as a baseline group may be ungrouped now."""
+    applied = {i for e in entries if e.status == DeltaStatus.accepted
+               for i in (e.finding.id, e.previous_id) if i}
     out: list[str] = []
     seen: set[str] = set()
     for e in entries:
         if e.status == DeltaStatus.accepted:
             continue
-        prev = by_id.get(e.previous_id or "")
-        members = [a.id for a in e.finding.also_seen_at]
-        members += [a.id for a in prev.also_seen_at] if prev is not None else []
-        for m in members:
-            if m in ids and m not in seen and m != e.finding.id:
+        for a in e.finding.also_seen_at:
+            m = a.id
+            if m in ids and m not in applied and m not in seen:
                 seen.add(m)
                 out.append(f"The risk-accepted id {m} (`baseline.accepted`) is now grouped "
                            f"under {e.finding.id}, which shares its root cause, so it no "
@@ -393,6 +393,6 @@ def compute_delta(tool: str, snapshot: BaselineSnapshot, scan: ScannerFindings,
     for e in entries:
         if e.finding.id in ids or (e.previous_id and e.previous_id in ids):
             e.status = DeltaStatus.accepted
-    notes.extend(_grouped_acceptances(entries, base, ids))
+    notes.extend(_grouped_acceptances(entries, ids))
     return Delta(tool=tool, baseline=snapshot.info, line_drift=drift, compared_sources=sources,
                  notes=notes, entries=entries)

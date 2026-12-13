@@ -713,6 +713,16 @@ def test_an_accepted_id_now_grouped_under_another_finding_gets_a_note_naming_it(
                          drift=50)
     assert both.counts()["accepted"] == 1
     assert not any("baseline.accepted" in n for n in both.notes)
+    # the reverse: a baseline group ungrouped now; the accepted member pairs and applies,
+    # so no note sends the reviewer to another finding
+    base_grouped = _grouped(_ungrouped())
+    readme = _ungrouped()[2].id
+    reverse = compute_delta("t", _snap(base_grouped, model=True, scanner=False),
+                            ScannerFindings(tool="t", findings=[]),
+                            ModelFindings(tool="t", findings=_ungrouped()), accepted=[readme],
+                            drift=50)
+    assert reverse.counts()["accepted"] == 1
+    assert not any("baseline.accepted" in n for n in reverse.notes), reverse.notes
 
 
 def test_a_baseline_snapshot_round_trips_also_seen_at_and_loads_without_it():
