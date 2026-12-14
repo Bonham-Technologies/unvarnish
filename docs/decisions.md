@@ -3945,3 +3945,59 @@ buried.
   that carries a `.git` is judged by that index, whereas the inventory ignores a `--files`
   pile's index, so the two can disagree on such a copy; a directory git tracks only partly is
   called versioned.
+
+## Placeholder credentials in URLs are not reported (UNVAR-194)
+
+- **A URL whose user and password are both placeholder words is no match, in any file.** The
+  users are `u`, `usr`, `user`, `username`, `user_name`, `uname` and `myuser` (with `my_user`,
+  `myusername`); the passwords `p`, `pw`, `pwd`, `pass`, `passw`, `passwd`, `password`,
+  `pass_word` and `mypass`/`mypassword` (with `my_pass`, `my_password`), in any case. It is
+  dropped where every other placeholder value is (`_match_line`), so both URL rules
+  (`connection_string`, `url_password`) and `client_exposure`'s `has_url_password` agree,
+  and such a URL is no longer masked before a model call. Only both together: `admin:pass`
+  or `user:Xk93jzQ7` is still read as before, and so is a password the database rule cuts
+  at a raw `@` it holds (`user:Pass@123@host`). *Cost if wrong:* a database left on the
+  literal `user:pass` is not reported as a leaked credential; it is a weak default, not a
+  secret someone leaked.
+- **A URL on a placeholder host in a comment, a docstring or a Markdown file is matched but
+  not reported.** Placeholder hosts are UNVAR-157's reserved example hosts (`example.com`,
+  `.org`, `.net`, any `*.example`, `.test`, `.invalid`, `localhost`) and the bare word
+  `host`; not `*.host`, a real TLD. A prose file is a `.md`, `.markdown`, `.mdx`, `.rst` or
+  `.adoc` file wherever it is, or a README with no suffix or `.txt` (`readme_tool.py` is code). Comments and docstrings are found with `DocSpans`,
+  a line tokenizer keyed by the language `detect_language` gives from the path (a config
+  file it does not name reads as INI): strings are skipped, a line comment (`#`, `//`, `--`,
+  `;` by language) runs to the end of the line, a block comment (`/* */`, `<!-- -->`) and a
+  Python docstring (a triple-quoted string that starts its line and a statement) run to their
+  closer across lines, and a triple-quoted or template string anywhere else is code. A
+  triple-quoted string continues the line before when that line ends with an opening bracket,
+  `,`, `=`, an operator, a quote or a dict key's `":`: an argument (`execute(\n """SQL"""`),
+  an element or a value is code. Tree-sitter was not
+  used: the scanner reads history hunks, which do not parse, and a hand tokenizer keeps the
+  tree and history agreeing line for line. The spans are worked out lazily, only up to a line
+  that holds a placeholder-host match, so a file without one costs nothing. A history hunk
+  is read from its first added line (`--unified=0`); one that does not start the file has no
+  context, so a triple-quoted string in it is code until a `def` or `class` line in the hunk
+  gives one: a hunk that starts inside a docstring and closes it on a line of its own does not
+  read the code after it as a docstring. *Cost if wrong:* a real password a
+  developer pasted into a comment beside `localhost` is not reported; one edited inside an
+  existing docstring in a later commit still is (known-issues.md).
+- **The match stays, so the value is still masked and still dedups gitleaks.** The flag
+  (`placeholder_url`) is read only where findings are made: a value is dropped when every
+  working-tree occurrence carries it and no history occurrence lacks it, as UNVAR-157's
+  low-severity rule reads `doc_example`; a value also written in code, now or in history, is
+  reported where it is, citing an occurrence that is not an example. A working-tree line
+  still counts as seen, so gitleaks does not report it in its place; in history, an example
+  hides gitleaks hits in its commit and file only when its value is reported, so a secret
+  only gitleaks finds beside a docstring example stays. *Cost if wrong:* the model is still
+  shown such a URL masked with the scanner note, so a model finding can still call it a
+  hardcoded credential; the scanner finding is gone.
+- **This replaces UNVAR-157's low rating in prose files.** A reserved example host in a
+  README or Markdown file was low; it is now not reported. The low rating stays for the rest
+  of a docs directory (code such as `docs/clone.sh` that is not a comment). *Cost if wrong:*
+  a consultant who relied on the low row to spot a real credential in a README example loses
+  it.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-14.2, so stored scans rerun once without the
+  dropped findings. `SECRETS_MASKED` is unchanged: masking now hides less (only the
+  placeholder pairs), and a stored extraction made from the more masked text is still safe;
+  a unit whose masked view changed is asked again anyway, since its masked digest joins its
+  hash. *Cost if wrong:* none known.

@@ -4,6 +4,30 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-194] Comments and docstrings are found line by line from the file's extension, not
+  parsed: a `#` line comment counts only at the start of a line or after a blank, a
+  Rust lifetime (`'a`) or an apostrophe in YAML text opens a "string" to the end of the
+  line, and Ruby `=begin` blocks, Lua `--[[ ]]` blocks, notebooks and the text of a heredoc
+  (unless a line comment marker comes before the URL, below) are not read as comments; in
+  each case a placeholder-host URL there is still reported. A history hunk
+  is read from its own first line, so a commit that edits a line inside an existing
+  docstring, or adds a docstring to a function whose `def` line it does not change, reads it
+  as code and keeps the value reported. A Python docstring is told from a string argument by
+  the line before it only: a bare string statement after a complete statement reads as a
+  docstring, and a docstring after a line ending in a quote or `,` reads as code. A
+  real-looking password on `localhost` or `example.com` in a comment, a
+  docstring or a Markdown file is not reported (it is still masked before a model call), and
+  `user:pass` style URLs are neither reported nor masked in any file.
+
+  The same tokenizer errs the other way too: a comment marker inside a multi-line string
+  literal it does not know (a Java or Kotlin text block, a C# verbatim string, a Rust raw
+  string, a TOML `"""` string, a SQL string over several lines, a C string continued with a
+  backslash, a heredoc line with a `#` before the URL), an INI or `.properties` value with
+  ` ; ` before the URL, and similar misreads mark a real-looking password on a placeholder
+  host as a doc example, so it is not reported. It is still masked before any model call.
+  So does a database URL whose password itself holds `@` and a placeholder host before the
+  real one (`admin:secret@localhost@db.corp`) in a comment or prose file: the password is cut
+  at the first `@`, and the URL reads as a `localhost` example.
 - [UNVAR-184] A model finding is capped at low for resting on documentation only when every
   cited file is documentation: a rollup finding that cites a plan and any one code file keeps
   its severity, and a medium one is never verified. Design documents outside the docs-like
@@ -611,9 +635,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `parameters:` list is missed, and a list under a key the tracker cannot read (quoted
   with spaces, templated) is read as an env list; the one-line flow form is read wherever
   it is. A URL password on a reserved example host (`example.com`, `.example`, `.test`,
-  `.invalid`, `localhost`) in a README, a Markdown, reStructuredText or AsciiDoc file or a
-  `docs/`, `doc/` or `documentation/` directory is low severity, unless the same value is
-  also found outside one, in the working tree or in git history.
+  `.invalid`, `localhost`) in a `docs/`, `doc/` or `documentation/` directory is low
+  severity, unless the same value is also found outside one, in the working tree or in git
+  history; in a README or a Markdown, reStructuredText or AsciiDoc file it is not reported
+  (UNVAR-194, below).
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through
   the files in it: an empty directory with a hidden character in its name is not reported.
   Gitignored files and tool caches are not checked, and runs of variation selectors or
