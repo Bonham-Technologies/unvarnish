@@ -73,6 +73,7 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
     },
     "vendored_bulk": {
         "vendored_directories": (M, "restore dependencies from the manifest at build time"),
+        "interpreter_caches": (S, "delete the caches and list them in .gitignore"),
         "binaries": (S, "move binaries to an artifact store or Git LFS"),
     },
     "generated_bulk": {
