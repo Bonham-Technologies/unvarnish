@@ -419,9 +419,12 @@ def is_placeholder_host(host: str) -> bool:
 
 
 def is_prose_path(path: str) -> bool:
-    """A README or a Markdown, reStructuredText or AsciiDoc file: prose, wherever it is."""
+    """A README or a Markdown, reStructuredText or AsciiDoc file: prose, wherever it is. A
+    README is one with no suffix, a `.txt` or a prose suffix: `readme_tool.py` is code."""
     p = PurePosixPath(path)
-    return p.name.lower().startswith("readme") or p.suffix.lower() in DOC_SUFFIXES
+    suffix = p.suffix.lower()
+    return suffix in DOC_SUFFIXES or (p.name.lower().startswith("readme")
+                                      and suffix in ("", ".txt"))
 
 
 # Where a line holds a comment or a docstring, by the file's language (`detect_language`,
@@ -430,9 +433,10 @@ def is_prose_path(path: str) -> bool:
 # is still masked before a model call, but not reported (UNVAR-194). A line comment starts
 # at its marker outside a string (`#` and `;` only at the start or after a blank); a block
 # comment (`/* */`, `<!-- -->`) and a Python docstring (a triple-quoted string that starts
-# its line) run to their closer, across lines. A triple-quoted or template string anywhere
-# else is code, and so is everything in it. Every run is possessive or lazy and bounded by
-# the line, so a long line stays linear.
+# its line and a statement, not one that continues the line before: `(`, `,`, `=`, a quote or
+# a dict key's `":` before it is code) run to their closer, across lines. A triple-quoted or
+# template string anywhere else is code, and so is everything in it. Every run is possessive
+# or lazy and bounded by the line, so a long line stays linear.
 _HASH_LANGS = frozenset({"python", "ruby", "bash", "powershell", "r", "elixir", "perl", "php",
                          "yaml", "toml", "ini", "dotenv", "dockerfile", "make", "hcl"})
 _SLASH_LANGS = frozenset({"javascript", "typescript", "tsx", "go", "rust", "java", "kotlin",
@@ -452,6 +456,11 @@ _CLOSERS = {
     "-->": re.compile(r".*?-->"),
 }
 _BLOCK_CLOSERS = {"/*": "*/", "<!--": "-->"}
+# A `def` or `class` line, the one before a docstring a mid-file history hunk adds.
+_BLOCK_HEADER_RE = re.compile(r"\s*+(?:async\s++)?(?:def|class)\s")
+# The last characters of a line that leave its statement open, so a triple-quoted string on
+# the next line is part of it: an argument, an element, a value or a concatenation.
+_CONTINUES = frozenset("([{,=+-*/%\\|&<>~^'\"")
 
 
 def _comment_token_re(language: str) -> re.Pattern[str]:
@@ -488,15 +497,29 @@ class DocSpans:
     """The comment and docstring spans, `(start, end)` columns, of a file's lines. A line is
     read only when one is asked about, and every line before it first, in order, so a file
     with no placeholder URL costs nothing. A history hunk starts a new one: a hunk that
-    begins inside a docstring reads it as code."""
+    begins inside a docstring reads it as code. `start`: the first line is the file's
+    first, so a docstring may open there; a hunk from the middle of a file has no context,
+    so its first triple-quoted string is code (its closing quotes, as often as an opener)."""
 
-    def __init__(self, language: str, lines: list[str] | None = None) -> None:
+    def __init__(self, language: str, lines: list[str] | None = None, *,
+                 start: bool = True) -> None:
         self.lines = [] if lines is None else lines
         self._token = _comment_token_re(language)
         self._closer: str | None = None  # the open string's or comment's closer
         self._doc = False  # whether that open one is a comment or docstring
         self._fed = 0
         self._last: list[tuple[int, int]] = []
+        # the last code line's last two characters: "" at the file's start, None unknown
+        self._prev: str | None = "" if start else None
+
+    def _statement_starts(self) -> bool:
+        """Whether a line may start a statement, from the last code line before it."""
+        prev = self._prev
+        if prev is None or prev == "":
+            return prev == ""
+        if prev[-1] == ":":
+            return prev[-2:-1] not in ("'", '"')  # `def f():`, not a dict key `"db":`
+        return prev[-1] not in _CONTINUES
 
     def spans(self, index: int) -> list[tuple[int, int]]:
         """The spans of `lines[index]`; `index` never goes back."""
@@ -515,10 +538,12 @@ class DocSpans:
             if self._doc:
                 spans.append((0, m.end()))
             self._closer, pos = None, m.end()
+        code_end = len(line)
         while (t := self._token.search(line, pos)) is not None:
             kind = t.lastgroup
             if kind == "line":
                 spans.append((t.start(), len(line)))
+                code_end = t.start()
                 break
             if kind == "str":
                 pos = t.end()
@@ -526,7 +551,8 @@ class DocSpans:
             token = t.group(0)
             closer = (_BLOCK_CLOSERS[token] if kind == "block"
                       else "`" if kind == "tick" else token[-3:])
-            doc = kind == "block" or (kind == "triple" and not line[:t.start()].strip())
+            doc = kind == "block" or (kind == "triple" and not line[:t.start()].strip()
+                                      and self._statement_starts())
             m = _CLOSERS[closer].match(line, t.end())
             if m is None:
                 self._closer, self._doc = closer, doc
@@ -536,6 +562,11 @@ class DocSpans:
             if doc:
                 spans.append((t.start(), m.end()))
             pos = m.end()
+        # in a hunk with no context, a line of prose inside a docstring reads like code, so
+        # only a `def` or `class` line sets it (the line before a docstring the hunk adds)
+        if (tail := line[:code_end].rstrip()) and (self._prev is not None
+                                                   or _BLOCK_HEADER_RE.match(line)):
+            self._prev = tail[-2:]
         return spans
 
 
@@ -1665,6 +1696,9 @@ def _diff_target_path(header: str) -> str | None:
     return None
 
 
+HUNK_START_RE = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)")
+
+
 def scan_history_lines(lines: Iterable[str],
                        po_dirs: Collection[str] = ()) -> list[SecretMatch]:
     """Consume a `git log -p --format=%x1e%H` stream; return matches on added lines."""
@@ -1698,7 +1732,9 @@ def scan_history_lines(lines: Iterable[str],
             if line.startswith(" "):
                 kube.observe(line[1:])  # a context line still shows the parent keys
         if line.startswith("@@") and language:
-            docs = DocSpans(language)  # a new hunk: what it starts inside is not known
+            # a new hunk: what it starts inside is not known, unless it starts the file
+            first = HUNK_START_RE.match(line)
+            docs = DocSpans(language, start=first is not None and first.group(1) == "1")
         if line.startswith("+") and not line.startswith("+++") and path is not None:
             content = line[1:]
             for m in pending_keys:

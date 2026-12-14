@@ -9,10 +9,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Rust lifetime (`'a`) or an apostrophe in YAML text opens a "string" to the end of the
   line, and Ruby `=begin` blocks, Lua `--[[ ]]` blocks, heredocs and notebooks are not read
   as comments; in each case a placeholder-host URL there is still reported. A history hunk
-  is read from its own first line, so a commit that edits one line inside an existing
-  docstring reads it as code and keeps the value reported, and a hunk that starts inside a
-  docstring and adds its closing `"""` on a line of its own reads the code after it as a
-  docstring. A real-looking password on `localhost` or `example.com` in a comment, a
+  is read from its own first line, so a commit that edits a line inside an existing
+  docstring, or adds a docstring to a function whose `def` line it does not change, reads it
+  as code and keeps the value reported. A Python docstring is told from a string argument by
+  the line before it only: a bare string statement after a complete statement reads as a
+  docstring, and a docstring after a line ending in a quote or `,` reads as code. A
+  real-looking password on `localhost` or `example.com` in a comment, a
   docstring or a Markdown file is not reported (it is still masked before a model call), and
   `user:pass` style URLs are neither reported nor masked in any file.
 - [UNVAR-184] A model finding is capped at low for resting on documentation only when every

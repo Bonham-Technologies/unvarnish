@@ -1659,6 +1659,22 @@ PLACEHOLDER_URL_CASES = [
     ("ac3/after.py", f'"""Doc."""\nDB = "postgres://admin:{EX_PW}@localhost/app"\n',
      EX_PW, True),
     ("ac3/define.c", f'#define DB "postgres://admin:{EX_PW}@localhost/app"\n', EX_PW, True),
+    # a triple-quoted string that starts its line but continues a statement is code
+    ("ac3/call.py", f'cur.execute(\n    conn,\n    """\n    postgres://admin:{EX_PW}@localhost/app'
+     '\n    """,\n)\n', EX_PW, True),
+    ("ac3/paren.py", f'DSN = (\n    """postgres://admin:{EX_PW}@localhost/app"""\n)\n',
+     EX_PW, True),
+    ("ac3/dict.py", f'CFG = {{\n    "db":\n        """postgres://admin:{EX_PW}@localhost/a""",\n}}\n',
+     EX_PW, True),
+    ("ac3/concat.py", f'DSN = (\n    "x"\n    """postgres://admin:{EX_PW}@localhost/app"""\n)\n',
+     EX_PW, True),
+    # ...and a docstring after a signature over several lines is still one
+    ("ac2/signature.py", f'def f(\n    a,\n) -> str:\n    # note\n\n'
+     f'    """postgres://admin:{EX_PW}@localhost/app"""\n', EX_PW, False),
+    # a file whose name starts with "readme" is prose only as a document, not as code
+    ("ac3/readme_tool.py", f'DB = "postgres://admin:{EX_PW}@localhost/app"\n', EX_PW, True),
+    ("ac2/README.txt", f"postgres://admin:{EX_PW}@localhost/app\n", EX_PW, False),
+    ("ac2/README", f"postgres://admin:{EX_PW}@localhost/app\n", EX_PW, False),
     # ...and a comment or Markdown file on a real host
     ("ac3/comment.py", f"# https://u:{EX_PW}@git.internal.lan/x\n", EX_PW, True),
     ("ac3/GUIDE.md", f"Use https://svc:{EX_PW}@git.internal.lan/v1\n", EX_PW, True),
@@ -1684,7 +1700,9 @@ def test_placeholder_url_credentials_are_not_reported(engagement: Engagement, tm
     reported = {f.evidence[0].path for f in out.findings}
     expected = {p for p, _, _, r in PLACEHOLDER_URL_CASES if r}
     assert reported == expected
-    assert all(f.severity == Severity.critical for f in out.findings)
+    # critical, but for `readme_tool.py`: UNVAR-157's docs paths still rate it low
+    assert all(f.severity == Severity.critical for f in out.findings
+               if not secrets_mod.is_docs_path(f.evidence[0].path))
 
 
 def test_a_placeholder_url_in_history_is_reported_only_when_also_in_code(
@@ -1720,6 +1738,42 @@ def test_a_placeholder_url_in_a_docstring_reused_in_history_code_is_reported(
     # the docstring still holds it and code once did: the working-tree finding stands
     assert [f.evidence[0].path for f in found] == ["lib.py"]
     assert found[0].severity == Severity.critical
+
+
+def test_a_history_hunk_that_closes_a_docstring_reads_the_code_after_it_as_code(
+    engagement: Engagement, tmp_path: Path
+):
+    # a later commit's hunk starts inside an existing docstring and adds its closing quotes
+    # on a line of their own, then code: that code is not a docstring
+    root = tmp_path / "hist"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    (root / "lib.py").write_text('def f():\n    """Doc.\n\n    Old."""\n')
+    _commit(root, "one", "Alice", "alice@example.com", "2026-01-05T10:00:00+00:00")
+    (root / "lib.py").write_text(
+        'def f():\n    """Doc.\n\n    New.\n    """\n'
+        f'    DB = "postgres://admin:{EX_PW}@localhost/app"\n    return DB\n')
+    _commit(root, "two", "Alice", "alice@example.com", "2026-01-06T10:00:00+00:00")
+    (root / "lib.py").write_text('def f():\n    """Doc.\n\n    New.\n    """\n')
+    _commit(root, "three", "Alice", "alice@example.com", "2026-01-07T10:00:00+00:00")
+    ingest_tool(engagement, "hist", str(root), "repo")
+    found = _scan(engagement, "hist").findings
+    assert len(found) == 1 and found[0].title.endswith("in git history")
+    assert found[0].severity == Severity.high
+
+
+def test_history_hunks_know_a_docstring_only_from_the_file_start_or_a_def():
+    url = f"postgres://admin:{EX_PW}@localhost/app"
+
+    def flags(hunk: str, body: list[str]) -> list[bool]:
+        stream = ["\x1eabc", "+++ b/lib.py", hunk, *("+" + b for b in body)]
+        return [m.placeholder_url for m in secrets_mod.scan_history_lines(stream)]
+
+    # a new file's first hunk, and a function added mid-file: docstrings
+    assert flags("@@ -0,0 +1,2 @@", [f'"""{url}"""', "x = 1"]) == [True]
+    assert flags("@@ -9,0 +10,2 @@", ["def g():", f'    """{url}"""']) == [True]
+    # a mid-file hunk whose first triple quote has no context: code
+    assert flags("@@ -9,0 +10,2 @@", ["    text.", f'    """{url}"""']) == [False]
 
 
 def test_doc_spans_on_long_lines_stay_linear():

@@ -3937,17 +3937,23 @@ buried.
 - **A URL on a placeholder host in a comment, a docstring or a Markdown file is matched but
   not reported.** Placeholder hosts are UNVAR-157's reserved example hosts (`example.com`,
   `.org`, `.net`, any `*.example`, `.test`, `.invalid`, `localhost`) and the bare word
-  `host`; not `*.host`, a real TLD. A prose file is a README or a `.md`, `.markdown`, `.mdx`,
-  `.rst` or `.adoc` file wherever it is. Comments and docstrings are found with `DocSpans`,
+  `host`; not `*.host`, a real TLD. A prose file is a `.md`, `.markdown`, `.mdx`, `.rst` or
+  `.adoc` file wherever it is, or a README with no suffix or `.txt` (`readme_tool.py` is code). Comments and docstrings are found with `DocSpans`,
   a line tokenizer keyed by the language `detect_language` gives from the path (a config
   file it does not name reads as INI): strings are skipped, a line comment (`#`, `//`, `--`,
   `;` by language) runs to the end of the line, a block comment (`/* */`, `<!-- -->`) and a
-  Python docstring (a triple-quoted string that starts its line) run to their closer across
-  lines, and a triple-quoted or template string anywhere else is code. Tree-sitter was not
+  Python docstring (a triple-quoted string that starts its line and a statement) run to their
+  closer across lines, and a triple-quoted or template string anywhere else is code. A
+  triple-quoted string continues the line before when that line ends with an opening bracket,
+  `,`, `=`, an operator, a quote or a dict key's `":`: an argument (`execute(\n """SQL"""`),
+  an element or a value is code. Tree-sitter was not
   used: the scanner reads history hunks, which do not parse, and a hand tokenizer keeps the
   tree and history agreeing line for line. The spans are worked out lazily, only up to a line
   that holds a placeholder-host match, so a file without one costs nothing. A history hunk
-  is read from its first added line (`--unified=0`). *Cost if wrong:* a real password a
+  is read from its first added line (`--unified=0`); one that does not start the file has no
+  context, so a triple-quoted string in it is code until a `def` or `class` line in the hunk
+  gives one: a hunk that starts inside a docstring and closes it on a line of its own does not
+  read the code after it as a docstring. *Cost if wrong:* a real password a
   developer pasted into a comment beside `localhost` is not reported; one edited inside an
   existing docstring in a later commit still is (known-issues.md).
 - **The match stays, so the value is still masked and still dedups gitleaks.** The flag
