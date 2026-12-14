@@ -1077,6 +1077,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | hardcoded_infra | `email` | S |
   | vendored_bulk | `vendored_directories` | M |
   | vendored_bulk | `binaries` | S |
+  | vendored_bulk | `interpreter_caches` (UNVAR-195) | S |
   | generated_bulk | `bulk_commits` | L |
   | client_exposure | `firebase_config`, `credentials_file`, `policy_without_check`, `cors_any_origin` | S |
   | client_exposure | `policy_readable`, `policy_open`, `service_role_key`, `public_secret_var`, `table_without_rls`, `rls_disabled` | M |
@@ -3921,3 +3922,26 @@ buried.
 - **Prose written before verify is out of scope.** The tool rollup's own descriptions in
   `tool.json` (purpose, actors, the architecture document) may still draw on design
   documents; only findings are capped.
+
+## Interpreter caches are not vendored code (UNVAR-195)
+
+- **`__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` get their own low
+  finding.** The `vendored_bulk` scanner reported them with dependency and build directories
+  as "Third-party code is versioned alongside the tool's own" at medium; a self-scan of a
+  loose copy with eleven `__pycache__` folders got that finding though nothing in them was
+  third-party and nothing was under version control. They are now "Interpreter caches in the
+  source", low, saying build or cache output was shipped, with its own effort rule
+  (`interpreter_caches`, S). Dependency directories (`node_modules`, `site-packages`, `vendor`
+  ...) and other build output (`dist`, `build`, `.next` ...) keep their medium finding. The
+  set is the four the ticket names, not the census's wider `TOOL_CACHE_DIRS`: `.gradle`,
+  `.parcel-cache` and `.angular` stay with build output at medium. *Cost if wrong:* a cache
+  folder a team really does version on purpose reads as low; and the build-tool caches left at
+  medium may still be over-rated.
+- **"Versioned" only for a directory git tracks.** The scanner asks git's index (the secrets
+  scanner's `tracked_paths`, which uses any `.git` the copy holds); a directory counts as
+  versioned when the index holds a file under it. Without git, or when git tracks none of the
+  listed directories, the wording says the code or output ships with the source; when git
+  tracks only some, the finding names the tracked ones. *Cost if wrong:* a `--files` copy
+  that carries a `.git` is judged by that index, whereas the inventory ignores a `--files`
+  pile's index, so the two can disagree on such a copy; a directory git tracks only partly is
+  called versioned.

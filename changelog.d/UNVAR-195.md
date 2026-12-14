@@ -1,0 +1,1 @@
+- Interpreter caches (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`) in a tool's source are now a separate low finding saying build or cache output was shipped, rather than a medium "third-party code is versioned" finding, and the dependency and build directory finding says the code is versioned only for directories git tracks (UNVAR-195)
