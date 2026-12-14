@@ -1,1 +1,0 @@
-- A client or consultant name containing square brackets, such as `Smith [/Jones] LLP`, no longer crashes `unvarnish status` with a Rich markup error or loses the bracketed text, and every generated document now prints both names as literal text, not Markdown links or emphasis (UNVAR-193)

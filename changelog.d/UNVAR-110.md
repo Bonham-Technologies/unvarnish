@@ -1,1 +1,0 @@
-- The leadership brief's summary is now always plain paragraphs: a table, list, heading, footnote or math in the model's text shows as literal text instead of rendering, so nothing model-written can pose as part of the brief's counted totals. Existing briefs re-render once. (UNVAR-110)
