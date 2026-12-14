@@ -459,8 +459,8 @@ _CLOSERS = {
     '"""': re.compile(r'(?:[^"\\]|\\.?|"(?!""))*+"""'),
     "'''": re.compile(r"(?:[^'\\]|\\.?|'(?!''))*+'''"),
     "`": re.compile(r"(?:[^`\\]|\\.?)*+`"),
-    "*/": re.compile(r".*?\*/"),
-    "-->": re.compile(r".*?-->"),
+    "*/": re.compile(r".*?\*/", re.DOTALL),
+    "-->": re.compile(r".*?--!?>", re.DOTALL),  # `--!>` also ends an HTML comment
 }
 _BLOCK_CLOSERS = {"/*": "*/", "<!--": "-->"}
 # A `def` or `class` line, the one before a docstring a mid-file history hunk adds.

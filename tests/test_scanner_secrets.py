@@ -1681,6 +1681,9 @@ PLACEHOLDER_URL_CASES = [
     # ...and a comment or Markdown file on a real host
     ("ac3/comment.py", f"# https://u:{EX_PW}@git.internal.lan/x\n", EX_PW, True),
     ("ac3/GUIDE.md", f"Use https://svc:{EX_PW}@git.internal.lan/v1\n", EX_PW, True),
+    # `--!>` also closes an HTML comment, so the link after it is markup, not a comment
+    ("ac3/page.html", f'<!-- note --!><a href="https://svc:{EX_PW}@localhost/x">x</a>\n',
+     EX_PW, True),
 ]
 
 
