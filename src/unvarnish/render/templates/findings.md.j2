@@ -1,6 +1,6 @@
 # {{ tool.name }}: Findings
 
-{% if client %}**Client:** {{ client }} · {% endif %}{% if consultant %}**Prepared by:** {{ consultant }} · {% endif %}**Generated:** {{ generated_at }}\
+{% if client %}**Client:** {{ client | plain }} · {% endif %}{% if consultant %}**Prepared by:** {{ consultant | plain }} · {% endif %}**Generated:** {{ generated_at }}\
 **Source:** {{ tool.origin_kind }} {{ tool.origin | code_span }}{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
 
 {{ "" }}

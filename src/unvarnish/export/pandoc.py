@@ -17,6 +17,8 @@ from unvarnish.render.diagram import Diagram
 from unvarnish.util.plural import plural
 
 TITLE_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
+# A CommonMark backslash escape: any ASCII punctuation after a backslash stands for itself.
+MD_ESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
 IMAGE_FORMAT = {"docx": "png", "html": "svg", "pdf": "svg"}
 DEFAULT_AUTHOR = "Unvarnish"
 CORE_XML = "docProps/core.xml"
@@ -30,8 +32,11 @@ def bundled_asset(name: str) -> Path:
 
 
 def document_title(md: str, fallback: str) -> str:
+    """The H1 as the reader sees it: pandoc takes `pagetitle` (the HTML <title>, the PDF and
+    Word Title) literally, so the backslash escapes `plain` adds to a client name in the H1
+    (UNVAR-193) are dropped here."""
     m = TITLE_RE.search(md)
-    return m.group(1) if m else fallback
+    return MD_ESCAPE_RE.sub(r"\1", m.group(1)) if m else fallback
 
 
 def build_pandoc_command(src: Path, fmt: str, out: Path, *, title: str, resource_dir: Path,

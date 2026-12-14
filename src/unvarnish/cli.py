@@ -958,7 +958,8 @@ def status(engagement: Path | None = EngagementOption) -> None:
     eng = _load_engagement(engagement)
     _refuse_invalid_tools(eng, eng.tool_names())
     phases = default_phases()
-    table = Table("tool", "phase", "state", title=f"status: {eng.config.client or eng.root.name}")
+    title = escape(eng.config.client or eng.root.name)
+    table = Table("tool", "phase", "state", title=f"status: {title}")
     for name in eng.tool_names():
         if name in _missing_tool_yaml(eng, [name]):
             table.add_row(name, "-", f"[red]missing[/red]: {MISSING_TOOL_YAML}",
