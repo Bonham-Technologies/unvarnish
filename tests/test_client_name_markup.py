@@ -5,6 +5,7 @@ from typer.testing import CliRunner
 from tests.test_compare_phase import _compare_stub, _two_tools
 from unvarnish.cli import app
 from unvarnish.engagement import Engagement
+from unvarnish.export.pandoc import document_title
 from unvarnish.phases.compare import run_comparison
 
 runner = CliRunner()
@@ -45,3 +46,11 @@ def test_documents_print_client_and_consultant_literally(tmp_path, synthetic_rep
         assert "[y](https://c.example)" not in text, doc.name
         assert escaped_client in text, doc.name
         assert escaped_consultant in text, doc.name
+
+
+def test_export_title_reads_the_client_name_without_markdown_escapes():
+    # pandoc takes `pagetitle` literally: the HTML <title> and the Word and PDF Title must not
+    # carry the backslashes `plain` adds in the H1.
+    md = r"# A \[x\](https\://e.example) \*b\* AT\&T C\:\\D: Leadership Brief" + "\n\nbody\n"
+    expected = r"A [x](https://e.example) *b* AT&T C:\D: Leadership Brief"
+    assert document_title(md, "brief") == expected
