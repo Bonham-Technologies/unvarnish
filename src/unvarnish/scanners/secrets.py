@@ -404,12 +404,19 @@ PLACEHOLDER_URL_PASSWORDS = frozenset({"p", "pw", "pwd", "pass", "passw", "passw
                                        "mypassword", "my_password"})
 
 
+# The rest of an authority after a password's `@`, up to another `@`: the database rule ends
+# a password at its first `@`, so `user:Pass@123@host` reads as the placeholder `Pass`.
+_ANOTHER_AT_RE = re.compile(r"[^\s/?#'\"`<>@]*+@")
+
+
 def _placeholder_userinfo(m: re.Match[str], group: int) -> bool:
-    """A URL rule's match whose user and password (`group`) are both placeholder words."""
+    """A URL rule's match whose user and password (`group`) are both placeholder words, and
+    whose password is not cut short at a raw `@` it holds."""
     start = m.start(group)
     user = m.string[m.string.rfind("://", m.start(), start) + 3:start - 1]
     return (user.lower() in PLACEHOLDER_URL_USERS
-            and m.group(group).lower() in PLACEHOLDER_URL_PASSWORDS)
+            and m.group(group).lower() in PLACEHOLDER_URL_PASSWORDS
+            and _ANOTHER_AT_RE.match(m.string, m.end(group) + 1) is None)
 
 
 def is_placeholder_host(host: str) -> bool:
@@ -1939,6 +1946,8 @@ class SecretsScanner:
         history_not_test: set[str] = set()  # ...outside a test credential (UNVAR-172)
         history_not_stripe_test: set[str] = set()  # ...as other than Stripe test mode
         uncitable: set[str] = set()  # a name with a backslash, which no evidence can cite
+        # where a placeholder URL example was found: a gitleaks duplicate only if reported
+        example_seen: list[tuple[str, tuple[str, str]]] = []
         if is_git_repo(ctx.source_root):
             try:
                 stream = git_lines(HISTORY_LOG_ARGS, ctx.source_root)
@@ -1946,8 +1955,11 @@ class SecretsScanner:
                     if not is_evidence_path(m.path):
                         uncitable.add(m.path)
                         continue
-                    history_seen.add(((m.commit or "")[:12], m.path))
                     fp = fingerprint_of(m)
+                    if m.placeholder_url:
+                        example_seen.append((fp, ((m.commit or "")[:12], m.path)))
+                    else:
+                        history_seen.add(((m.commit or "")[:12], m.path))
                     if history.setdefault(fp, m).placeholder_url and not m.placeholder_url:
                         history[fp] = m  # cite an occurrence that is not an example
                     history_counts[fp] = history_counts.get(fp, 0) + 1
@@ -1962,6 +1974,10 @@ class SecretsScanner:
                     line_groups.setdefault((m.commit, m.path, m.line_text), []).append(m)
             except GitError:
                 pass  # history unavailable; working-tree findings still stand
+        # an example's commit and file hides gitleaks hits there only when its value is
+        # reported: every gitleaks hit beside an unreported example stays (UNVAR-194)
+        history_seen.update(key for fp, key in example_seen if fp in history_kept
+                            or any(not o.placeholder_url for o in current.get(fp, ())))
 
         gitignored = {r.path for r in ctx.census.files if r.exclusion_reason == "gitignore"}
         tracked = tracked_paths(ctx.source_root) if gitignored else None

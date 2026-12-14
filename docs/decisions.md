@@ -3931,7 +3931,8 @@ buried.
   dropped where every other placeholder value is (`_match_line`), so both URL rules
   (`connection_string`, `url_password`) and `client_exposure`'s `has_url_password` agree,
   and such a URL is no longer masked before a model call. Only both together: `admin:pass`
-  or `user:Xk93jzQ7` is still read as before. *Cost if wrong:* a database left on the
+  or `user:Xk93jzQ7` is still read as before, and so is a password the database rule cuts
+  at a raw `@` it holds (`user:Pass@123@host`). *Cost if wrong:* a database left on the
   literal `user:pass` is not reported as a leaked credential; it is a weak default, not a
   secret someone leaked.
 - **A URL on a placeholder host in a comment, a docstring or a Markdown file is matched but
@@ -3960,8 +3961,10 @@ buried.
   (`placeholder_url`) is read only where findings are made: a value is dropped when every
   working-tree occurrence carries it and no history occurrence lacks it, as UNVAR-157's
   low-severity rule reads `doc_example`; a value also written in code, now or in history, is
-  reported where it is, citing an occurrence that is not an example. The line still counts
-  as seen, so gitleaks does not report it in its place. *Cost if wrong:* the model is still
+  reported where it is, citing an occurrence that is not an example. A working-tree line
+  still counts as seen, so gitleaks does not report it in its place; in history, an example
+  hides gitleaks hits in its commit and file only when its value is reported, so a secret
+  only gitleaks finds beside a docstring example stays. *Cost if wrong:* the model is still
   shown such a URL masked with the scanner note, so a model finding can still call it a
   hardcoded credential; the scanner finding is gone.
 - **This replaces UNVAR-157's low rating in prose files.** A reserved example host in a

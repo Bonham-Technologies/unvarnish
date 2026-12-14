@@ -1633,6 +1633,9 @@ PLACEHOLDER_URL_CASES = [
     ("ac1/deploy.yaml", "url: redis://USER:PW@cache.internal.lan:6379\n", None, False),
     ("ac1/client.ts", 'const u = "https://u:pwd@api.internal.lan/v1";\n', None, False),
     ("ac1/README.md", "postgres://user:pass@localhost:5432/db\n", None, False),
+    # ...but not a password the database rule cuts at a raw `@` it holds: still reported
+    ("ac1/at_sign.py", 'DB = "mysql://user:Pass@123@10.0.0.5/app"\n', "Pass", True),
+    ("ac1/at_sign2.py", 'DB = "mongodb://username:pwd@2024!@10.1.2.3/app"\n', "pwd", True),
     # 2. a placeholder host in a docstring, a comment or a Markdown file
     ("ac2/pipelines.py",
      'def f():\n    """A URL cut short\n    (`"https://u:pw;rest@host"`), and an `@`.\n'
@@ -1720,6 +1723,27 @@ def test_a_placeholder_url_in_history_is_reported_only_when_also_in_code(
     ingest_tool(engagement, "hist2", str(repo2), "repo")
     found = _scan(engagement, "hist2").findings
     assert len(found) == 1 and found[0].severity == Severity.high
+
+
+def test_a_gitleaks_history_hit_beside_a_placeholder_docstring_is_reported(
+    engagement: Engagement, tmp_path: Path, monkeypatch
+):
+    """A placeholder URL example in a commit's file does not hide what gitleaks alone found
+    in that commit and file: only a reported built-in match makes a gitleaks one a duplicate."""
+    import subprocess
+
+    doc = (f'def f():\n    """Connect with postgres://admin:{EX_PW}@localhost/app."""\n'
+           '    token = load()\n')
+    repo = _history_repo(tmp_path, {"lib.py": doc})
+    sha = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=repo, check=True,
+                         capture_output=True, text=True).stdout.strip()
+    hit = {"RuleID": "generic-api-key", "Description": "Generic API Key", "File": "lib.py",
+           "StartLine": 3, "Commit": sha, "Fingerprint": f"{sha}:lib.py:generic-api-key:3"}
+    monkeypatch.setattr(secrets_mod, "run_gitleaks", lambda *a, **k: ([], [hit], None))
+    ingest_tool(engagement, "hist", str(repo), "repo")
+    found = _scan(engagement, "hist").findings
+    assert [(f.title, f.severity) for f in found] == [
+        ("Generic API key (gitleaks) in git history", Severity.high)], found
 
 
 def test_a_placeholder_url_in_a_docstring_reused_in_history_code_is_reported(

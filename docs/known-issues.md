@@ -7,8 +7,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-194] Comments and docstrings are found line by line from the file's extension, not
   parsed: a `#` line comment counts only at the start of a line or after a blank, a
   Rust lifetime (`'a`) or an apostrophe in YAML text opens a "string" to the end of the
-  line, and Ruby `=begin` blocks, Lua `--[[ ]]` blocks, heredocs and notebooks are not read
-  as comments; in each case a placeholder-host URL there is still reported. A history hunk
+  line, and Ruby `=begin` blocks, Lua `--[[ ]]` blocks, notebooks and the text of a heredoc
+  (unless a line comment marker comes before the URL, below) are not read as comments; in
+  each case a placeholder-host URL there is still reported. A history hunk
   is read from its own first line, so a commit that edits a line inside an existing
   docstring, or adds a docstring to a function whose `def` line it does not change, reads it
   as code and keeps the value reported. A Python docstring is told from a string argument by
@@ -17,6 +18,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   real-looking password on `localhost` or `example.com` in a comment, a
   docstring or a Markdown file is not reported (it is still masked before a model call), and
   `user:pass` style URLs are neither reported nor masked in any file.
+
+  The same tokenizer errs the other way too: a comment marker inside a multi-line string
+  literal it does not know (a Java or Kotlin text block, a C# verbatim string, a Rust raw
+  string, a TOML `"""` string, a SQL string over several lines, a C string continued with a
+  backslash, a heredoc line with a `#` before the URL), an INI or `.properties` value with
+  ` ; ` before the URL, and similar misreads mark a real-looking password on a placeholder
+  host as a doc example, so it is not reported. It is still masked before any model call.
 - [UNVAR-184] A model finding is capped at low for resting on documentation only when every
   cited file is documentation: a rollup finding that cites a plan and any one code file keeps
   its severity, and a medium one is never verified. Design documents outside the docs-like
