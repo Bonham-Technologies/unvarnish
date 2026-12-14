@@ -25,6 +25,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   backslash, a heredoc line with a `#` before the URL), an INI or `.properties` value with
   ` ; ` before the URL, and similar misreads mark a real-looking password on a placeholder
   host as a doc example, so it is not reported. It is still masked before any model call.
+  So does a database URL whose password itself holds `@` and a placeholder host before the
+  real one (`admin:secret@localhost@db.corp`) in a comment or prose file: the password is cut
+  at the first `@`, and the URL reads as a `localhost` example.
 - [UNVAR-184] A model finding is capped at low for resting on documentation only when every
   cited file is documentation: a rollup finding that cites a plan and any one code file keeps
   its severity, and a medium one is never verified. Design documents outside the docs-like

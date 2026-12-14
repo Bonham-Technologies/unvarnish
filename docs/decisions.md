@@ -3996,7 +3996,7 @@ buried.
   of a docs directory (code such as `docs/clone.sh` that is not a comment). *Cost if wrong:*
   a consultant who relied on the low row to spot a real credential in a README example loses
   it.
-- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-14.1, so stored scans rerun once without the
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-14.2, so stored scans rerun once without the
   dropped findings. `SECRETS_MASKED` is unchanged: masking now hides less (only the
   placeholder pairs), and a stored extraction made from the more masked text is still safe;
   a unit whose masked view changed is asked again anyway, since its masked digest joins its
