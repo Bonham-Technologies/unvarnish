@@ -1,6 +1,6 @@
-# {{ client or "Engagement" }}: Leadership Brief
+# {{ (client or "Engagement") | plain }}: Leadership Brief
 
-{% if consultant %}**Prepared by:** {{ consultant }} · {% endif %}**Generated:** {{ generated_at }} · **Tools:** {% for t in tools %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}
+{% if consultant %}**Prepared by:** {{ consultant | plain }} · {% endif %}**Generated:** {{ generated_at }} · **Tools:** {% for t in tools %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}
 
 {{ "" }}
 > Every number in this brief is counted from the per-tool scanner and analysis results; only the
