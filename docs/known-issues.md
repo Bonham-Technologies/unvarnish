@@ -4,6 +4,17 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-194] Comments and docstrings are found line by line from the file's extension, not
+  parsed: a `#` line comment counts only at the start of a line or after a blank, a
+  Rust lifetime (`'a`) or an apostrophe in YAML text opens a "string" to the end of the
+  line, and Ruby `=begin` blocks, Lua `--[[ ]]` blocks, heredocs and notebooks are not read
+  as comments; in each case a placeholder-host URL there is still reported. A history hunk
+  is read from its own first line, so a commit that edits one line inside an existing
+  docstring reads it as code and keeps the value reported, and a hunk that starts inside a
+  docstring and adds its closing `"""` on a line of its own reads the code after it as a
+  docstring. A real-looking password on `localhost` or `example.com` in a comment, a
+  docstring or a Markdown file is not reported (it is still masked before a model call), and
+  `user:pass` style URLs are neither reported nor masked in any file.
 - [UNVAR-184] A model finding is capped at low for resting on documentation only when every
   cited file is documentation: a rollup finding that cites a plan and any one code file keeps
   its severity, and a medium one is never verified. Design documents outside the docs-like
@@ -611,9 +622,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `parameters:` list is missed, and a list under a key the tracker cannot read (quoted
   with spaces, templated) is read as an env list; the one-line flow form is read wherever
   it is. A URL password on a reserved example host (`example.com`, `.example`, `.test`,
-  `.invalid`, `localhost`) in a README, a Markdown, reStructuredText or AsciiDoc file or a
-  `docs/`, `doc/` or `documentation/` directory is low severity, unless the same value is
-  also found outside one, in the working tree or in git history.
+  `.invalid`, `localhost`) in a `docs/`, `doc/` or `documentation/` directory is low
+  severity, unless the same value is also found outside one, in the working tree or in git
+  history; in a README or a Markdown, reStructuredText or AsciiDoc file it is not reported
+  (UNVAR-194, below).
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through
   the files in it: an empty directory with a hidden character in its name is not reported.
   Gitignored files and tool caches are not checked, and runs of variation selectors or

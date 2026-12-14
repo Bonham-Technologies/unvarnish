@@ -151,6 +151,7 @@ def _scan_pile(engagement: Engagement, tmp_path: Path, files: dict[str, str]) ->
     pile = tmp_path / "pile"
     pile.mkdir()
     for name, text in files.items():
+        (pile / name).parent.mkdir(parents=True, exist_ok=True)
         (pile / name).write_text(text)
     ingest_tool(engagement, "pile", str(pile), "files")
     return _scan(engagement, "pile")
@@ -977,11 +978,14 @@ def test_documentation_example_urls_are_low_severity(engagement: Engagement, tmp
         "notes.rst": "postgres://app:" + "Lq8Zr3Wn" + "@db.test/app\n",
         "GUIDE.md": f"Use {real}\n",
         "app.py": "U = 'https://u:" + "Mn4Kp9Qx" + "@example.com/x'\n",
+        "docs/clone.sh": "git clone https://admin:" + "Wq5Hn2Rt" + "@example.com/repo.git\n",
     })
     by_path = {f.evidence[0].path: f for f in out.findings}
-    assert by_path["README.md"].severity == Severity.low
-    assert "example host" in (by_path["README.md"].evidence[0].note or "")
-    assert by_path["notes.rst"].severity == Severity.low
+    # a prose file on an example host is not reported at all since UNVAR-194
+    assert "README.md" not in by_path and "notes.rst" not in by_path
+    # code in a docs directory on an example host is still a low documentation example
+    assert by_path["docs/clone.sh"].severity == Severity.low
+    assert "example host" in (by_path["docs/clone.sh"].evidence[0].note or "")
     assert by_path["GUIDE.md"].severity == Severity.critical  # not a reserved example host
     assert by_path["app.py"].severity == Severity.critical  # not documentation
 
@@ -1062,11 +1066,12 @@ def test_a_history_only_documentation_example_reused_in_code_is_high(
     found = [f for f in out.findings if f.title.endswith("in git history")]
     assert len(found) == 1 and found[0].severity == Severity.high
     assert "example host" not in (found[0].evidence[0].note or "")
-    # a documentation example alone in history is still low
+    # a documentation example alone in history is still low (code in a docs directory: in a
+    # README it is a placeholder URL, not reported since UNVAR-194)
     pw2 = "Hb3Nc8" + "Wd5Kp1"
     (tmp_path / "two").mkdir()
     repo2 = _history_repo(tmp_path / "two", {
-        "README.md": f"Clone https://admin:{pw2}@example.com/repo.git\n"})
+        "docs/clone.sh": f"git clone https://admin:{pw2}@example.com/repo.git\n"})
     ingest_tool(engagement, "hist2", str(repo2), "repo")
     out2 = _scan(engagement, "hist2")
     low = [f for f in out2.findings if f.title.endswith("in git history")]
@@ -1612,3 +1617,130 @@ def test_secrets_masked_is_bumped_so_units_the_model_read_a_key_in_are_asked_aga
     before = extract.ExtractPhase().inputs_hash(ctx)
     monkeypatch.setattr(extract, "SECRETS_MASKED", "secrets-masked-1")
     assert extract.ExtractPhase().inputs_hash(ctx) != before
+
+
+# --- UNVAR-194: placeholder credentials in URLs ---------------------------------------------
+# A real-looking password, built from fragments like every credential-shaped fixture.
+EX_PW = "Xk93" + "jzQ7"
+# (path, text, raw, reported): `raw` is the value scan_text matches (None: no match at all,
+# the placeholder rule drops it in any file), `reported` whether the scanner reports it.
+PLACEHOLDER_URL_CASES = [
+    # 1. placeholder user and password, whatever the file and host
+    ("ac1/app.py", 'DB = "postgres://user:pass@db.internal.lan:5432/app"\n', None, False),
+    ("ac1/settings.py", 'DB = "mysql://username:passwd@db.internal.lan/app"\n', None, False),
+    ("ac1/.env", "DATABASE_URL=postgresql://myuser:mypassword@db.internal.lan/app\n",
+     None, False),
+    ("ac1/deploy.yaml", "url: redis://USER:PW@cache.internal.lan:6379\n", None, False),
+    ("ac1/client.ts", 'const u = "https://u:pwd@api.internal.lan/v1";\n', None, False),
+    ("ac1/README.md", "postgres://user:pass@localhost:5432/db\n", None, False),
+    # 2. a placeholder host in a docstring, a comment or a Markdown file
+    ("ac2/pipelines.py",
+     'def f():\n    """A URL cut short\n    (`"https://u:pw;rest@host"`), and an `@`.\n'
+     '    """\n', "pw;rest", False),
+    ("ac2/one.py", f'def f():\n    """See https://u:{EX_PW}@example.com."""\n', EX_PW, False),
+    ("ac2/app.py", f"# connect with postgres://admin:{EX_PW}@localhost:5432/app\n",
+     EX_PW, False),
+    ("ac2/trailing.py", f"x = 1  # e.g. https://svc:{EX_PW}@api.example.org/v1\n",
+     EX_PW, False),
+    ("ac2/app.ts", f"const x = 1; // e.g. https://svc:{EX_PW}@api.example.com\n",
+     EX_PW, False),
+    ("ac2/Main.java", f"/**\n * Example: mongodb://admin:{EX_PW}@db.example/app\n */\n",
+     EX_PW, False),
+    ("ac2/setup.sh", f"# export URL=https://deploy:{EX_PW}@host/x\n", EX_PW, False),
+    ("ac2/values.yaml", f"# url: https://u:{EX_PW}@example.org\n", EX_PW, False),
+    ("ac2/README.md", f"postgres://user:{EX_PW}@localhost:5432/db\n", EX_PW, False),
+    ("ac2/guide.rst", f"redis://:{EX_PW}@cache.example:6379\n", EX_PW, False),
+    # 3. a real-looking password on those hosts in a non-doc source file
+    ("ac3/app.py", f'DB = "postgres://admin:{EX_PW}@localhost:5432/app"\n', EX_PW, True),
+    ("ac3/client.ts", f"const u = `https://svc:{EX_PW}@api.example.com`;\n", EX_PW, True),
+    ("ac3/config.yaml", f"url: https://u:{EX_PW}@host/v1\n", EX_PW, True),
+    ("ac3/query.py", f'SQL = """\npostgres://admin:{EX_PW}@localhost/app\n"""\n', EX_PW, True),
+    ("ac3/hash.py", f'X = "# not a comment https://u:{EX_PW}@localhost"\n', EX_PW, True),
+    ("ac3/after.py", f'"""Doc."""\nDB = "postgres://admin:{EX_PW}@localhost/app"\n',
+     EX_PW, True),
+    ("ac3/define.c", f'#define DB "postgres://admin:{EX_PW}@localhost/app"\n', EX_PW, True),
+    # ...and a comment or Markdown file on a real host
+    ("ac3/comment.py", f"# https://u:{EX_PW}@git.internal.lan/x\n", EX_PW, True),
+    ("ac3/GUIDE.md", f"Use https://svc:{EX_PW}@git.internal.lan/v1\n", EX_PW, True),
+]
+
+
+@pytest.mark.parametrize(("path", "text", "raw", "reported"), PLACEHOLDER_URL_CASES,
+                         ids=[c[0] for c in PLACEHOLDER_URL_CASES])
+def test_placeholder_url_credentials(path: str, text: str, raw: str | None, reported: bool):
+    """UNVAR-194: placeholder words are no credential anywhere; a placeholder host in a
+    docstring, a comment or a Markdown file is an example, matched (so it is still masked
+    before a model call) but not reported."""
+    found = scan_text(path, text)
+    assert [m.raw for m in found] == ([raw] if raw else []), text
+    assert [m.placeholder_url for m in found] == ([not reported] if raw else []), text
+
+
+def test_placeholder_url_credentials_are_not_reported(engagement: Engagement, tmp_path: Path):
+    # each file its own password, so no value is one finding over several files
+    out = _scan_pile(engagement, tmp_path, {p: t.replace(EX_PW, f"{EX_PW}{i}")
+                                            for i, (p, t, _, _) in
+                                            enumerate(PLACEHOLDER_URL_CASES)})
+    reported = {f.evidence[0].path for f in out.findings}
+    expected = {p for p, _, _, r in PLACEHOLDER_URL_CASES if r}
+    assert reported == expected
+    assert all(f.severity == Severity.critical for f in out.findings)
+
+
+def test_a_placeholder_url_in_history_is_reported_only_when_also_in_code(
+    engagement: Engagement, tmp_path: Path
+):
+    doc = f'def f():\n    """Connect with postgres://admin:{EX_PW}@localhost/app."""\n'
+    repo = _history_repo(tmp_path, {"lib.py": doc, "README.md": f"redis://:{EX_PW}@host\n"})
+    ingest_tool(engagement, "hist", str(repo), "repo")
+    assert _scan(engagement, "hist").findings == []
+    # the same value also written in code in history: reported, and the docstring with it
+    other = tmp_path / "two"
+    other.mkdir()
+    repo2 = _history_repo(other, {"lib.py": doc,
+                                  "app.py": f'DB = "postgres://admin:{EX_PW}@db.lan/app"\n'})
+    ingest_tool(engagement, "hist2", str(repo2), "repo")
+    found = _scan(engagement, "hist2").findings
+    assert len(found) == 1 and found[0].severity == Severity.high
+
+
+def test_a_placeholder_url_in_a_docstring_reused_in_history_code_is_reported(
+    engagement: Engagement, tmp_path: Path
+):
+    root = tmp_path / "hist"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    (root / "lib.py").write_text(f'"""Use postgres://admin:{EX_PW}@localhost/app."""\n')
+    (root / "app.py").write_text(f'DB = "postgres://admin:{EX_PW}@localhost/app"\n')
+    _commit(root, "leak", "Alice", "alice@example.com", "2026-01-05T10:00:00+00:00")
+    (root / "app.py").write_text("DB = None\n")
+    _commit(root, "scrub", "Alice", "alice@example.com", "2026-01-06T10:00:00+00:00")
+    ingest_tool(engagement, "hist", str(root), "repo")
+    found = _scan(engagement, "hist").findings
+    # the docstring still holds it and code once did: the working-tree finding stands
+    assert [f.evidence[0].path for f in found] == ["lib.py"]
+    assert found[0].severity == Severity.critical
+
+
+def test_doc_spans_on_long_lines_stay_linear():
+    import time
+    size = 200_000
+    url = f" # https://u:{EX_PW}@localhost\n"
+    for path, line in (("a.py", '"a" ' * (size // 4)), ("a.py", "'" + "\\" * size),
+                       ("a.js", "`" + "x" * size), ("a.js", "/*" + "*" * size),
+                       ("a.py", '"""' + '"' * size), ("a.html", "<!--" + "-" * size)):
+        start = time.perf_counter()
+        scan_text(path, line + url + line + url)
+        assert time.perf_counter() - start < 1, (path, line[:10])
+
+
+def test_comment_languages_by_path():
+    assert secrets_mod.comment_language("a.py") == "python"
+    assert secrets_mod.comment_language("app.properties") == "ini"
+    assert secrets_mod.comment_language(".npmrc") == "ini"
+    assert secrets_mod.comment_language("data.json") is None
+    assert secrets_mod.comment_language("README.md") is None  # prose: the whole file counts
+    for host in ("host", "HOST", "localhost", "example.com", "db.example", "host."):
+        assert secrets_mod.is_placeholder_host(host), host
+    for host in ("db.host", "hosting.io", "prod.lan"):
+        assert not secrets_mod.is_placeholder_host(host), host

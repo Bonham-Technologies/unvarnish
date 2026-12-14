@@ -8,11 +8,18 @@ import logging
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
-from unvarnish.analysis.languages import TEST_DIRS, TEST_FILE_RE, Classification, tool_cache_dir
+from unvarnish.analysis.languages import (
+    TEST_DIRS,
+    TEST_FILE_RE,
+    Classification,
+    detect_language,
+    tool_cache_dir,
+)
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
@@ -385,6 +392,151 @@ def is_example_host(host: str) -> bool:
 
 
 DOC_EXAMPLE_NOTE = "a documentation example on a reserved example host"
+
+
+# Placeholder URLs (UNVAR-194). A URL whose user and password are both placeholder words
+# (`postgres://user:pass@...`) holds no credential in any file, so it is not matched, as a
+# placeholder value is not.
+PLACEHOLDER_URL_USERS = frozenset({"u", "usr", "user", "username", "user_name", "uname",
+                                   "myuser", "my_user", "myusername"})
+PLACEHOLDER_URL_PASSWORDS = frozenset({"p", "pw", "pwd", "pass", "passw", "passwd",
+                                       "password", "pass_word", "mypass", "my_pass",
+                                       "mypassword", "my_password"})
+
+
+def _placeholder_userinfo(m: re.Match[str], group: int) -> bool:
+    """A URL rule's match whose user and password (`group`) are both placeholder words."""
+    start = m.start(group)
+    user = m.string[m.string.rfind("://", m.start(), start) + 3:start - 1]
+    return (user.lower() in PLACEHOLDER_URL_USERS
+            and m.group(group).lower() in PLACEHOLDER_URL_PASSWORDS)
+
+
+def is_placeholder_host(host: str) -> bool:
+    """A reserved example host (`is_example_host`), or the bare word `host`."""
+    host = host.rstrip(".")
+    return host.lower() == "host" or is_example_host(host)
+
+
+def is_prose_path(path: str) -> bool:
+    """A README or a Markdown, reStructuredText or AsciiDoc file: prose, wherever it is."""
+    p = PurePosixPath(path)
+    return p.name.lower().startswith("readme") or p.suffix.lower() in DOC_SUFFIXES
+
+
+# Where a line holds a comment or a docstring, by the file's language (`detect_language`,
+# from the path alone; a config file it does not name, such as `.properties` or `.npmrc`,
+# reads as INI). A URL credential on a placeholder host there is an example: matched, so it
+# is still masked before a model call, but not reported (UNVAR-194). A line comment starts
+# at its marker outside a string (`#` and `;` only at the start or after a blank); a block
+# comment (`/* */`, `<!-- -->`) and a Python docstring (a triple-quoted string that starts
+# its line) run to their closer, across lines. A triple-quoted or template string anywhere
+# else is code, and so is everything in it. Every run is possessive or lazy and bounded by
+# the line, so a long line stays linear.
+_HASH_LANGS = frozenset({"python", "ruby", "bash", "powershell", "r", "elixir", "perl", "php",
+                         "yaml", "toml", "ini", "dotenv", "dockerfile", "make", "hcl"})
+_SLASH_LANGS = frozenset({"javascript", "typescript", "tsx", "go", "rust", "java", "kotlin",
+                          "c_sharp", "swift", "scala", "c", "cpp", "objc", "dart", "php",
+                          "groovy", "proto", "hcl", "scss", "vue", "svelte"})
+_BLOCK_LANGS = _SLASH_LANGS | {"css", "sql"}
+_DASH_LANGS = frozenset({"sql", "lua"})
+_MARKUP_LANGS = frozenset({"html", "xml", "vue", "svelte"})
+_TICK_LANGS = frozenset({"javascript", "typescript", "tsx", "go", "vue", "svelte"})
+COMMENT_LANGS = _HASH_LANGS | _BLOCK_LANGS | _DASH_LANGS | _MARKUP_LANGS
+# From a position inside an open string or comment to the end of its closer.
+_CLOSERS = {
+    '"""': re.compile(r'(?:[^"\\]|\\.?|"(?!""))*+"""'),
+    "'''": re.compile(r"(?:[^'\\]|\\.?|'(?!''))*+'''"),
+    "`": re.compile(r"(?:[^`\\]|\\.?)*+`"),
+    "*/": re.compile(r".*?\*/"),
+    "-->": re.compile(r".*?-->"),
+}
+_BLOCK_CLOSERS = {"/*": "*/", "<!--": "-->"}
+
+
+def _comment_token_re(language: str) -> re.Pattern[str]:
+    """What opens a string, a comment or a docstring in `language`, leftmost first."""
+    parts = []
+    if language == "python":
+        parts.append(r"(?P<triple>[rRuUbBfF]{0,2}(?:\"\"\"|'''))")
+    if language not in ("html", "xml"):  # quotes in markup text are prose
+        parts.append(r"(?P<str>\"(?:[^\"\\]|\\.?)*+(?:\"|\Z)|'(?:[^'\\]|\\.?)*+(?:'|\Z))")
+    if language in _TICK_LANGS:
+        parts.append(r"(?P<tick>`)")
+    blocks = ([r"/\*"] if language in _BLOCK_LANGS else []) + (
+        ["<!--"] if language in _MARKUP_LANGS else [])
+    if blocks:
+        parts.append(f"(?P<block>{'|'.join(blocks)})")
+    lines = (([r"(?<!\S)#"] if language in _HASH_LANGS else [])
+             + (["(?<!:)//"] if language in _SLASH_LANGS else [])
+             + (["--"] if language in _DASH_LANGS else [])
+             + ([r"(?<!\S);"] if language == "ini" else []))
+    if lines:
+        parts.append(f"(?P<line>{'|'.join(lines)})")
+    return re.compile("|".join(parts))
+
+
+def comment_language(path: str) -> str | None:
+    """The language whose comments `DocSpans` reads in `path`, or None."""
+    language = detect_language(PurePosixPath(path), b"")
+    if language is None and is_config_path(path):
+        language = "ini"
+    return language if language in COMMENT_LANGS else None
+
+
+class DocSpans:
+    """The comment and docstring spans, `(start, end)` columns, of a file's lines. A line is
+    read only when one is asked about, and every line before it first, in order, so a file
+    with no placeholder URL costs nothing. A history hunk starts a new one: a hunk that
+    begins inside a docstring reads it as code."""
+
+    def __init__(self, language: str, lines: list[str] | None = None) -> None:
+        self.lines = [] if lines is None else lines
+        self._token = _comment_token_re(language)
+        self._closer: str | None = None  # the open string's or comment's closer
+        self._doc = False  # whether that open one is a comment or docstring
+        self._fed = 0
+        self._last: list[tuple[int, int]] = []
+
+    def spans(self, index: int) -> list[tuple[int, int]]:
+        """The spans of `lines[index]`; `index` never goes back."""
+        while self._fed <= index:
+            self._last = self._feed(self.lines[self._fed])
+            self._fed += 1
+        return self._last
+
+    def _feed(self, line: str) -> list[tuple[int, int]]:
+        spans: list[tuple[int, int]] = []
+        pos = 0
+        if self._closer is not None:
+            m = _CLOSERS[self._closer].match(line)
+            if m is None:
+                return [(0, len(line))] if self._doc else []
+            if self._doc:
+                spans.append((0, m.end()))
+            self._closer, pos = None, m.end()
+        while (t := self._token.search(line, pos)) is not None:
+            kind = t.lastgroup
+            if kind == "line":
+                spans.append((t.start(), len(line)))
+                break
+            if kind == "str":
+                pos = t.end()
+                continue
+            token = t.group(0)
+            closer = (_BLOCK_CLOSERS[token] if kind == "block"
+                      else "`" if kind == "tick" else token[-3:])
+            doc = kind == "block" or (kind == "triple" and not line[:t.start()].strip())
+            m = _CLOSERS[closer].match(line, t.end())
+            if m is None:
+                self._closer, self._doc = closer, doc
+                if doc:
+                    spans.append((t.start(), len(line)))
+                break
+            if doc:
+                spans.append((t.start(), m.end()))
+            pos = m.end()
+        return spans
 
 
 # Test credentials (UNVAR-172): a value that reads as a fixture in a file whose path says it
@@ -939,6 +1091,9 @@ class SecretMatch:
     output: bool = False
     # A URL password on an example host in a README or docs file (UNVAR-157).
     doc_example: bool = False
+    # A URL credential on a placeholder host in a comment, docstring or prose file
+    # (UNVAR-194): still masked before a model call, but not reported.
+    placeholder_url: bool = False
 
 
 def fingerprint_of(m: SecretMatch) -> str:
@@ -1394,9 +1549,23 @@ def _doc_example(rule: SecretRule, path: str, m: re.Match[str]) -> bool:
     return host is not None and is_example_host(host.group(1))
 
 
+def _placeholder_url(rule: SecretRule, path: str, m: re.Match[str],
+                     doc: Callable[[], Sequence[tuple[int, int]]] | None) -> bool:
+    """A URL credential on a placeholder host in a prose file, or in a comment or docstring
+    of any other (`doc`: the line's spans, from `DocSpans`) (UNVAR-194)."""
+    if rule.name not in URL_RULES:
+        return False
+    host = URL_HOST_RE.match(m.string, m.end(rule.value_group))
+    if host is None or not is_placeholder_host(host.group(1)):
+        return False
+    if is_prose_path(path):
+        return True
+    return doc is not None and any(a <= m.start() < b for a, b in doc())
+
+
 def _match_line(
     rule: SecretRule, path: str, lineno: int | None, text: str, commit: str | None,
-    locale: bool = False,
+    locale: bool = False, doc: Callable[[], Sequence[tuple[int, int]]] | None = None,
 ) -> list[SecretMatch]:
     out = []
     if rule.applies is not None and not rule.applies(path):
@@ -1413,9 +1582,12 @@ def _match_line(
         if rule.name not in VENDOR_RULES and _env_template_placeholder(path, text, raw):
             continue
         if _accepts(rule, raw):
+            if rule.name in URL_RULES and _placeholder_userinfo(m, rule.value_group):
+                continue  # `user:pass@`, in any file (UNVAR-194)
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
                                    line_text=text, commit=commit,
-                                   doc_example=_doc_example(rule, path, m)))
+                                   doc_example=_doc_example(rule, path, m),
+                                   placeholder_url=_placeholder_url(rule, path, m, doc)))
     return out
 
 
@@ -1458,10 +1630,13 @@ def scan_text(path: str, text: str, commit: str | None = None, *,
     lines = text.split("\n")
     locale = is_locale_path(path, po_dirs)
     kube = KubeEnvTracker() if is_yaml_path(path) and not locale else None
+    language = comment_language(path)
+    docs = DocSpans(language, lines) if language else None
     for lineno, line in enumerate(lines, start=1):
         seen: set[str] = set()
+        doc = partial(docs.spans, lineno - 1) if docs else None
         for rule in RULES:
-            found = _match_line(rule, path, lineno, line, commit, locale)
+            found = _match_line(rule, path, lineno, line, commit, locale, doc)
             if rule.name == "private_key" and found:
                 inline = _pem_inline_body(line, found[0].raw)
                 body = inline or (lines[lineno].strip() if lineno < len(lines) else "")
@@ -1499,24 +1674,31 @@ def scan_history_lines(lines: Iterable[str],
     locale = False
     pending_keys: list[SecretMatch] = []  # PEM headers waiting for their first body line
     kube: KubeEnvTracker | None = None  # added lines are consecutive within a hunk
+    language: str | None = None
+    docs: DocSpans | None = None  # the current hunk's added lines (UNVAR-194)
     for line in lines:
         if line.startswith("\x1e"):
             commit = line[1:].strip() or None
             path = None
             pending_keys = []
             kube = None
+            language = docs = None
         elif line.startswith("+++ "):
             path = _diff_target_path(line)
             pending_keys = []
             locale = path is not None and is_locale_path(path, po_dirs)
             kube = (KubeEnvTracker() if path is not None and is_yaml_path(path) and not locale
                     else None)
+            language = comment_language(path) if path is not None else None
+            docs = DocSpans(language) if language else None
         elif line.startswith("@@") and kube is not None:
             kube = KubeEnvTracker()  # a new hunk: its parents are not known yet
         elif not line.startswith("+") and kube is not None:
             kube.column = None  # a removed or context line ends the entry
             if line.startswith(" "):
                 kube.observe(line[1:])  # a context line still shows the parent keys
+        if line.startswith("@@") and language:
+            docs = DocSpans(language)  # a new hunk: what it starts inside is not known
         if line.startswith("+") and not line.startswith("+++") and path is not None:
             content = line[1:]
             for m in pending_keys:
@@ -1525,8 +1707,12 @@ def scan_history_lines(lines: Iterable[str],
                 matches = [m for m in matches if all(m is not k for k in pending_keys)]
             pending_keys = []
             seen: set[str] = set()
+            doc = None
+            if docs is not None:
+                docs.lines.append(content)
+                doc = partial(docs.spans, len(docs.lines) - 1)
             for rule in RULES:
-                found = _match_line(rule, path, None, content, commit, locale)
+                found = _match_line(rule, path, None, content, commit, locale, doc)
                 if rule.name == "private_key" and found:
                     inline = _pem_inline_body(content, found[0].raw)
                     if inline and pem_body_is_placeholder(inline):
@@ -1713,6 +1899,7 @@ class SecretsScanner:
         history: dict[str, SecretMatch] = {}
         history_counts: dict[str, int] = {}
         history_real: set[str] = set()  # values found in history outside a docs example
+        history_kept: set[str] = set()  # ...outside a placeholder URL example (UNVAR-194)
         history_not_test: set[str] = set()  # ...outside a test credential (UNVAR-172)
         history_not_stripe_test: set[str] = set()  # ...as other than Stripe test mode
         uncitable: set[str] = set()  # a name with a backslash, which no evidence can cite
@@ -1725,10 +1912,13 @@ class SecretsScanner:
                         continue
                     history_seen.add(((m.commit or "")[:12], m.path))
                     fp = fingerprint_of(m)
-                    history.setdefault(fp, m)
+                    if history.setdefault(fp, m).placeholder_url and not m.placeholder_url:
+                        history[fp] = m  # cite an occurrence that is not an example
                     history_counts[fp] = history_counts.get(fp, 0) + 1
                     if not m.doc_example:
                         history_real.add(fp)
+                    if not m.placeholder_url:
+                        history_kept.add(fp)
                     if not is_test_credential(m):
                         history_not_test.add(fp)
                     if stripe_test_note(m) is None:
@@ -1741,7 +1931,10 @@ class SecretsScanner:
         tracked = tracked_paths(ctx.source_root) if gitignored else None
         findings: list[Finding] = []
         for fp, ms in current.items():
-            m = ms[0]
+            kept = [o for o in ms if not o.placeholder_url]
+            if not kept and fp not in history_kept:
+                continue  # every occurrence is a placeholder URL example (UNVAR-194)
+            m = (kept or ms)[0]
             rule = _rule(m.rule)
             note = f"fingerprint {fp}"
             if extra_note := ignore_note(m.path, gitignored, tracked):
@@ -1762,7 +1955,7 @@ class SecretsScanner:
 
         skipped = {r.path: tree_skip_reason(r) for r in ctx.census.files if tree_skip_reason(r)}
         for fp, m in history.items():
-            if fp in current:
+            if fp in current or fp not in history_kept:
                 continue
             rule = _rule(m.rule)
             sha = (m.commit or "unknown")[:12]
