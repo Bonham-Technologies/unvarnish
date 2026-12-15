@@ -664,9 +664,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   which the new prompts never use, then submits a new batch and waits again.
 - [UNVAR-94] A stored batch submitted for another backend or model than the phase now uses is
   dropped without being collected, although it was paid for.
-- [UNVAR-94] Batch mode has not run against the live Message Batches API. Structured output
-  (`output_config.format`), `effort` and `cache_control` inside a batch request's params, and
-  the shapes of its results, are checked only against fakes built from the SDK's own types.
+- [UNVAR-94] Batch mode ran once against the live Message Batches API (UNVAR-199, 2026-12-12,
+  model `claude-sonnet-5-5`, a small two-file Flask tool, main at 69638043). The verify batch
+  (5 requests) and the render-prose batch (5 requests) each ended with every request
+  succeeded, none errored or expired and none fell back to ordinary calls, in about 2m02s per
+  batch. All 5 high or critical findings were confirmed in `findings.json`, all five prose
+  blocks rendered with no fallback text and `failures.json` was empty. The run used 48,562
+  tokens at a cost of at most USD 0.12, with the batch lines priced at 50%. The verify batch
+  showed 4,896 cache-read tokens, so `cache_control` inside a batch request's params does hit
+  the cache. That run needed `uv run --with keyring` because of UNVAR-183. Still open: only
+  one model and one small tool were tried, so larger runs, other models, structured-output
+  retries and repairs, refusals and expired batches are checked only against fakes built from
+  the SDK's own types. The live smoke test is UNVAR-159.
 - [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
   SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
   `a \[b\](c)`. The documents render it as written.
