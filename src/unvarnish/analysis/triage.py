@@ -217,7 +217,8 @@ def triage_warnings(eng: Engagement) -> list[str]:
     if strays:
         out.append(f"triage.added: no tool named {', '.join(strays)} in this engagement; those "
                    "findings appear nowhere")
-    censuses = {tool: _line_counts(eng.tool_paths(tool).census) for tool in names}
+    cited = {a.tool for a in t.added if a.evidence and a.tool in names}
+    censuses = {tool: _line_counts(eng.tool_paths(tool).census) for tool in cited}
     for a in t.added:
         lines = censuses.get(a.tool)
         if lines is not None:  # no census yet: nothing to check against
