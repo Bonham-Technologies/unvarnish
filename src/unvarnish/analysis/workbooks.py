@@ -48,6 +48,11 @@ MAX_CONTENT_TYPES_BYTES = 1_000_000  # [Content_Types].xml, read only to spot a 
 MAX_DIR_BYTES = 1_000_000  # the decompressed `dir` stream
 MAX_MODULE_BYTES = 1_000_000  # one module's decompressed source
 MAX_PROJECT_BYTES = 5_000_000  # every module's source together (split's own file limit)
+MAX_MODULES = 10_000  # modules in one project (real ones have tens, at most hundreds)
+# Compressed stream bytes one project may read, the `dir` stream's included: at most what its
+# compound file holds (each stream is read once, from its own sectors), and never more than
+# this. The reader lowers it to the container's own size.
+MAX_STREAM_READ_BYTES = MAX_VBA_PART_BYTES
 MAX_NAME_CHARS = 31  # the VBA editor's limit on a module name
 CHUNK_BYTES = 4096  # MS-OVBA: what one compressed chunk decompresses to, at most
 # The canonical VBA part of an OOXML package, by suffix.
@@ -289,13 +294,34 @@ def module_source(raw: str) -> str:
     return "".join(line + "\n" for line in kept)
 
 
-def read_project(ole: olefile.OleFileIO, root: list[str]) -> list[tuple[str, str, str]]:
+class _Budget:
+    """Compressed stream bytes a project may still read (`MAX_STREAM_READ_BYTES`)."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = self.left = limit
+
+    def read(self, ole: OleFile, path: list[str]) -> bytes:
+        size = ole.get_size(path)  # as declared
+        if size > ole.capacity:
+            raise WorkbookError(STREAM_TOO_LARGE)
+        if size > self.left:
+            raise WorkbookError(f"VBA project streams over {self.limit:,} bytes")
+        self.left -= size
+        with ole.openstream(path) as fh:
+            return fh.read(size)
+
+
+def read_project(ole: OleFile, root: list[str]) -> list[tuple[str, str, str]]:
     """(name, kind, source) of each module of the VBA project under `root`, in order."""
-    codepage, entries = parse_dir(decompress(ole.openstream([*root, "VBA", "dir"]).read(),
+    budget = _Budget(min(MAX_STREAM_READ_BYTES, ole.container_bytes))
+    codepage, entries = parse_dir(decompress(budget.read(ole, [*root, "VBA", "dir"]),
                                              MAX_DIR_BYTES))
+    if len(entries) > MAX_MODULES:
+        raise WorkbookError(f"more than {MAX_MODULES:,} modules")
     codec = _codec(codepage)
     out: list[tuple[str, str, str]] = []
     seen: set[str] = set()
+    streams: set[str] = set()
     total = decompressed = 0
     for entry in entries:
         name = _name(entry, codec)
@@ -304,10 +330,15 @@ def read_project(ole: olefile.OleFileIO, root: list[str]) -> list[tuple[str, str
         seen.add(name.casefold())
         stream = (entry.stream_unicode.decode("utf-16-le", "replace") if entry.stream_unicode
                   else entry.stream.decode(codec, "replace")) or name
+        # compound file names compare without case: one stream read for two modules would
+        # cost its reading twice for nothing (a source offset at its end reads as empty)
+        if stream.casefold() in streams:
+            raise WorkbookError("two modules with one stream")
+        streams.add(stream.casefold())
         path = [*root, "VBA", stream]
         if not ole.exists(path):
             raise WorkbookError("a module's stream is missing")
-        data = ole.openstream(path).read()
+        data = budget.read(ole, path)
         if entry.offset > len(data):
             raise WorkbookError("a module's source offset is past its stream")
         raw = decompress(data[entry.offset:], MAX_MODULE_BYTES)
@@ -324,7 +355,56 @@ def read_project(ole: olefile.OleFileIO, root: list[str]) -> list[tuple[str, str
 
 # --- containers -----------------------------------------------------------------------------
 
-def _from_ole(ole: olefile.OleFileIO, root: list[str]) -> list[tuple[str, str, str]] | None:
+class OleFile(olefile.OleFileIO):
+    """olefile, refusing a stream whose declared size is more than the compound file holds.
+
+    olefile only logs that defect, then reads as many sectors as the size says, following
+    the sector chain round a loop if it has one: a small crafted file could claim gigabytes.
+    Every stream olefile opens (the directory, the MiniFAT, the mini stream, each module's)
+    goes through `_open`, so none is read past its file. `open_ole` also checks the header's
+    FAT size before olefile reads the FAT."""
+
+    container_bytes: int = 0
+
+    @property
+    def capacity(self) -> int:
+        """The most a stream can hold: every sector the file has (olefile keeps the FAT to
+        the sectors in the file)."""
+        return len(self.fat) * self.sectorsize
+
+    def _open(self, start, size=olefile.olefile.UNKNOWN_SIZE, force_FAT=False):  # noqa: N803
+        if size != olefile.olefile.UNKNOWN_SIZE and size > self.capacity:
+            raise WorkbookError(STREAM_TOO_LARGE)
+        return super()._open(start, size, force_FAT)
+
+
+HEADER_BYTES = 512
+STREAM_TOO_LARGE = "corrupt (a stream larger than the file)"
+
+
+def open_ole(source: Path | bytes) -> OleFile:
+    """A compound file, from a path or from bytes, once its header's FAT fits in it: olefile
+    reads and concatenates every FAT sector the header names, a DIFAT loop included."""
+    if isinstance(source, bytes):
+        head, size = source[:HEADER_BYTES], len(source)
+    else:
+        with source.open("rb") as fh:
+            head = fh.read(HEADER_BYTES)
+        size = source.stat().st_size
+    if len(head) < HEADER_BYTES:
+        raise WorkbookError("corrupt (truncated header)")
+    shift = struct.unpack_from("<H", head, 0x1E)[0]
+    fat_sectors = struct.unpack_from("<I", head, 0x2C)[0]
+    if shift not in (9, 12):
+        raise WorkbookError("corrupt (bad sector size)")
+    if fat_sectors > max(size - HEADER_BYTES, 0) // (1 << shift) + 1:
+        raise WorkbookError("corrupt (FAT larger than the file)")
+    ole = OleFile(io.BytesIO(source) if isinstance(source, bytes) else str(source))
+    ole.container_bytes = size
+    return ole
+
+
+def _from_ole(ole: OleFile, root: list[str]) -> list[tuple[str, str, str]] | None:
     """The modules of an OLE container's VBA project at `root`; None without one."""
     if ole.exists("EncryptedPackage"):
         raise WorkbookError("encrypted")
@@ -360,7 +440,7 @@ def _from_zip(path: Path) -> list[tuple[str, str, str]] | None:
             raise WorkbookError(f"VBA project over {MAX_VBA_PART_BYTES:,} bytes")
     if not data.startswith(olefile.MAGIC):
         raise WorkbookError("the VBA project is not an OLE file")
-    with olefile.OleFileIO(io.BytesIO(data)) as ole:
+    with open_ole(data) as ole:
         return _from_ole(ole, [])
 
 
@@ -374,7 +454,7 @@ def parse_workbook(path: Path) -> Workbook | None:
         if head.startswith(ZIP_MAGIC):
             modules = _from_zip(path)
         elif head == olefile.MAGIC:
-            with olefile.OleFileIO(str(path)) as ole:
+            with open_ole(path) as ole:
                 modules = _from_ole(ole, [OLE_ROOT])
         else:
             return None  # neither a package nor an OLE file: no VBA project to read

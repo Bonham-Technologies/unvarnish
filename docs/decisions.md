@@ -4179,12 +4179,19 @@ buried.
 - **Limits:** 64 MB per workbook on disk and per VBA part, 1 MB for `[Content_Types].xml`
   and the decompressed `dir` stream, 1 MB per module, 5 MB for a project's source (split's
   own file limit; counted both as decompressed, `Attribute` lines included, and as shown, so
-  modules of nothing but `Attribute` lines cannot add up to unbounded work), 31-character
-  module names that must be VBA identifiers (letters, digits, `_`, Unicode letters allowed),
-  no two names equal ignoring case. Decompression checks every chunk and stops at the limit,
-  so a crafted container costs at most the limit. A compound file olefile cannot parse is
-  "corrupt", listed with its reason, like a broken zip. *Cost if wrong:* a real project past
-  a limit is listed under "Not analysed" with the limit named.
+  modules of nothing but `Attribute` lines cannot add up to unbounded work), 10,000 modules,
+  31-character module names that must be VBA identifiers (letters, digits, `_`, Unicode
+  letters allowed), no two names equal ignoring case, no two modules naming one stream. The
+  compound file is guarded before and while olefile reads it, since olefile only logs these
+  defects and reads on: a header that names more FAT sectors than the file holds is refused
+  before olefile opens it, and any stream (the directory's, the MiniFAT, the mini stream, a
+  module's) declared larger than the file's sectors is refused before it is read, so a
+  looped sector chain cannot be followed past the file's size. The streams one project reads
+  count against its container's own size. Decompression checks every chunk and stops at the
+  limit. So a crafted container costs memory of the order of its own size plus the limits,
+  and work bounded by them. A compound file olefile cannot parse is "corrupt", listed with
+  its reason, like a broken zip. *Cost if wrong:* a real project past a limit is listed
+  under "Not analysed" with the limit named.
 - **No prompt version bump.** A VBA unit's extract prompt names the module and its lines
   (`module Module1, lines 1-9 of the module`), and the rollup labels the unit with its
   module; both branches run only for VBA units. A test pins the hash of every system prompt

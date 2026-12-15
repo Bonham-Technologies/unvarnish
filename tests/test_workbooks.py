@@ -463,8 +463,9 @@ def test_no_cell_reaches_any_prompt_artifact_document_or_ask(wb_tool):
 
     findings = (ctx.paths.docs / "findings.md").read_text(encoding="utf-8")
     assert "book.xlsm, Module1, line 1" in findings
-    not_analysed = findings.split("## Not analysed", 1)[1]
-    assert "broken.xlsm: VBA macros not read (corrupt" in not_analysed
+    not_analysed = findings.split("## Not analysed", 1)[1].split("\n## ", 1)[0]
+    notes = not_analysed.split("Measurement notes:", 1)[1]
+    assert "\n- broken.xlsm: VBA macros not read (corrupt" in notes
 
     exported = load_findings(ctx.paths)
     rows = list(csv.DictReader(io.StringIO(csv_text(exported))))
@@ -567,7 +568,7 @@ def test_evidence_location(ev, shown):
 # workbook (a manifest, a lockfile, an ignore file, a test file parsed by its grammar) or a
 # read of the analysis's own artifacts and prompts.
 RAW_READS_ALLOWED = {
-    "analysis/workbooks.py": 3,  # the seam itself, and the 8-byte signature
+    "analysis/workbooks.py": 4,  # the seam itself; the 8-byte signature; the OLE header
     "analysis/notebooks.py": 1,  # a notebook's JSON, by suffix
     "analysis/advisories.py": 1, "analysis/delta.py": 1, "analysis/eol.py": 1,
     "analysis/dependencies.py": 1,  # manifests by name
@@ -687,3 +688,118 @@ def test_sensitive_fields_in_a_workbook_name_their_module(tmp_path):
     assert (row.vba_module, row.line) == ("ThisWorkbook", 2)
     assert "vba_module" not in other.model_dump()
     assert _where_fields([row, other]) == ["book.xlsm, ThisWorkbook, line 2", "a.sql:11"]
+
+
+# --- hostile compound files (QC) -----------------------------------------------------------------
+
+def _dir_entry_offset(data: bytes, name: str) -> int:
+    """The offset of the named directory entry in a fixture's compound file."""
+    key = name.encode("utf-16-le") + b"\0\0"
+    i = data.find(key)
+    assert i >= 0 and (i - 512) % 128 == 0, name
+    return i
+
+
+def _fat_sector(data: bytes) -> int:
+    return struct.unpack_from("<I", data, 0x4C)[0]  # DIFAT[0]: the first FAT sector
+
+
+def _looped(data: bytes, entry: str, size: int) -> bytes:
+    """`data` with `entry` declared `size` bytes long and starting at the FAT's own sector,
+    whose FAT entry is made to point at itself: a sector chain that never ends."""
+    out = bytearray(data)
+    fat = _fat_sector(data)
+    at = _dir_entry_offset(data, entry)
+    struct.pack_into("<II", out, at + 116, fat, size)
+    struct.pack_into("<I", out, (fat + 1) * 512 + 4 * fat, fat)
+    return bytes(out)
+
+
+def _peak_bytes(fn) -> int:
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        fn()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("entry", ["Module1", "Root Entry"])
+@pytest.mark.parametrize("container", ["xls", "xlsm"])
+def test_a_looped_sector_chain_with_an_inflated_size_is_refused_cheaply(tmp_path, entry,
+                                                                         container):
+    """olefile only logs a stream declared larger than its file, then follows the chain round
+    its loop for as many bytes as declared: the reader refuses such a stream before reading
+    it, so a 17 KB workbook cannot claim 32 MB of memory."""
+    declared = 32_000_000
+    if container == "xls":
+        data = write_xls(tmp_path / "whole.xls").read_bytes()
+        path = tmp_path / "looped.xls"
+        path.write_bytes(_looped(data, entry, declared))
+    else:
+        import zipfile
+
+        from tests.vba_fixtures import vba_bin
+
+        path = tmp_path / "looped.xlsm"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("xl/vbaProject.bin", _looped(vba_bin(), entry, declared))
+    start = time.monotonic()
+    peak = _peak_bytes(lambda: workbook_problem(path))
+    assert peak < 8_000_000, peak
+    assert time.monotonic() - start < 5
+    assert load_workbook(path) is None
+    assert "corrupt" in workbook_problem(path)
+    assert read_file_text(path) == ""
+
+
+def test_a_fat_larger_than_its_file_is_refused_before_olefile_reads_it(tmp_path):
+    """A header may claim more FAT sectors than the file holds, with a DIFAT chain that loops:
+    olefile would read and concatenate FAT sectors for every one of them."""
+    data = bytearray(write_xls(tmp_path / "whole.xls").read_bytes())
+    fat = _fat_sector(bytes(data))
+    num_fat = 3000
+    struct.pack_into("<I", data, 0x2C, num_fat)
+    struct.pack_into("<II", data, 0x44, fat, (num_fat - 109 + 126) // 127)
+    path = tmp_path / "bigfat.xls"
+    path.write_bytes(bytes(data))
+    assert "corrupt (FAT larger than the file)" == workbook_problem(path)
+
+
+def test_modules_naming_one_stream_refuse_the_workbook(tmp_path):
+    """Two modules whose streams are one (in any case) would read it twice: with many of them
+    and a source offset at the stream's end, that is unbounded work for an empty view."""
+    import zipfile
+
+    from tests.vba_fixtures import _rec, dir_stream, vba_entries
+
+    mods = [("Module1", "std", MODULE1), ("Module2", "std", "Sub B()\nEnd Sub\n")]
+    entries = vba_entries(mods)
+    d = dir_stream(mods, unicode_names=False)
+    d = d.replace(_rec(0x1A, b"Module2"), _rec(0x1A, b"MODULE1"))
+    entries[0] = (entries[0][0], compress(d))
+    path = tmp_path / "shared.xlsm"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("xl/vbaProject.bin", cfb(entries))
+    assert "two modules with one stream" in workbook_problem(path)
+
+
+def test_a_project_with_too_many_modules_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(workbooks, "MAX_MODULES", 2)
+    mods = [(f"M{i}", "std", "Sub A()\nEnd Sub\n") for i in range(3)]
+    path = write_package(tmp_path / "many.xlsm", modules=mods)
+    assert "more than 2 modules" in workbook_problem(path)
+
+
+def test_stream_reads_count_toward_a_budget_no_larger_than_the_container(tmp_path,
+                                                                        monkeypatch):
+    """Every stream byte read counts, whatever it decompresses to: the project cannot read
+    more than its container holds."""
+    mods = [(f"M{i}", "std", "Sub A()\nEnd Sub\n") for i in range(3)]
+    path = write_package(tmp_path / "budget.xlsm", modules=mods)
+    assert load_workbook(path) is not None
+    monkeypatch.setattr(workbooks, "MAX_STREAM_READ_BYTES", 60)
+    path2 = write_package(tmp_path / "budget2.xlsm", modules=mods)
+    assert "VBA project streams over 60 bytes" in workbook_problem(path2)
