@@ -191,3 +191,29 @@ def test_route_handler_sentence_agrees_in_number(routes, verb, pronoun):
     text = _routes_summary([SimpleNamespace(path="a.js")] * routes, 25)
     assert f" {verb} no authentication identifier" in text
     assert f"near {pronoun}." in text
+
+
+def test_one_hidden_path_carries_not_carry(tmp_path):
+    """UNVAR-151: "1 path carry zero-width characters" read as a slip."""
+    from tests.test_scanner_hidden_text import ZWSP, _run
+    out = _run(tmp_path, {f"a{ZWSP}b.py": "x = 1\n"})
+    summaries = [f.summary for f in out if f.tags and "path_zero_width" in " ".join(f.tags)
+                 or "directory or file name" in f.summary]
+    assert summaries, [f.summary for f in out]
+    assert summaries[0].startswith("1 path carries zero-width characters")
+    out2 = _run(tmp_path / "two", {f"a{ZWSP}b.py": "x = 1\n", f"c{ZWSP}d.py": "y = 2\n"})
+    two = [f.summary for f in out2 if "directory or file name" in f.summary]
+    assert two and two[0].startswith("2 paths carry zero-width characters")
+
+
+def test_by_the_numbers_says_one_line_for_a_one_line_file(engagement, tmp_path):
+    from tests.test_render import _render
+    from unvarnish.phases.ingest import ingest_tool
+
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "app.py").write_text("x = 1\n")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    doc, _ = _render(engagement, "pile")
+    assert "| Largest source file | `app.py` (1 line) |" in doc
+    assert "(1 lines)" not in doc

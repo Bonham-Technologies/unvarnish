@@ -14,6 +14,7 @@ from unvarnish.model.base import (
     CompletionRequest,
     Message,
     ModelRefusal,
+    native_schema_fits,
 )
 from unvarnish.model.reasoning import (
     ReasoningOnlyError,
@@ -89,6 +90,39 @@ def _strictify(node: Any, *, names: bool = False) -> Any:
 def strict_schema(model_cls: type[BaseModel]) -> dict:
     """Pydantic schema made strict: no extra properties, every property required, no defaults."""
     return _strictify(model_cls.model_json_schema())
+
+
+def schema_properties(schema: dict) -> int:
+    """Properties in every object of `schema`, with each `$ref` inlined where it is used: the
+    size of the grammar a server compiles from it. A definition that refers to itself is
+    counted once per use (recursive schemas are not sent)."""
+    defs = {**schema.get("definitions", {}), **schema.get("$defs", {})}
+
+    def walk(node: Any, seen: tuple[str, ...]) -> int:
+        if isinstance(node, list):
+            return sum(walk(x, seen) for x in node)
+        if not isinstance(node, dict):
+            return 0
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            name = ref.rsplit("/", 1)[-1]
+            return 0 if name in seen or name not in defs else walk(defs[name], (*seen, name))
+        props = node.get("properties")
+        n = len(props) if isinstance(props, dict) else 0
+        children = (list(props.values()) if isinstance(props, dict) else []) + [
+            v for k, v in node.items() if k not in ("properties", "$defs", "definitions")]
+        return n + sum(walk(v, seen) for v in children)
+
+    return walk(schema, ())
+
+
+def native_mode(backend: Backend, model_cls: type[BaseModel]) -> bool:
+    """Whether `model_cls`'s schema goes to the server as native structured output: the
+    backend enforces schemas and, when it knows a size its server rejects (Anthropic,
+    UNVAR-200), the schema is within it. Otherwise it goes in the prompt from the start,
+    with no rejected call first."""
+    return (backend.capabilities.json_schema
+            and native_schema_fits(backend, strict_schema(model_cls)))
 
 
 def extract_json(text: str) -> str:
@@ -224,9 +258,13 @@ def complete_structured[T: BaseModel](
     """Attempt, retry with the validation error, then a repair call. Raises after the third.
 
     When the backend rejects the schema itself (a grammar too large to compile), the whole
-    conversation is retried once in JSON-in-prompt mode, which has no such limit."""
+    conversation is retried once in JSON-in-prompt mode, which has no such limit. A schema
+    the backend already knows to be too large goes in the prompt from the start (UNVAR-200)."""
     req = escape_request(req)
-    native = backend.capabilities.json_schema
+    native = native_mode(backend, model_cls)
+    if not native and backend.capabilities.json_schema:
+        log.info("%s: %s schema is over the backend's size limit; sending it in the prompt "
+                 "instead of as native structured output", backend.name, model_cls.__name__)
     try:
         return _complete_structured(backend, req, model_cls, native=native)
     except BackendError as exc:
@@ -255,7 +293,7 @@ def first_request(backend: Backend, req: CompletionRequest,
     `native=False` gives the JSON-in-prompt form sent after the server rejects a schema."""
     req = escape_request(req)
     if native is None:
-        native = backend.capabilities.json_schema
+        native = native_mode(backend, model_cls)
     return _base_request(req, model_cls, strict_schema(model_cls), native=native)
 
 

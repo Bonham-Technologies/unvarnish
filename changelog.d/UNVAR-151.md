@@ -1,0 +1,1 @@
+- Fixed copy slips in generated documents: "1 path carries" for a single hidden-character path, a comparison header that says no prose was written when no model ran, the findings Secrets row labelled as the secrets scanner's count, and "(1 line)" in By the numbers. Scans rerun once. (UNVAR-151)
