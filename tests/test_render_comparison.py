@@ -1,13 +1,14 @@
 from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_render_documents import _phases
-from unvarnish.artifacts import read_artifact
+from unvarnish.artifacts import read_artifact, write_artifact
 from unvarnish.model.base import BackendError
 from unvarnish.model.budget import BudgetTracker
 from unvarnish.phases.base import PhaseRunner, PhaseStatus, build_context
-from unvarnish.phases.compare import run_comparison
+from unvarnish.phases.compare import EngagementContext, RenderComparisonPhase, run_comparison
 from unvarnish.phases.ingest import ingest_tool
 from unvarnish.render.comparison import integration_diagram
 from unvarnish.render.prose import BLOCKS
+from unvarnish.schemas.comparison import Comparison
 from unvarnish.schemas.render import RenderState
 
 
@@ -84,3 +85,23 @@ def test_integration_diagram_caps_rows():
     assert len([n for n in d.nodes if n.kind == "external"]) == 10
     assert d.note and "10 most shared of 50" in d.note
     assert len(d.edges) == 10
+
+
+def test_comparison_omits_the_integration_diagram_when_there_is_nothing_to_draw(
+        engagement, synthetic_repo):
+    """UNVAR-150: an empty map left a bare `flowchart LR` block, an image with no content."""
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub)
+    run_comparison(engagement, backend=stub)
+    assert "unvarnish-diagram: integration" in engagement.comparison_doc.read_text()
+    cmp = read_artifact(engagement.comparison_file, Comparison).data
+    write_artifact(engagement.comparison_file, cmp.model_copy(update={"integration_map": []}),
+                   produced_by="compare", inputs_hash="x")
+    results = RenderComparisonPhase(stub).run(
+        EngagementContext(engagement=engagement, budget=BudgetTracker(None)))
+    assert results.status == PhaseStatus.ok
+    doc = engagement.comparison_doc.read_text()
+    assert "## 3. Integration and data map" in doc
+    assert "| — | — | — | No stores or external systems identified |" in doc
+    assert "unvarnish-diagram: integration" not in doc
+    assert "```mermaid" not in doc
