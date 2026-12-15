@@ -1,0 +1,1 @@
+- Added a docs-drift test that fails any `changelog.d/` fragment that is not exactly one `- ` list line. (UNVAR-153)
