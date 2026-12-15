@@ -1,6 +1,7 @@
 from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_render_documents import _phases
 from unvarnish.artifacts import read_artifact, write_artifact
+from unvarnish.export.markdown import prepare_markdown
 from unvarnish.model.base import BackendError
 from unvarnish.model.budget import BudgetTracker
 from unvarnish.phases.base import PhaseRunner, PhaseStatus, build_context
@@ -9,6 +10,7 @@ from unvarnish.phases.ingest import ingest_tool
 from unvarnish.render.comparison import integration_diagram
 from unvarnish.render.prose import BLOCKS
 from unvarnish.schemas.comparison import Comparison
+from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.render import RenderState
 
 
@@ -87,13 +89,23 @@ def test_integration_diagram_caps_rows():
     assert len(d.edges) == 10
 
 
+def _exported(engagement, image_dir) -> str:
+    """The comparison as the export prepares it: marked diagrams become images."""
+    diagrams = read_artifact(engagement.comparison_diagrams, DiagramSet).data.diagrams
+    out, failures = prepare_markdown(engagement.comparison_doc.read_text(), diagrams, image_dir,
+                                     render=lambda dot, fmt: b"<svg/>")
+    assert failures == []
+    return out
+
+
 def test_comparison_omits_the_integration_diagram_when_there_is_nothing_to_draw(
-        engagement, synthetic_repo):
+        engagement, synthetic_repo, tmp_path):
     """UNVAR-150: an empty map left a bare `flowchart LR` block, an image with no content."""
     stub = _compare_stub()
     _two_tools(engagement, synthetic_repo, stub)
     run_comparison(engagement, backend=stub)
     assert "unvarnish-diagram: integration" in engagement.comparison_doc.read_text()
+    assert "![Integration map" in _exported(engagement, tmp_path / "before")
     cmp = read_artifact(engagement.comparison_file, Comparison).data
     write_artifact(engagement.comparison_file, cmp.model_copy(update={"integration_map": []}),
                    produced_by="compare", inputs_hash="x")
@@ -105,3 +117,4 @@ def test_comparison_omits_the_integration_diagram_when_there_is_nothing_to_draw(
     assert "| — | — | — | No stores or external systems identified |" in doc
     assert "unvarnish-diagram: integration" not in doc
     assert "```mermaid" not in doc
+    assert "![" not in _exported(engagement, tmp_path / "after")
