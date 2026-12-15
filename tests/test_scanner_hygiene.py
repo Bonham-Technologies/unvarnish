@@ -134,3 +134,94 @@ def test_handler_evidence_with_a_secret_is_redacted(engagement: Engagement, tmp_
     empty = next(f for f in out.findings if f.title == "Swallowed errors")
     assert empty.evidence[0].excerpt.startswith("catch (")
     assert all(TODO_TOKEN not in (e.excerpt or "") for e in empty.evidence)
+
+
+# --- UNVAR-202: bearer tokens and key body lines never reach TODO or handler evidence ---
+def test_bearer_token_on_a_todo_line_is_masked_in_json_and_findings_md(
+        engagement: Engagement, tmp_path: Path):
+    from tests.test_render_documents import _stub
+    from unvarnish.model.budget import BudgetTracker
+    from unvarnish.phases.base import PhaseRunner
+    from unvarnish.phases.extract import ExtractPhase
+    from unvarnish.phases.render import RenderPhase
+    from unvarnish.phases.rollup_modules import RollupModulesPhase
+    from unvarnish.phases.rollup_tool import RollupToolPhase
+    from unvarnish.phases.split import SplitPhase
+    from unvarnish.phases.verify import VerifyPhase
+
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "a.py").write_text(
+        f"# HACK Authorization: Bearer {TODO_TOKEN}\n"
+        f'# TODO curl -H "Authorization: bearer {TODO_TOKEN}"\nx = 1\n', encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile", budget=BudgetTracker(None))
+    stub = _stub()
+    phases = [InventoryPhase(), GitPhase(), ScanPhase(), SplitPhase(),
+              ExtractPhase(backend=stub), RollupModulesPhase(backend=stub),
+              RollupToolPhase(backend=stub), VerifyPhase(backend=stub),
+              RenderPhase(backend=stub)]
+    assert all(r.status == PhaseStatus.ok for r in PhaseRunner(phases).run(ctx))
+    out = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+    todo = next(f for f in out.findings
+                if f.title == "High density of TODO/FIXME/HACK markers")
+    assert [e.excerpt for e in todo.evidence] == [
+        "# HACK Authorization: Bearer …[redacted]",
+        '# TODO curl -H "Authorization: bearer …[redacted]"']
+    for path in (ctx.paths.scanner_findings, ctx.paths.findings_doc):
+        assert TODO_TOKEN[:8] not in path.read_text(encoding="utf-8")
+
+
+def test_bearer_token_on_a_handler_line_is_masked(engagement: Engagement, tmp_path: Path):
+    jwt = "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxIn0." + TODO_TOKEN  # built from pieces
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "b.js").write_text(
+        f'try {{ f(); }} catch ({{ h = "Bearer {jwt}" }}) {{}}\n', encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    out = _scan(engagement, "pile")
+    empty = next(f for f in out.findings if f.title == "Swallowed errors")
+    assert empty.evidence[0].excerpt == 'catch ({ h = "Bearer …[redacted]" }) {}'
+
+
+def test_a_word_after_bearer_on_a_todo_line_is_kept():
+    from unvarnish.scanners.hygiene import _excerpt
+    assert _excerpt("# TODO switch to Bearer authentication") == \
+        "# TODO switch to Bearer authentication"
+    assert _excerpt("# TODO bearer tokens expire") == "# TODO bearer tokens expire"
+
+
+KEY_HEADER = "-----BEGIN RSA " + "PRIVATE KEY-----"  # built from pieces
+KEY_END = "-----END RSA " + "PRIVATE KEY-----"
+# Base64 body lines that match TODO_RE by chance: `/XXX+`, `+HACK/`, `/TODO+`.
+KEY_BODY = ["MIIEowIBAAKCAQEA" + "/XXX+q1w2e3r4t5y6u7i8o9p0aAsSdDfFgGhHjJkKlLzZ",
+            "xXcCvVbBnNmM1q2w3e4r5t6y7u8i9o0p" + "+HACK/aAsSdDfFgGhHjJkKlLzZx",
+            "Qw3e4R5t6Y7u8I9o0P" + "/TODO+zZxXcCvVbBnNmMqQwWeErRtTyYuUiIoOpP=="]
+
+
+def test_key_body_lines_are_never_todo_evidence(engagement: Engagement, tmp_path: Path):
+    from unvarnish.scanners.hygiene import todo_lines
+    text = "\n".join(['KEY = """' + KEY_HEADER, *KEY_BODY, KEY_END + '"""',
+                      "# TODO rotate this key", "x = 1"]) + "\n"
+    assert todo_lines(text) == [(6, "# TODO rotate this key")]
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "k.py").write_text(text, encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    out = _scan(engagement, "pile")
+    todo = next(f for f in out.findings
+                if f.title == "High density of TODO/FIXME/HACK markers")
+    assert [e.line_start for e in todo.evidence] == [6]
+    assert "count:1" in todo.tags
+    assert all(line[:16] not in (e.excerpt or "") for e in todo.evidence for line in KEY_BODY)
+
+
+def test_key_body_lines_after_a_header_with_no_end_are_never_todo_evidence():
+    from unvarnish.scanners.hygiene import todo_lines
+    assert todo_lines("\n".join(["# TODO one", KEY_HEADER, *KEY_BODY])) == [(1, "# TODO one")]
+
+
+def test_a_one_line_key_does_not_hide_the_todo_lines_below_it():
+    from unvarnish.scanners.hygiene import todo_lines
+    one = f'KEY = "{KEY_HEADER}\\n{KEY_BODY[0]}\\n{KEY_END}"'
+    assert todo_lines(f"{one}\n# TODO two\n") == [(2, "# TODO two")]

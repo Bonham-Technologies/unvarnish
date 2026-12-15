@@ -90,6 +90,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   or `\r\n` (either escaped once or twice); another separator (a lone `\r`, `|`, `<br>`)
   leaves it judged by the next line, so it can stay in clear. The secrets scanner itself
   still reports a key by its header only: a body committed without one is no finding.
+- [UNVAR-202] TODO and swallowed-error excerpts (`hygiene`) mask a token after `Bearer `
+  (any case, 8 or more of `A-Za-z0-9._~+/=-`) as `Bearer …[redacted]`; a letters-only word
+  under 20 characters after it ("bearer authentication") is read as prose and kept, so a
+  short letters-only token shows. A token split from `Bearer` by a quote or concatenation
+  (`"Bearer " + "..."`) is not masked by this rule. Elsewhere in free text (model output, other
+  scanners' excerpts) a bearer token is masked only where another rule reaches it. A TODO
+  marker is looked for only outside private keys: from any `-----BEGIN ... PRIVATE KEY-----`
+  header, reported or not, through its `-----END` line, or to the end of the file when no END
+  follows, so a real TODO below a header with no END is not counted.
 
 - [UNVAR-179] Reasoning models: only a think block at the start of a reply is split off; a
   template-opened block (a bare `</think>`) before a prose reply (render prose, `ask`) stays

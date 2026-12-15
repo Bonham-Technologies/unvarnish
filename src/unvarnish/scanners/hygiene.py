@@ -13,7 +13,7 @@ from unvarnish.analysis.testquality import (
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
-from unvarnish.scanners.secrets import redact_text
+from unvarnish.scanners.secrets import mask_key_blocks, redact_text
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.schemas.scan import SuiteQuality
 from unvarnish.util.plural import plural
@@ -36,6 +36,12 @@ MAX_EVIDENCE = 20  # TODO and swallowed-error evidence; assertion_free has `max_
 NAME_CHARS = 80  # a test's name as cited in an assertion_free note
 UNNAMED = "<unnamed>"  # a test whose name is empty, such as `it("", ...)`
 EXCERPT_CHARS = 120
+# A bearer token on a TODO or handler line (`# HACK Authorization: Bearer ...`), which no
+# secrets rule knows by its shape (UNVAR-202). A letters-only word under 20 characters after
+# "bearer" is prose ("bearer authentication", "bearer tokens"), not a token, and is kept.
+BEARER_RE = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
+BEARER_WORD_CHARS = 20
+BEARER_MASK = "…[redacted]"
 
 EMPTY_HANDLER_PATTERNS: dict[str, re.Pattern[str]] = {
     "python": re.compile(r"^\s*except(?:\s+[\w.(), ]+)?\s*:\s*\n\s*pass\b", re.MULTILINE),
@@ -58,16 +64,26 @@ def _pyproject_has_linter(ctx: ScanContext) -> bool:
 
 
 
+def _mask_bearer(m: re.Match[str]) -> str:
+    token = m.group(2)
+    if token.isalpha() and len(token) < BEARER_WORD_CHARS:
+        return m.group(0)
+    return m.group(1) + BEARER_MASK
+
+
 def _excerpt(text: str) -> str:
-    """A stored excerpt: redacted as a scanner excerpt is, then cut (UNVAR-198). A TODO line
-    can hold the credential it asks to rotate."""
-    return redact_text(text.strip())[:EXCERPT_CHARS]
+    """A stored excerpt: redacted as a scanner excerpt is, bearer tokens masked, then cut
+    (UNVAR-198, UNVAR-202). A TODO line can hold the credential it asks to rotate."""
+    return BEARER_RE.sub(_mask_bearer, redact_text(text.strip()))[:EXCERPT_CHARS]
 
 
 def todo_lines(text: str) -> list[tuple[int, str]]:
     """(line number, line) for TODO/FIXME/HACK lines. Lines split on newlines only, so form
-    feeds and Unicode line separators do not shift numbers away from the editor's."""
-    return [(n, line) for n, line in enumerate(text.split("\n"), start=1)
+    feeds and Unicode line separators do not shift numbers away from the editor's. Private
+    key material is masked first, from each header through its END line or to the end of
+    the text (UNVAR-202): a base64 body line can match a marker by chance (`/XXX+`), and is
+    never a TODO."""
+    return [(n, line) for n, line in enumerate(mask_key_blocks(text).split("\n"), start=1)
             if TODO_RE.search(line)]
 
 class HygieneScanner:
