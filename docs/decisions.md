@@ -2158,6 +2158,22 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   over the instruction. *Cost if wrong:* a continued `ENV` with an unrelated multi-line value
   loses its excerpts; the file and line still say where to look.
 
+- **Residual secret gaps closed after UNVAR-156 and UNVAR-157 (UNVAR-171).** A Compose URL
+  password under a secret-named key carries the key, so its excerpt is cut after the key (or
+  withheld when the key is escaped), as a Dockerfile one already was: the words around the URL
+  are that key's value too. A legacy `ENV "KEY" value` drops one pair of matching quotes from
+  the key, as Docker's word processing does, so a quoted secret name is reported. A plain
+  word after `KEY=value` in an `ARG` (not itself a secret name) withholds the instruction,
+  as the mixed `ENV` form does, since it may be the rest of that value. A value starting
+  `sk.` under a `public_names` key is a Mapbox secret token and is reported; `pk.` stays
+  public. `localhost` and `*.localhost` no longer make a docs-directory URL password a low
+  documentation example: a real development password works there; in prose and comments
+  it is still a placeholder host (UNVAR-194). A `language_region` file name made of config
+  words (`i18n/my_pg.yml`) still reads as a translation, documented rather than tightened,
+  because lowercase `en_us.json` is real. *Cost if wrong:* an `ARG` that declares a plain name
+  after a pair (`ARG VERSION=1 B NPM_TOKEN`) loses its excerpt; a docs sample on `localhost`
+  is rated critical rather than low.
+
 ## CI pipeline rules in deployment_exposure (UNVAR-137)
 
 - **New rules in `deployment_exposure`, not a new scanner or binary (owner's choice, option

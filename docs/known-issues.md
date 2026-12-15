@@ -560,8 +560,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Dockerfile `ENV` or `ARG` hit whose parse is ambiguous: a bare word after `KEY=value` in
   an `ENV` (which Docker refuses; the words after the first bare key are read as its value,
   and a secret-named or URL-password `K=V` among them is reported too),
-  a word after a bare secret-named `ARG` name or an empty `X=` (Docker reads it as another
-  name, but it may be the value meant),
+  a word after a bare secret-named `ARG` name or an empty `X=`, or a plain word after
+  `X=value` in an `ARG` (Docker reads it as another name, but it may be the value meant, or
+  the rest of it, UNVAR-171),
   a word, quoted value or legacy-form value that runs across a continued line (an escaped
   space or tab, NBSP, `\v` or `\f` at the line break joins the words), and an
   instruction with a quote or backslash that is read without shlex (over 64 KB, or an
@@ -627,16 +628,21 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Three-letter languages (`locales/fil.yml`) and variant tags (`de-DE-1996`) are read as
   config too. The other way, a config file in such a directory counts as a translation when
   it is named with a language code (`i18n/it.yml`), ends in one (`config.de.yml`,
-  `config-eu.yml`, `tls-ca.yml`), or sits in a folder named like one, which includes a
+  `config-eu.yml`, `tls-ca.yml`), is a language and region pair made of config words
+  (`i18n/my_pg.yml` reads as Burmese in Papua New Guinea, `lang/is_ci.yml` as Icelandic in
+  Côte d'Ivoire), or sits in a folder named like one, which includes a
   `lang/` tree of programming languages (`lang/cs/config.yml`, `lang/pl/secrets.yml`);
-  its unquoted secrets are then missed. In
+  its unquoted secrets are then missed (UNVAR-171 kept this: a lowercase `en_us.json` is a
+  real translation, so case cannot tell them apart). In
   a YAML file only, a camelCase key
   ending in `Secret` (`clientSecret` included) or a dotted or bare `secret` key whose value
   reads as a Kubernetes object name (lowercase words joined by `-` or `.`, none a run of 8
   or more characters mixing letters and digits) is not reported, so a passphrase such as
   `correct-horse-battery` under such a key is missed; `JWT_SECRET` and `client_secret` are
   read as before. A key holding a `public_names` entry
-  (`ANON_KEY`, `PUBLISHABLE`, `FIREBASE_API_KEY`, ...) is never reported by these rules;
+  (`ANON_KEY`, `PUBLISHABLE`, `FIREBASE_API_KEY`, ...) is never reported by these rules,
+  unless its value is a Mapbox secret token (`sk.`, UNVAR-171), so another vendor's secret
+  filed under a public name is missed;
   the list is `client_exposure`'s default, and a list set in `engagement.yaml` does not
   change it. The two-line Kubernetes `env` form is reported only in a list whose parent
   key holds `env` (`env`, `extraEnv`, `environment`) or whose parent is not known, so a
@@ -644,10 +650,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `parameters:` list is missed, and a list under a key the tracker cannot read (quoted
   with spaces, templated) is read as an env list; the one-line flow form is read wherever
   it is. A URL password on a reserved example host (`example.com`, `.example`, `.test`,
-  `.invalid`, `localhost`) in a `docs/`, `doc/` or `documentation/` directory is low
+  `.invalid`; not `localhost`, the reader's own machine, since UNVAR-171) in a `docs/`,
+  `doc/` or `documentation/` directory is low
   severity, unless the same value is also found outside one, in the working tree or in git
   history; in a README or a Markdown, reStructuredText or AsciiDoc file it is not reported
-  (UNVAR-194, below).
+  (UNVAR-194, below). Every file in such a directory, at any depth, counts as
+  documentation, config included (`docs/.env`, `src/doc/settings.yaml`): a credential there
+  on an example host that a real service accepts (an internal `.test` domain) is rated low
+  (UNVAR-171 left this open: which file kinds are documentation is a choice to make).
 - [UNVAR-117] File names are checked from the census, so a directory is seen only through
   the files in it: an empty directory with a hidden character in its name is not reported.
   Gitignored files and tool caches are not checked, and runs of variation selectors or

@@ -1635,3 +1635,86 @@ def test_long_mixed_and_continued_env_lines_stay_linear(tmp_path: Path):
     assert {e.path for e in rules["dockerfile_secret_literal"].evidence} >= {
         "mixed/Dockerfile", "arg/Dockerfile", "cont/Dockerfile"}
     assert O1[:8] not in _blob(findings, notes)
+
+
+# --- UNVAR-171: residual gaps left by UNVAR-156 -----------------------------------------------
+
+def _shows_none(findings, notes, *secrets: str) -> bool:
+    """No 4-character window of any secret appears in what a reader sees or in the artifact."""
+    shown = "\n".join([f.summary for f in findings] + notes + [
+        f"{e.excerpt}\n{e.note}" for f in findings for e in f.evidence])
+    blob = _blob(findings, notes)
+    return not any(s[i:i + 4] in text for s in secrets for i in range(len(s) - 3)
+                   for text in (shown, blob))
+
+
+@pytest.mark.parametrize("environment", [
+    # a secret-named key whose value holds a URL: the words before the URL are its value too
+    f'      "DB_PASS\\u0057ORD": "{O1} postgres://u:{O2}@h/db"\n',
+    f'      - "DB_TOK\\x45N={O1} postgres://u:{O2}@h/db"\n',
+    f'      "DB_PASS\\u0057ORD": "postgres://{O1}:{O2}@h/db"\n',
+], ids=["escaped-name", "escaped-list-name", "escaped-name-user"])
+def test_a_compose_url_password_under_a_secret_named_key_is_cut_at_the_key(
+        tmp_path: Path, environment: str):
+    """UNVAR-171 (1): a URL hit under a secret-named key carries the key, so its excerpt is
+    cut after the key (or withheld when the key is written with escapes), never the line."""
+    compose = f"services:\n  a:\n    image: x\n    environment:\n{environment}"
+    findings, notes = _scan(tmp_path, {"docker-compose.yml": compose})
+    (e,) = _by_rule(findings)["compose_literal_password"].evidence
+    assert e.excerpt == "[line redacted]", e.excerpt
+    assert _shows_none(findings, notes, O1, O2)
+
+
+def test_a_compose_url_password_under_a_plain_secret_key_keeps_its_excerpt(tmp_path: Path):
+    compose = (f"services:\n  a:\n    image: x\n    environment:\n"
+               f"      DB_PASSWORD: {O1} postgres://u:{O2}@h/db\n"
+               f"      LINK: postgres://u:{O3}@h/db\n")
+    findings, notes = _scan(tmp_path, {"docker-compose.yml": compose})
+    excerpts = {e.line_start: e.excerpt
+                for e in _by_rule(findings)["compose_literal_password"].evidence}
+    assert excerpts[5].startswith("DB_PASSWORD: …[redacted"), excerpts
+    # a key that names no secret still shows the URL, its password masked
+    assert excerpts[6].startswith("LINK: postgres://u:…[redacted"), excerpts
+    assert _shows_none(findings, notes, O1, O2, O3)
+
+
+@pytest.mark.parametrize("instruction", [
+    f'ENV "DB_PASSWORD" {O1}\n',
+    f"ENV 'DB_PASSWORD' {O1} {O2}\n",
+    f'ENV "API_TOKEN" {O1}\n',
+], ids=["double-quoted", "single-quoted-spaces", "token"])
+def test_a_quoted_legacy_env_key_is_read_as_a_secret_name(tmp_path: Path, instruction: str):
+    """UNVAR-171 (2): Docker unquotes the key of a legacy `ENV "KEY" value`, so a quoted
+    secret name is reported, cut after the key."""
+    findings, notes = _scan(tmp_path, {"Dockerfile": "FROM a\nUSER b\n" + instruction})
+    (e,) = _by_rule(findings)["dockerfile_secret_literal"].evidence
+    assert e.line_start == 3
+    assert "…[redacted" in e.excerpt and e.excerpt != "[line redacted]", e.excerpt
+    assert _shows_none(findings, notes, O1, O2)
+
+
+@pytest.mark.parametrize("instruction, rule", [
+    (f"ARG A=1 {O1} DB_PASSWORD\n", "dockerfile_secret_build_arg"),
+    (f"ARG API_TOKEN={O2} {O1} DB_PASSWORD\n", "dockerfile_secret_build_arg"),
+    (f"ARG A=1 {O1} B DB_PASSWORD\n", "dockerfile_secret_build_arg"),
+], ids=["pair-word-name", "secret-pair-word-name", "pair-words-name"])
+def test_an_arg_word_after_a_pair_withholds_the_line(tmp_path: Path, instruction: str,
+                                                     rule: str):
+    """UNVAR-171 (3): a bare word after `KEY=value` in an `ARG` is a name to Docker, but may be
+    the rest of that value, so the bare secret name after it shows no excerpt."""
+    findings, notes = _scan(tmp_path, {"Dockerfile": "FROM a\nUSER b\n" + instruction})
+    assert rule in _by_rule(findings)
+    secret = [e for f in findings if _rule(f).startswith("dockerfile_secret")
+              for e in f.evidence]
+    assert secret and all(e.excerpt == "[line redacted]" for e in secret), \
+        [e.excerpt for e in secret]
+    assert _shows_none(findings, notes, O1, O2)
+
+
+def test_plain_arg_names_keep_their_excerpt(tmp_path: Path):
+    """Names alone, or a secret name straight after a pair, are not ambiguous."""
+    findings, _ = _scan(tmp_path, {"Dockerfile": (
+        "FROM a\nUSER b\nARG A B DB_PASSWORD\nARG VERSION=1 NPM_TOKEN\n")})
+    excerpts = {e.line_start: e.excerpt
+                for e in _by_rule(findings)["dockerfile_secret_build_arg"].evidence}
+    assert excerpts == {3: "ARG A B DB_PASSWORD", 4: "ARG VERSION=1 NPM_TOKEN"}

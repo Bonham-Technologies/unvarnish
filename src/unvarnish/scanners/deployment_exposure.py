@@ -957,8 +957,11 @@ class DeploymentExposureScanner:
             for kind, raw in _secret_values(key, value):
                 rid = ("compose_password_default" if kind == "default"
                        else "compose_literal_password")
+                # a URL under a secret-named key is cut at the key like a literal: the
+                # words around the URL are that key's value too (UNVAR-171)
                 self._hit(rid, path, n, line, f"{label}, {code_span(key)}", raw=raw,
-                          key=key if kind != "url" else None, start=node.start_mark.column)
+                          key=key if kind != "url" or is_secret_name(key) else None,
+                          start=node.start_mark.column)
 
     # --- Dockerfile ------------------------------------------------------------------------
 
@@ -1046,15 +1049,20 @@ class DeploymentExposureScanner:
                             pairs.append((lk, None))
                     withheld = True
                     break
-                if not sep and i and (tokens[i - 1].endswith("=")
-                                      or "=" not in tokens[i - 1]
-                                      and is_secret_name(tokens[i - 1])):
+                prev = tokens[i - 1] if i else ""
+                if not sep and i and (prev.endswith("=")
+                                      or "=" in prev and not is_secret_name(k)
+                                      or "=" not in prev and is_secret_name(prev)):
                     # An ARG word after a bare secret name or an empty `X=` is a name to
-                    # Docker, but may be the value its writer meant: never show it.
+                    # Docker, but may be the value its writer meant: never show it. So may
+                    # a plain word after `X=value`, the rest of that value (UNVAR-171).
                     withheld = True
                 pairs.append((k, v if sep else None))
-        else:  # legacy `ENV KEY value with spaces`
-            pairs.append((first[0], first[1].strip() if len(first) > 1 else ""))
+        else:  # legacy `ENV KEY value with spaces`; Docker unquotes `"KEY"` (UNVAR-171)
+            key = first[0]
+            if len(key) > 2 and key[0] == key[-1] and key[0] in "\"'":
+                key = key[1:-1]
+            pairs.append((key, first[1].strip() if len(first) > 1 else ""))
             withheld = bool(cuts)  # the key and its value do not sit on one line
         index: dict[str, int] | None = None
 
