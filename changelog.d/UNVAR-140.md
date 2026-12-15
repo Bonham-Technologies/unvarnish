@@ -1,0 +1,1 @@
+- Findings document: a moved finding's previous path in "since the previous review" goes through the code-span and table-cell helpers, so a backtick or pipe in a file name no longer breaks the span or the row (UNVAR-140).

@@ -253,12 +253,20 @@ def names_a_secret_object(key: str, raw: str) -> bool:
                    and any(c.isalpha() for c in p) for p in parts)
 
 
+# A Mapbox secret scope token: `MAPBOX_TOKEN` is public for a `pk.` token, never for this
+# one, so a value with this prefix under a public name is still a secret (UNVAR-171).
+MAPBOX_SECRET_PREFIX = "sk."
+
+
 def unquoted_noise(path: str, key: str, raw: str) -> bool:
-    """True when an unquoted value under `key` is no secret: a public-by-design name, or, in
-    a YAML file, a reference to a Kubernetes Secret by its name. A Secret is named only in a
-    manifest or values file: in a properties, `.env` or INI file (or free text, `path` "")
-    `jwt.secret=acme-portal-signing-key` is the hardcoded secret it looks like."""
-    return is_public_name(key) or (is_yaml_path(path) and names_a_secret_object(key, raw))
+    """True when an unquoted value under `key` is no secret: a public-by-design name (unless
+    the value is a Mapbox secret token), or, in a YAML file, a reference to a Kubernetes
+    Secret by its name. A Secret is named only in a manifest or values file: in a properties,
+    `.env` or INI file (or free text, `path` "") `jwt.secret=acme-portal-signing-key` is the
+    hardcoded secret it looks like."""
+    if is_public_name(key) and not raw.startswith(MAPBOX_SECRET_PREFIX):
+        return True
+    return is_yaml_path(path) and names_a_secret_object(key, raw)
 
 
 # Translation files (UNVAR-157): `password: Passwort` there is a label, not a credential.
@@ -390,6 +398,13 @@ def is_docs_path(path: str) -> bool:
 
 def is_example_host(host: str) -> bool:
     return EXAMPLE_HOST_RE.fullmatch(host.rstrip(".")) is not None
+
+
+def is_loopback_name(host: str) -> bool:
+    """`localhost` or a name under it: the reader's own machine, where a real development
+    password works, so never a documentation example's host (UNVAR-171)."""
+    host = host.rstrip(".").lower()
+    return host == "localhost" or host.endswith(".localhost")
 
 
 DOC_EXAMPLE_NOTE = "a documentation example on a reserved example host"
@@ -1593,11 +1608,13 @@ def _accepts(rule: SecretRule, raw: str) -> bool:
 
 
 def _doc_example(rule: SecretRule, path: str, m: re.Match[str]) -> bool:
-    """A URL password on an example host (RFC 2606) in a README or docs file (UNVAR-157)."""
+    """A URL password on an example host (RFC 2606) in a README or docs file (UNVAR-157);
+    `localhost` is not one (UNVAR-171)."""
     if rule.name not in URL_RULES or not is_docs_path(path):
         return False
     host = URL_HOST_RE.match(m.string, m.end(rule.value_group))
-    return host is not None and is_example_host(host.group(1))
+    return (host is not None and is_example_host(host.group(1))
+            and not is_loopback_name(host.group(1)))
 
 
 def _placeholder_url(rule: SecretRule, path: str, m: re.Match[str],
