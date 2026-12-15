@@ -9,6 +9,7 @@ from typing import Any
 import regex
 
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
+from unvarnish.analysis.workbooks import is_workbook, load_workbook, read_file_text
 from unvarnish.artifacts import read_artifact
 from unvarnish.ask.index import AskIndex
 from unvarnish.engagement import Engagement
@@ -163,6 +164,8 @@ class AskTools:
                     "id": r.unit.id, "tool": tool, "path": r.unit.path,
                     **({"cell": r.unit.cell, "lines": list(r.unit.cell_lines())}
                        if r.unit.cell is not None
+                       else {"module": r.unit.vba_module, "lines": list(r.unit.cell_lines())}
+                       if r.unit.vba_module is not None
                        else {"lines": [r.unit.line_start, r.unit.line_end]}),
                     "kind": r.unit.kind.value,
                     "name": r.unit.name, "extraction": r.extraction.model_dump(mode="json"),
@@ -263,8 +266,10 @@ class AskTools:
             try:
                 # a notebook's cells, never its stored outputs (UNVAR-133)
                 nb = load_notebook(root / rec.path) if is_notebook(rec.path) else None
+                # a macro workbook's modules, never its cells (UNVAR-181)
+                wb = load_workbook(root / rec.path) if is_workbook(rec.path) else None
                 text = nb.view if nb is not None else \
-                    (root / rec.path).read_text(encoding="utf-8", errors="replace")
+                    read_file_text(root / rec.path)
                 text = secrets.mask_text(rec.path, text)
             except OSError:
                 continue
@@ -285,6 +290,8 @@ class AskTools:
                     where: dict = {"line": n}
                     if nb is not None and (cell := nb.locate(n)) is not None:
                         where = {"cell": cell[0], "line": cell[1]}
+                    elif wb is not None and (module := wb.locate(n)) is not None:
+                        where = {"module": module[0], "line": module[1]}
                     matches.append({"path": rec.path, **where,
                                     "text": redact_text(clip_masked(line.strip(), MAX_LINE_CHARS))})
             if truncated:

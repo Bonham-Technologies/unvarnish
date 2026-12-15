@@ -72,7 +72,7 @@ def _occurrences(f: Finding) -> int:
 
 
 def _evidence_key(e) -> tuple:
-    return (e.path, e.cell, e.line_start, e.line_end)
+    return (e.path, e.cell, e.vba_module, e.line_start, e.line_end)
 
 
 class _Grouper:
@@ -131,7 +131,8 @@ def _merge(leader: Finding, members: list[Finding]) -> Finding:
                 out.evidence.append(e.model_copy(deep=True))
         e0 = m.evidence[0]
         also.append(AlsoSeen(id=m.id, title=m.title, severity=m.severity, path=e0.path,
-                             cell=e0.cell, line_start=e0.line_start, line_end=e0.line_end,
+                             cell=e0.cell, vba_module=e0.vba_module,
+                             line_start=e0.line_start, line_end=e0.line_end,
                              cwe=list(m.cwe)))
         also.extend(m.also_seen_at)
     out.also_seen_at = also

@@ -92,7 +92,9 @@ def _verification(f: Finding) -> str:
 
 
 def _lines(e: Evidence) -> str:
-    if e.cell is not None:  # "cell 3", "cell 3, line 2", "cell 3, lines 2-4" (UNVAR-133)
+    # "cell 3", "cell 3, line 2", "cell 3, lines 2-4" (UNVAR-133); "Module1, line 2" in a
+    # macro workbook (UNVAR-181)
+    if e.cell is not None or e.vba_module is not None:
         return evidence_location(e).removeprefix(f"{e.path}, ")
     if e.line_start is None:
         return ""
@@ -121,6 +123,15 @@ def _location(e: Evidence) -> dict:
             props["cellLineEnd"] = e.line_end or e.line_start
         return {"physicalLocation": physical, "message": {"text": evidence_location(e)},
                 "properties": props}
+    if e.vba_module is not None:
+        # A macro workbook's VBA module (UNVAR-181): its lines are not lines of the file
+        # either, so the module and its lines are properties, as a cell's are.
+        props = {"vbaModule": e.vba_module}
+        if e.line_start is not None:
+            props["moduleLineStart"] = e.line_start
+            props["moduleLineEnd"] = e.line_end or e.line_start
+        return {"physicalLocation": physical, "message": {"text": evidence_location(e)},
+                "properties": props}
     if e.line_start is not None and e.line_start >= 1:
         region: dict = {"startLine": e.line_start}
         if e.line_end is not None and e.line_end >= e.line_start:
@@ -133,7 +144,8 @@ def _location(e: Evidence) -> dict:
 
 def _related_text(e: Evidence) -> str:
     """A related location's message: its note, after the cell it is in for a notebook."""
-    return f"{evidence_location(e)}: {e.note}" if e.cell is not None else str(e.note)
+    return (f"{evidence_location(e)}: {e.note}"
+            if e.cell is not None or e.vba_module is not None else str(e.note))
 
 
 def _rule(rid: str, f: Finding) -> dict:
@@ -194,10 +206,11 @@ def _related_texts(f: Finding) -> list[str | None]:
     first evidence is (UNVAR-185), else its note, if any."""
     titles: dict[tuple, list[str]] = {}
     for a in f.also_seen_at:
-        titles.setdefault((a.path, a.cell, a.line_start, a.line_end), []).append(a.title)
+        titles.setdefault((a.path, a.cell, a.vba_module, a.line_start, a.line_end),
+                          []).append(a.title)
     out: list[str | None] = []
     for e in f.evidence[1:]:
-        names = titles.pop((e.path, e.cell, e.line_start, e.line_end), None)
+        names = titles.pop((e.path, e.cell, e.vba_module, e.line_start, e.line_end), None)
         if names:
             out.append("; ".join(f"also seen at: {t}" for t in dict.fromkeys(names)))
         else:
