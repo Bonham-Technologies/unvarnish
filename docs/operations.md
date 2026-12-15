@@ -1064,7 +1064,9 @@ rewrites:
    (UNVAR-185): triage its own id, which acts on the whole group. An entry on an id listed
    under "Also seen at" changes nothing, and the warning names the id to move it to; a
    dismissed or re-rated finding that has members gets a warning saying how many locations
-   it now covers.
+   it now covers. A `triage.added` evidence entry on a file the tool's census does not hold,
+   or on a line past the end of its file, gets a warning naming the finding and the entry
+   (UNVAR-196); the finding still renders, so fix the path or line and rerun.
 
 A missing reason, or no reviewer name (`by`, `triage.reviewer` or `consultant`), refuses the
 configuration with the id in the message. Ids are per tool, so one block serves every tool.
@@ -1432,6 +1434,21 @@ evaluate it.
   too large gets the call resent in JSON-in-prompt mode once, with a warning.
 - **Small context windows.** On-prem endpoints with 32k windows can fail module rollups for very
   large files (recorded, not fatal); ask mode trims its own conversation to fit.
+
+## Site icons
+
+unvarnish.tech's favicons, app icons and web manifest are generated from one drawing,
+`site/brand/unvarnish-mark.svg` (UNVAR-205); `site/README.md` (Mark) has the details.
+
+    uv run python scripts/build_site_icons.py           # regenerate after editing the source
+    uv run python scripts/build_site_icons.py --check   # what tests/test_site_icons.py runs
+
+`--check` fails when the source or an icon no longer matches `site/brand/icons.lock.json`,
+when a manifest icon is missing or not its declared size, or when a page under `site/`
+lacks one of the four icon links in its head (a new page, or a refreshed demo report, needs
+them). A bump of `resvg-py` or `pillow` (pinned exactly in the dev group) leaves `--check`
+alone; if `test_generator_renders_what_is_committed` then fails, regenerate and commit
+`site/`, which makes the pull request `ap-owner-merge`.
 
 ## Reports
 

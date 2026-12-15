@@ -1825,3 +1825,42 @@ def test_comment_languages_by_path():
         assert secrets_mod.is_placeholder_host(host), host
     for host in ("db.host", "hosting.io", "prod.lan"):
         assert not secrets_mod.is_placeholder_host(host), host
+
+
+# --- UNVAR-171: residual gaps left by UNVAR-157 ---------------------------------------------
+# A Mapbox secret token's shape (`sk.` then two dotted parts), built at run time.
+MAPBOX_SECRET = "sk." + "eyJ1IjoiZmFrZXVzZXIifQ" + "." + CTRL_RANDOM
+MAPBOX_PUBLIC = "pk." + "eyJ1IjoiZmFrZXVzZXIifQ" + "." + CTRL_RANDOM
+
+
+@pytest.mark.parametrize("path, line", [
+    (".env", "MAPBOX_TOKEN={}"),
+    (".env", "NEXT_PUBLIC_MAPBOX_TOKEN={}"),
+    ("app.yaml", "mapbox_token: {}"),
+    ("w.yaml", "env: [{{name: MAPBOX_TOKEN, value: {}}}]"),
+    ("d.yaml", "env:\n  - name: MAPBOX_TOKEN\n    value: {}"),
+])
+def test_a_mapbox_secret_token_under_a_public_name_is_reported(path: str, line: str):
+    """UNVAR-171 (4): `MAPBOX_TOKEN` is public by design for a `pk.` token, but a `sk.` one
+    is Mapbox's secret scope token, wherever it is filed."""
+    assert [m.raw for m in scan_text(path, line.format(MAPBOX_SECRET) + "\n")] \
+        == [MAPBOX_SECRET], line
+    assert scan_text(path, line.format(MAPBOX_PUBLIC) + "\n") == [], line
+
+
+@pytest.mark.parametrize("host", ["localhost", "db.localhost", "localhost:5432"])
+def test_a_docs_url_password_on_localhost_is_not_a_documentation_example(
+        engagement: Engagement, tmp_path: Path, host: str):
+    """UNVAR-171 (5): `localhost` is the reader's own machine, not a reserved example host,
+    so a URL password there keeps its severity in a docs directory; RFC 2606 hosts in the
+    same file are still low."""
+    out = _scan_pile(engagement, tmp_path, {
+        "docs/setup.sh": "psql postgres://admin:" + "Wq5Hn2Rt" + f"@{host}/app\n",
+        "docs/clone.sh": "git clone https://admin:" + "Lq8Zr3Wn" + "@example.com/repo.git\n",
+    })
+    by_path = {f.evidence[0].path: f for f in out.findings}
+    assert by_path["docs/setup.sh"].severity == Severity.critical
+    assert "example host" not in (by_path["docs/setup.sh"].evidence[0].note or "")
+    assert by_path["docs/clone.sh"].severity == Severity.low
+    # a localhost URL in a comment or a prose file is still a placeholder example (UNVAR-194)
+    assert secrets_mod.is_placeholder_host(host.split(":")[0])

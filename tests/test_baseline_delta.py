@@ -735,3 +735,19 @@ def test_a_baseline_snapshot_round_trips_also_seen_at_and_loads_without_it():
     old = snap.model_dump(mode="json")
     old["findings"][0].pop("also_seen_at")
     assert BaselineSnapshot.model_validate(old).findings[0].also_seen_at == []
+
+
+def test_moved_from_path_with_backtick_and_pipe_stays_one_code_span_in_one_cell():
+    """UNVAR-140: the moved-from path comes from the vetted repository; it goes through the
+    same code_span and cell helpers as every other path."""
+    from unvarnish.analysis.delta import DeltaEntry, DeltaStatus
+    from unvarnish.render.findings import _delta_row
+    from unvarnish.render.markdown import make_env
+
+    entry = DeltaEntry(status=DeltaStatus.changed, finding=_f("t", "new.py", 9),
+                       matched_by="title_path", previous_path="src/a|b`c.py", previous_line=3)
+    change = _delta_row(entry)["change"]
+    assert change == "moved from `src/a|b'c.py:3`"
+    row = make_env().from_string("| {{ r.change | cell }} |").render(r={"change": change})
+    assert row == "| moved from `src/a\\|b'c.py:3` |"
+    assert row.count("`") == 2 and row.count("|") == 3  # outer pipes plus the escaped one
