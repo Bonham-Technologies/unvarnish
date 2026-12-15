@@ -63,6 +63,17 @@ engagement folder you will take (or the image you will carry):
 
 - Keys come only from the environment variable named in `api_key_env` or the OS keychain
   (`api_key_keychain`). Unvarnish never writes them to the engagement, the cache, or logs.
+- The keychain needs the `keychain` extra (`uv sync --locked --extra keychain` in a checkout;
+  README, "Keychain keys"); `config check` and `run --dry-run` stop with that command when it
+  is missing (UNVAR-183). `uv sync --locked --all-groups` alone removes `keyring` again.
+- Keychain setup on macOS: store the key once with `uv run keyring set <service> <backend>`
+  in a checkout, or `uvx keyring set <service> <backend>` for an installed tool, whose
+  install puts no `keyring` command on PATH (service is the `api_key_keychain` value, account
+  the backend's name), then run
+  `unvarnish config check`. The first read from a Python that has not used that item before
+  (a new checkout, a rebuilt virtual environment, a `uv` Python upgrade) shows a Keychain
+  prompt; choose "Always Allow" so unattended runs are not held up by it. Answer it during
+  `config check`, before a long run starts.
 - Pass keys to Docker with `-e ANTHROPIC_API_KEY`; never bake them into an image.
 - Rotate any key that was pasted into a chat, a ticket, or a shared terminal.
 

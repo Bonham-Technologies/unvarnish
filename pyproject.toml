@@ -27,6 +27,10 @@ dependencies = [
   "regex>=2026.9,<2027",  # calendar versions; has the per-call timeout ask's grep needs
 ]
 
+[project.optional-dependencies]
+# Keys from the OS keychain (`api_key_keychain`); README, "Keychain keys" (UNVAR-183).
+keychain = ["keyring>=25"]
+
 [project.scripts]
 unvarnish = "unvarnish.cli:app"
 unv = "unvarnish.cli:app"
