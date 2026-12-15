@@ -353,3 +353,33 @@ def test_the_source_build_rule_version_is_bumped():
     import unvarnish.phases.inventory as inv
 
     assert inv.SOURCE_BUILD_DIRS == "source-build.2"
+
+
+def test_a_folder_of_repeated_source_map_markers_is_weighed_in_linear_time(tmp_path):
+    # A file up to 8 KB is searched whole for its source-map comment; a run of markers with no
+    # space or quote made each one rescan to the end, ~0.1 s a file (UNVAR-182 review).
+    import time
+
+    crafted = "//#sourceMappingURL=" * 409 + "'"
+    files = {"src/build/index.ts": TS} | {f"src/build/m{i}.ts": crafted for i in range(30)}
+    _write(tmp_path, files)
+    start = time.perf_counter()
+    reason = Excluder(tmp_path).reason(P("src/build/index.ts"))
+    assert time.perf_counter() - start < 1
+    assert reason is None
+
+
+@pytest.mark.parametrize("tail", [
+    b"x();\n//# sourceMappingURL=x.js.map\n", b"a{}/*# sourceMappingURL=x.css.map */",
+    b"a{}/*# sourceMappingURL=x.css.map*/\n\n", b"//# sourceMappingURL=*/",
+    b"//#\nsourceMappingURL=a", b"//@ sourceMappingURL=a b",
+    b"const M = '//# sourceMappingURL=';\n", b"//# sourceMappingURL=",
+    b"//#sourceMappingURL=" * 50 + b"'", b"//#sourceMappingURL=" * 50,
+    b"x */ //# sourceMappingURL=a",
+    b"//# sourceMappingURL=a */ */", b"/*# sourceMappingURL=a\t*/ \n", b"'//# sourceMappingURL=a\\",
+    b"", b"*/", b"   ", b"//# sourceMappingURL=a'*/",
+])
+def test_the_source_map_search_agrees_with_the_regex(tail):
+    from unvarnish.analysis.languages import SOURCE_MAP_COMMENT_RE, _ends_with_source_map
+
+    assert _ends_with_source_map(tail) == (SOURCE_MAP_COMMENT_RE.search(tail) is not None)

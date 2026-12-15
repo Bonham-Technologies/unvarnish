@@ -113,6 +113,9 @@ BUILD_MARKER_SUBDIRS = {"intermediates", "generated", "classes", "static", "repo
 # (`const MARK = '//# sourceMappingURL=';`) is source too (UNVAR-182).
 SOURCE_MAP_COMMENT_RE = re.compile(
     rb"(?://|/\*)[#@]\s?sourceMappingURL=[^\s'\"`\\]+(?:\s*\*/)?\s*\Z")
+# The bytes that end the comment's URL: a match starts at most 3 bytes before the last of them
+# (its `\s?`), so the search starts there and a run of repeated markers stays linear.
+SOURCE_MAP_URL_STOPS = tuple(bytes([c]) for c in b" \t\n\r\x0b\x0c'\"`\\")
 # A file's leading comment: what precedes its first code (a BOM, a shebang, blank lines, and
 # `#`, `//`, `--`, `/* */` and `<!-- -->` comments). A generated marker counts only there, so
 # a codegen helper that names the banner it writes is source (UNVAR-182).
@@ -265,6 +268,18 @@ def _head_and_tail(path: Path) -> tuple[bytes, bytes]:
         return head, fh.read(MARKER_BYTES)
 
 
+def _ends_with_source_map(tail: bytes) -> bool:
+    """SOURCE_MAP_COMMENT_RE.search(tail), searched only from just before the URL's run: the
+    URL holds no stop byte and runs to the end, less an optional `*/` closer and whitespace,
+    so the comment cannot start earlier. Searching all of an 8 KB tail made each of a run of
+    markers rescan to the end, quadratic (UNVAR-182)."""
+    end = tail.rstrip()
+    if end.endswith(b"*/"):
+        end = end[:-2].rstrip()  # a URL that holds the `*/` starts later still: covered
+    stop = max(end.rfind(b) for b in SOURCE_MAP_URL_STOPS)
+    return SOURCE_MAP_COMMENT_RE.search(tail, max(0, stop - 3)) is not None
+
+
 def _build_marker(rel: PurePosixPath, head: bytes, tail: bytes) -> bool:
     """True when this file (relative to its build directory) says the directory is output."""
     if any(p in BUILD_MARKER_SUBDIRS for p in rel.parts[:-1]):
@@ -274,7 +289,7 @@ def _build_marker(rel: PurePosixPath, head: bytes, tail: bytes) -> bool:
         return True
     if GENERATED_NAME_RE.search(rel.name):
         return True
-    if SOURCE_MAP_COMMENT_RE.search(tail):
+    if _ends_with_source_map(tail):
         return True
     leading = LEADING_COMMENT_RE.match(head[:MARKER_BYTES])
     return leading is not None and any(m in leading.group(0) for m in GENERATED_MARKERS)
