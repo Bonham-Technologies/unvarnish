@@ -200,6 +200,9 @@ def generate_prose(backend: Backend | None, requested: dict[str, dict], *, tone:
             continue
         out.usage = out.usage + resp.usage
         budget.add(resp.usage)
+        # every call this block made, for the log line: the first may be a batch reply from the
+        # cache (no tokens) and the rewrite an ordinary call that spends them (UNVAR-200)
+        spent, calls, cached = resp.usage, 1, int(resp.cached)
         if resp.stop_reason in TRUNCATED and resp.refusal_category is None:
             try:  # cut off mid-sentence: once more with twice the room
                 longer = backend.complete(build_prose_request(block, facts, tone, effort,
@@ -215,6 +218,8 @@ def generate_prose(backend: Backend | None, requested: dict[str, dict], *, tone:
             if longer is not None:
                 out.usage = out.usage + longer.usage
                 budget.add(longer.usage)
+                spent, calls, cached = (spent + longer.usage, calls + 1,
+                                        cached + int(longer.cached))
                 if longer.text.strip() and longer.refusal_category is None:
                     resp = longer
             if resp.stop_reason in TRUNCATED:
@@ -246,6 +251,8 @@ def generate_prose(backend: Backend | None, requested: dict[str, dict], *, tone:
             if retry is not None:
                 out.usage = out.usage + retry.usage
                 budget.add(retry.usage)
+                spent, calls, cached = (spent + retry.usage, calls + 1,
+                                        cached + int(retry.cached))
                 if retry.refusal_category is None and retry.text.strip():
                     text = clean_prose(retry.text)
             still = count_mismatches(text, facts)
@@ -254,5 +261,6 @@ def generate_prose(backend: Backend | None, requested: dict[str, dict], *, tone:
                     phase="render", unit_id=name,
                     error="prose may misstate counts: " + "; ".join(still)))
         out.text[name] = redact_text(text)
-        log.debug("prose %s: %d tokens", name, resp.usage.total())
+        log.debug("prose %s: %d tokens in %d call%s%s", name, spent.total(), calls,
+                  "" if calls == 1 else "s", f" ({cached} cached)" if cached else "")
     return out
