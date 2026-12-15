@@ -4008,6 +4008,9 @@ buried.
   `lodash` with constraint `^3.0.0` and `alias: my-alias`; the lockfile resolves it by the real
   name, and the SBOM purl and the advisory lookup use that name, with `unvarnish:alias` kept as a
   component property. `SCANNER_TEXT_VERSION` is 2026-12-15.3 and `DEPENDENCY_RECORDS` gains
-  `npm-alias`, so stored inventories and scans rerun once. *Cost if wrong:* a tool that declares
-  both `lodash` and an alias of it at different versions has two records with one name, which a
-  lockfile may leave unresolved (the manifest's constraint stays).
+  `npm-alias`, so stored inventories and scans rerun once. A tool that declares both `lodash` and
+  an alias of it has two records named lodash; each takes the lockfile entry installed under its
+  own name (package-lock's install path, a yarn key's name, a pnpm importer's key, whose alias
+  version reads `lodash@3.10.1`), so neither takes the other's version. *Cost if wrong:* a
+  lockfile that does not say what a package is installed as (package-lock v1, pnpm v5) still
+  resolves an alias by the package's name alone, and two versions of it there stay unresolved.

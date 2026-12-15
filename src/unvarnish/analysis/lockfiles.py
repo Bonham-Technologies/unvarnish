@@ -67,6 +67,9 @@ class Locked:
     # package ("." for its own): pnpm importers, yarn berry and uv workspaces, package-lock
     # workspace folders. Empty where the lockfile does not say.
     importers: frozenset[str] = field(default_factory=frozenset)
+    # The names a manifest installs it under: its own, or an npm alias's (`"my-alias":
+    # "npm:lodash@^3"` installs lodash as my-alias). Empty where the lockfile does not say.
+    installed: frozenset[str] = field(default_factory=frozenset)
 
 
 def _folder_key(path: str) -> str:
@@ -172,7 +175,8 @@ def _package_lock_packages(packages: dict) -> list[Locked]:
         importers = frozenset(owners.get(path, ()))
         entry = _entry(info.get("name") or key_name, info.get("version"),
                        direct=bool(importers), importers=importers,
-                       dev=bool(info.get("dev") or info.get("devOptional")))
+                       dev=bool(info.get("dev") or info.get("devOptional")),
+                       installed=frozenset({key_name}))
         if entry:
             out.append(entry)
     return out
@@ -206,6 +210,16 @@ def _spec_name(spec: str) -> str:
     return name
 
 
+def _installed(specs) -> frozenset[str]:
+    """The names yarn keys install a package under: "my-alias@npm:lodash@^3" -> my-alias."""
+    out = set()
+    for spec in specs:
+        at = spec.find("@", 1)
+        if at > 0 and ":" not in spec[:at]:
+            out.add(spec[:at])
+    return frozenset(out)
+
+
 def parse_yarn_lock(text: str) -> list[Locked]:
     if re.search(r"^__metadata:", text, re.M):
         return _yarn_berry(text)
@@ -233,7 +247,8 @@ def _yarn_classic(text: str) -> list[Locked]:
     for e in entries:
         if not e["version"]:
             raise ValueError(f"no version for {e['specs'][0]}")  # a truncated file
-        entry = _entry(_spec_name(e["specs"][0]), e["version"], specs=frozenset(e["specs"]))
+        entry = _entry(_spec_name(e["specs"][0]), e["version"], specs=frozenset(e["specs"]),
+                       installed=_installed(e["specs"]))
         if entry:
             out.append(entry)
     return out
@@ -264,7 +279,7 @@ def _yarn_berry(text: str) -> list[Locked]:
         if str(version).endswith("-use.local"):
             continue  # a linked local package
         name = _spec_name(resolution) if resolution else _spec_name(next(iter(specs)))
-        entry = _entry(name, version, specs=specs)
+        entry = _entry(name, version, specs=specs, installed=_installed(specs))
         if entry:
             out.append(entry)
     if workspaces:
@@ -306,6 +321,19 @@ def _pnpm_key(key: str, major: int) -> tuple[str | None, str | None]:
     return k[:at], _pnpm_version(k[at + 1:]) or None
 
 
+def _pnpm_alias(version: str, major: int) -> tuple[str, str] | None:
+    """An importer's version for an npm alias, `lodash@3.10.1` or `@scope/real@1.0.0(peer@1)`
+    (v6, v9), as (the package it names, its version); None for any other version, a v5 peer
+    suffix (`18.2.0_react@18.2.0`) included."""
+    if major and major < 6:
+        return None
+    v = version.lstrip("/")
+    at = v.find("@", 1)
+    if at < 0 or ":" in v[:at] or "(" in v[:at] or re.match(r"\d+\.\d", v) or not v[at + 1:]:
+        return None  # a plain version, its peers after it, or a URL, git or link spec
+    return v[:at], _pnpm_version(v[at + 1:])
+
+
 def parse_pnpm_lock(text: str) -> list[Locked]:
     data = _object(_load_yaml(text), "pnpm-lock.yaml")
     raw = str(data.get("lockfileVersion") or "")
@@ -313,6 +341,7 @@ def parse_pnpm_lock(text: str) -> list[Locked]:
     importers = _object(data.get("importers") or {".": data}, "importers")
     direct: dict[tuple[str, str], bool] = {}
     owners: dict[tuple[str, str], set[str]] = defaultdict(set)
+    installed: dict[tuple[str, str], set[str]] = defaultdict(set)
     for folder, importer in importers.items():
         importer = _object(importer or {}, "an importer")
         # what package.json's dependencies and devDependencies name, as the manifest parser
@@ -321,9 +350,10 @@ def parse_pnpm_lock(text: str) -> list[Locked]:
             for name, value in _object(importer.get(key) or {}, key).items():
                 version = value.get("version") if isinstance(value, dict) else value
                 if isinstance(version, str) and version:
-                    pair = (name, _pnpm_version(version))
+                    pair = _pnpm_alias(version, major) or (name, _pnpm_version(version))
                     direct[pair] = direct.get(pair, True) and dev
                     owners[pair].add(_folder_key(str(folder)))
+                    installed[pair].add(name)
     out = []
     seen: set[tuple[str, str]] = set()
     for key, info in _object(data.get("packages") or {}, "packages").items():
@@ -339,7 +369,8 @@ def parse_pnpm_lock(text: str) -> list[Locked]:
         is_direct = pair in direct
         dev = direct[pair] if is_direct else str(info.get("dev")) == "true"
         entry = _entry(name, version, direct=is_direct, dev=dev,
-                       importers=frozenset(owners.get(pair, ())))
+                       importers=frozenset(owners.get(pair, ())),
+                       installed=frozenset(installed.get(pair, ())))
         if entry:
             out.append(entry)
     return out
@@ -611,6 +642,7 @@ def _dedupe(eco: str, locked: list[Locked]) -> list[Locked]:
         have.dev = have.dev and entry.dev
         have.specs = have.specs | entry.specs
         have.importers = have.importers | entry.importers
+        have.installed = have.installed | entry.installed
         have.constraint = have.constraint or entry.constraint
     return list(out.values())
 
@@ -642,13 +674,18 @@ def _pick(rec: DependencyRecord, rel: str, eco: str, by_spec: dict[str, Locked],
     (its folder relative to the lockfile's). A workspace member's own declarations only; for
     the lockfile's own folder, the one its exact range names (yarn), else the ones the
     lockfile says this folder declares. A manifest that pins an exact version takes that
-    version or nothing; otherwise the one the lockfile marks direct, else the only one."""
-    if rel == "." and rec.constraint and (hit := by_spec.get(f"{rec.name}@{rec.constraint}")):
+    version or nothing; otherwise the one the lockfile marks direct, else the only one. An
+    npm alias and a package it names, declared side by side, each take the entry installed
+    under their own name (UNVAR-152)."""
+    spec = (f"{rec.alias}@npm:{rec.name}@{rec.constraint}" if rec.alias
+            else f"{rec.name}@{rec.constraint}")
+    if rel == "." and rec.constraint and (hit := by_spec.get(spec)):
         found = [hit]
     else:
         found = by_name.get(normal_name(eco, rec.name), [])
         scoped = [e for e in found if rel in e.importers]
         found = scoped if rel != "." else (scoped or found)
+        found = [e for e in found if (rec.alias or rec.name) in e.installed] or found
     if pin := exact_version(rec):
         return [e for e in found if _same_version(eco, e.version, pin)]
     return ([e for e in found if e.direct] or [e for e in found if e.direct is None]

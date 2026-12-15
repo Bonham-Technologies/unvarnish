@@ -108,8 +108,8 @@ def _npm_alias(name: str, constraint: str) -> tuple[str, str | None, str | None]
     rest = c[4:]
     at = rest.find("@", 1)
     real, rng = (rest[:at], rest[at + 1:]) if at > 0 else (rest, "")
-    if not real:
-        return name, constraint, None  # `npm:` alone names nothing
+    if real in ("", "@") or ":" in real:
+        return name, constraint, None  # `npm:` or `npm:@` alone names nothing
     return real, rng or None, name
 
 
