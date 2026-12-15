@@ -4104,3 +4104,16 @@ buried.
   resolved each backend and stopped on the runtime error; that error now carries the install
   command, so all three say the same. *Cost if wrong:* a dry run that would have shown
   nothing to run exits 2 until the extra is installed.
+
+## Reviewer-added evidence is checked against the census (UNVAR-196)
+
+- **`run` and `compare` warn, never fail, when a `triage.added` evidence entry names a file the
+  tool's census does not hold or a line past the end of its file.** The check reads the census
+  only for tools an added finding with evidence names. A folder (a path some census file sits
+  under) and `.` are not checked, since they point at code rather than a line. A tool with no
+  census yet is skipped. An excluded file counts as present, because a reviewer may cite
+  vendored code on purpose. A notebook is checked against the census's cell-line count, the
+  numbering the rest of the documents use; a binary file has 0 lines, so any line on it warns.
+  *Cost if wrong:* a line copied from a notebook's raw JSON, a file with CR-only line endings,
+  or a file the census could not read gets a needless warning; the message shows the line
+  count or says the file is missing, so the reviewer can see why.

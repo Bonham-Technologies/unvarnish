@@ -1,0 +1,1 @@
+- `unvarnish run` and `unvarnish compare` now warn when a reviewer-added finding (`triage.added`) cites evidence on a file the tool's census does not hold or on a line past the end of its file, naming the finding and the entry; the run still completes. (UNVAR-196)
