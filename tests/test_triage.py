@@ -282,6 +282,9 @@ def test_reviewer_finding_survives_run_force_and_unknown_ids_warn(tmp_path, synt
                      "added": [{"tool": "expense-bot", "title": "No backups",
                                 "severity": "high", "summary": "Nothing restores the data.",
                                 "evidence": ["app.py:1"]},
+                               {"tool": "expense-bot", "title": "Stale cron",
+                                "severity": "low", "summary": "S",
+                                "evidence": ["nosuch.py:3"]},
                                {"tool": "ghost", "title": "G", "severity": "low",
                                 "summary": "S", "note": "n"}]}
     (eng / "engagement.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
@@ -293,6 +296,8 @@ def test_reviewer_finding_survives_run_force_and_unknown_ids_warn(tmp_path, synt
         assert "#### No backups" in doc and "source: reviewer (J. Reviewer)" in doc
         assert "0123456789abcdef" in r.output and "warning" in r.output
         assert "ghost" in r.output
+        assert "Stale cron" in r.output and "nosuch.py:3" in r.output  # UNVAR-196
+        assert "app.py:1" not in r.output
 
 
 def test_triage_warnings_list_unknown_ids_and_tools(engagement, synthetic_repo):
@@ -308,6 +313,32 @@ def test_triage_warnings_list_unknown_ids_and_tools(engagement, synthetic_repo):
     assert "eeeeeeeeeeeeeeee, ffffffffffffffff" in warnings[0] and scan[0].id not in warnings[0]
     assert "ghost" in warnings[1]
     engagement.config.triage = TriageConfig()
+    assert triage_warnings(engagement) == []
+
+
+def test_triage_warnings_name_added_evidence_the_census_does_not_hold(engagement,
+                                                                      synthetic_repo):
+    """UNVAR-196: a reviewer's evidence on a missing file, or past the end of a file, warns,
+    naming the finding and the entry; evidence that resolves (or a folder) does not."""
+    _scanner_only(engagement, synthetic_repo)
+    engagement.config.triage = _triage(reviewer="R", added=[
+        {"tool": "alpha", "title": "No backups", "severity": "high", "summary": "S",
+         "evidence": ["app.py:2", "app.py:1-3", "README.md", "nosuch.py:3"]},
+        {"tool": "alpha", "title": "Shared login", "severity": "low", "summary": "S",
+         "evidence": ["requirements.txt:999", "requirements.txt:1-3"]},
+        {"tool": "alpha", "title": "Fine", "severity": "low", "summary": "S",
+         "evidence": ["requirements.txt:2", "app.py:3000", "node_modules", "."]}])
+    warnings = triage_warnings(engagement)
+    assert len(warnings) == 3, warnings
+    assert '"No backups"' in warnings[0] and "nosuch.py:3" in warnings[0]
+    assert "not in the tool's census" in warnings[0]
+    assert '"Shared login"' in warnings[1] and "requirements.txt:999" in warnings[1]
+    assert "past the end" in warnings[1] and "2 lines" in warnings[1]
+    assert "requirements.txt:1-3" in warnings[2]
+    assert not any("Fine" in w for w in warnings)
+    engagement.config.triage = _triage(reviewer="R", added=[
+        {"tool": "alpha", "title": "Fine", "severity": "low", "summary": "S",
+         "evidence": ["requirements.txt:1-2"]}])
     assert triage_warnings(engagement) == []
 
 

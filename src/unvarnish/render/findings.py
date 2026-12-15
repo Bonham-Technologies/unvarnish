@@ -237,7 +237,7 @@ def _delta_row(e: DeltaEntry) -> dict:
             if None not in (e.previous_count, e.count) and e.previous_count != e.count:
                 change.append(f"count {e.previous_count} → {e.count}")
         elif (e.previous_path, e.previous_line) != (ev.path, ev.line_start):
-            change.append(f"moved from `{_location(e.previous_path, e.previous_line)}`")
+            change.append(f"moved from {code_span(_location(e.previous_path, e.previous_line))}")
         if e.previous_severity and e.previous_severity != f.severity:
             change.append(f"re-rated from {e.previous_severity.value}")
     elif e.status == DeltaStatus.accepted:
