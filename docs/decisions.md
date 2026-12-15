@@ -4098,3 +4098,16 @@ buried.
   *Cost if wrong:* a line copied from a notebook's raw JSON, a file with CR-only line endings,
   or a file the census could not read gets a needless warning; the message shows the line
   count or says the file is missing, so the reviewer can see why.
+
+## The home page's structured data carries the release version (UNVAR-163)
+
+- **`softwareVersion` in the JSON-LD of `site/index.html` is tied to `pyproject.toml` by a test,
+  not a build step.** The site has no build step and adding one is hosting config. The test
+  fails in the release PR's own CI and names the fix, so every release PR now edits
+  `site/index.html` (a `site/` PR, owner-merge, with a Vercel deploy). The site shows the new
+  version from that PR's merge, before the tag workflow publishes the release.
+  `downloadUrl` is `/releases/latest`, not a tag URL, so it never 404s in that window.
+  `price` "0" and the Apache-2.0 `license` URL are public statements that match the page's
+  licence section. *Cost if wrong:* a release PR that forgets the edit fails CI until it is
+  made; a version shown a few minutes early is cosmetic; if the test is ever skipped, the
+  structured data advertises a stale version to search engines.

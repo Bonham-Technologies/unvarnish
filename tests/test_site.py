@@ -4,6 +4,7 @@ metadata and headers the launch needs, and the demo's numbers match its publishe
 import html
 import json
 import re
+import tomllib
 from datetime import date, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
@@ -371,3 +372,32 @@ def test_home_page_title_and_description_carry_the_search_terms():
     assert "code review for ai-generated and internal tools" in lede.lower(), lede
     # The H1 stays: og-image.png renders the same tagline.
     assert "<em>unvarnished</em> truth about internally built software" in source
+
+
+def test_home_page_software_application_data_is_complete():
+    """UNVAR-163: the SoftwareApplication JSON-LD names the version, price, download, licence,
+    image and repository, and its version cannot drift from the one pyproject.toml ships."""
+    source = (SITE / "index.html").read_text(encoding="utf-8")
+    blocks = re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>', source, re.S
+    )
+    assert len(blocks) == 1
+    data = json.loads(blocks[0])
+    assert data["@type"] == "SoftwareApplication"
+    assert data["url"] == f"{SITE_URL}/"
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = pyproject["project"]["version"]
+    assert data.get("softwareVersion") == version, (
+        f"set softwareVersion in site/index.html to {version} "
+        "(every release PR edits it; see site/README.md)"
+    )
+    assert data.get("offers") == {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+    assert data.get("downloadUrl") == (
+        "https://github.com/Bonham-Technologies/unvarnish/releases/latest"
+    )
+    assert pyproject["project"]["license"] == "Apache-2.0"
+    assert data.get("license") == "https://www.apache.org/licenses/LICENSE-2.0"
+    page = _parse("index.html")
+    assert data.get("image") == page.meta["og:image"]
+    assert (SITE / urlparse(data["image"]).path.lstrip("/")).is_file()
+    assert "https://github.com/Bonham-Technologies/unvarnish" in data.get("sameAs", [])

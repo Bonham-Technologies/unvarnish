@@ -104,6 +104,17 @@ sources; a published sentence that links one, or a section the site does not pub
 the file on GitHub, and `test_every_page_links_the_public_repository` allows exactly those
 deep links on docs pages. Each page's title, description and summary live in the manifest.
 
+## Structured data and releases (UNVAR-163)
+
+The `SoftwareApplication` JSON-LD in `index.html` carries `softwareVersion`, which must equal
+`version` in `pyproject.toml`; `tests/test_site.py` fails otherwise and names the fix. So **every
+release PR edits `site/index.html`** (set `softwareVersion` to the new version), which makes it a
+`site/` PR and a Vercel deploy. The site shows the new version from that PR's merge, before the
+tag workflow publishes the release; `downloadUrl` points at `/releases/latest`, which keeps
+working in that window (it still serves the previous release). The gap is accepted. The block
+stays valid JSON and the page's only inline script. Checking it against schema.org's validator
+is manual; expect "valid" but no rich result, which also wants a rating or review.
+
 ## Refreshing the demo
 
 The demo was recorded on 2026-11-22 with Unvarnish at `main`, gitleaks 8.30.1 and
