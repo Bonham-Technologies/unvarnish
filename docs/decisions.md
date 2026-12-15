@@ -4033,9 +4033,13 @@ buried.
   request and the call after it still agree on the cache key. *Cost if wrong:* a refusal
   fallback on Anthropic behind an OpenAI-compatible primary gets ToolRollup natively and
   pays the rejected call, as before.
-- **The tool rollup's reply is unchanged.** Its system prompt already shows the schema, so the
-  prompt-mode request adds only the short "validate against the schema above" line, the
-  same request the fallback sent; its cached replies from earlier runs are found again.
+- **The tool rollup's request is the one the fallback sent.** The prompt-mode request is
+  built exactly as the retry after a rejection was, so cached replies from earlier runs are
+  found again. That request appends the full schema (about 5.6 KB) to a system prompt whose
+  template already shows it, because the rollup requests do not set `schema_in_system`;
+  setting it would save those tokens but change the cache key of every prompt-mode rollup
+  request (on-prem servers without `json_schema` included), so it is left for its own change.
+  *Cost if wrong:* about 1,500 input tokens per tool rollup, as the fallback already paid.
 - **The prose log line counts every call of a block.** After a render batch, the first call
   for a block is answered from the response cache with no tokens; when the reply misstates a
   count, the rewrite (UNVAR-94) is an ordinary call. The DEBUG line printed the first call's
