@@ -97,6 +97,13 @@ Prices are per model, so mixed-model runs cost correctly:
 
 Use `unvarnish run --dry-run` for a per-phase token estimate before spending, and set
 `budget.max_tokens` for unattended runs; a capped run exits 3 and resumes on the next `run`.
+How far to trust the estimate: the extract row shows a range, the estimate and up to 1.5
+times it (UNVAR-186). On the ESCAPESUITE case study (a large TypeScript repo, extract on
+Sonnet 5.5 at low effort) extract spent 1.42 times the estimate, so expect a run of that shape
+near the top; the other phases' single figures were close. Size `budget.max_tokens` and any
+quote to the top of the range, not the estimate. A model that thinks more (higher effort, a
+reasoning model) or fails more calls can still go past the top; `unvarnish cost` after the run
+shows what it spent.
 The cap and `unvarnish cost` count failed calls too: retries, repair calls and refusals spend
 tokens whether or not the item succeeds (UNVAR-191).
 The dry run lists each stale phase and every phase downstream of it, so it may list a phase

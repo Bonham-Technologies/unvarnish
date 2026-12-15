@@ -4085,3 +4085,52 @@ buried.
   resolved each backend and stopped on the runtime error; that error now carries the install
   command, so all three say the same. *Cost if wrong:* a dry run that would have shown
   nothing to run exits 2 until the extra is installed.
+
+## The extract estimate is a range; CWE-346 joins the closed list (UNVAR-186)
+
+- **The dry run shows extract as a range: the estimate, and up to 1.5 times it.** The
+  ESCAPESUITE case-study run (UNVAR-174; unvarnish 15e0547, extract on Sonnet 5.5) estimated
+  13.4M extract tokens and spent 18.97M (+42%). The estimator has not changed since that run:
+  15e0547's `estimate_extract` prices the same, with the same 2,593-token system prompt (7,780
+  bytes at 3 bytes a token). What it leaves out, read from the code:
+  1. *Output.* A flat 700 tokens a unit. Sonnet 5.5 and Opus 5.5 always think, and thinking
+     is billed as output even at low effort; the JSON also grows with a unit's findings.
+  2. *Tokenizer.* `BYTES_PER_TOKEN` is 3, set against tokenizers near 3.5 bytes a token. The
+     tokenizer Sonnet 5.5 and Opus 5.5 share counts up to 1.35 times as many tokens for the
+     same text as the older ones, and the system prompt is dense JSON schema. This applies to
+     every input token, the system prompt's cache reads included.
+  3. *The unit message.* A flat 300 tokens for the header and neighbourhood; the message can
+     carry eight 200-character neighbour purposes (about 540 tokens), plus scanner notes for
+     route handlers and model calls (about 100 tokens each) that are not priced at all.
+  4. *Failed calls.* Since UNVAR-191 the ledger counts retries, repair calls (a full re-send
+     plus the bad output) and refusal fallbacks; the estimate prices one call a unit.
+  5. *Cache writes.* Each worker's first call writes the system prompt instead of reading it.
+     A few thousand tokens per worker, well under 1% here.
+
+  Spread over the 1,402 units operations.md records for ESCAPESUITE, the gap is about 4,000
+  tokens a unit: more than the 1,000 a unit the estimate prices beyond the source and system
+  prompt, so no single missing constant explains it, and the run's ledger is kept outside the
+  repo, so its split between input, cache and output could not be read here. Without that
+  split no point estimate within 15% can be justified for a repo of this shape, so the dry run
+  shows the range the ticket allows instead: `≈ <estimate> tokens, up to <1.5 × estimate>`,
+  each with its price. 1.5 covers the recorded 1.42 with about 6% to spare
+  (`HIGH_FACTORS` in `model/estimate.py`), scaling every kind of token alike, and
+  `tests/test_extract_estimate_range.py` pins it against a fixture built from the ticket's
+  figures. The other model phases keep one figure: on the same run they were close.
+  *Cost if wrong:* a run that thinks or fails more than the case study (a weaker model,
+  higher effort, many findings a unit) can still pass the top, and a `budget.max_tokens` sized
+  to it stops the run partway (exit 3, resumable); a small repo shows a top higher than it
+  will spend. Recalibrate the factor, or split it into input and output factors, from the
+  `unvarnish cost` table of the next large run.
+- **CWE-346 joins the closed list as a ruled extra.** The case-study run's model proposed
+  CWE-346 (Origin Validation Error), the usual id for a missing postMessage or CORS origin
+  check, and the closed list dropped it. It is neither in the 2024 Top 25 nor in the rule
+  table, so `CWE_MODEL_EXTRA` in `util/cwe.py` holds it, and later ids a real run shows to be
+  missing join it by the same kind of ruling. The schema's enum is in the extract, module and
+  tool rollup system prompts, so `PROMPT_VERSION`, `ROLLUP_PROMPT_VERSION` and
+  `TOOL_ROLLUP_PROMPT_VERSION` are 2026-12-15.1, and the next `unvarnish run` on an existing
+  engagement re-extracts every unit and reruns the rollups once, at full model cost.
+  *Cost if wrong:* a finding whose weakness is a neighbouring one (CWE-1385, missing origin
+  validation in WebSockets; CWE-940, an unverified source of a communication channel) is
+  tagged CWE-346, the closest id on the list.
+

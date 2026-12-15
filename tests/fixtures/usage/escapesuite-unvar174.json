@@ -1,0 +1,19 @@
+{
+  "about": "Recorded usage of the ESCAPESUITE case-study run (UNVAR-174): unvarnish 15e0547, ESCAPESUITE f7e321c, extract on Claude Sonnet 5.5, the other model phases on Claude Opus 5.5. The figures are the ones UNVAR-186 reports from the run's dry run and cost ledger; the ledger itself is kept outside the repo. The unit count is the 1,402 units docs/operations.md records for ESCAPESUITE on Anthropic, and the per-unit constants are the estimator's at 15e0547 (unchanged since).",
+  "units": 1402,
+  "estimator_at_run": {
+    "system_prompt_tokens": 2593,
+    "neighbourhood_tokens": 300,
+    "output_tokens_per_unit": 700
+  },
+  "dry_run": {
+    "extract_tokens": 13400000,
+    "total_tokens": 14400000,
+    "usd": 34.0
+  },
+  "actual": {
+    "extract_tokens": 18970000,
+    "total_tokens": 20850000,
+    "usd_at_most": 38.67
+  }
+}
