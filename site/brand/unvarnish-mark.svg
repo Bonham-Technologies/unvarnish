@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- Unvarnish mark (owner's pick 2026-12-14, UNVAR-205), "Stripped layers". The source for every icon: run scripts/build_site_icons.py after editing. -->
+  <rect id="background" width="512" height="512" fill="#16181a"/>
+  <path fill="#ffffff" opacity=".35" d="M96 104h176l-40 72H96z"/>
+  <path fill="#ffffff" opacity=".65" d="M96 208h256l-40 72H96z"/>
+  <path id="glyph" fill="#ffffff" d="M96 312h320v96H96z"/>
+</svg>
