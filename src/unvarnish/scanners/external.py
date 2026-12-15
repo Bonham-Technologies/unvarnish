@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span, plain_text
 from unvarnish.scanners.secrets import MAX_SCAN_BYTES, redact_text
 from unvarnish.schemas.finding import (
@@ -952,8 +953,7 @@ class _Excerpts:
             lines = None
             if self.sizes.get(path, MAX_SCAN_BYTES + 1) <= MAX_SCAN_BYTES:
                 try:
-                    lines = (self.root / path).read_text(encoding="utf-8",
-                                                         errors="replace").split("\n")
+                    lines = read_file_text(self.root / path).split("\n")
                 except OSError:
                     lines = None
             self.cache[path] = lines
