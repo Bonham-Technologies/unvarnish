@@ -1,5 +1,5 @@
 {
-  "about": "Recorded usage of the ESCAPESUITE case-study run (UNVAR-174): unvarnish 15e0547, ESCAPESUITE f7e321c, extract on Claude Sonnet 5.5, the other model phases on Claude Opus 5.5. The figures are the ones UNVAR-186 reports from the run's dry run and cost ledger; the ledger itself is kept outside the repo. The unit count is the 1,402 units docs/operations.md records for ESCAPESUITE on Anthropic, and the per-unit constants are the estimator's at 15e0547 (unchanged since).",
+  "about": "Derived, not recorded: totals of the ESCAPESUITE case-study run (UNVAR-174; unvarnish 15e0547, ESCAPESUITE f7e321c, extract on Claude Sonnet 5.5, the other model phases on Claude Opus 5.5) as the UNVAR-186 ticket reports them from the run's dry run and cost ledger. The ledger itself is kept outside the repo, so there is no split between input, cache and output; it predates UNVAR-191, so units that failed outright are not in the actual figures. The unit count is the 1,402 units docs/operations.md records for ESCAPESUITE on Anthropic, and the per-unit constants are the estimator's at 15e0547 (unchanged since). Replace with the ledger's own per-kind figures when a run's ledger is available.",
   "units": 1402,
   "estimator_at_run": {
     "system_prompt_tokens": 2593,

@@ -1,8 +1,10 @@
 """UNVAR-186: the extract estimate is a range whose top covers what a real run spent.
 
 The ESCAPESUITE case-study run (UNVAR-174) used 18.97M extract tokens against a 13.4M dry-run
-estimate. The fixture holds those recorded figures; the run's own ledger is kept outside the
-repo, so the fixture is built from the numbers the ticket reports.
+estimate. The run's own ledger is kept outside the repo, so the fixture is derived from the
+totals the ticket reports, not read from the ledger. The units are shaped to reproduce the
+recorded dry run, so what the test pins is the top of the range: `HIGH_FACTORS["extract"]`
+must cover the recorded overrun without being so wide that it says nothing.
 """
 import json
 import re
@@ -48,6 +50,9 @@ def test_extract_range_covers_the_recorded_run():
     assert high is not None
     # The range holds the actual, and its top is not so wide that it says nothing.
     assert est.total() < actual <= high.total() <= actual * 1.15
+    # With the other phases' point estimates, the top also covers the run's total.
+    others = RECORDED["dry_run"]["total_tokens"] - recorded_estimate
+    assert high.total() + others >= RECORDED["actual"]["total_tokens"]
 
 
 def test_the_top_scales_every_kind_of_token():

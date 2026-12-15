@@ -4102,8 +4102,11 @@ buried.
   3. *The unit message.* A flat 300 tokens for the header and neighbourhood; the message can
      carry eight 200-character neighbour purposes (about 540 tokens), plus scanner notes for
      route handlers and model calls (about 100 tokens each) that are not priced at all.
-  4. *Failed calls.* Since UNVAR-191 the ledger counts retries, repair calls (a full re-send
-     plus the bad output) and refusal fallbacks; the estimate prices one call a unit.
+  4. *Retries.* The estimate prices one call a unit. A unit that succeeds after a retry or
+     a repair call (a full re-send plus the bad output) spends more, and that run's ledger
+     counted it. A unit that failed outright was not counted: UNVAR-191, which charges failed
+     calls, landed after 15e0547. So a run of the same shape today records at least what
+     that run did, and more if any unit fails.
   5. *Cache writes.* Each worker's first call writes the system prompt instead of reading it.
      A few thousand tokens per worker, well under 1% here.
 
@@ -4113,10 +4116,14 @@ buried.
   repo, so its split between input, cache and output could not be read here. Without that
   split no point estimate within 15% can be justified for a repo of this shape, so the dry run
   shows the range the ticket allows instead: `≈ <estimate> tokens, up to <1.5 × estimate>`,
-  each with its price. 1.5 covers the recorded 1.42 with about 6% to spare
-  (`HIGH_FACTORS` in `model/estimate.py`), scaling every kind of token alike, and
-  `tests/test_extract_estimate_range.py` pins it against a fixture built from the ticket's
-  figures. The other model phases keep one figure: on the same run they were close.
+  each with its price. 1.5 covers the recorded 1.42 with about 6% to spare, less whatever
+  failed units that ledger left out (`HIGH_FACTORS` in `model/estimate.py`), scaling every
+  kind of token alike, and `tests/test_extract_estimate_range.py` pins it against a fixture
+  derived from the ticket's figures, not read from the ledger. The other model phases keep
+  one figure. On that run they spent about 1.9M tokens against about 1.0M estimated (the
+  run's 20.85M against the dry run's 14.4M, less extract), part of it in engagement phases
+  the dry run does not price; at about 9% of the run that is small, and the extract top plus
+  their estimates (about 21.1M) still covers the run's total.
   *Cost if wrong:* a run that thinks or fails more than the case study (a weaker model,
   higher effort, many findings a unit) can still pass the top, and a `budget.max_tokens` sized
   to it stops the run partway (exit 3, resumable); a small repo shows a top higher than it
