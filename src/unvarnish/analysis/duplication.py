@@ -272,12 +272,19 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
     duplicated: dict[int, set[int]] = {}
     for (length, _), positions in groups.items():
         places = []
+        cited: set[tuple[str, int | None, int, int]] = set()
         for p in sorted(positions):
             n = bisect.bisect_right(starts, p) - 1
-            lines = segments[n].lines
+            seg = segments[n]
             i = p - starts[n]
-            places.append(Place(n, lines[i], lines[i + length - 1]))
-            duplicated.setdefault(n, set()).update(lines[i:i + length])
+            place = Place(n, seg.lines[i], seg.lines[i + length - 1])
+            duplicated.setdefault(n, set()).update(seg.lines[i:i + length])
+            # A repeat inside one line (or two inline scripts on one line) matches itself
+            # shifted: both places cite one range, so it is listed once (UNVAR-169).
+            key = (seg.path, seg.cell, place.line_start, place.line_end)
+            if key not in cited:
+                cited.add(key)
+                places.append(place)
         n0 = places[0].segment
         out.append(CloneGroup(units=length, places=places, method=segments[n0].method))
     out.sort(key=lambda g: (-g.span, -len(g.places), g.places[0].segment,
