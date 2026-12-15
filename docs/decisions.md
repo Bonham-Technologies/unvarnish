@@ -4001,3 +4001,19 @@ buried.
   placeholder pairs), and a stored extraction made from the more masked text is still safe;
   a unit whose masked view changed is asked again anyway, since its masked digest joins its
   hash. *Cost if wrong:* none known.
+
+## Keychain keys: `keyring` is an optional extra (UNVAR-183)
+
+- **`keyring` is the `keychain` extra (`keyring>=25`, 25.7.0 locked), not a core
+  dependency.** Most runs read keys from an environment variable, and the image and the
+  air-gapped site kit have no OS keychain to read; a core dependency would add keyring and,
+  on Linux, `secretstorage`, `jeepney` and `cryptography` to every install and to the image.
+  *Cost if wrong:* a keychain user must remember `--extra keychain` on every `uv sync`; the
+  fix is moving `keyring` into `dependencies`.
+- **`run --dry-run` checks only backends a model uses** (`models.default`, `models.phases`,
+  `models.refusal_fallback`) that read the keychain, which is when `api_key_env` is unset, as
+  `load_api_key` does. It fails even when every model phase is fresh, since the setup is
+  broken either way, and it imports `keyring` but never reads a key. `config check` already
+  resolved each backend and stopped on the runtime error; that error now carries the install
+  command, so all three say the same. *Cost if wrong:* a dry run that would have shown
+  nothing to run exits 2 until the extra is installed.
