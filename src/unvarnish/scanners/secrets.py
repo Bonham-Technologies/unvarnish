@@ -1371,6 +1371,18 @@ def _mask_pem_blocks(text: str, starts: set[int]) -> str:
     return "\n".join(out)
 
 
+def mask_key_blocks(text: str) -> str:
+    """`text` with every private key masked from its header through the text before its
+    `-----END` line, or to the end of the text when no END follows, as `redact_text` masks a
+    reported one, but by its header alone, validated or not (UNVAR-202): a body line can match
+    a pattern by chance (`/XXX+` as a TODO marker) and must never be read as text."""
+    if "-----BEGIN" not in text:  # the common case, and no regex cost
+        return text
+    header = _rule("private_key").pattern
+    starts = {n for n, line in enumerate(text.split("\n"), start=1) if header.search(line)}
+    return _mask_pem_blocks(text, starts) if starts else text
+
+
 # Key body lines quoted with no header beside them (UNVAR-201): the header in another string
 # field, a quote that starts below it, or a stored text whose header was masked before
 # UNVAR-198 as `…[redacted N chars]`. A full body line is 40 or more base64 characters with

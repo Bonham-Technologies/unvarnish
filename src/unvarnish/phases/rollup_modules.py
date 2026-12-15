@@ -87,7 +87,7 @@ def to_module_findings(cands: list[CandidateFinding], path: str, file_lines: int
             tool=tool, category=c.category, severity=c.severity, title=c.title,
             summary=c.summary, impact=c.impact, remediation=c.remediation,
             evidence=[Evidence(path=path, cell=cell, line_start=start, line_end=end,
-                               excerpt=redact_text((c.excerpt or "")[:200]) or None)],
+                               excerpt=redact_text(c.excerpt or "")[:200] or None)],
             source=Source.model, model=model, confidence=c.confidence,
             effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
         ))
