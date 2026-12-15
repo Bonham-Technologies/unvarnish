@@ -1732,6 +1732,19 @@ def test_an_arg_word_after_a_pair_withholds_the_line(tmp_path: Path, instruction
     assert _shows_none(findings, notes, O1, O2)
 
 
+@pytest.mark.parametrize("instruction, name", [
+    ("ARG DB_PASSWORD= GITHUB_TOKEN\n", "GITHUB_TOKEN"),
+    ("ARG DEBUG_TOKEN=false NPM_TOKEN\n", "NPM_TOKEN"),
+], ids=["empty-pair", "switch-pair"])
+def test_a_secret_name_after_a_secret_pair_with_no_value_is_still_reported(
+        tmp_path: Path, instruction: str, name: str):
+    """A secret-named pair whose value is empty or a switch reports nothing itself, so the
+    words after it are not withheld as its value: the build arg after it is still reported,
+    as it was before UNVAR-171."""
+    findings, _ = _scan(tmp_path, {"Dockerfile": "FROM a\nUSER b\n" + instruction})
+    assert name in str(_by_rule(findings)["dockerfile_secret_build_arg"].model_dump())
+
+
 def test_plain_arg_names_keep_their_excerpt(tmp_path: Path):
     """Names alone, or a secret name straight after a pair, are not ambiguous."""
     findings, _ = _scan(tmp_path, {"Dockerfile": (

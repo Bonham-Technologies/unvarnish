@@ -2165,8 +2165,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   Docker's word processing does (`"KEY"`, `DB_"PASSWORD"`), so a quoted secret name is
   reported; a name not on the line as written withholds it. A plain word after `KEY=value`
   in an `ARG` withholds the instruction, as the mixed `ENV` form does, since it may be the
-  rest of that value; after a secret-named `KEY=value`, every bare word is read as its value
-  and not reported as a name, since the note would show it. A value starting
+  rest of that value; after a secret-named `KEY=value` that is itself reported, every bare
+  word is read as its value and not reported as a name, since the note would show it. After
+  an empty or switch value (`X_TOKEN=`, `X_TOKEN=false`), which reports nothing, a later secret
+  name is reported as before. A value starting
   `sk.` under a `public_names` key is a Mapbox secret token and is reported; `pk.` stays
   public. `localhost` and `*.localhost` no longer make a docs-directory URL password a low
   documentation example: a real development password works there; in prose and comments
@@ -2174,8 +2176,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   words (`i18n/my_pg.yml`) still reads as a translation, documented rather than tightened,
   because lowercase `en_us.json` is real. *Cost if wrong:* an `ARG` that declares a plain name
   after a pair (`ARG VERSION=1 B NPM_TOKEN`) loses its excerpt; a build arg named after a
-  secret-named pair (`ARG NPM_TOKEN=x GITHUB_TOKEN`) is not reported on its own, though the
-  pair on its line is; a docs sample on `localhost` is rated critical rather than low.
+  secret-named pair with a value (`ARG NPM_TOKEN=x GITHUB_TOKEN`) is not reported on its own,
+  though the pair on its line is; a docs sample on `localhost` is rated critical rather than low.
 
 ## CI pipeline rules in deployment_exposure (UNVAR-137)
 

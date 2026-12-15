@@ -562,8 +562,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   and a secret-named or URL-password `K=V` among them is reported too),
   a word after a bare secret-named `ARG` name or an empty `X=`, or a plain word after
   `X=value` in an `ARG` (Docker reads it as another name, but it may be the value meant, or
-  the rest of it, UNVAR-171; after a secret-named `X=value` such words are read as its value,
-  so a build arg named there is not reported on its own),
+  the rest of it, UNVAR-171; after a secret-named `X=value` that is itself reported, such
+  words are read as its value, so a build arg named there is not reported on its own; after
+  an empty or switch value they are read as names. A word shaped like a secret name after a
+  bare secret-named `ARG` name, as in `ARG DB_PASSWORD <word>_TOKEN`, is still reported as a
+  name and its note shows it, though it may be the value meant: the line is withheld, but the
+  note can show a value its writer meant for the first name),
   a word, quoted value or legacy-form value that runs across a continued line (an escaped
   space or tab, NBSP, `\v` or `\f` at the line break joins the words), and an
   instruction with a quote or backslash that is read without shlex (over 64 KB, or an

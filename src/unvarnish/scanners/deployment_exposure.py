@@ -1068,7 +1068,10 @@ class DeploymentExposureScanner:
                     # after a secret-named `X=value` (UNVAR-171).
                     withheld = True
                 pairs.append((k, v if sep else None))
-                continuing = bool(sep) and is_secret_name(k)
+                # Only a pair that is itself reported holds words back: after an empty or
+                # switch value (`X_TOKEN=`, `X_TOKEN=false`) a later secret name is reported.
+                continuing = bool(sep) and is_secret_name(k) and (
+                    "$" in v or any(_secret_values(k, v, defaults=False)))
         else:  # legacy `ENV KEY value with spaces`; Docker unquotes `"KEY"` (UNVAR-171)
             pairs.append((_legacy_key(first[0]), first[1].strip() if len(first) > 1 else ""))
             withheld = bool(cuts)  # the key and its value do not sit on one line
