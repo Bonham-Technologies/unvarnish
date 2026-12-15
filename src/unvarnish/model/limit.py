@@ -3,7 +3,12 @@ from __future__ import annotations
 import threading
 
 from unvarnish.config import BackendCapabilities
-from unvarnish.model.base import Backend, CompletionRequest, CompletionResponse
+from unvarnish.model.base import (
+    Backend,
+    CompletionRequest,
+    CompletionResponse,
+    native_schema_fits,
+)
 from unvarnish.model.budget import RunInterrupted
 
 _LIMITERS: dict[tuple[str, int], threading.BoundedSemaphore] = {}
@@ -53,6 +58,9 @@ class LimitedBackend:
     @property
     def capabilities(self) -> BackendCapabilities:
         return self.inner.capabilities
+
+    def native_schema_ok(self, schema: dict) -> bool:
+        return native_schema_fits(self.inner, schema)
 
     def complete(self, req: CompletionRequest) -> CompletionResponse:
         with self._limiter:
