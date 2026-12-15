@@ -167,14 +167,23 @@ configuration error.
 - Function lengths, nesting, the "Very large function" finding and structural units come from
   tree-sitter. The language pack ships no grammars: it downloads them from GitHub releases
   (`github.com/xberg-io/tree-sitter-language-pack`) the first time a language is parsed, into
-  `~/.cache/tree-sitter-language-pack/<version>/libs`, or under
-  `$TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` when that is set.
+  `~/.cache/tree-sitter-language-pack/v<version>/libs`, or under
+  `$TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` when that is set. Since pack 2.x (UNVAR-203) each
+  grammar has a `.sha256` digest beside it and the version folder keeps a `ledger/` and a
+  `manifest.json`: the pack loads a grammar only when it matches its digest, so copy the whole
+  base folder, never just the `.so` files.
+- The pack has native builds only for Linux with glibc 2.38+ (Ubuntu 24.04, Debian 13 or
+  newer) and macOS 15+ on Apple Silicon. Intel Macs and older Linux (for example Ubuntu 22.04,
+  Debian 12, RHEL 9) run the Docker image instead.
 - On a laptop install (`uv tool install`, `uv sync`), run `unvarnish grammars fetch` once while
   online. It downloads every grammar Unvarnish can use, in up to four attempts;
-  `--dir <path>` puts them elsewhere (then export `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=<path>`
-  for runs). Rerun it after upgrading Unvarnish, since a new pack version has its own cache.
-- `unvarnish grammars status` lists what is on disk without touching the network and exits 1
-  when any grammar is missing.
+  `--dir <path>` puts them elsewhere (it sets `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` to `<path>`
+  for the fetch; export the same variable for runs). A cache moved to another folder or machine
+  loads only when that variable names it. Rerun the fetch after upgrading Unvarnish, since a
+  new pack version has its own cache.
+- `unvarnish grammars status` (and `doctor`) count a grammar only when it loads from the
+  cache past its digest check, and exit 1 when any is missing. They never download; they
+  remove a grammar file that fails its digest, so `grammars fetch` downloads it again.
 - The Docker image fetches them at build time into `/opt/tree-sitter`, so `--network none`
   and the site kit need nothing more; `scripts/site-kit.sh` checks them in its image check.
 - CI caches `~/.cache/tree-sitter-language-pack` and runs `unvarnish grammars fetch` before the

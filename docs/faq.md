@@ -69,7 +69,9 @@ time](operations.md#cost-and-time) lists measured runs.
 ## Does it run on Windows?
 
 Not natively: on Windows the command stops at start-up with exit code 2. Run the Docker image
-instead. Linux and macOS run it natively.
+instead. Native installs need Linux with glibc 2.38+ (Ubuntu 24.04, Debian 13 or newer) or
+macOS 15+ on Apple Silicon; Intel Macs and older Linux (for example Ubuntu 22.04, Debian 12,
+RHEL 9) use the Docker image too, since the tree-sitter grammar pack has no builds for them.
 
 ## Are the secrets it finds shown in the reports?
 

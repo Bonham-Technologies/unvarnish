@@ -602,6 +602,33 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   wrong:* the pack renames that environment variable or the `prefetch` API in a later major,
   and the image falls back to first-use downloads; `grammars status` in the site-kit check
   and the CI fetch step would fail on it.
+  **Superseded 2026-12-15 (UNVAR-203, Dependabot #173): pack 2.x, `>=2.2,<3`.** 2.0 replaced
+  the module functions with a `Pack` handle, as this entry's cost foresaw. Each call builds
+  `Pack.default()`, because 2.x's Python `Pack` is unsendable: one used from another thread
+  raises pyo3's PanicException, a BaseException the loader's `except Exception` misses, so a
+  shared pack would crash parallel inventory (a test loads 8 grammars in 8 threads). Building
+  one costs microseconds; parsers stay cached per thread and are py-tree-sitter `Parser`s
+  built from `Pack.language()`, so the walks are unchanged. `grammars status`, `doctor` and
+  `grammar_cached` (the inventory's freshness check) use `language_cache_only`, so a grammar
+  counts only when it loads past the pack's digest check: they never download, and they remove
+  a grammar file that fails its digest when the cache is writable. That also settles the next
+  entry's "on disk is not loads" cost. `grammars fetch --dir` sets
+  `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` for the fetch and restores it after, rather than using
+  `pack_with_config`: a non-default cache is trusted only through the default root, which runs
+  reach through that variable, so fetch and load agree. The floor is 2.2 because the code needs
+  `Pack` (1.x lacks it) and 2.0 and 2.1 lack the GHSA-2r66-mx56-cpj6 fixes (a repository's
+  `language-pack.toml` could redirect the cache; unanchored digests), which matter for a tool
+  run inside client code; `<3` because the pack breaks its Python API in majors.
+  `DownloadManager.install_from_dir`, suggested for the air-gapped kit, exists only in the Rust
+  crate (not in 2.1.1's or 2.2.0's Python module), so the kit keeps baking grammars into the
+  image; the Dockerfile's bundle clean-up glob already matches `v2.2.0/bundles`. 2.1+ wheels
+  are `manylinux_2_38` and `macosx_15_0_arm64` only, so native installs on Intel Macs and
+  Linux below glibc 2.38 move to the Docker image (README, FAQ). *Cost if wrong:* a user
+  pinned to 2.0 or 2.1 must upgrade; a later 2.x that tightens how the variable's root is
+  trusted breaks `grammars fetch --dir` followed by a move; concurrent first-use downloads
+  from several threads on a native install that never ran `grammars fetch` are untested (each
+  thread builds its own pack and the pack's `.download.lock` is the only guard); rollback is
+  reverting the change, whose old `v1.29.0/` cache is reused untouched.
 - **A missing grammar is a note, not a failure (UNVAR-45).** The run still finishes with line
   counts; the warning is logged once per language per process, the census records
   `grammars_unavailable` and a note per language, and the findings document lists the notes

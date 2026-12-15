@@ -118,7 +118,9 @@ caps a run (it stops with exit code 3 and resumes on the next <code>run</code>),
 time</a> lists measured runs.</p>
 <h2 id="does-it-run-on-windows">Does it run on Windows?</h2>
 <p>Not natively: on Windows the command stops at start-up with exit code 2. Run the Docker image
-instead. Linux and macOS run it natively.</p>
+instead. Native installs need Linux with glibc 2.38+ (Ubuntu 24.04, Debian 13 or newer) or
+macOS 15+ on Apple Silicon; Intel Macs and older Linux (for example Ubuntu 22.04, Debian 12,
+RHEL 9) use the Docker image too, since the tree-sitter grammar pack has no builds for them.</p>
 <h2 id="are-the-secrets-it-finds-shown-in-the-reports">Are the secrets it finds shown in the reports?</h2>
 <p>No. Secret values are redacted in the findings, gitleaks results are always redacted, and
 SARIF, CSV and the answers <code>unvarnish ask</code> gives pass through the same redactor. The finding
