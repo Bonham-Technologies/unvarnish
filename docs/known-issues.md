@@ -4,6 +4,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-182] A `build/` folder under a source root is not condemned by a file over 8 KB
+  whose last line is an inline `data:` source map that starts more than 1 KB before the
+  file's end: the census reads only a file's last 1 KB, or the whole file when it is at most
+  8 KB, and finding the start of a longer last line means reading back an unbounded way.
+  A folder of such bundles with no other marker is analysed as source, at model cost.
+
 - [UNVAR-194] Comments and docstrings are found line by line from the file's extension, not
   parsed: a `#` line comment counts only at the start of a line or after a blank, a
   Rust lifetime (`'a`) or an apostrophe in YAML text opens a "string" to the end of the

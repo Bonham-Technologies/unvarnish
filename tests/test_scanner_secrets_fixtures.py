@@ -180,7 +180,7 @@ def test_a_history_only_fixture_in_a_test_file_is_low_and_names_stripe_test_mode
     assert f.title.endswith("in git history")
     assert f.severity == Severity.low
     note = f.evidence[0].note or ""
-    assert TEST_CRED_NOTE in note and "Stripe test-mode key (cs_test_)" in note
+    assert TEST_CRED_NOTE in note and "Checkout Session secret (cs_test_)" in note
     assert "test-credential" in f.tags
 
 
@@ -288,6 +288,35 @@ def test_stripe_test_mode_keys_are_medium_and_live_keys_critical(engagement: Eng
     assert "stripe-client-secret" not in test_key.tags
     (app,) = _at(found, "src/checkout.ts")  # outside a test file, the mode is unknown
     assert app.severity == Severity.critical
+
+
+def test_a_client_secret_holding_a_live_key_in_a_test_file_is_not_capped(
+    engagement: Engagement, tmp_path: Path
+):
+    # The client-secret shape is read from its prefix alone; `_live_` later in the value
+    # means it is no test-mode credential, as reads_as_fixture already decides (UNVAR-182).
+    pi = "pi_3MtwBwLk" + "_secret_" + "sk_" + "live_" + STRIPE_BODY
+    found = _pile(engagement, tmp_path, {"src/checkout.test.ts": f"const clientSecret = '{pi}'\n"})
+    (f,) = _at(found, "src/checkout.test.ts")
+    assert f.severity == Severity.critical
+    assert "stripe-test-mode" not in f.tags and "Stripe" not in (f.evidence[0].note or "")
+
+
+def test_a_checkout_session_secret_is_not_called_a_key(engagement: Engagement, tmp_path: Path):
+    # cs_test_ is a Checkout Session secret: nothing to roll in the dashboard (UNVAR-182).
+    cs = "cs_" + "test_" + STRIPE_BODY
+    found = _pile(engagement, tmp_path, {"pay.py": f'STRIPE_CHECKOUT_SECRET = "{cs}"\n'})
+    (f,) = _at(found, "pay.py")
+    assert f.severity == Severity.medium
+    note = f.evidence[0].note or ""
+    assert ("Stripe test-mode Checkout Session secret (cs_test_): reaches test data only; live "
+            "ones start cs_live_") in note
+    assert "key" not in note.split("; ", 1)[1]
+    assert "Roll the" not in f.remediation and "key" not in f.remediation
+    assert "cannot be rolled" in f.remediation and "do not ship it" in f.remediation
+    assert "Checkout Session" in f.impact and "key" not in f.impact
+    assert "Checkout Session secret" in f.summary
+    assert {"stripe-test-mode", "stripe-client-secret"} <= set(f.tags)
 
 
 def test_a_stripe_test_mode_key_in_history_is_medium(engagement: Engagement, tmp_path: Path):
@@ -458,6 +487,22 @@ def test_matching_many_gitleaksignore_entries_stays_linear(tmp_path: Path):
     index = secrets_mod.GitleaksIgnore(entries, [*hits, "a/" * 40 + "x.ts"])
     assert not any(index.lists(p, "r", 1, None) for p in hits)
     assert time.perf_counter() - start < 2
+
+
+def test_a_long_run_of_leading_dot_slash_is_stripped_in_linear_time(tmp_path: Path):
+    # Stripping one `./` per pass copied the line each time: ~8 s for this ~980 KB line. The
+    # bound is two orders of magnitude above a single strip, so CI load cannot trip it
+    # (UNVAR-182).
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / ".gitleaksignore").write_text("./" * 490_000 + "src/a.ts:r:7\n")
+    start = time.perf_counter()
+    entries = secrets_mod.read_gitleaksignore(root)
+    elapsed = time.perf_counter() - start
+    assert [(e.path, e.line) for e in entries] == [("src/a.ts", 7)]
+    assert elapsed < 1
+    assert secrets_mod._ignore_path("./././/x") == "/x"  # only whole `./` pairs come off
+    assert secrets_mod._ignore_path("../x") == "../x"
 
 
 def test_a_gitleaksignore_line_number_too_long_for_int_is_skipped(tmp_path: Path):

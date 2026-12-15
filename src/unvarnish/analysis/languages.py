@@ -108,8 +108,21 @@ BUILD_MARKER_SUBDIRS = {"intermediates", "generated", "classes", "static", "repo
                         "outputs", "tmp"}
 # The source-map comment a bundler writes as a file's last line (`//# ...` in JS, `/*# ... */`
 # in CSS, where minified output appends it to the last rule). Anywhere else, such as a test
-# asserting on it or a regex that strips it, it is ordinary build-tooling source.
-SOURCE_MAP_COMMENT_RE = re.compile(rb"(?://|/\*)[#@]\s?sourceMappingURL=[^\n]*\s*\Z")
+# asserting on it or a regex that strips it, it is ordinary build-tooling source. The URL is
+# one run with no quote, space or backslash, so a last line that quotes the comment
+# (`const MARK = '//# sourceMappingURL=';`) is source too (UNVAR-182).
+SOURCE_MAP_COMMENT_RE = re.compile(
+    rb"(?://|/\*)[#@]\s?sourceMappingURL=[^\s'\"`\\]+(?:\s*\*/)?\s*\Z")
+# A file's leading comment: what precedes its first code (a BOM, a shebang, blank lines, and
+# `#`, `//`, `--`, `/* */` and `<!-- -->` comments). A generated marker counts only there, so
+# a codegen helper that names the banner it writes is source (UNVAR-182).
+LEADING_COMMENT_RE = re.compile(
+    rb"(?:\xef\xbb\xbf)?(?:\s++|#[^\n]*+|//[^\n]*+|--[^\n]*+|/\*.*?(?:\*/|\Z)"
+    rb"|<!--.*?(?:-->|\Z))*+", re.S)
+# plain tsc output: typings beside the JavaScript they describe, with no TypeScript source
+# (`x.d.ts` and `x.js`, no `x.ts` or `x.tsx`) (UNVAR-182)
+TSC_TYPINGS = ((".d.ts", ".js", (".ts", ".tsx")), (".d.mts", ".mjs", (".mts",)),
+               (".d.cts", ".cjs", (".cts",)))
 MARKER_BYTES = 1024  # a file's head and tail read for generated markers
 SAMPLE_BYTES = 8192  # as the inventory reads to tell binary from text
 
@@ -241,12 +254,13 @@ def build_output_dir(relpath: PurePosixPath,
 
 
 def _head_and_tail(path: Path) -> tuple[bytes, bytes]:
-    """A file's first SAMPLE_BYTES and its last MARKER_BYTES."""
+    """A file's first SAMPLE_BYTES and its last MARKER_BYTES; a file that fits in its head is
+    its own tail, so an inline `data:` source map up to that size is seen (UNVAR-182)."""
     with path.open("rb") as fh:
         head = fh.read(SAMPLE_BYTES)
         size = fh.seek(0, os.SEEK_END)
         if size <= SAMPLE_BYTES:
-            return head, head[-MARKER_BYTES:]
+            return head, head
         fh.seek(size - MARKER_BYTES)
         return head, fh.read(MARKER_BYTES)
 
@@ -262,7 +276,20 @@ def _build_marker(rel: PurePosixPath, head: bytes, tail: bytes) -> bool:
         return True
     if SOURCE_MAP_COMMENT_RE.search(tail):
         return True
-    return any(m in end for end in (head[:MARKER_BYTES], tail) for m in GENERATED_MARKERS)
+    leading = LEADING_COMMENT_RE.match(head[:MARKER_BYTES])
+    return leading is not None and any(m in leading.group(0) for m in GENERATED_MARKERS)
+
+
+def _tsc_output(rels: set[str]) -> bool:
+    """True when these file paths (relative to one directory) hold plain tsc output: typings
+    beside their JavaScript with no TypeScript source of the same stem (TSC_TYPINGS)."""
+    for rel in rels:
+        for typings, js, sources in TSC_TYPINGS:
+            if rel.endswith(typings):
+                stem = rel[:-len(typings)]
+                if stem + js in rels and not any(stem + src in rels for src in sources):
+                    return True
+    return False
 
 
 def tool_cache_dir(relpath: PurePosixPath) -> str | None:
@@ -318,10 +345,12 @@ class Excluder:
             if base.is_symlink():  # os.walk would follow its top: never leave the root
                 return False
         found = False
+        weighed: set[str] = set()
         for path, rel in walk_files(base)[0]:
             full = PurePosixPath(dir_rel, rel)
             if self._excluded_by_gitignore(full.as_posix()):
                 continue
+            weighed.add(rel)
             try:
                 head, tail = _head_and_tail(path)
             except OSError:
@@ -331,7 +360,7 @@ class Excluder:
             language = None if is_binary(head) else detect_language(full, head)
             if classify(full, language, head) in (Classification.source, Classification.test):
                 found = True
-        return found
+        return found and not _tsc_output(weighed)
 
     def tracked_despite_gitignore(self, relpath: PurePosixPath) -> bool:
         rel = relpath.as_posix()
