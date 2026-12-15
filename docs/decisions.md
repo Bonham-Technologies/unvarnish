@@ -80,7 +80,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Strict schemas treat keys under `properties` and `$defs` as field names, never keywords.**
 - **A schema the API rejects as too large is retried in JSON-in-prompt mode.** The tool-rollup
   schema exceeds the Anthropic grammar limit. *Cost if wrong:* slightly weaker output shaping on
-  that one call; validation and repair still apply.
+  that one call; validation and repair still apply. Since UNVAR-200 the Anthropic backend sends a schema over
+  its measured size limit in the prompt from the start, so the tool rollup no longer pays for a
+  rejected call first; the retry stays for any other rejection.
 
 ## Slice 5: ask mode
 
@@ -4024,3 +4026,62 @@ buried.
   calling them, so stored findings were not affected, and no model version is bumped.
   `SCANNER_TEXT_VERSION` is 2026-12-15.1, so cached scans rerun once. *Cost if wrong:* none
   known.
+
+## Oversized schemas skip native mode on Anthropic up front (UNVAR-200)
+
+- **The limit is a measured heuristic, not a published one.** Anthropic's structured outputs
+  docs ([Schema complexity limits](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#schema-complexity-limits),
+  read 2026-12-15) publish three explicit limits: 20 strict tools per request, 24 optional
+  parameters and 16 parameters with union types, across all strict schemas in a request.
+  Ours meet them: `strict_schema` makes every property required (no optional parameter) and
+  ToolRollup has 3 unions. The 400 the runs get ("The compiled grammar is too large") is the
+  "additional internal limits on the compiled grammar size" the same page names without a
+  number. So the measure is ours: `schema_properties`, the properties of every object with
+  each `$ref` inlined where it is used. ToolRollup counts 57 and is rejected every time (the
+  PR #7 smoke test, the UNVAR-119 run on `claude-sonnet-5-5`); UnitExtraction counts 26 and
+  is accepted on every run; ModuleRollup 20, AskStep 12, Verdict 3, the compare schemas 4 to
+  11. DirectoryRollup counts 35 and has no live evidence either way. The limit,
+  `NATIVE_SCHEMA_MAX_PROPERTIES`, is 40: over everything accepted and DirectoryRollup, under
+  ToolRollup. `tests/test_schema_size.py` pins each schema's side of it, so a schema that
+  grows past it fails a test rather than quietly losing native mode. *Cost if wrong:* a
+  schema under 40 that the API still rejects costs one rejected call and falls back as
+  before (DirectoryRollup per chunk, if it is one); a schema over 40 that the API would
+  have taken loses the grammar guarantee and relies on validation, a retry and repair.
+- **The backend decides, and only Anthropic's knows a limit.** `AnthropicBackend.native_schema_ok`
+  answers for a schema; `native_mode` in `structured.py` asks the backend (the cache, limit
+  and refusal wrappers pass the question on; the refusal wrapper asks its primary, as it does
+  for `capabilities`). OpenAI-compatible backends have no such method, so they keep native
+  mode for every schema and the existing fallback on a rejection. `complete_structured`,
+  `first_request` (what a message batch sends) and `model selftest` all use it, so a batched
+  request and the call after it still agree on the cache key. *Cost if wrong:* a refusal
+  fallback on Anthropic behind an OpenAI-compatible primary gets ToolRollup natively and
+  pays the rejected call, as before.
+- **The tool rollup's request is the one the fallback sent.** The prompt-mode request is
+  built exactly as the retry after a rejection was, so cached replies from earlier runs are
+  found again. That request appends the full schema (about 5.6 KB) to a system prompt whose
+  template already shows it, because the rollup requests do not set `schema_in_system`;
+  setting it would save those tokens but change the cache key of every prompt-mode rollup
+  request (on-prem servers without `json_schema` included), so it is left for its own change.
+  *Cost if wrong:* about 1,500 input tokens per tool rollup, as the fallback already paid.
+- **The prose log line counts every call of a block.** After a render batch, the first call
+  for a block is answered from the response cache with no tokens; when the reply misstates a
+  count, the rewrite (UNVAR-94) is an ordinary call. The DEBUG line printed the first call's
+  tokens, so it read `prose executive_summary: 0 tokens` beside a 2,846 in / 782 out call. It
+  now sums the block's calls and says how many there were and how many came from the cache.
+  *Cost if wrong:* none; the cost ledger was already right.
+
+## Keychain keys: `keyring` is an optional extra (UNVAR-183)
+
+- **`keyring` is the `keychain` extra (`keyring>=25`, 25.7.0 locked), not a core
+  dependency.** Most runs read keys from an environment variable, and the image and the
+  air-gapped site kit have no OS keychain to read; a core dependency would add keyring and,
+  on Linux, `secretstorage`, `jeepney` and `cryptography` to every install and to the image.
+  *Cost if wrong:* a keychain user must remember `--extra keychain` on every `uv sync`; the
+  fix is moving `keyring` into `dependencies`.
+- **`run --dry-run` checks only backends a model uses** (`models.default`, `models.phases`,
+  `models.refusal_fallback`) that read the keychain, which is when `api_key_env` is unset, as
+  `load_api_key` does. It fails even when every model phase is fresh, since the setup is
+  broken either way, and it imports `keyring` but never reads a key. `config check` already
+  resolved each backend and stopped on the runtime error; that error now carries the install
+  command, so all three say the same. *Cost if wrong:* a dry run that would have shown
+  nothing to run exits 2 until the extra is installed.
