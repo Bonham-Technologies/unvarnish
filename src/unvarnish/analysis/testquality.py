@@ -35,6 +35,7 @@ from unvarnish.analysis.treesitter import (
     get_parser,
     grammar_cached,
 )
+from unvarnish.analysis.workbooks import is_workbook
 from unvarnish.schemas.inventory import Census, FileRecord
 
 MEASURED = ("python", "javascript", "typescript", "tsx", "go", "java", "c_sharp")
@@ -685,9 +686,12 @@ def _is_ci(path: str) -> bool:
 
 
 def _candidates(census: Census) -> list[str]:
+    # a macro workbook is never a runner file, wherever it sits: its cells are not read
+    # (UNVAR-181)
     paths = [r.path for r in census.files
              if not r.excluded and r.classification != Classification.test
-             and (_is_ci(r.path) or r.path.rsplit("/", 1)[-1] in SCRIPT_FILES)]
+             and (_is_ci(r.path) or r.path.rsplit("/", 1)[-1] in SCRIPT_FILES)
+             and not is_workbook(r.path)]
     return sorted(set(paths), key=lambda p: (not _is_ci(p), p))
 
 

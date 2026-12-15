@@ -34,6 +34,7 @@ from pathlib import Path
 # MASK_MARKER_RE: the marker, as verify reads it; a masked value stands in for source text
 # as an elision does.
 from unvarnish.analysis.notebooks import Notebook, is_notebook, json_line_texts, load_notebook
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.secrets import MASK_MARKER_RE, scan_text, tree_skip_reason
 
 __all__ = ["MASK_MARKER_RE", "SECRET_NOTE", "SECRETS_MASKED", "VERIFY_NOTE", "ToolSecrets",
@@ -511,7 +512,7 @@ def load_tool_secrets(source_root: Path, census, scanner_findings: Path) -> Tool
             texts = [nb.view, *(o.text for _, o in nb.outputs())]
         else:
             try:
-                texts = [(source_root / rec.path).read_text(encoding="utf-8", errors="replace")]
+                texts = [read_file_text(source_root / rec.path)]
             except OSError:
                 continue
         for text in texts:
@@ -526,7 +527,7 @@ def load_tool_secrets(source_root: Path, census, scanner_findings: Path) -> Tool
         if nb is None:
             continue
         try:
-            raw = (source_root / path).read_text(encoding="utf-8", errors="replace")
+            raw = read_file_text(source_root / path)
         except OSError:
             continue
         view_flagged[path] = (nb.view, view_lines_flagged(raw, nb, ranges))

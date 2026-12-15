@@ -16,7 +16,9 @@ MAX_PARSE_BYTES = 5_000_000
 # Our language ids -> tree-sitter-language-pack names where they differ.
 PACK_NAMES = {"c_sharp": "csharp"}
 # Census languages the pack has no grammar for: never looked up, never reported missing.
-NO_GRAMMAR = frozenset({"jupyter", "text"})
+# VBA has none (the pack's `vb` is VB.NET, which parses VBA procedures as errors): a macro
+# workbook is measured by lines and split one unit per module (UNVAR-181).
+NO_GRAMMAR = frozenset({"jupyter", "text", "vba"})
 FETCH_HINT = "run `unvarnish grammars fetch` where GitHub is reachable, then rerun"
 
 FUNCTION_NODE_TYPES: dict[str, set[str]] = {
