@@ -793,9 +793,9 @@ def test_nothing_is_executed_and_no_model_is_asked(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "system", refuse)
     import tree_sitter_language_pack as pack
 
-    for name in ("download", "prefetch"):
-        if hasattr(pack, name):
-            monkeypatch.setattr(pack, name, refuse)
+    for name in ("download", "download_all", "download_group", "prefetch"):
+        assert hasattr(pack.Pack, name), f"the pack's download API moved: guard {name} anew"
+        monkeypatch.setattr(pack.Pack, name, refuse)
     from unvarnish.model.anthropic_backend import AnthropicBackend
     from unvarnish.model.openai_backend import OpenAICompatibleBackend
 
