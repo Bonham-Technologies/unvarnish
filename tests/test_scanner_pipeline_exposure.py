@@ -1047,3 +1047,29 @@ def test_a_byte_order_mark_does_not_change_a_files_family(tmp_path: Path):
     findings = scanner.run(_ctx(_write(tmp_path / "b", {path: "\ufeff" + K8S_IN_WORKFLOWS})))
     assert "k8s_privileged" in _by_rule(findings)
     assert scanner.coverage_files == {"kubernetes": [path]}
+
+
+def test_a_folded_or_escaped_script_line_never_shows_its_user_or_password(tmp_path: Path):
+    """The source line is not what the shell runs when YAML folds a scalar over several lines
+    or a double-quoted one escapes its `@` (`\\x40`): the excerpt is judged on the parsed
+    value, so the user or password before a hidden `@` never passes for a host."""
+    secret = SPACE_SECRET
+    gitlab = ("a:\n  script:\n    - >\n"
+              f"      bash -c \"$(curl -fsSL 'https://admin:1234\n"
+              f"      {secret}@get.example.test/install.sh')\"\n"
+              "b:\n  script:\n"
+              "    - sh -c \"$(curl 'https://deploy-user\n"
+              f"      {secret}@get.example.test/i')\"\n"
+              "c:\n  script:\n    - \"echo hi;\n"
+              f"      curl https://admin:1234 {secret}\\x40get.example.test/i | sh\"\n"
+              f"    - \"curl 'https://admin:1234/x {secret}\\x40get.example.test/i' | sh\"\n"
+              "d:\n  script:\n    - |\n      curl https://get.example.test/v | sh\n")
+    findings, notes = _scan(tmp_path, {".gitlab-ci.yml": gitlab})
+    blob = _blob(findings, notes)
+    for value in (secret, "admin", "1234", "deploy-user"):
+        assert value not in blob, value
+    hits = _by_rule(findings)["gitlab_curl_pipe_shell"].evidence
+    assert len(hits) == 5
+    assert {e.excerpt for e in hits} == {
+        "bash -c $(curl https://…)", "sh -c $(curl https://…)", "curl https://… | sh",
+        "curl https://get.example.test/… | sh"}

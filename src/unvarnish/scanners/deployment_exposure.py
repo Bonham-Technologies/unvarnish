@@ -1360,18 +1360,18 @@ class DeploymentExposureScanner:
                         self._hit("gha_untrusted_checkout", path, *_at(key, node),
                                   f"{label}: a {trigger} workflow checks out "
                                   f"{code_span((_read(node) or '').strip())}")
-            for n in self._located(lines, run_node, _is(pr_checkout_fragment)):
+            for n, text in self._located(lines, run_node, _is(pr_checkout_fragment)):
                 self._hit("gha_untrusted_checkout", path, n,
-                          _shown(pr_checkout_fragment, _text(lines, n), run),
+                          _shown(pr_checkout_fragment, text, run),
                           f"{label}: a {trigger} workflow fetches the pull request's code in "
                           "`run`")
         # A script line can hold credentials no secrets rule knows (`curl -u admin:pw`,
         # `Authorization: Bearer ...`, `?sig=`): run-line excerpts are the matched fragment
         # rebuilt by `pipelines`, never the line.
-        for n in self._located(lines, run_node, lambda t: bool(untrusted_contexts(t))):
-            found = untrusted_contexts(_text(lines, n)) or untrusted_contexts(run or "")
+        for n, text in self._located(lines, run_node, lambda t: bool(untrusted_contexts(t))):
+            found = untrusted_contexts(text) or untrusted_contexts(run or "")
             self._hit("gha_script_injection", path, n,
-                      _shown(injection_fragment, _text(lines, n), run),
+                      _shown(injection_fragment, text, run),
                       f"{label}: " + ", ".join(code_span(c) for c in found[:NOTE_EXAMPLES])
                       + " in `run`")
         if not open_token:
@@ -1380,8 +1380,8 @@ class DeploymentExposureScanner:
         if deploy_action(uses):
             self._hit("gha_token_permissions", path, *_at("uses", uses_node),
                       f"{label} deploys or publishes ({code_span(uses)}){why}")
-        for n in self._located(lines, run_node, _is(deploy_command)):
-            what = deploy_command(_text(lines, n)) or deploy_command(run or "")
+        for n, text in self._located(lines, run_node, _is(deploy_command)):
+            what = deploy_command(text) or deploy_command(run or "")
             self._hit("gha_token_permissions", path, n, what or "",
                       f"{label} deploys or publishes ({code_span(what)}){why}")
 
@@ -1440,27 +1440,32 @@ class DeploymentExposureScanner:
                           f"{label} `variables`")
         for key in ("before_script", "script", "after_script"):
             for item in _flatten(get(job, key)):
-                for n in self._located(lines, item, _is(_shell_pipe)):
+                for n, text in self._located(lines, item, _is(_shell_pipe)):
                     self._hit("gitlab_curl_pipe_shell", path, n,
-                              _shown(_shell_pipe, _text(lines, n), _read(item)),
+                              _shown(_shell_pipe, text, _read(item)),
                               f"{label}, `{key}`")
 
     @staticmethod
     def _located(lines: list[str], node: yaml.Node | None,
-                 test: Callable[[str], bool]) -> list[int]:
-        """The lines of a scalar's source where `test` holds, read raw so the excerpt is the
-        line judged; its first line when only the parsed value passes (escapes or folding
-        that split the text differently)."""
+                 test: Callable[[str], bool]) -> list[tuple[int, str]]:
+        """(line, text) where `test` holds in a scalar: each source line, read raw so the
+        excerpt is the line judged, when the source lines are the value's lines (a literal
+        block, or a plain or single-quoted scalar on one line). Otherwise (folding, a plain or
+        quoted scalar over several lines, a double-quoted one's escapes) the source line is
+        not what the shell runs, and an `@` or a space it hides could leave a user or
+        password passing for a host: the parsed value, at its first line (UNVAR-168)."""
         if not isinstance(node, yaml.ScalarNode):
             return []
         first, last = node.start_mark.line, node.end_mark.line
         if node.end_mark.column == 0 and last > first:
             last -= 1  # a block scalar ends at the start of the next line
         _spend(last - first + len(node.value) // SCALAR_CHARS_PER_VISIT)
-        out = [i + 1 for i in range(first, min(last, len(lines) - 1) + 1) if test(lines[i])]
-        if not out and test(node.value):
-            out = [first + 1]
-        return out
+        if node.style == "|" or (node.style in (None, "'") and first == last):
+            out = [(i + 1, lines[i]) for i in range(first, min(last, len(lines) - 1) + 1)
+                   if test(lines[i])]
+            if out:
+                return out
+        return [(first + 1, node.value)] if test(node.value) else []
 
 
 # Top-level `.gitlab-ci.yml` keys that are not jobs.

@@ -4102,4 +4102,12 @@ buried.
   2026-12-15.4, so cached scans rerun once. *Cost if wrong:* a plain host followed by an
   email address or another `@` later on the line (`curl https://host | sh -s --
   me@example.com`, `curl https://host/i -o- 'u@x' | sh`) shows as `https://…`.
+- **A script line is judged on its source line only when that line is what the shell runs.**
+  A literal block (`|`) or a plain or single-quoted scalar on one line is read line by line,
+  so the excerpt is the line judged. Any other scalar (folded `>`, a plain or quoted scalar
+  over several lines, a double-quoted one with its escapes) is judged on its parsed value,
+  at its first line: a folded line break can be the space in a password, and `\x40` the `@`
+  the source line hides, so the source line would show `https://admin:12` as a host.
+  *Cost if wrong:* a folded or double-quoted script that pipes two downloads to a shell
+  reports one hit, at its first line, where a literal block would report each.
 
