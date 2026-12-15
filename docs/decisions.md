@@ -4163,8 +4163,9 @@ buried.
 - **The lock was seeded from history once.** Each page's first date is the date of the last
   first-parent commit on `main` that changed its `<main>` hash (2026-11-24 for `/demo/`,
   2026-12-10 for the case study, 2026-12-12 for the rest), not the page's last commit, which
-  is 2026-12-12 for every page. *Cost if wrong:* none known; a wrong seed date is corrected by
-  the page's next content change.
+  was 2026-12-12 for every page when it was seeded and is 2026-12-15 since #183 (UNVAR-205)
+  changed every page's head and header but no page's `<main>`. *Cost if wrong:* none known; a
+  wrong seed date is corrected by the page's next content change.
 - **The raw demo report stays `noindex` and out of the sitemap** (UNVAR-160, unchanged).
   UNVAR-170 asked for `/demo/nodegoat-findings.html` to carry no `noindex`; that conflicts
   with the UNVAR-160 ruling, so the page keeps its header until the owner decides, and Search

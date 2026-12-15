@@ -298,6 +298,10 @@ def _hrefs(rel: str) -> set[str]:
     return {urlparse(h)._replace(fragment="").geturl() for h in _parse(rel).links}
 
 
+def _anchors(rel: str) -> list[str]:
+    return re.findall(r'<a\b[^>]*\bhref="([^"]+)"', (SITE / rel).read_text(encoding="utf-8"))
+
+
 def test_search_pages_stand_alone():
     """UNVAR-170, UNVAR-204: each page in the sitemap can be indexed on its own (its own
     canonical, no noindex, its own title and description) and a crawler reaches it from the
@@ -322,6 +326,27 @@ def test_search_pages_stand_alone():
     assert {"/demo/", "/docs/", "/case-study/escapesuite/"} <= _hrefs("index.html")
     assert "/demo/nodegoat-findings.html" in _hrefs("demo/index.html")
     assert {f"/docs/{slug}/" for slug in DOCS} <= _hrefs("docs/index.html")
+    # And a crawler that starts at the home page and follows <a href> links reaches every
+    # sitemap page, a new one included.
+    reached, queue = set(), ["index.html"]
+    while queue:
+        rel = queue.pop()
+        if rel in reached:
+            continue
+        reached.add(rel)
+        for href in _anchors(rel):
+            url = urlparse(href)
+            if url.scheme in ("http", "https") and url.netloc != urlparse(SITE_URL).netloc:
+                continue
+            if url.scheme not in ("", "http", "https"):
+                continue
+            target = _resolve(rel, url._replace(scheme="", netloc="").geturl())
+            if target.suffix == ".html" and target.is_file():
+                queue.append(target.relative_to(SITE).as_posix())
+    unreached = [loc for loc in re.findall(r"<loc>([^<]+)</loc>", sitemap)
+                 if _resolve("index.html", urlparse(loc).path).relative_to(SITE).as_posix()
+                 not in reached]
+    assert not unreached, unreached
 
 
 def test_every_sitemap_page_names_itself_as_canonical():

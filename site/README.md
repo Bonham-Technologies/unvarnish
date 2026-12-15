@@ -130,7 +130,8 @@ content, so changing them moves no date. A pull request that changes what a page
 `--check` never reads the clock: it fails when a page's `<main>` no longer matches its hash
 in the lock, when the lock names a page the sitemap no longer has, or when `sitemap.xml`
 differs from the lock. It cannot tell a hand-edited date in the lock from a computed one, so
-never edit the lock by hand. A new hand-written page goes into `WRITTEN`, with its own
+never edit the lock by hand; after a merge conflict in it, keep either side of each
+conflicted line and rerun the script. A new hand-written page goes into `WRITTEN`, with its own
 canonical, title and description; `test_search_pages_stand_alone` checks every sitemap page
 for those, for no `noindex`, and for the links that reach it from the home page.
 

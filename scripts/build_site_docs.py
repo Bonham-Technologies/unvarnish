@@ -572,9 +572,17 @@ def render_lock(lock: dict[str, dict[str, str]]) -> str:
 
 
 def _read_lock(path: Path) -> dict[str, dict[str, str]]:
+    """The lock, or {} if there is none. ValueError if it is not a JSON object of objects,
+    which is what a merge conflict in it leaves."""
     if not path.is_file():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        lock = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"it is not valid JSON ({exc})") from None
+    if not isinstance(lock, dict) or not all(isinstance(v, dict) for v in lock.values()):
+        raise ValueError('each entry must be "<path>": {"date": ..., "sha256": ...}')
+    return lock
 
 
 def _hashes(pages: dict[str, tuple[str, str]]) -> dict[str, str]:
@@ -613,7 +621,13 @@ def main(argv: list[str] | None = None) -> int:
     present = {p.relative_to(site).as_posix() for p in (site / "docs").rglob("*") if p.is_file()}
     pages = sitemap_pages(site, expected)
     hashes = _hashes(pages)
-    lock = _read_lock(lock_path)
+    try:
+        lock = _read_lock(lock_path)
+    except ValueError as exc:
+        print(f"{_shown(lock_path)}: {exc}. After a merge conflict, keep either side of each "
+              "conflicted line, then run `uv run python scripts/build_site_docs.py`, which "
+              "dates any page whose <main> changed.", file=sys.stderr)
+        return 1
     fresh = {path: lock[path] for path, digest in hashes.items()
              if path in lock and lock[path].get("sha256") == digest
              and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(lock[path].get("date", "")))}

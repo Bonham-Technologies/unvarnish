@@ -1,6 +1,7 @@
 """unvarnish.tech/docs/ (UNVAR-165): pages generated from the user docs in the repository by
 scripts/build_site_docs.py, committed, and checked here against what the sources produce."""
 
+import dataclasses
 import importlib.util
 import re
 import sys
@@ -373,3 +374,65 @@ def test_a_lock_entry_for_a_page_no_longer_published_fails_check(gen, tmp_path, 
     assert _run(gen, tmp_path, lock, "--today", "2027-01-02") == 0
     assert "/case-study/escapesuite/" not in lock.read_text(encoding="utf-8")
     assert f"{SITE_URL}/case-study/escapesuite/" not in _lastmods(tmp_path)
+
+
+def test_check_never_reads_the_clock(gen, tmp_path, monkeypatch):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+
+    class NoClock:
+        @staticmethod
+        def now(*args, **kwargs):
+            raise AssertionError("--check read the clock")
+
+    monkeypatch.setattr(gen, "datetime", NoClock)
+    assert _run(gen, tmp_path, lock, "--check") == 0
+    (tmp_path / "index.html").write_text("<main>Changed</main>", encoding="utf-8")
+    assert _run(gen, tmp_path, lock, "--check") == 1
+
+
+def test_a_renamed_docs_page_moves_only_the_pages_whose_content_changed(gen, tmp_path,
+                                                                        monkeypatch, capsys):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    before = _lastmods(tmp_path)
+    links_faq = set()  # the docs pages whose own text, not their nav, links the FAQ
+    for rel in DOC_PAGES:
+        main = re.search(r"<main.*?</main>", (tmp_path / rel).read_text(encoding="utf-8"), re.S)
+        if "/docs/faq/" in re.sub(r'<nav class="docs-nav".*?</nav>', "", main[0], flags=re.S):
+            links_faq.add(f"{SITE_URL}/{rel.removesuffix('index.html')}")
+    monkeypatch.setattr(gen, "PAGES", tuple(
+        dataclasses.replace(p, slug="questions") if p.slug == "faq" else p
+        for p in gen.PAGES))
+    monkeypatch.setattr(gen, "_SITE", None)  # its link map is cached by slug
+    capsys.readouterr()
+    assert _run(gen, tmp_path, lock, "--check") == 1
+    err = capsys.readouterr().err
+    assert "/docs/faq/ is no longer in the sitemap" in err
+    assert "docs/questions/index.html (/docs/questions/) has new <main> content" in err
+    assert _run(gen, tmp_path, lock, "--today", "2027-01-02") == 0
+    after = _lastmods(tmp_path)
+    assert f"{SITE_URL}/docs/faq/" not in after
+    assert after.pop(f"{SITE_URL}/docs/questions/") == "2027-01-02"
+    for loc, day in after.items():
+        # Every docs page's nav now names the new page; only a page whose own text links the
+        # old URL (the index's cards, at least) has new content and a new date.
+        assert day == ("2027-01-02" if loc in links_faq else "2026-12-01"), loc
+    assert f"{SITE_URL}/docs/" in links_faq
+    assert set(after) == set(before) - {f"{SITE_URL}/docs/faq/"}
+    assert _run(gen, tmp_path, lock, "--check") == 0
+
+
+@pytest.mark.parametrize("text", ['{\n<<<<<<< HEAD\n  "/": {}\n', '{"/": "2026-12-01"}', "[]"])
+def test_an_unreadable_lock_says_how_to_fix_it(gen, tmp_path, capsys, text):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    lock.write_text(text, encoding="utf-8")
+    for args in (["--check"], ["--today", "2027-01-02"]):
+        capsys.readouterr()
+        assert _run(gen, tmp_path, lock, *args) == 1
+        err = capsys.readouterr().err
+        assert "lock.json" in err and "merge conflict" in err, err
+    assert lock.read_text(encoding="utf-8") == text
