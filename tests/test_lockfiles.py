@@ -1449,3 +1449,38 @@ def test_folders_and_versions_compare_as_the_lockfile_means_them():
     assert not lockfiles._same_version("npm", None, "1.0.0")
     assert lockfiles._folder_key("./packages/a/") == "packages/a"
     assert lockfiles._folder_key("") == lockfiles._folder_key(".") == "."
+
+
+# --- UNVAR-152: an npm alias is recorded as the package it names --------------------------------
+
+ALIAS_MANIFEST = json.dumps({"name": "t", "dependencies": {"my-alias": "npm:lodash@^3.0.0"}})
+ALIAS_LOCK = json.dumps({
+    "name": "t", "lockfileVersion": 3, "requires": True,
+    "packages": {
+        "": {"name": "t", "dependencies": {"my-alias": "npm:lodash@^3.0.0"}},
+        "node_modules/my-alias": {"name": "lodash", "version": "3.10.1"},
+    }})
+
+
+def test_an_npm_alias_is_recorded_as_the_real_package_and_resolves_direct(tmp_path):
+    deps, _, notes = _resolve(tmp_path, {"package.json": ALIAS_MANIFEST,
+                                         "package-lock.json": ALIAS_LOCK})
+    assert notes == []
+    assert [(d.name, d.version, d.direct, d.alias) for d in deps] == [
+        ("lodash", "3.10.1", True, "my-alias")]
+    assert deps[0].constraint == "^3.0.0"
+
+    from datetime import UTC, datetime
+    doc = cyclonedx_document("t", Dependencies(tool="t", dependencies=deps),
+                             timestamp=datetime.now(UTC))
+    (comp,) = doc["components"]
+    assert comp["purl"] == "pkg:npm/lodash@3.10.1"
+    assert {"name": "unvarnish:alias", "value": "my-alias"} in comp["properties"]
+
+
+def test_an_npm_alias_of_a_scoped_or_unversioned_package(tmp_path):
+    manifest = json.dumps({"dependencies": {"a": "npm:@acme/real@1.2.3", "b": "npm:left-pad",
+                                            "c": "^1.0.0"}})
+    deps, _, _ = _resolve(tmp_path, {"package.json": manifest})
+    assert [(d.name, d.constraint, d.alias) for d in deps] == [
+        ("@acme/real", "1.2.3", "a"), ("left-pad", None, "b"), ("c", "^1.0.0", None)]
