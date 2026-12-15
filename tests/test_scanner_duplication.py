@@ -5,6 +5,7 @@ compare joins across tools."""
 from __future__ import annotations
 
 import json
+import random
 import shutil
 import time
 from array import array
@@ -146,6 +147,33 @@ def test_a_repeated_block_inside_one_file_is_found(tmp_path):
                                                                           "def other_")})
     (f,) = findings
     assert {e.path for e in f.evidence} == {"a.py"} and len(f.evidence) == 2
+
+
+ONE_LINE_JS = "".join(f"var v{i} = g({i}, 'k{i}'); " for i in range(20))
+
+
+@pytest.mark.parametrize("files", [
+    {"a.py": "x = [" + ", ".join(["0"] * 300) + "]\n"},  # a line that repeats itself
+    {"a.py": "f(1); g(2); " * 60 + "\n"},  # a block repeated back to back on one line
+    {"a.html": f"<p>\n<script>{ONE_LINE_JS}</script><script>{ONE_LINE_JS}</script>\n"},
+], ids=["list", "back to back", "two scripts on one line"])
+def test_a_clone_group_cites_each_range_once(tmp_path, files):
+    """UNVAR-169: a self-overlapping repeat inside one line matched itself shifted, and both
+    places cited the same `file:line` range."""
+    (f,), inv = _run(tmp_path, files)
+    ranges = [(e.path, e.cell, e.line_start, e.line_end) for e in f.evidence]
+    assert len(ranges) == len(set(ranges)), ranges
+    assert all("1 place:" in e.note for e in f.evidence)
+    assert inv.duplicated_lines == inv.lines  # every line compared is in the group
+
+
+def test_clone_groups_hold_distinct_ranges():
+    seg = dup.Segment(path="a.py", cell=None, language="python", method="tokens")
+    seg.values.extend(array("q", [1, 2, 3]) * 100)
+    seg.lines.extend([1] * 150 + [2] * 150)
+    for g in dup.find_clones([seg], {"tokens": 100, "lines": 10}).groups:
+        ranges = [(p.segment, p.line_start, p.line_end) for p in g.places]
+        assert len(ranges) == len(set(ranges)), ranges
 
 
 def test_comments_and_whitespace_are_ignored(tmp_path):
@@ -339,6 +367,66 @@ def test_many_copies_of_one_block_stay_linear(layout):
     elapsed = time.monotonic() - t0
     assert elapsed < 12, f"{elapsed:.1f} s"  # about 3 s; 19 s when it was quadratic
     assert len(clones.groups) == 1 and len(clones.groups[0].places) == 20_000
+
+
+def test_window_hash_collisions_are_verified_and_stay_within_the_bound(monkeypatch):
+    """UNVAR-169: window hashes are unkeyed, because `compare` joins them across tools, so
+    crafted input could make them collide. The worst it can reach is every window hash equal:
+    every position is a fingerprint in one bucket. Each is paired with the first occurrence
+    only and the pair is verified by comparing the tokens, so the cost stays linear and no
+    false clone is reported."""
+    monkeypatch.setattr(dup, "gram_hashes", lambda values, gram: array(
+        "q", [7]) * max(0, len(values) - gram + 1))
+    rng = random.Random(169)
+    segments = []
+    for n in range(50):
+        seg = dup.Segment(path=f"f{n}.py", cell=None, language="python", method="tokens")
+        seg.values.extend(rng.getrandbits(60) for _ in range(20_000))
+        seg.lines.extend(i // 8 + 1 for i in range(20_000))
+        segments.append(seg)
+    t0 = time.monotonic()
+    clones = dup.find_clones(segments, {"tokens": 100, "lines": 10})
+    elapsed = time.monotonic() - t0
+    assert elapsed < BOUND_SECONDS, f"{elapsed:.1f} s"
+    assert clones.groups == [] and clones.duplicated_lines == 0
+    assert all(len(fp.split()) == 20_000 - 100 + 1 for fp in clones.fingerprints)
+
+
+def test_the_documented_bound_on_missed_clones():
+    """UNVAR-169, docs/decisions.md: each fingerprint is paired with its first occurrence, so
+    a clone whose fingerprints all sit in a core shorter than the threshold that appears
+    earlier elsewhere is missed. Winnowing keeps one fingerprint in every `window` grams, so
+    that happens only up to `threshold - 1 + 2 * (window - 1)` units: 161 at the default."""
+    threshold = 100
+    gram, window = dup.window_sizes(threshold)
+    bound = threshold - 1 + 2 * (window - 1)
+    assert bound == 161
+    rng = random.Random(169)
+
+    def tokens(n):
+        return [rng.getrandbits(60) for _ in range(n)]
+
+    def segment(n, values):
+        seg = dup.Segment(path=f"f{n}.py", cell=None, language="python", method="tokens")
+        seg.values.extend(values)
+        seg.lines.extend(range(1, len(values) + 1))
+        return seg
+
+    missed = []
+    for _ in range(400):
+        size = rng.randrange(threshold, bound + 40)
+        left = rng.randrange(0, size - (threshold - 1) + 1)
+        core = tokens(threshold - 1)
+        clone = tokens(left) + core + tokens(size - (threshold - 1) - left)
+        segments = [segment(0, tokens(50) + core + tokens(50)),
+                    segment(1, tokens(50) + clone + tokens(50)),
+                    segment(2, tokens(50) + clone + tokens(50))]
+        groups = dup.find_clones(segments, {"tokens": threshold, "lines": 10}).groups
+        if not any(g.units >= size and {p.segment for p in g.places} == {1, 2}
+                   for g in groups):
+            missed.append(size)
+    assert missed, "no clone was missed: update the bound in docs/decisions.md"
+    assert max(missed) <= bound, sorted(missed)
 
 
 # --- AC7: the re-audit delta treats it as a grouped finding ---

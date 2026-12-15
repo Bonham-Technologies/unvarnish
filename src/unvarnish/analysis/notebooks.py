@@ -25,6 +25,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from unvarnish.analysis.workbooks import read_file_bytes, read_file_text
 from unvarnish.schemas.finding import Evidence
 
 SUFFIX = ".ipynb"
@@ -358,17 +359,17 @@ def holds_one_line(line: str) -> bool:
 
 
 def read_source_bytes(path: Path) -> bytes:
-    """What the model phases read for a file: a notebook's view, otherwise its bytes."""
+    """What the model phases read for a file: a notebook's view, otherwise what the read seam
+    gives (a macro workbook's view, never its cells: UNVAR-181)."""
     nb = load_notebook(path)
-    return nb.view_bytes if nb is not None else path.read_bytes()
+    return nb.view_bytes if nb is not None else read_file_bytes(path)
 
 
 def read_source_text(path: Path) -> str:
-    """What the text readers read for a file: a notebook's view, otherwise its text."""
+    """What the text readers read for a file: a notebook's view, otherwise what the read seam
+    gives (a macro workbook's view, never its cells: UNVAR-181)."""
     nb = load_notebook(path)
-    if nb is not None:
-        return nb.view
-    return path.read_text(encoding="utf-8", errors="replace")
+    return nb.view if nb is not None else read_file_text(path)
 
 
 # --- inline installs -------------------------------------------------------------------------

@@ -8,6 +8,7 @@ from unvarnish.render.markdown import code_span
 from unvarnish.scanners.deployment_exposure import FAMILIES, FAMILY_NOUNS, PIPELINE_FAMILIES
 from unvarnish.scanners.deployment_exposure import NAME as DEPLOYMENT
 from unvarnish.scanners.hardcoded_infra import OUTPUT_NOTE
+from unvarnish.schemas.ai_usage import row_location
 from unvarnish.schemas.finding import evidence_location
 from unvarnish.util.plural import plural
 
@@ -121,9 +122,11 @@ def _ai_services(inp: RenderInputs) -> dict | None:
     if usage is None:
         return None
     rows = [{"provider": s.provider + (f" (via {s.via})" if s.via else ""),
-             "model": s.model, "location": f"{s.path}:{s.line}", "hosting": s.hosting}
+             "model": s.model, "location": row_location(s.path, s.line, s.vba_module),
+             "hosting": s.hosting}
             for s in sorted(usage.services, key=lambda s: (s.provider, s.path, s.line))]
-    tools = [f"`{t.path}:{t.line}` ({t.kind}{f' `{t.name}`' if t.name else ''})"
+    tools = [f"`{row_location(t.path, t.line, t.vba_module)}` "
+             f"({t.kind}{f' `{t.name}`' if t.name else ''})"
              for t in usage.tool_definitions]
     more = len(rows) - AI_ROWS
     return {"rows": rows[:AI_ROWS], "more": more if more > 0 else 0,

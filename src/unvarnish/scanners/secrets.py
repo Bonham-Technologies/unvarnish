@@ -21,6 +21,7 @@ from unvarnish.analysis.languages import (
     tool_cache_dir,
 )
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
+from unvarnish.analysis.workbooks import is_workbook, read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -716,7 +717,7 @@ def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
         real.relative_to(root.resolve())
         if not real.is_file() or real.stat().st_size > MAX_IGNORE_BYTES:
             return []
-        text = real.read_text(encoding="utf-8", errors="replace")
+        text = read_file_text(real)
     except (OSError, ValueError):
         return []
     entries = []
@@ -1844,7 +1845,7 @@ def json_lines_holding(file: Path, path: str,
     notebook) may hold a second secret only gitleaks found: its result is kept, so the
     finding is reported and the line is masked before any model call."""
     try:
-        text = file.read_text(encoding="utf-8", errors="replace")
+        text = read_file_text(file)
     except OSError:
         return set()
     newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
@@ -1983,8 +1984,7 @@ class SecretsScanner:
                     tree_seen.update(json_lines_holding(ctx.source_root / rec.path, rec.path,
                                                         matches))
             else:
-                text = (ctx.source_root / rec.path).read_text(errors="replace",
-                                                              encoding="utf-8")
+                text = read_file_text(ctx.source_root / rec.path)
                 matches = scan_text(rec.path, text, po_dirs=po_dirs)
                 tree_seen.update((m.path, m.line) for m in matches)
             for m in matches:
@@ -2145,7 +2145,10 @@ class SecretsScanner:
             if not is_evidence_path(path):
                 uncitable.add(path)
                 continue
-            if not in_history and (path in skipped or (path, line) in tree_seen):
+            # a workbook's gitleaks lines are lines of the file, the built-in rules' lines of
+            # its modules (UNVAR-181): equal numbers say nothing, so neither hides the other
+            if not in_history and (path in skipped or ((path, line) in tree_seen
+                                                       and not is_workbook(path))):
                 continue
             if in_history and ((sha, path) in history_seen or (rule, path) in tree_rules):
                 continue

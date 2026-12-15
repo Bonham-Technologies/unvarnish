@@ -51,6 +51,9 @@ def build_unit_message(unit: Unit, source: str, *, frameworks: Sequence[str],
     if unit.cell is not None:  # a notebook's code cell: lines counted within it (UNVAR-133)
         first, last = unit.cell_lines()
         where = f"cell {unit.cell}, lines {first}-{last} of the cell"
+    elif unit.vba_module is not None:  # a macro workbook's VBA module (UNVAR-181)
+        first, last = unit.cell_lines()
+        where = f"module {unit.vba_module}, lines {first}-{last} of the module"
     else:
         where = f"lines {unit.line_start}-{unit.line_end}"
     parts = [
