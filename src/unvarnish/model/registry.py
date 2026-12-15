@@ -15,6 +15,46 @@ def resolve_model_ref(config: EngagementConfig, phase: str) -> ModelRef | None:
     return config.models.phases.get(phase) or config.models.default
 
 
+# keyring is the `keychain` extra (UNVAR-183): a locked install has it only when asked for.
+KEYRING_INSTALL_HINT = (
+    "install the keychain extra: `uv sync --locked --extra keychain` in a checkout, or "
+    "`pipx install 'unvarnish[keychain] @ git+https://github.com/Bonham-Technologies/unvarnish'`"
+    " (pip and `uv tool install` take the same argument)"
+)
+
+
+def _keyring_missing(name: str) -> str:
+    return f"backend {name!r}: api_key_keychain needs the 'keyring' package; {KEYRING_INSTALL_HINT}"
+
+
+def _uses_keychain(cfg: BackendConfig) -> bool:
+    """load_api_key reads the keychain only when no environment variable is named."""
+    return bool(cfg.api_key_keychain) and not cfg.api_key_env
+
+
+def _keyring_installed() -> bool:
+    try:
+        import keyring  # noqa: F401  optional dependency
+    except ImportError:
+        return False
+    return True
+
+
+def keychain_problems(config: EngagementConfig) -> list[str]:
+    """One message per backend a model uses that reads its key from the keychain while
+    `keyring` is not installed: `run --dry-run` stops on these before any work, where the real
+    run would stop only at its first model phase (`config check` meets the same message from
+    load_api_key). Nothing is read from the keychain here."""
+    refs = [config.models.default, *config.models.phases.values(),
+            config.models.refusal_fallback]
+    names = dict.fromkeys(ref.backend for ref in refs if ref is not None)
+    users = [n for n in names if (cfg := config.backends.get(n)) is not None
+             and _uses_keychain(cfg)]
+    if not users or _keyring_installed():
+        return []
+    return [_keyring_missing(n) for n in users]
+
+
 def load_api_key(cfg: BackendConfig, name: str) -> str | None:
     if cfg.api_key_env:
         value = os.environ.get(cfg.api_key_env)
@@ -27,9 +67,7 @@ def load_api_key(cfg: BackendConfig, name: str) -> str | None:
         try:
             import keyring  # optional dependency
         except ImportError as exc:
-            raise BackendConfigError(
-                f"backend {name!r}: api_key_keychain needs the 'keyring' package"
-            ) from exc
+            raise BackendConfigError(_keyring_missing(name)) from exc
         value = keyring.get_password(cfg.api_key_keychain, name)
         if not value:
             raise BackendConfigError(
