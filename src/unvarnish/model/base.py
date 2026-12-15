@@ -49,6 +49,14 @@ class Backend(Protocol):
     def complete(self, req: CompletionRequest) -> CompletionResponse: ...
 
 
+def native_schema_fits(backend: object, schema: dict) -> bool:
+    """Whether `backend` takes `schema` as native structured output. A backend that knows a
+    size its server rejects says so with `native_schema_ok(schema)` (UNVAR-200); one that
+    knows none takes every schema. Wrappers pass the question on to what they wrap."""
+    fits = getattr(backend, "native_schema_ok", None)
+    return fits is None or bool(fits(schema))
+
+
 class BackendError(Exception):
     pass
 

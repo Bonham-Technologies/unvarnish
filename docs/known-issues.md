@@ -90,6 +90,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   or `\r\n` (either escaped once or twice); another separator (a lone `\r`, `|`, `<br>`)
   leaves it judged by the next line, so it can stay in clear. The secrets scanner itself
   still reports a key by its header only: a body committed without one is no finding.
+- [UNVAR-202] TODO and swallowed-error excerpts (`hygiene`) mask a token after `Bearer `
+  (any case, 8 or more of `A-Za-z0-9._~+/=-`) as `Bearer …[redacted]`; a letters-only word
+  under 20 characters after it, less any full stops that end it ("bearer authentication."),
+  is read as prose and kept, so a short letters-only token shows. A token split from `Bearer` by a quote or concatenation
+  (`"Bearer " + "..."`) is not masked by this rule. Elsewhere in free text (model output, other
+  scanners' excerpts) a bearer token is masked only where another rule reaches it. A TODO
+  marker is looked for only outside private keys: from any `-----BEGIN ... PRIVATE KEY-----`
+  header, reported or not, through its `-----END` line, or to the end of the file when no END
+  follows, so a real TODO below a header with no END is not counted.
 
 - [UNVAR-179] Reasoning models: only a think block at the start of a reply is split off; a
   template-opened block (a bare `</think>`) before a prose reply (render prose, `ask`) stays
@@ -664,9 +673,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   which the new prompts never use, then submits a new batch and waits again.
 - [UNVAR-94] A stored batch submitted for another backend or model than the phase now uses is
   dropped without being collected, although it was paid for.
-- [UNVAR-94] Batch mode has not run against the live Message Batches API. Structured output
-  (`output_config.format`), `effort` and `cache_control` inside a batch request's params, and
-  the shapes of its results, are checked only against fakes built from the SDK's own types.
+- [UNVAR-94] Batch mode ran once against the live Message Batches API (UNVAR-199, 2026-12-12,
+  model `claude-sonnet-5-5`, a small two-file Flask tool, main at 69638043). The verify batch
+  (5 requests) and the render-prose batch (5 requests) each ended with every request
+  succeeded, none errored or expired and none fell back to ordinary calls, in about 2m02s per
+  batch. All 5 high or critical findings were confirmed in `findings.json`, all five prose
+  blocks rendered with no fallback text and `failures.json` was empty. The run used 48,562
+  tokens at a cost of at most USD 0.12, with the batch lines priced at 50%. The verify batch
+  showed 4,896 cache-read tokens, so `cache_control` inside a batch request's params does hit
+  the cache. That run needed `uv run --with keyring` because of UNVAR-183. Still open: only
+  one model and one small tool were tried, so larger runs, other models, structured-output
+  retries and repairs, refusals and expired batches are checked only against fakes built from
+  the SDK's own types. The live smoke test is UNVAR-159.
 - [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
   SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
   `a \[b\](c)`. The documents render it as written.

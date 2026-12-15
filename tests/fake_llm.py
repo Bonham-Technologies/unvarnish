@@ -73,7 +73,37 @@ def _request_schema(body: dict) -> dict | None:
     return rf.get("schema")
 
 
-request_schema = _request_schema  # public name for tests that script schema-filled replies
+def _prompt_schema(body: dict) -> dict | None:
+    """The strict schema an Anthropic request carries in its system prompt instead of as native
+    structured output (a schema over the backend's size limit, UNVAR-200): the largest JSON
+    object there that is a strict object schema."""
+    system = body.get("system")
+    text = ("".join(b.get("text", "") for b in system if isinstance(b, dict))
+            if isinstance(system, list) else system if isinstance(system, str) else "")
+    decoder, best, i = json.JSONDecoder(), None, text.find("{")
+    while i >= 0:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if (isinstance(obj, dict) and obj.get("additionalProperties") is False
+                and isinstance(obj.get("properties"), dict)):
+            best = obj if best is None or len(json.dumps(obj)) > len(json.dumps(best)) else best
+            i = text.find("{", end)  # nested objects are smaller than this one
+        else:
+            i = text.find("{", i + 1)
+    return best
+
+
+def request_schema(body: dict) -> dict | None:
+    """The schema a request asks for: native, or, for an Anthropic request (its system is a
+    list of blocks), the one its system prompt carries. Public for tests that script
+    schema-filled replies."""
+    schema = _request_schema(body)
+    if schema is None and isinstance(body.get("system"), list):
+        schema = _prompt_schema(body)
+    return schema
 
 
 class FakeLLM:
@@ -114,7 +144,7 @@ class FakeLLM:
                     fake.requests.append({"path": self.path, **body})
                 scripted = fake._next()
                 if scripted is None:
-                    schema = _request_schema(body)
+                    schema = request_schema(body)
                     if fake.autofill and schema:
                         scripted = json.dumps(fill_schema(schema))
                     elif fake.autofill:

@@ -84,3 +84,14 @@ def test_integration_diagram_caps_rows():
     assert len([n for n in d.nodes if n.kind == "external"]) == 10
     assert d.note and "10 most shared of 50" in d.note
     assert len(d.edges) == 10
+
+
+def test_comparison_header_says_no_prose_was_written_without_a_model(engagement, synthetic_repo):
+    """UNVAR-151: "Prose sections are model-written (scanners only)" contradicted itself."""
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub, model_for=())
+    results = run_comparison(engagement)
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    doc = engagement.comparison_doc.read_text(encoding="utf-8")
+    assert "model-written (scanners only)" not in doc
+    assert "No prose was written: no model ran" in doc

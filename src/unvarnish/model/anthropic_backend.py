@@ -17,9 +17,23 @@ from unvarnish.model.base import (
     retry_rate_limited,
 )
 from unvarnish.model.batch import BatchResult, BatchRetryLater
+from unvarnish.model.structured import schema_properties
 from unvarnish.schemas.cost import Usage
 
 log = logging.getLogger("unvarnish.model")
+
+# The API compiles a native schema into a grammar and rejects one it finds too large with a 400
+# "The compiled grammar is too large" (UNVAR-200). Its published limits (24 optional and 16
+# union-typed parameters) do not catch ours, and the grammar-size limit behind that 400 is not
+# published: this is a measured heuristic on properties with $refs inlined. ToolRollup (57) is
+# rejected; UnitExtraction (26) is accepted on every run; DirectoryRollup (35) stays native as
+# before. A schema over it goes in the prompt from the start (docs/decisions.md, UNVAR-200).
+NATIVE_SCHEMA_MAX_PROPERTIES = 40
+
+
+def anthropic_schema_fits(schema: dict) -> bool:
+    """Whether the Messages API is expected to compile `schema` as native structured output."""
+    return schema_properties(schema) <= NATIVE_SCHEMA_MAX_PROPERTIES
 
 
 class AnthropicBackend:
@@ -46,6 +60,10 @@ class AnthropicBackend:
             client = anthropic.Anthropic(**kwargs)
         self._client = client
         self._base_url = str(self._client.base_url)
+
+    @staticmethod
+    def native_schema_ok(schema: dict) -> bool:
+        return anthropic_schema_fits(schema)
 
     @staticmethod
     def timeout_for(max_tokens: int) -> float:
