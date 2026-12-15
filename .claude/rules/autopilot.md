@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v90. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v91. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -208,10 +208,11 @@ steward's Setup line. An analyst that stops at a usage limit (an error, or a wai
 
 At the start of every run:
 1. Check `ci-status` on `main`'s head, and the production health check if `CLAUDE.md` names one.
-2. If `main` is red and an autopilot merge caused it, **revert that PR**. A revert PR
+2. If `main` is red (not a runner outage, step 4) and an autopilot merge caused it, **revert that PR**. A revert PR
    needs green CI but no review, and reverts are always allowed. Then reopen the ticket
    with the failure.
-3. If it's red for any other reason, file a P1 `ap-auto` ticket and don't merge anything else this run.
+3. If it's red for any other reason (not a runner outage, step 4), file a P1 `ap-auto` ticket and don't merge anything else this run.
+4. **Runner outage** (BORG-302). A job of a workflow whose run reports `ci-status` (a heartbeat run is never one and is never re-run here, though its jobs count below) that never got a runner (`gh api repos/{owner}/{repo}/actions/runs/{run_id}/jobs`: no `runner_name`, no `steps`) and is still queued more than an hour after it was created, or was cancelled about 24 hours after it was created (GitHub's queue limit; a run superseded on its ref is cancelled sooner), is a runner outage, whatever `ci-status` then says: it is not red (no revert, no P1, no **Flaky red**), it gives no PR a `needs-owner`, stuck or merge-refused label, an armed PR stays armed, and nothing waiting on that green merges. The outage is over once a later job with the same `labels` got a runner, or a newer run of its workflow passed, wherever it ran (then `runner back`, below, means CI runs again, not that this runner returned); any other job on another runner, such as `ci-status` on a GitHub-hosted one, shows nothing. While it is not over, unless the open room has a `blocked · none` post whose second line is `runner outage` with no later `note · none` post whose second line is `runner back`, post one: `blocked · none`, then `runner outage`, then the owner step: bring the self-hosted runner back, or delete the repository variable that picks it (`RUNS_ON`, in Settings > Secrets and variables > Actions > Variables) so jobs fall back to GitHub-hosted runners; with no room, say it in the run summary. Once it is over, re-run once each outage-cancelled run whose head is still a PR's head or `main`'s (one whose earlier attempt was outage-cancelled has had its re-run; `gh api -X POST repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`, which re-runs cancelled jobs and `ci-status` after them; `main`'s run included, and it is not **Flaky red**'s one re-run; a refusal turns nothing red: say so). Then, while such a `runner outage` post stands, post `note · none`, then `runner back`, even when nothing was cancelled.
 
 ## Always
 
