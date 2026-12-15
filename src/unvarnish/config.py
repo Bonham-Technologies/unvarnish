@@ -552,6 +552,19 @@ class EngagementConfig(BaseModel):
                              "`by` on each, `triage.reviewer` or `consultant`")
         return self
 
+    @field_validator("tools")
+    @classmethod
+    def _tool_names_allowed(cls, v: list[str]) -> list[str]:
+        """A hand-edited name with a pipe or backtick would reach prose and mermaid labels
+        that assume the rule `ingest` enforces (UNVAR-141)."""
+        from unvarnish.engagement import TOOL_NAME_RE  # import cycle
+
+        for name in v:
+            if not TOOL_NAME_RE.match(name):
+                raise ValueError(f"tool name {name!r} must match {TOOL_NAME_RE.pattern} "
+                                 "(lowercase, digits, - and _)")
+        return v
+
     @field_validator("context", mode="before")
     @classmethod
     def _bare_tool_names(cls, v: Any) -> Any:
