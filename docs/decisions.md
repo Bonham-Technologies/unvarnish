@@ -4140,3 +4140,23 @@ buried.
   `.webmanifest` is checked by curl after the deploy rather than set here. *Cost if wrong:*
   a browser that wants `application/manifest+json` ignores the manifest until a header is
   added.
+
+## unvarnish.tech: one URL per page, and a branded 404 (UNVAR-161)
+
+- **Redirect the `index.html` URLs; the slashless ones were already handled.** The ticket's
+  first finding (`/demo` answering 200) did not reproduce on 2026-12-15: `trailingSlash: true`
+  has been in `vercel.json` since the first commit and `/demo` answers 308 to `/demo/`. The
+  real duplicates were `/index.html` and every `/<dir>/index.html`, which answered 200. Two
+  permanent redirects, `/index.html` to `/` and `/:path+/index.html` to `/:path+/`, cover
+  every index page, including docs pages added later, without listing them. *Cost if wrong:*
+  if Vercel's matcher treats `:path+` differently from the test's translation, those URLs keep
+  answering 200 (the canonical tags still point at the slash form); the curl lines in
+  `site/README.md` show it after the deploy, and the fix is one explicit rule per page.
+- **A static `404.html`, with no rewrites or routes.** Vercel serves it with status 404 for
+  any path no file answers; a catch-all rewrite would have answered 200 and turned every
+  mistyped URL into a soft 404. The page is `noindex` with no canonical, stays out of the
+  sitemap, uses root-absolute URLs because it is served at any depth, and carries the four
+  icon links and the header mark every page has. *Cost if wrong:* `/404.html` itself also
+  answers 200 as a page of its own; it is `noindex` and linked from nowhere, so it does not
+  reach search.
+
