@@ -723,6 +723,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Open Graph image out of scope. At 16 px the two fading bars are soft (each is about two
   pixels tall), and the graphite tile has little contrast on a dark browser tab strip; the
   drawing is the owner's, so neither is changed here.
+- [UNVAR-181] Macro workbooks are read for their VBA source only. Not analysed: Excel 4.0
+  (XLM) macro sheets, formulas and cell contents (so a secret typed into a cell is not
+  reported by the built-in scanners), p-code of a project whose source was removed or
+  differs from it ("VBA stomping": the source is what is analysed), UserForm layouts
+  (`.frx`), loose exported `.bas`/`.cls`/`.frm` files (not recognised as VBA), and add-ins and templates (`.xlam`, `.xltm`, `.dotm`), PowerPoint
+  (`.pptm`) and legacy `.doc`/`.xla` files. A text-format file saved as `.xls` (HTML or CSV
+  that Excel opens) was read as text before and is now read as nothing, as is any workbook
+  without a VBA project; neither is listed under "Not analysed". gitleaks, opengrep,
+  external SARIF and history findings in a workbook keep only the file name. There are no
+  macro-specific rules yet (auto-run procedures, `Shell`, `CreateObject`, downloads); the
+  model reads the code as any other. A reviewer's `triage.added` evidence in a workbook
+  cannot name a module and is checked against the census's line count of all modules
+  together.
 
 ## Fixed
 
