@@ -1402,6 +1402,21 @@ evaluate it.
 - **Small context windows.** On-prem endpoints with 32k windows can fail module rollups for very
   large files (recorded, not fatal); ask mode trims its own conversation to fit.
 
+## Site icons
+
+unvarnish.tech's favicons, app icons and web manifest are generated from one drawing,
+`site/brand/unvarnish-mark.svg` (UNVAR-205); `site/README.md` (Mark) has the details.
+
+    uv run python scripts/build_site_icons.py           # regenerate after editing the source
+    uv run python scripts/build_site_icons.py --check   # what tests/test_site_icons.py runs
+
+`--check` fails when the source or an icon no longer matches `site/brand/icons.lock.json`,
+when a manifest icon is missing or not its declared size, or when a page under `site/`
+lacks one of the four icon links in its head (a new page, or a refreshed demo report, needs
+them). A bump of `resvg-py` or `pillow` (pinned exactly in the dev group) leaves `--check`
+alone; if `test_generator_renders_what_is_committed` then fails, regenerate and commit
+`site/`, which makes the pull request `ap-owner-merge`.
+
 ## Reports
 
 Engagement reports are kept outside the repository, for example
