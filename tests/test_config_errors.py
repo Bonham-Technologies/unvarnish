@@ -358,3 +358,32 @@ def test_odd_keys_keep_their_yaml_errors_and_name_scalar_duplicates(tmp_path):
     f.write_text("yes: 1\non: 2\n", encoding="utf-8")  # both are True in YAML 1.1
     with pytest.raises(ConfigError, match=r"duplicate key True at line 2 \(first at line 1\)"):
         read_yaml(f, "c.yaml")
+
+
+@pytest.mark.parametrize("bad", ["a|b", "a`b", "Upper", "-lead", "x" * 65, "", "abc\n"])
+def test_config_tool_name_outside_the_tool_name_rule_is_one_line_error(eng: Engagement, bad: str):
+    """UNVAR-141: `tools:` in engagement.yaml was not checked against TOOL_NAME_RE on load."""
+    from unvarnish.engagement import TOOL_NAME_RE, load_config
+
+    _set(eng.config_file, "tools", ["t1", bad])
+    with pytest.raises(ConfigError) as err:
+        load_config(eng.config_file)
+    text = str(err.value)
+    assert repr(bad) in text and TOOL_NAME_RE.pattern in text
+    assert "tools" in text
+
+
+def test_config_tool_name_from_a_yaml_block_scalar_keeps_no_trailing_newline(eng: Engagement):
+    """`- |` keeps a final newline, and `$` in TOOL_NAME_RE matches before one (UNVAR-141)."""
+    from unvarnish.engagement import load_config
+
+    eng.config_file.write_text("tools:\n- |\n  alpha\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"tool name 'alpha\\n'"):
+        load_config(eng.config_file)
+
+
+def test_config_valid_tool_names_load_unchanged(eng: Engagement):
+    from unvarnish.engagement import load_config
+
+    _set(eng.config_file, "tools", ["t1", "a_b-2", "9x"])
+    assert load_config(eng.config_file).tools == ["t1", "a_b-2", "9x"]
