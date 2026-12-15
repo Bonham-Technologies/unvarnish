@@ -10,6 +10,7 @@ from unvarnish.analysis.testquality import (
     find_test_runners,
     measure_test_functions,
 )
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -59,7 +60,7 @@ def _pyproject_has_linter(ctx: ScanContext) -> bool:
     p = ctx.source_root / "pyproject.toml"
     if not p.exists():
         return False
-    text = p.read_text(errors="replace", encoding="utf-8")
+    text = read_file_text(p)
     return any(k in text for k in ("[tool.ruff", "[tool.black", "[tool.flake8",
                                    "[tool.pylint", "[tool.mypy"))
 
@@ -170,7 +171,7 @@ class HygieneScanner:
             # A notebook is read cell by cell, in its kernel's language (UNVAR-133).
             nb = load_notebook(root / f.path) if is_notebook(f.path) else None
             text = nb.view if nb is not None else \
-                (root / f.path).read_text(errors="replace", encoding="utf-8")
+                read_file_text(root / f.path)
 
             def place(lineno: int, excerpt: str, path: str = f.path,
                       nb: Notebook | None = nb) -> Evidence:
