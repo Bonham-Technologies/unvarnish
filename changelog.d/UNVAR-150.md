@@ -1,0 +1,1 @@
+- The comparison no longer embeds an empty integration diagram (a bare Mermaid block and an image with no content) when no stores or external systems were found; only the "No stores or external systems identified" row stands (UNVAR-150).

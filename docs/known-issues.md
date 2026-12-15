@@ -703,6 +703,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   code scanning closes those alerts once and opens them again under the new rule, and a
   dismissal made in GitHub (not in `triage`) does not carry over.
 
+- [UNVAR-205] unvarnish.tech's share image (`og-image.png`) still draws the older
+  stripped-layers motif, not the mark the favicons and header now use; the ticket left the
+  Open Graph image out of scope. At 16 px the two fading bars are soft (each is about two
+  pixels tall), and the graphite tile has little contrast on a dark browser tab strip; the
+  drawing is the owner's, so neither is changed here.
+
 ## Fixed
 
 Fixed in the known-issues burn-down (see the CHANGELOG for details):
