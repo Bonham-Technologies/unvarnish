@@ -31,6 +31,7 @@ from pathlib import Path, PurePosixPath
 from unvarnish.analysis import lockfiles
 from unvarnish.analysis.dependencies import PY_COMMENT_RE
 from unvarnish.analysis.licences import normal_name
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.hardcoded_infra import mask_userinfo, safe_url, scrub_text
 from unvarnish.scanners.secrets import GIT_SPEC_PREFIXES, mask_spec
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
@@ -802,7 +803,7 @@ def _read(root: Path, rec: FileRecord) -> str | None:
     if rec.bytes > MAX_FILE_BYTES:
         return None
     try:
-        return (root / rec.path).read_text(encoding="utf-8", errors="replace")
+        return read_file_text(root / rec.path)
     except OSError:
         return None
 

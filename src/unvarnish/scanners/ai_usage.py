@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.hardcoded_infra import COMMENT_LINE_RE
@@ -732,7 +733,7 @@ class AIUsageScanner:
 
     def _read(self, root: Path, path: str, language: str | None) -> _File | None:
         try:
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            text = read_file_text(root / path)
         except OSError:
             return None
         lines = text.split("\n")
@@ -1316,7 +1317,7 @@ def _tool_name(lines: list[str], n: int, m: re.Match[str], where: str) -> str | 
 
 def _line_of_name(path: Path, name: str) -> int:
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+        lines = read_file_text(path).split("\n")
     except OSError:
         return 1
     rx = re.compile(rf"(?<![\w@/.-]){re.escape(name)}(?![\w-])", re.I)
