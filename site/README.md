@@ -13,10 +13,13 @@ launch is a recorded walkthrough plus static sample output, with no live model c
 | `../scripts/build_site_docs.py` | The generator for `docs/` and `sitemap.xml`, with its manifest of published sections |
 | `site.css` | Styles, built on the Bonham Technologies design system (see Design, below) |
 | `fonts/` | Archivo and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font Licence texts |
-| `og-image.png`, `favicon.svg` | Link-preview image (1200×630) and icon, both drawn from the stripped-layers motif |
+| `og-image.png` | Link-preview image (1200×630), drawn from the stripped-layers motif |
+| `favicon.svg`, `favicon.ico`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `site.webmanifest` | The mark and its icons, generated from `brand/`: never edit by hand (see Mark, below) |
+| `brand/` | The mark's one source drawing and the lock of what was generated from it; not served |
+| `../scripts/build_site_icons.py` | The generator for the mark's icons and manifest |
 | `robots.txt`, `sitemap.xml` | Crawling: the sitemap is generated, with each page's computed `lastmod` (see Search, below) |
 | `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, and the ignored-build step |
-| `.vercelignore` | Keeps this README off the deployed site |
+| `.vercelignore` | Keeps this README and `brand/` off the deployed site |
 
 ## Design (UNVAR-74)
 
@@ -30,8 +33,8 @@ colour, on one primary button per view.
   token blocks at the top of `site.css` in step.
 - **Unvarnish's own identity** (owner's choice, 2026-11-17): no accent colour at all.
   `--product-accent` is the ink itself, so the page is ink, paper and one orange button. The
-  motif is "stripped layers": coats cut back one by one to a solid base, under the hero, in
-  `favicon.svg` and in `og-image.png`. Use it once per page.
+  motif is "stripped layers": coats cut back one by one to a solid base, under the hero and
+  in `og-image.png`. Use it once per page. The mark (below) is its own drawing of the idea.
 - **The parent's own motifs stay on bonham.tech.** No mountains, ridgeline, contours or forest
   green here; those belong to the parent brand.
 - **Fonts are self-hosted** and the CSP allows no font service (`font-src 'self'`), so the
@@ -45,6 +48,35 @@ the headline changes.
 the sitemap, that the fonts are self-hosted and both themes are present, that the demo's
 numbers match its report, and that no page links the GitHub
 repository while `LICENSE` is still the proprietary notice.
+
+## Mark (UNVAR-205)
+
+The owner picked the mark on 2026-12-14: Unvarnish A, "Stripped layers", two fading bars
+stripped back to a solid base, white on graphite (#16181a) with square corners. Its one
+source is `brand/unvarnish-mark.svg`; every icon is generated from it:
+
+    uv run python scripts/build_site_icons.py           # regenerate after editing the source
+    uv run python scripts/build_site_icons.py --check   # exit 1 if anything is out of date
+
+It writes `favicon.svg` (the mark itself), `favicon.ico` (16, 32 and 48 px, each drawn at its
+size), `apple-touch-icon.png` (180 px), `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`
+(the glyph scaled to 80% so it sits inside the maskable safe zone) and `site.webmanifest`, and
+stamps the SHA-256 of the source and of each output in `brand/icons.lock.json`. Raster icons
+are opaque: the bars' opacity is flattened onto the graphite ground. `--check`, which
+`tests/test_site_icons.py` runs, fails when the source or an icon no longer matches the lock,
+when a manifest icon is missing or not its declared size, and when any page under `site/`
+lacks one of these four links in its head:
+
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
+
+The header lockup shows `favicon.svg` at 18 px beside the name, `alt=""` and
+`aria-hidden="true"`, so the link's accessible name stays "Unvarnish, by Bonham Technologies".
+The tile stays graphite in both themes; in Night it gets a 1 px outline in `--line-strong`,
+since graphite on the Night ground is below 3:1. `og-image.png` still shows the older motif
+drawing (out of scope for UNVAR-205).
 
 ## Guardrails (BORG-70)
 
@@ -138,8 +170,8 @@ from `docker/weasyprint.txt` (the image's, so the PDF is tagged) for the exports
     unvarnish export --format html --format pdf --doc findings
 
 Copy `tools/nodegoat/docs/findings.md` and the two exports into `demo/`, add the canonical
-link and description lines after the author meta in `nodegoat-findings.html`'s head (the
-export does not write them), paste the new
+link and description lines after the author meta in `nodegoat-findings.html`'s head, then
+the four icon links every page carries (see Mark; the export writes none of these), paste the new
 terminal output and the report's summary, remediation outlook and first critical finding
 into `demo/index.html`, and update the four numbers in `index.html`'s demo section;
 `tests/test_site.py` fails until they match the report. It also fails when the scanner table

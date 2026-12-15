@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#f3f0e8"/><path d="M0 0h30L22 16H0z" fill="#16181a" opacity=".1"/><path d="M0 16h46l-8 16H0z" fill="#16181a" opacity=".24"/><path d="M0 32h60l-8 16H0z" fill="#16181a" opacity=".48"/><rect y="48" width="64" height="16" fill="#16181a"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect id="background" width="512" height="512" fill="#16181a"/>
+  <path fill="#ffffff" opacity=".35" d="M96 104h176l-40 72H96z"/>
+  <path fill="#ffffff" opacity=".65" d="M96 208h256l-40 72H96z"/>
+  <path id="glyph" fill="#ffffff" d="M96 312h320v96H96z"/>
+</svg>

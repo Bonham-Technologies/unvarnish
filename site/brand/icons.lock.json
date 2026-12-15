@@ -1,0 +1,14 @@
+{
+  "source": {
+    "brand/unvarnish-mark.svg": "36bd57b7f98b0294f49404e75ca0d73cf823ae069330f711bc8442e7e0825edf"
+  },
+  "outputs": {
+    "apple-touch-icon.png": "f38820797192fddc005e0900b7bb7feadade3c1402fc389cd153152ffff373b0",
+    "favicon.ico": "9bc0afbeace178624c8f02044699473e16a36c567b0737deae17125e1ec2ceac",
+    "favicon.svg": "5af71018560eb76fa69e5e624133c2d76550af2a02020b51ec512cfef41b1d04",
+    "icon-192.png": "a847b3e0d2c8556af9af042d98c459932b6cb4219a9afe58b93aa9a1cfe012f8",
+    "icon-512.png": "653840d7ba3ac2e2d6b78de99bde421e54ded26f808df522dfde9f62088d205a",
+    "icon-maskable-512.png": "3f6f687514e8ecdf889cfa2ca1cf1ed7171c94072ed46b9979c91cd3e1d62e5c",
+    "site.webmanifest": "9ba7df4954458188b1edce8f4f431cf9dbb4c312a6361147d4a792f0e0b52122"
+  }
+}

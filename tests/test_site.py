@@ -372,6 +372,61 @@ def test_stylesheet_carries_both_themes_and_the_parent_action_colour():
         assert 'media="(prefers-color-scheme: dark)"' in text, f"{rel}: no Night theme-color"
 
 
+class _Logo(HTMLParser):
+    """The header lockup: the logo link's attributes and the tags inside it, in order."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.link: dict[str, str] | None = None
+        self.inside: list[tuple[str, dict[str, str]]] = []
+        self._depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if self._depth:
+            self.inside.append((tag, a))
+            if tag != "img":
+                self._depth += 1
+        elif tag == "a" and "logo" in a.get("class", "").split() and self.link is None:
+            self.link, self._depth = a, 1
+
+    def handle_endtag(self, tag):
+        if self._depth:
+            self._depth -= 1
+
+
+@pytest.mark.parametrize("rel", PAGES)
+def test_header_lockup_shows_the_mark_beside_the_name(rel):
+    # UNVAR-205: the mark, first in the lockup and hidden from assistive technology; the
+    # link's accessible name and the visible name stay as they were.
+    logo = _Logo()
+    logo.feed((SITE / rel).read_text(encoding="utf-8"))
+    assert logo.link and logo.link["aria-label"] == "Unvarnish, by Bonham Technologies", rel
+    tag, mark = logo.inside[0]
+    assert tag == "img" and mark["class"] == "logo-mark" and mark["src"] == "/favicon.svg", rel
+    assert mark["alt"] == "" and mark["aria-hidden"] == "true", rel
+    assert mark["width"] == mark["height"] == "18", rel
+    assert [t for t, _ in logo.inside[1:]] == ["b", "span"], rel
+
+
+def test_the_mark_replaces_the_accent_square_and_has_an_edge_at_night():
+    css = (SITE / "site.css").read_text(encoding="utf-8")
+    assert ".logo::before" not in css
+    dark = css[css.index("@media (prefers-color-scheme: dark)"):]
+    dark = dark[:dark.index("\n}\n")]
+    assert re.search(r"\.logo-mark\s*\{[^}]*outline:\s*1px solid var\(--line-strong\)", dark)
+    light = css.replace(dark, "")
+    assert re.search(r"\.logo-mark\s*\{[^}]*width:\s*18px", light)
+    assert "outline" not in re.search(r"\.logo-mark\s*\{[^}]*\}", light).group(0)
+
+
+def test_the_icon_source_is_not_served():
+    # The generator's source and lock live in site/brand/ beside the icons; only the
+    # generated files are part of the site.
+    ignored = (SITE / ".vercelignore").read_text(encoding="utf-8").split()
+    assert "brand/" in ignored
+
+
 def test_the_home_page_names_this_weeks_features():
     """UNVAR-118: the leadership brief, the CycloneDX SBOM, KEV and EPSS exploit data, the
     AI-usage record and hidden-text detection are named on the home page."""

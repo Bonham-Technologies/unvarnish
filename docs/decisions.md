@@ -4100,6 +4100,48 @@ buried.
   or a file the census could not read gets a needless warning; the message shows the line
   count or says the file is missing, so the reviewer can see why.
 
+## unvarnish.tech's own mark: one source, generated icons (UNVAR-205)
+
+- **A Python generator beside `build_site_docs.py`, not a Node script in `site/`.** The ticket
+  names Utah Neat's `scripts/generate-icons.mjs` as an example; this repository's tooling is
+  Python and uv, and its verify has no Node step, so `scripts/build_site_icons.py` keeps the
+  generator out of the deployed root and runs its `--check` in `uv run pytest`. *Cost if
+  wrong:* none for the site; another product copying it gets a Python script, not a Node one.
+- **resvg-py 0.5.0 renders the SVG; Pillow 13.0.0 packs the PNG and ICO files; both pinned
+  exactly in the dev group.** PyPI shows no licence for resvg-py, so the wheel was read: its
+  `LICENSE` is the MIT licence (Copyright (C) 2024, baseplate-admin), and its CycloneDX SBOM
+  lists only permissive licences for the bundled Rust crates (MIT, Apache-2.0, BSD-2/3-Clause,
+  Zlib, Unicode-3.0, 0BSD, Unlicense; resvg itself is MIT OR Apache-2.0). It ships abi3 wheels
+  that need no system library (no cairo), so it renders the SVG exactly as written. Neither
+  package is a runtime dependency or reaches the served pages. *Cost if wrong:* if resvg-py
+  stops publishing wheels, the fallback is drawing the source's paths with Pillow at 8x
+  supersampling, parsing them from the committed SVG.
+- **The lock stamps hashes of the source and the outputs, not the renderer's version.**
+  `site/brand/icons.lock.json` holds the SHA-256 of `brand/unvarnish-mark.svg` (line endings
+  normalised) and of every output (text files normalised, PNG and ICO as bytes); `--check`
+  compares the committed files with it, never re-renders, so a different machine or a
+  Dependabot bump of either package does not turn CI red or force a `site/` regeneration.
+  `tests/test_site_icons.py` re-renders into memory and compares the decoded pixels with the
+  committed icons within two levels, which catches a generator edit that changes the
+  drawing. *Cost if wrong:* a renderer bump that moves pixels by more than two levels fails
+  that test, and the fix is regenerating in the same pull request (a `site/` change).
+- **The maskable icon scales the glyph to 80% about the centre on the full graphite ground.**
+  The drawing's farthest corner sits 43% from the centre, outside the W3C safe zone (a
+  centred circle of radius 40%); at 80% it sits at 34.5%. *Cost if wrong:* the maskable
+  icon's glyph looks a little smaller than the other icons' on a launcher.
+- **The header shows the mark as an `<img>` of `/favicon.svg`, not inline SVG,** at 18 px
+  (a little above the 22 px name's cap height), with `alt=""` and `aria-hidden="true"` in
+  place of the `.logo::before` accent square; the link's accessible name is unchanged. In
+  Night the tile keeps its graphite ground and gets `outline: 1px solid var(--line-strong)`
+  (3.87:1 on the Night ground; `--line-hairline` would be 1.4:1). One file serves both the tab
+  and the header, so the header is never a second drawing. *Cost if wrong:* one more request
+  per page, cached with the favicon.
+- **`vercel.json` is unchanged.** The CSP's `img-src 'self'` covers the icons and
+  `manifest-src` falls back to `default-src 'self'`; Vercel's own content type for
+  `.webmanifest` is checked by curl after the deploy rather than set here. *Cost if wrong:*
+  a browser that wants `application/manifest+json` ignores the manifest until a header is
+  added.
+
 ## unvarnish.tech sitemap: a computed `lastmod` (UNVAR-170, UNVAR-204)
 
 - **Each sitemap page has a `<lastmod>`, computed, not typed.** This amends UNVAR-160's "no

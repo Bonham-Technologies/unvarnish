@@ -3,7 +3,8 @@
    safety orange as the one action colour.
 
    Unvarnish's own identity inside that system: no accent colour at all (graphite, the
-   ink itself) and the "stripped layers" motif under the hero. Nothing added. */
+   ink itself), the "stripped layers" motif under the hero, and the mark that leads the
+   header lockup (UNVAR-205, generated from site/brand/unvarnish-mark.svg). Nothing else. */
 
 @font-face { font-family: 'Archivo'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('/fonts/archivo-latin-wght-normal.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2'); }
@@ -52,6 +53,9 @@
         --focus-ring: #7aaef0;
         color-scheme: dark;
     }
+    /* The mark keeps its graphite tile at night; graphite on the Night ground is below 3:1,
+       so a hairline in the strong line colour (3.87:1) shows its edge. */
+    .logo-mark { outline: 1px solid var(--line-strong); }
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -118,7 +122,8 @@ code { font-size: 0.9em; color: var(--ink-primary); }
     padding-bottom: var(--space-2);
 }
 .logo { display: inline-flex; align-items: center; gap: var(--space-3); color: var(--ink-primary); text-decoration: none; }
-.logo::before { content: ""; width: 12px; height: 12px; background: var(--product-accent); flex: none; }
+/* The mark, a little above the name's cap height, in place of the old accent square. */
+.logo-mark { display: block; width: 18px; height: 18px; flex: none; }
 .logo b { font-size: 22px; line-height: 1; font-weight: 800; letter-spacing: -0.01em; }
 .logo span { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink-muted); }
 .nav-links { display: flex; gap: var(--space-2) var(--space-6); list-style: none; flex-wrap: wrap; }
