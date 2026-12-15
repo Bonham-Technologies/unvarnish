@@ -92,8 +92,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   still reports a key by its header only: a body committed without one is no finding.
 - [UNVAR-202] TODO and swallowed-error excerpts (`hygiene`) mask a token after `Bearer `
   (any case, 8 or more of `A-Za-z0-9._~+/=-`) as `Bearer …[redacted]`; a letters-only word
-  under 20 characters after it ("bearer authentication") is read as prose and kept, so a
-  short letters-only token shows. A token split from `Bearer` by a quote or concatenation
+  under 20 characters after it, less any full stops that end it ("bearer authentication."),
+  is read as prose and kept, so a short letters-only token shows. A token split from `Bearer` by a quote or concatenation
   (`"Bearer " + "..."`) is not masked by this rule. Elsewhere in free text (model output, other
   scanners' excerpts) a bearer token is masked only where another rule reaches it. A TODO
   marker is looked for only outside private keys: from any `-----BEGIN ... PRIVATE KEY-----`

@@ -38,7 +38,8 @@ UNNAMED = "<unnamed>"  # a test whose name is empty, such as `it("", ...)`
 EXCERPT_CHARS = 120
 # A bearer token on a TODO or handler line (`# HACK Authorization: Bearer ...`), which no
 # secrets rule knows by its shape (UNVAR-202). A letters-only word under 20 characters after
-# "bearer" is prose ("bearer authentication", "bearer tokens"), not a token, and is kept.
+# "bearer", less any full stops after it, is prose ("bearer authentication."), not a token,
+# and is kept.
 BEARER_RE = re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._~+/=-]{8,})")
 BEARER_WORD_CHARS = 20
 BEARER_MASK = "…[redacted]"
@@ -65,8 +66,8 @@ def _pyproject_has_linter(ctx: ScanContext) -> bool:
 
 
 def _mask_bearer(m: re.Match[str]) -> str:
-    token = m.group(2)
-    if token.isalpha() and len(token) < BEARER_WORD_CHARS:
+    word = m.group(2).rstrip(".")  # a full stop ends a sentence ("Bearer authentication.")
+    if word.isalpha() and len(word) < BEARER_WORD_CHARS:
         return m.group(0)
     return m.group(1) + BEARER_MASK
 

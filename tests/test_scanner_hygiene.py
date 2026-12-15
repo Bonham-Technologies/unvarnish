@@ -189,6 +189,10 @@ def test_a_word_after_bearer_on_a_todo_line_is_kept():
     assert _excerpt("# TODO switch to Bearer authentication") == \
         "# TODO switch to Bearer authentication"
     assert _excerpt("# TODO bearer tokens expire") == "# TODO bearer tokens expire"
+    # a full stop ends the sentence, not a token
+    assert _excerpt("# TODO use Bearer authentication.") == "# TODO use Bearer authentication."
+    assert _excerpt("# TODO send it as Bearer tokens...") == "# TODO send it as Bearer tokens..."
+    assert _excerpt(f"# HACK Bearer {TODO_TOKEN}.") == "# HACK Bearer …[redacted]"
 
 
 KEY_HEADER = "-----BEGIN RSA " + "PRIVATE KEY-----"  # built from pieces
