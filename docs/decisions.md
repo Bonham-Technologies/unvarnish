@@ -2748,7 +2748,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   root.
 - **SARIF keeps a dismissed finding as a result with a `suppressions` entry** (kind
   `external`, status `accepted`, the reason as justification), so code scanning shows it as
-  dismissed instead of reopening it on the next upload; **CSV lists it last with a `Triage`
+  dismissed instead of reopening it on the next upload; in a run with any dismissed result every
+  other result carries `suppressions: []`, because SARIF 2.1.0 §3.27.23 allows all or none
+  (UNVAR-214), and a run with none omits the property; **CSV lists it last with a `Triage`
   cell saying so**, and `Triage` is the last column so existing column mappings still hold.
   *Cost if wrong:* a CSV import that files every row also files the dismissed ones; the
   operations guide says to filter them.

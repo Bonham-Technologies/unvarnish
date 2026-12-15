@@ -222,6 +222,9 @@ def _run(findings: list[Finding], automation_id: str) -> dict:
             rules.append(_rule(rid, f))
         cwes.setdefault(rid, set()).update(f.cwe)
         results.append(_result(f, rid, index[rid]))
+    if any("suppressions" in r for r in results):  # SARIF 2.1.0 §3.27.23: all or none (UNVAR-214)
+        for r in results:
+            r.setdefault("suppressions", [])
     for rule in rules:  # a rule's CWE tags are the union over its findings
         rule["properties"]["tags"] += cwe_tags(sorted(cwes[rule["id"]]))
     driver = {"name": DRIVER_NAME, "version": __version__, "semanticVersion": __version__,

@@ -424,12 +424,21 @@ def test_sarif_carries_dismissals_as_suppressions(engagement, synthetic_repo):
     assert results[crit.id]["suppressions"] == [{
         "kind": "external", "status": "accepted", "justification": "A revoked test key.",
         "properties": {"reviewer": "J. Reviewer"}}]
-    assert all("suppressions" not in r for i, r in results.items() if i != crit.id)
+    # SARIF 2.1.0 §3.27.23: in a run with any suppressions, every result has the property
+    assert all(r["suppressions"] == [] for i, r in results.items() if i != crit.id)
     assert results[other.id]["level"] == "error"
     assert results[other.id]["properties"]["severity"] == "critical"
     assert results[other.id]["properties"]["originalSeverity"] == other.severity.value
     added = next(r for r in results.values() if r["properties"]["source"] == "reviewer")
     assert added["locations"][0]["physicalLocation"]["region"]["startLine"] == 2
+
+
+def test_sarif_without_dismissals_omits_suppressions(engagement, synthetic_repo):
+    _scanner_only(engagement, synthetic_repo)
+    doc = json.loads(_export(engagement, "sarif").read_text(encoding="utf-8"))
+    assert schema_errors(doc, SCHEMA) == []
+    assert doc["runs"][0]["results"]
+    assert all("suppressions" not in r for r in doc["runs"][0]["results"])
 
 
 def test_csv_gains_a_trailing_triage_column(engagement, synthetic_repo):
