@@ -61,6 +61,7 @@ from unvarnish.model.probe import PROBE_CAP_TOKENS, probe_context
 from unvarnish.model.registry import (
     NoModelConfigured,
     build_backend,
+    keychain_problems,
     resolve_backend,
     resolve_model_ref,
 )
@@ -450,6 +451,11 @@ def run(
     snapshots = _resolve_baseline(baseline, names) if baseline is not None else None
     runner = PhaseRunner(default_phases())
     if dry_run:  # read-only, so it needs no engagement lock
+        # A keychain key without keyring would stop the real run at its first model phase,
+        # after the scanners (UNVAR-183): say so now.
+        if problems := keychain_problems(eng.config):
+            _print_errors(problems)
+            raise typer.Exit(code=2)
         table = Table("tool", "phase", "status", "detail", title="dry run")
         tracker = BudgetTracker(eng.config.budget.max_tokens)
         for name in names:
