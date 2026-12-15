@@ -1,0 +1,1 @@
+- Add an opt-in live Message Batches check to scripts/smoke.sh (UNVARNISH_LIVE_BATCH_SMOKE=1 with ANTHROPIC_API_KEY; --batch-only runs it alone), which fails when a verify or prose request falls back to an ordinary call, and fix the smoke script's duplicate engagement keys (UNVAR-159).
