@@ -207,3 +207,18 @@ def test_failures_recorded_under_a_full_hash_still_keep_the_phase_stale(ingested
     assert not read_artifact(ctx.paths.failures, Failures).data.items
     assert read_artifact(ctx.paths.extract_state, ExtractState).data.units_failed == 0
     assert is_fresh(extract, ctx) and is_fresh(rollup, ctx)
+
+
+# --- UNVAR-202: a model's excerpt is redacted before it is cut -------------------------
+CUT_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0" + "K1l2M3n4O5p6Q7r8"  # built from pieces
+
+
+def test_to_module_findings_redacts_an_excerpt_before_cutting_it():
+    excerpt = "x" * 190 + " " + CUT_TOKEN  # the token straddles the 200-character cut
+    cand = CandidateFinding(category=Category.security, severity=Severity.high, title="t",
+                            summary="s", impact="i", remediation="r", line_start=1,
+                            line_end=1, excerpt=excerpt, confidence=0.5)
+    [f], _ = to_module_findings([cand], "a.py", 10, "t", "m")
+    shown = f.evidence[0].excerpt or ""
+    assert len(shown) <= 200
+    assert CUT_TOKEN[4:9] not in shown and shown.endswith(" ghp_…[red")
