@@ -44,13 +44,17 @@ class Unit(BaseModel):
     # of the artifact when None, so every other unit is what it was.
     cell: int | None = Field(default=None, exclude_if=lambda v: v is None)
     cell_line: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    # A macro workbook's VBA module (UNVAR-181): its name, with `cell_line` then the line
+    # within the module where the unit starts. Lines and bytes are offsets into the
+    # workbook's view (analysis/workbooks.py), never into the file. Left out when None.
+    vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def cell_line_of(self, line: int) -> int:
-        """The line within the unit's cell of one of the unit's lines (a view line)."""
+        """The line within the unit's cell (or VBA module) of one of its lines (a view line)."""
         return line - self.line_start + (self.cell_line or 1)
 
     def cell_lines(self) -> tuple[int, int]:
-        """The unit's first and last line within its cell."""
+        """The unit's first and last line within its cell (or VBA module)."""
         return self.cell_line_of(self.line_start), self.cell_line_of(self.line_end)
 
 

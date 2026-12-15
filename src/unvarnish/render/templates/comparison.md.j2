@@ -60,11 +60,13 @@ No capability matrix{% if cmp.skipped_reason %} ({{ cmp.skipped_reason }}){% end
 
 ## 3. Integration and data map
 
+{% if cmp.integration_map %}
 <!-- unvarnish-diagram: integration -->
 ```mermaid
 {{ integration_mermaid }}
 ```
 
+{% endif %}
 | System | Category | Tools | Details |
 |---|---|---|---|
 {% for r in cmp.integration_map %}

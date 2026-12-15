@@ -21,6 +21,7 @@ from unvarnish.analysis.languages import (
     tool_cache_dir,
 )
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
+from unvarnish.analysis.workbooks import is_workbook, read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -252,12 +253,20 @@ def names_a_secret_object(key: str, raw: str) -> bool:
                    and any(c.isalpha() for c in p) for p in parts)
 
 
+# A Mapbox secret scope token: `MAPBOX_TOKEN` is public for a `pk.` token, never for this
+# one, so a value with this prefix under a public name is still a secret (UNVAR-171).
+MAPBOX_SECRET_PREFIX = "sk."
+
+
 def unquoted_noise(path: str, key: str, raw: str) -> bool:
-    """True when an unquoted value under `key` is no secret: a public-by-design name, or, in
-    a YAML file, a reference to a Kubernetes Secret by its name. A Secret is named only in a
-    manifest or values file: in a properties, `.env` or INI file (or free text, `path` "")
-    `jwt.secret=acme-portal-signing-key` is the hardcoded secret it looks like."""
-    return is_public_name(key) or (is_yaml_path(path) and names_a_secret_object(key, raw))
+    """True when an unquoted value under `key` is no secret: a public-by-design name (unless
+    the value is a Mapbox secret token), or, in a YAML file, a reference to a Kubernetes
+    Secret by its name. A Secret is named only in a manifest or values file: in a properties,
+    `.env` or INI file (or free text, `path` "") `jwt.secret=acme-portal-signing-key` is the
+    hardcoded secret it looks like."""
+    if is_public_name(key) and not raw.startswith(MAPBOX_SECRET_PREFIX):
+        return True
+    return is_yaml_path(path) and names_a_secret_object(key, raw)
 
 
 # Translation files (UNVAR-157): `password: Passwort` there is a label, not a credential.
@@ -389,6 +398,13 @@ def is_docs_path(path: str) -> bool:
 
 def is_example_host(host: str) -> bool:
     return EXAMPLE_HOST_RE.fullmatch(host.rstrip(".")) is not None
+
+
+def is_loopback_name(host: str) -> bool:
+    """`localhost` or a name under it: the reader's own machine, where a real development
+    password works, so never a documentation example's host (UNVAR-171)."""
+    host = host.rstrip(".").lower()
+    return host == "localhost" or host.endswith(".localhost")
 
 
 DOC_EXAMPLE_NOTE = "a documentation example on a reserved example host"
@@ -626,15 +642,22 @@ STRIPE_TEST_RE = re.compile(r"(sk|rk|cs)_test_")
 STRIPE_CLIENT_SECRET_RE = re.compile(r"pi_[A-Za-z0-9]{1,64}_secret_")
 STRIPE_CLIENT_SECRET_NOTE = ("Stripe PaymentIntent client secret in a test file: read as test "
                              "mode, which reaches test data only")
+# cs_test_ is a Checkout Session secret, not a key: nothing to roll (UNVAR-182).
+STRIPE_CHECKOUT_NOTE = ("Stripe test-mode Checkout Session secret (cs_test_): reaches test data "
+                        "only; live ones start cs_live_")
 
 
 def stripe_test_note(m: SecretMatch) -> str | None:
     """Why a value is a Stripe test-mode credential, or None. A PaymentIntent client secret
-    carries no mode, so it counts as test mode only in a test file."""
+    carries no mode, so it counts as test mode only in a test file, and never when it holds
+    `_live_`, as reads_as_fixture decides (UNVAR-182)."""
     if prefix := STRIPE_TEST_RE.match(m.raw):
+        if prefix.group(1) == "cs":
+            return STRIPE_CHECKOUT_NOTE
         return (f"Stripe test-mode key ({prefix.group(0)}): reaches test data only; live keys "
                 f"start {prefix.group(1)}_live_")
-    if is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw):
+    if (is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw)
+            and "_live_" not in m.raw.lower()):
         return STRIPE_CLIENT_SECRET_NOTE
     return None
 
@@ -674,10 +697,14 @@ class IgnoreEntry:
     line: int
 
 
+LEADING_DOT_SLASH_RE = re.compile(r"(?:\./)++")
+
+
 def _ignore_path(path: str) -> str:
-    while path.startswith("./"):
-        path = path[2:]
-    return path
+    """The entry's path without its leading `./` pairs, taken off in one slice: one pair per
+    pass copied the line each time, quadratic in a long run (UNVAR-182)."""
+    m = LEADING_DOT_SLASH_RE.match(path)
+    return path[m.end():] if m else path
 
 
 def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
@@ -690,7 +717,7 @@ def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
         real.relative_to(root.resolve())
         if not real.is_file() or real.stat().st_size > MAX_IGNORE_BYTES:
             return []
-        text = real.read_text(encoding="utf-8", errors="replace")
+        text = read_file_text(real)
     except (OSError, ValueError):
         return []
     entries = []
@@ -1592,11 +1619,13 @@ def _accepts(rule: SecretRule, raw: str) -> bool:
 
 
 def _doc_example(rule: SecretRule, path: str, m: re.Match[str]) -> bool:
-    """A URL password on an example host (RFC 2606) in a README or docs file (UNVAR-157)."""
+    """A URL password on an example host (RFC 2606) in a README or docs file (UNVAR-157);
+    `localhost` is not one (UNVAR-171)."""
     if rule.name not in URL_RULES or not is_docs_path(path):
         return False
     host = URL_HOST_RE.match(m.string, m.end(rule.value_group))
-    return host is not None and is_example_host(host.group(1))
+    return (host is not None and is_example_host(host.group(1))
+            and not is_loopback_name(host.group(1)))
 
 
 def _placeholder_url(rule: SecretRule, path: str, m: re.Match[str],
@@ -1816,7 +1845,7 @@ def json_lines_holding(file: Path, path: str,
     notebook) may hold a second secret only gitleaks found: its result is kept, so the
     finding is reported and the line is masked before any model call."""
     try:
-        text = file.read_text(encoding="utf-8", errors="replace")
+        text = read_file_text(file)
     except OSError:
         return set()
     newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
@@ -1893,6 +1922,19 @@ STRIPE_CLIENT_SECRET = Rating(
     summary=(" It is a Stripe PaymentIntent client secret in a test file, read as test mode, "
              "so it is rated no higher than medium."),
     tags=("stripe-test-mode", "stripe-client-secret"))
+# A Checkout Session secret (cs_test_) is a client secret too: one session, nothing to roll.
+STRIPE_CHECKOUT_SECRET = Rating(
+    impact=("A Stripe test-mode Checkout Session secret lets whoever holds it reach that one "
+            "Checkout Session, nothing else on the account; in test mode it moves no money."),
+    remediation=("Treat it as test data and do not ship it: create the Checkout Session when it "
+                 "is needed instead of hardcoding its secret, and keep the value out of shipped "
+                 "code and logs. A session secret cannot be rolled; if its session is still "
+                 "open, expire that session."),
+    summary=(" It is a Stripe test-mode Checkout Session secret, so it is rated no higher than "
+             "medium."),
+    tags=("stripe-test-mode", "stripe-client-secret"))
+STRIPE_RATINGS = {STRIPE_CLIENT_SECRET_NOTE: STRIPE_CLIENT_SECRET,
+                  STRIPE_CHECKOUT_NOTE: STRIPE_CHECKOUT_SECRET}
 
 
 def _rate(severity: Severity, note: str, test_cred: bool,
@@ -1904,8 +1946,7 @@ def _rate(severity: Severity, note: str, test_cred: bool,
         if SEVERITY_ORDER[severity] < SEVERITY_ORDER[Severity.medium]:
             severity = Severity.medium
         note += f"; {stripe}"
-        rating = (STRIPE_CLIENT_SECRET if stripe == STRIPE_CLIENT_SECRET_NOTE
-                  else STRIPE_TEST_MODE)
+        rating = STRIPE_RATINGS.get(stripe, STRIPE_TEST_MODE)
     if test_cred:
         severity = Severity.low
         note += f"; {TEST_CREDENTIAL_NOTE}"
@@ -1943,8 +1984,7 @@ class SecretsScanner:
                     tree_seen.update(json_lines_holding(ctx.source_root / rec.path, rec.path,
                                                         matches))
             else:
-                text = (ctx.source_root / rec.path).read_text(errors="replace",
-                                                              encoding="utf-8")
+                text = read_file_text(ctx.source_root / rec.path)
                 matches = scan_text(rec.path, text, po_dirs=po_dirs)
                 tree_seen.update((m.path, m.line) for m in matches)
             for m in matches:
@@ -2105,7 +2145,10 @@ class SecretsScanner:
             if not is_evidence_path(path):
                 uncitable.add(path)
                 continue
-            if not in_history and (path in skipped or (path, line) in tree_seen):
+            # a workbook's gitleaks lines are lines of the file, the built-in rules' lines of
+            # its modules (UNVAR-181): equal numbers say nothing, so neither hides the other
+            if not in_history and (path in skipped or ((path, line) in tree_seen
+                                                       and not is_workbook(path))):
                 continue
             if in_history and ((sha, path) in history_seen or (rule, path) in tree_rules):
                 continue

@@ -428,9 +428,10 @@ class BaselineConfig(BaseModel):
 
 class TriageEntry(BaseModel):
     """The reviewer's judgement on one finding, keyed by its id (UNVAR-132): a dismissal as a
-    false positive or a severity override, each with the reason the documents show."""
+    false positive, a severity override, or (UNVAR-187) `accepted`, a note on a finding that
+    stands as found; each with the reason the documents show."""
 
-    status: Literal["false_positive"] | None = None
+    status: Literal["false_positive", "accepted"] | None = None
     severity: Severity | None = None
     reason: str | None = None
     by: str | None = None  # the reviewer's name; default triage.reviewer, then consultant
@@ -438,11 +439,16 @@ class TriageEntry(BaseModel):
     @model_validator(mode="after")
     def _complete(self) -> TriageEntry:
         if self.status is None and self.severity is None:
-            raise ValueError("say what the triage does: status: false_positive or a severity")
+            raise ValueError("say what the triage does: status: false_positive or a severity, "
+                             "or status: accepted to note a finding as found")
+        if self.status == "accepted" and self.severity is not None:
+            raise ValueError("an accepted finding keeps its severity: drop `severity`, or drop "
+                             "`status` to re-rate it")
         if self.status is not None and self.severity is not None:
             raise ValueError("a finding is dismissed or re-rated, not both")
         if not (self.reason and self.reason.strip()):
-            what = "a dismissal" if self.status else "a severity override"
+            what = {"false_positive": "a dismissal", "accepted": "a reviewer note",
+                    None: "a severity override"}[self.status]
             raise ValueError(f"{what} needs a reason: the documents show it")
         return self
 
@@ -551,6 +557,20 @@ class EngagementConfig(BaseModel):
             raise ValueError("triage: no reviewer name for " + ", ".join(unnamed) + "; set "
                              "`by` on each, `triage.reviewer` or `consultant`")
         return self
+
+    @field_validator("tools")
+    @classmethod
+    def _tool_names_allowed(cls, v: list[str]) -> list[str]:
+        """A hand-edited name with a pipe or backtick would reach prose and mermaid labels
+        that assume the rule `ingest` enforces (UNVAR-141). `fullmatch`: the pattern's `$`
+        also matches before a final newline, which a YAML block scalar (`- |`) keeps."""
+        from unvarnish.engagement import TOOL_NAME_RE  # import cycle
+
+        for name in v:
+            if not TOOL_NAME_RE.fullmatch(name):
+                raise ValueError(f"tool name {name!r} must match {TOOL_NAME_RE.pattern} "
+                                 "(lowercase, digits, - and _)")
+        return v
 
     @field_validator("context", mode="before")
     @classmethod

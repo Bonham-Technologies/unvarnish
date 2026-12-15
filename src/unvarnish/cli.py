@@ -16,7 +16,7 @@ from rich.table import Column, Table
 
 from unvarnish.analysis.context import context_warnings
 from unvarnish.analysis.delta import BaselineError, load_baseline
-from unvarnish.analysis.triage import triage_warnings
+from unvarnish.analysis.triage import same_severity_warnings, triage_warnings
 from unvarnish.artifacts import read_artifact, write_artifact
 from unvarnish.ask.index import load_or_build_index
 from unvarnish.ask.loop import run_question, session_name, write_session
@@ -61,6 +61,7 @@ from unvarnish.model.probe import PROBE_CAP_TOKENS, probe_context
 from unvarnish.model.registry import (
     NoModelConfigured,
     build_backend,
+    keychain_problems,
     resolve_backend,
     resolve_model_ref,
 )
@@ -450,6 +451,11 @@ def run(
     snapshots = _resolve_baseline(baseline, names) if baseline is not None else None
     runner = PhaseRunner(default_phases())
     if dry_run:  # read-only, so it needs no engagement lock
+        # A keychain key without keyring would stop the real run at its first model phase,
+        # after the scanners (UNVAR-183): say so now.
+        if problems := keychain_problems(eng.config):
+            _print_errors(problems)
+            raise typer.Exit(code=2)
         table = Table("tool", "phase", "status", "detail", title="dry run")
         tracker = BudgetTracker(eng.config.budget.max_tokens)
         for name in names:
@@ -659,10 +665,12 @@ def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase:
 
 
 def _warn_triage(eng: Engagement) -> None:
-    """Triage entries that match nothing (UNVAR-132) and business context for a tool the
-    engagement does not have (UNVAR-135): a warning each, never a failure."""
+    """Triage entries that match nothing (UNVAR-132) or re-rate a finding to the severity it
+    has (UNVAR-187), and business context for a tool the engagement does not have
+    (UNVAR-135): a warning each, never a failure."""
     try:
-        warnings = triage_warnings(eng) + context_warnings(eng)
+        warnings = (triage_warnings(eng) + same_severity_warnings(eng)
+                    + context_warnings(eng))
     except Exception:  # noqa: BLE001 - a hint must never fail the command
         warnings = []
     for w in warnings:

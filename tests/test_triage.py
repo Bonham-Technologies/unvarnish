@@ -16,7 +16,7 @@ from tests.test_export_sarif_csv import SCHEMA, schema_errors
 from tests.test_render_documents import _phases, _stub
 from unvarnish.analysis.delta import compute_delta
 from unvarnish.analysis.grouping import group_root_causes
-from unvarnish.analysis.triage import triage_findings, triage_warnings
+from unvarnish.analysis.triage import same_severity_warnings, triage_findings, triage_warnings
 from unvarnish.artifacts import read_artifact, write_artifact
 from unvarnish.cli import app
 from unvarnish.config import ConfigError, EngagementConfig, TriageConfig, load_config
@@ -282,6 +282,9 @@ def test_reviewer_finding_survives_run_force_and_unknown_ids_warn(tmp_path, synt
                      "added": [{"tool": "expense-bot", "title": "No backups",
                                 "severity": "high", "summary": "Nothing restores the data.",
                                 "evidence": ["app.py:1"]},
+                               {"tool": "expense-bot", "title": "Stale cron",
+                                "severity": "low", "summary": "S",
+                                "evidence": ["nosuch.py:3"]},
                                {"tool": "ghost", "title": "G", "severity": "low",
                                 "summary": "S", "note": "n"}]}
     (eng / "engagement.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
@@ -293,6 +296,8 @@ def test_reviewer_finding_survives_run_force_and_unknown_ids_warn(tmp_path, synt
         assert "#### No backups" in doc and "source: reviewer (J. Reviewer)" in doc
         assert "0123456789abcdef" in r.output and "warning" in r.output
         assert "ghost" in r.output
+        assert "Stale cron" in r.output and "nosuch.py:3" in r.output  # UNVAR-196
+        assert "app.py:1" not in r.output
 
 
 def test_triage_warnings_list_unknown_ids_and_tools(engagement, synthetic_repo):
@@ -308,6 +313,32 @@ def test_triage_warnings_list_unknown_ids_and_tools(engagement, synthetic_repo):
     assert "eeeeeeeeeeeeeeee, ffffffffffffffff" in warnings[0] and scan[0].id not in warnings[0]
     assert "ghost" in warnings[1]
     engagement.config.triage = TriageConfig()
+    assert triage_warnings(engagement) == []
+
+
+def test_triage_warnings_name_added_evidence_the_census_does_not_hold(engagement,
+                                                                      synthetic_repo):
+    """UNVAR-196: a reviewer's evidence on a missing file, or past the end of a file, warns,
+    naming the finding and the entry; evidence that resolves (or a folder) does not."""
+    _scanner_only(engagement, synthetic_repo)
+    engagement.config.triage = _triage(reviewer="R", added=[
+        {"tool": "alpha", "title": "No backups", "severity": "high", "summary": "S",
+         "evidence": ["app.py:2", "app.py:1-3", "README.md", "nosuch.py:3"]},
+        {"tool": "alpha", "title": "Shared login", "severity": "low", "summary": "S",
+         "evidence": ["requirements.txt:999", "requirements.txt:1-3"]},
+        {"tool": "alpha", "title": "Fine", "severity": "low", "summary": "S",
+         "evidence": ["requirements.txt:2", "app.py:3000", "node_modules", "."]}])
+    warnings = triage_warnings(engagement)
+    assert len(warnings) == 3, warnings
+    assert '"No backups"' in warnings[0] and "nosuch.py:3" in warnings[0]
+    assert "not in the tool's census" in warnings[0]
+    assert '"Shared login"' in warnings[1] and "requirements.txt:999" in warnings[1]
+    assert "past the end" in warnings[1] and "2 lines" in warnings[1]
+    assert "requirements.txt:1-3" in warnings[2]
+    assert not any("Fine" in w for w in warnings)
+    engagement.config.triage = _triage(reviewer="R", added=[
+        {"tool": "alpha", "title": "Fine", "severity": "low", "summary": "S",
+         "evidence": ["requirements.txt:1-2"]}])
     assert triage_warnings(engagement) == []
 
 
@@ -573,3 +604,112 @@ def test_triage_change_sends_compare_no_new_model_request(engagement, synthetic_
     risk = next(r for r in read_artifact(engagement.comparison_file, Comparison).data.risk_table
                 if r.tool == "alpha")
     assert risk.findings_by_effort.get("XL") == 1  # the documents still count the triage
+
+
+# --- a reviewer note without a dismissal or re-rating (UNVAR-187) ----------------------------
+
+def test_accepted_entry_loads_and_needs_a_reason(tmp_path):
+    cfg = load_config(_config(tmp_path, {"findings": {"3f9c0a1b2c3d4e5f": {
+        "status": "accepted", "reason": "Accepted by design.", "by": "K. Lead"}}}))
+    entry = cfg.triage.findings["3f9c0a1b2c3d4e5f"]
+    assert entry.status == "accepted" and entry.by == "K. Lead"
+    with pytest.raises(ConfigError) as exc:
+        load_config(_config(tmp_path, {"findings": {"3f9c0a1b2c3d4e5f": {"status": "accepted"}}}))
+    assert "triage.findings.3f9c0a1b2c3d4e5f" in str(exc.value) and "reason" in str(exc.value)
+    with pytest.raises(ConfigError) as exc:
+        load_config(_config(tmp_path, {"findings": {"3f9c0a1b2c3d4e5f": {
+            "status": "accepted", "severity": "low", "reason": "x"}}}))
+    assert "keeps its severity" in str(exc.value)
+
+
+def test_accepted_finding_keeps_its_severity_and_is_not_dismissed():
+    high, med = _f("High", "a.py", 1, severity="high"), _f("Med", "b.py", 1)
+    t = _triage(reviewer="R", findings={high.id: {"status": "accepted",
+                                                  "reason": "Accepted by design."}})
+    out = triage_findings("t", [high, med], [], t)
+    assert [f.title for f in out.findings] == ["High", "Med"] and not out.dismissed
+    accepted = out.findings[0]
+    assert accepted.severity == Severity.high and accepted.id == high.id
+    assert accepted.triage.status == "accepted" and accepted.triage.by == "R"
+    assert accepted.triage.reason == "Accepted by design."
+    assert accepted.triage.original_severity is None
+
+
+def test_same_severity_override_is_refused_and_changes_nothing(engagement, synthetic_repo):
+    ctx, scan = _scanner_only(engagement, synthetic_repo)
+    target = _secret(scan)
+    engagement.config.report.detail_from = "info"  # every finding in full
+    engagement.config.triage = _triage(reviewer="R", findings={
+        target.id: {"severity": target.severity.value, "reason": "Accepted by design."}})
+    [f] = [f for f in triage_findings("alpha", scan, [], engagement.config.triage).findings
+           if f.id == target.id]
+    assert f.triage is None and f.severity == target.severity  # not a re-rating
+    warnings = same_severity_warnings(engagement)
+    assert len(warnings) == 1
+    assert target.id in warnings[0] and "status: accepted" in warnings[0]
+    assert f"already {target.severity.value}" in warnings[0]
+    _rerender(ctx)
+    doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert "**Re-rated.**" not in doc and "Reviewer's triage" not in doc  # nothing changed
+    # The command line prints it as a warning.
+    engagement.save_config()
+    res = cli.invoke(app, ["run", "-e", str(engagement.root)])
+    assert "status: accepted" in res.output
+
+
+def test_accepted_finding_shows_a_reviewer_note_and_keeps_the_counts(engagement,
+                                                                       synthetic_repo):
+    ctx, scan = _scanner_only(engagement, synthetic_repo)
+    target = _secret(scan)
+    engagement.config.report.detail_from = "info"  # every finding in full
+    _rerender(ctx)
+    before = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    n_high = sum(1 for f in scan if f.severity == Severity.high)
+    assert f"{n_high} high" in before
+    engagement.config.triage = _triage(reviewer="K. Lead", findings={
+        target.id: {"status": "accepted", "reason": "Accepted by design: a demo key."}})
+    _rerender(ctx)
+    doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    assert f"{len(scan)} findings" in doc and f"{n_high} high" in doc
+    high = doc.split("### High (")[1].split("\n### ")[0]
+    part = high.split(f"`{target.id}`")[1].split("\n#### ")[0]
+    assert "**Reviewer note:** Accepted by design: a demo key, by K. Lead" in part
+    assert "**Re-rated.**" not in doc
+    assert "0 re-rated" in doc and "1 accepted with a reviewer note" in doc
+    assert "Dismissed by the reviewer" not in doc
+
+
+def test_accepted_finding_in_a_compact_row_shows_the_note(engagement, synthetic_repo):
+    ctx, scan = _scanner_only(engagement, synthetic_repo)
+    target = _secret(scan)
+    engagement.config.report.detail_from = "critical"  # high is a compact row
+    engagement.config.triage = _triage(findings={target.id: {
+        "status": "accepted", "reason": "A demo key | by design."}})
+    _rerender(ctx)
+    doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
+    high = doc.split("### High (")[1].split("\n## ")[0]
+    assert (f"{target.title} (reviewer note: A demo key \\| by design, by "
+            "Bonham Technologies)") in high
+
+
+def test_csv_and_sarif_carry_an_accepted_finding_as_found(engagement, synthetic_repo):
+    ctx, scan = _scanner_only(engagement, synthetic_repo)
+    target = _secret(scan)
+    engagement.config.triage = _triage(reviewer="J. Reviewer", findings={
+        target.id: {"status": "accepted", "reason": "Accepted by design."}})
+    rows = list(csv.DictReader(_export(engagement, "csv").read_text(encoding="utf-8")
+                               .splitlines(keepends=True)))
+    row = next(r for r in rows if r["FindingId"] == target.id)
+    assert row["Triage"] == "accepted by J. Reviewer: Accepted by design."
+    assert row["Severity"] == target.severity.value
+    assert rows[-1]["FindingId"] != target.id or len(rows) == 1  # not listed with dismissals
+    for p in engagement.exports_dir.iterdir():
+        p.unlink()
+    doc = json.loads(_export(engagement, "sarif").read_text(encoding="utf-8"))
+    assert schema_errors(doc, SCHEMA) == []
+    results = {r["partialFingerprints"]["unvarnishFindingId"]: r for r in doc["runs"][0]["results"]}
+    r = results[target.id]
+    assert "suppressions" not in r  # visible as found in every viewer
+    assert r["level"] == "error" and r["properties"]["severity"] == target.severity.value
+    assert r["properties"]["triage"] == "accepted by J. Reviewer: Accepted by design."
+    assert "originalSeverity" not in r["properties"]
