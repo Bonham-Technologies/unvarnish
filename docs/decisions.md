@@ -4236,3 +4236,37 @@ buried.
   text for tools without a workbook is unchanged. *Cost if wrong:* a cached result for a
   workbook from before this change cannot exist, since workbooks were binary and never
   extracted.
+
+## A reviewer note without a dismissal or re-rating (UNVAR-187)
+
+- **`status: accepted`, not a bare `note:`.** A triage entry with `status: accepted` and a
+  `reason` (the note) and a reviewer name keeps the finding at its own severity and in every
+  count; `findings.md` shows "Reviewer note: <reason>, by <reviewer>" under the finding (after
+  the title in a compact row), the triage summary line counts it, and the CSV `Triage` column
+  reads `accepted by <reviewer>: <reason>`. A status says what the entry does, as
+  `false_positive` does, so the validator keeps "every entry says what it does" and a
+  missing reason is refused with the id, as for a dismissal; a bare `note:` would be a third
+  shape beside `status` and `severity`. `accepted` with a `severity` is refused (an accepted
+  finding keeps its severity). The word is shared with `baseline.accepted` (risk accepted by
+  the client in a re-audit), which is a different list. *Cost if wrong:* a reviewer who
+  expects to write `note:` gets a validation error naming the fields; adding `note:` later
+  as another spelling is additive.
+- **A severity override to the severity a finding has is refused, at run time.** The
+  configuration cannot know a finding's severity, so the entry is not applied (no "Re-rated.
+  medium → medium", no re-rated count) and `run` and `compare` print a warning naming the id
+  and pointing to `status: accepted`, like the other entries that change nothing. *Cost if
+  wrong:* the check uses the artifacts' severity, so an override that a model rerun makes
+  redundant goes quiet with a warning rather than failing the run; a reviewer who misses the
+  warning loses the reason, which the documents no longer show.
+- **SARIF: a result property, not a suppression.** SARIF 2.1.0 §3.27.23 calls each
+  suppression object "a request to suppress a result (that is, to exclude it from result
+  lists, bug counts, etc.)", and §3.35.3's `underReview` means "the engineering team is
+  discussing the result to decide if they will suppress it": neither is what an accepted
+  finding is (the reviewer has decided it stands), and a consumer may hide or dismiss any
+  result that has suppressions. So an accepted result has no `suppressions` and carries the
+  note in `properties.triage` (`accepted by <reviewer>: <reason>`), like a re-rating's;
+  every viewer shows it as found at its severity. *Cost if wrong:* a consumer that reads only
+  standard fields never sees the note. Note: §3.27.23 also says a run's results' `suppressions`
+  are all null or all non-null, which the dismissals' suppressions (UNVAR-132) already do not
+  meet; this change adds no suppression, so it neither fixes nor worsens that.
+

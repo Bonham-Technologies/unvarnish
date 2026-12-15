@@ -1060,8 +1060,9 @@ rewrites:
 
 1. Read the ids in `findings.md` (each detailed finding's header, and the compact tables'
    JSON files). Dismiss a false positive with `status: false_positive` and a `reason`; change
-   a severity with `severity:` and a `reason`; add what an interview or walkthrough showed
-   under `triage.added`.
+   a severity with `severity:` and a `reason`; note a finding that stands as found (accepted
+   by design, say) with `status: accepted` and the note as its `reason`, which keeps its
+   severity and counts; add what an interview or walkthrough showed under `triage.added`.
 2. `unvarnish run` and `unvarnish compare`. Only `render`, `compare`, `render_comparison` and
    `render_brief` rerun; extract and verify do not. The prose blocks are rewritten from the
    new counts (one prose call per changed document; unchanged ones come from the cache).
@@ -1069,7 +1070,8 @@ rewrites:
    own effort counts, so it stays as it was, while the risk table and verdicts count the
    triage.
 3. Read the warnings: an id no tool has means the finding moved (its id holds its first line)
-   or was fixed; update the entry or delete it.
+   or was fixed; update the entry or delete it. A severity override to the severity the
+   finding already has is refused and changes nothing: make it `status: accepted`.
    Findings that share one root cause are one finding with an "Also seen at" list
    (UNVAR-185): triage its own id, which acts on the whole group. An entry on an id listed
    under "Also seen at" changes nothing, and the warning names the id to move it to; a

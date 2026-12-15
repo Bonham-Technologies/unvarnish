@@ -527,7 +527,8 @@ def triage_context(findings: list[Finding], dismissed: list[Finding]) -> dict | 
     unchanged."""
     added = sum(1 for f in findings if f.source == Source.reviewer)
     rerated = sum(1 for f in findings if f.triage and f.triage.status == "re_rated")
-    if not (added or rerated or dismissed):
+    accepted = sum(1 for f in findings if f.triage and f.triage.status == "accepted")
+    if not (added or rerated or accepted or dismissed):
         return None
     rows = [{"title": f.title, "severity": f.severity.value, "source": f.source.value,
              "location": _location(f.evidence[0].path, f.evidence[0].line_start), "id": f.id,
@@ -535,4 +536,4 @@ def triage_context(findings: list[Finding], dismissed: list[Finding]) -> dict | 
              # a root-cause group (UNVAR-185): the dismissal covers every location in it
              "covers": len(f.evidence) if f.also_seen_at else None}
             for f in dismissed]
-    return {"added": added, "rerated": rerated, "dismissed": rows}
+    return {"added": added, "rerated": rerated, "accepted": accepted, "dismissed": rows}
