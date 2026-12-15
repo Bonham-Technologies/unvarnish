@@ -1,1 +1,0 @@
-- `deployment_exposure` reports Kubernetes LoadBalancer and NodePort Services (high on a database port), `hostPID`, `hostIPC`, `hostPath` volumes, added `SYS_ADMIN` or `ALL` capabilities and literal Secret `stringData`/`data` values, which are redacted. Cached scans rerun once. (UNVAR-144)

@@ -1,1 +1,0 @@
-- The secret history scan no longer reports the pytest ids labels in the deployment-exposure scanner tests as a key; `.gitleaksignore` allowlists that one fixture by fingerprint (UNVAR-189)

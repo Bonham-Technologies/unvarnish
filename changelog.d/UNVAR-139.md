@@ -1,1 +1,0 @@
-- A requirements.txt line that is a `file://`, `file:/`, `ftp://` or other URL, or a local path (`./pkgs/foo.whl`, `../lib`, `wheels/x.whl`, `/opt/x.whl`, `~/src`, `C:\wheels\x.whl`), is no longer recorded as a PyPI dependency with a junk name such as `file` or `..`. Cached inventories rerun once. (UNVAR-139)
