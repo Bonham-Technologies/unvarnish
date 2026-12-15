@@ -2780,9 +2780,11 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Winnowing window `min(32, min_tokens // 3)`, grams of `min_tokens - window + 1`.** Every
   run of `min_tokens` identical tokens then shares a fingerprint, and each fingerprint is
   paired with its first occurrence and extended to the maximal identical run, so within a
-  tool nearly every clone of at least `min_tokens` is found: a clone of up to about 160
-  tokens whose fingerprints all sit in a shorter core that also appears earlier elsewhere can
-  be missed (large clones are unaffected, and the share is slightly understated); about one
+  tool nearly every clone of at least `min_tokens` is found: a clone of up to
+  `min_tokens - 1 + 2 * (window - 1)` tokens (161 at the default) whose fingerprints all sit
+  in a shorter core that also appears earlier elsewhere can be missed (larger clones always
+  hold a fingerprint outside the core, and the share is slightly understated; a test pins the
+  bound, UNVAR-169); about one
   position in 16 is kept, so the hash set is small (a
   1 MB artifact for 120,000 lines). Across tools only fingerprints are compared, so shared
   code counts runs from the gram length (69 tokens at the default). *Cost if wrong:* the
@@ -2810,9 +2812,22 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   extension skips every other alignment of it, which keeps the scan linear, and reports the
   run once. A pair is checked against the eight earlier matches nearest by position, not all
   of them, so thousands of copies of one block stay linear too. *Cost if wrong:* the evidence shows two overlapping ranges in one file.
+  A repeat inside one line (or two inline scripts on one line) matches itself shifted and
+  both places cite the same `file:line` range; the group lists each range once, so it can
+  hold a single place ("1 place", UNVAR-169).
+- **Window hashes stay unkeyed (UNVAR-169).** `compare` joins the persisted fingerprints of
+  tools scanned in separate runs, so a per-run key would stop two tools from matching, and an
+  engagement key would have to be stored. Keying is not needed for cost: each fingerprint is
+  paired only with its first occurrence and every pair is verified by comparing the tokens,
+  so even if crafted input made every window hash collide (every position a fingerprint, all
+  in one bucket) the scan is linear and reports no false clone; a test of that worst case on
+  a million tokens takes about 3 s against the 30 s bound. *Cost if wrong:* a crafted
+  collision across two tools could add lines to the shared-code estimate, which never
+  changes a verdict on its own.
 - **Reruns.** The scan text version moved to 2026-12-08.3 (past UNVAR-157's .2), so every
   scan reruns once (deterministic) and writes the hash set; `compare` reads
-  `inventory/duplication.json` as an input.
+  `inventory/duplication.json` as an input. UNVAR-169's one-range-once change moved it again (2026-12-15.5);
+  the hash set's format is unchanged.
 
 ## Merge partners and merge chains (UNVAR-128)
 

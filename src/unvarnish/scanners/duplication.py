@@ -133,7 +133,7 @@ class DuplicationScanner:
             for p in g.places:
                 if len(rows) == max_evidence:
                     break
-                note = (f"clone group {n} of {len(groups)}, {len(g.places)} places: "
+                note = (f"clone group {n} of {len(groups)}, {plural(len(g.places), 'place')}: "
                         f"{plural(p.line_end - p.line_start + 1, 'line')}"
                         + (f"; {LINES_NOTE}" if g.method == "lines" else ""))
                 rows.append(evidence(p, note))
@@ -144,7 +144,7 @@ class DuplicationScanner:
                    f"({clones.duplicated_lines:,} lines) are duplicated, in "
                    f"{plural(len(groups), 'clone group')} of at least {min_tokens} tokens; "
                    f"the largest is {plural(top.places[0].line_end - top.places[0].line_start
-                                            + 1, 'line')} in {len(top.places)} places: "
+                                            + 1, 'line')} in {plural(len(top.places), 'place')}: "
                    f"{shown}{f' and {more} more' if more > 0 else ''}.")
         if line_langs:
             summary += (f" Files in {', '.join(line_langs)} have no grammar here, so they "
