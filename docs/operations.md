@@ -67,7 +67,9 @@ engagement folder you will take (or the image you will carry):
   README, "Keychain keys"); `config check` and `run --dry-run` stop with that command when it
   is missing (UNVAR-183). `uv sync --locked --all-groups` alone removes `keyring` again.
 - Keychain setup on macOS: store the key once with `uv run keyring set <service> <backend>`
-  (service is the `api_key_keychain` value, account the backend's name), then run
+  in a checkout, or `uvx keyring set <service> <backend>` for an installed tool, whose
+  install puts no `keyring` command on PATH (service is the `api_key_keychain` value, account
+  the backend's name), then run
   `unvarnish config check`. The first read from a Python that has not used that item before
   (a new checkout, a rebuilt virtual environment, a `uv` Python upgrade) shows a Keychain
   prompt; choose "Always Allow" so unattended runs are not held up by it. Answer it during

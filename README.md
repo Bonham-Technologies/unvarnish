@@ -200,9 +200,10 @@ the extra in the install argument (pip and `uv tool install` take the same one):
     pipx install 'unvarnish[keychain] @ git+https://github.com/Bonham-Technologies/unvarnish'
 
 The key is the keychain password whose service is the `api_key_keychain` value and whose
-account is the backend's name. Store it with `keyring set unvarnish-anthropic anthropic`
-(`uv run keyring ...` in a checkout), which asks for the key rather than taking it as an
-argument. Without `keyring`, `unvarnish config check` and `unvarnish run --dry-run` stop with
+account is the backend's name. Store it with `uv run keyring set unvarnish-anthropic anthropic`
+in a checkout, or `uvx keyring set unvarnish-anthropic anthropic` beside an installed tool
+(pipx and `uv tool install` put only unvarnish's own commands on PATH); either asks for the
+key rather than taking it as an argument. Without `keyring`, `unvarnish config check` and `unvarnish run --dry-run` stop with
 this install command before any work. macOS setup: [docs/operations.md](docs/operations.md),
 "Keys".
 

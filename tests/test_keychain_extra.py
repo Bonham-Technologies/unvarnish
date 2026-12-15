@@ -63,6 +63,8 @@ def test_readme_names_the_install_commands():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     assert SYNC_COMMAND in text
     assert PIP_COMMAND in text
+    # pipx and `uv tool install` put only unvarnish's own commands on PATH, not keyring's.
+    assert "uvx keyring set" in text
 
 
 def test_the_runtime_error_names_the_install_command(no_keyring):
