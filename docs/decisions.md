@@ -2158,6 +2158,27 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   over the instruction. *Cost if wrong:* a continued `ENV` with an unrelated multi-line value
   loses its excerpts; the file and line still say where to look.
 
+- **Residual secret gaps closed after UNVAR-156 and UNVAR-157 (UNVAR-171).** A Compose URL
+  password under a secret-named key carries the key, so its excerpt is cut after the key (or
+  withheld when the key is escaped), as a Dockerfile one already was: the words around the URL
+  are that key's value too. A legacy `ENV` key has its quotes and escapes removed, as
+  Docker's word processing does (`"KEY"`, `DB_"PASSWORD"`), so a quoted secret name is
+  reported; a name not on the line as written withholds it. A plain word after `KEY=value`
+  in an `ARG` withholds the instruction, as the mixed `ENV` form does, since it may be the
+  rest of that value; after a secret-named `KEY=value` that is itself reported, every bare
+  word is read as its value and not reported as a name, since the note would show it. After
+  an empty or switch value (`X_TOKEN=`, `X_TOKEN=false`), which reports nothing, a later secret
+  name is reported as before. A value starting
+  `sk.` under a `public_names` key is a Mapbox secret token and is reported; `pk.` stays
+  public. `localhost` and `*.localhost` no longer make a docs-directory URL password a low
+  documentation example: a real development password works there; in prose and comments
+  it is still a placeholder host (UNVAR-194). A `language_region` file name made of config
+  words (`i18n/my_pg.yml`) still reads as a translation, documented rather than tightened,
+  because lowercase `en_us.json` is real. *Cost if wrong:* an `ARG` that declares a plain name
+  after a pair (`ARG VERSION=1 B NPM_TOKEN`) loses its excerpt; a build arg named after a
+  secret-named pair with a value (`ARG NPM_TOKEN=x GITHUB_TOKEN`) is not reported on its own,
+  though the pair on its line is; a docs sample on `localhost` is rated critical rather than low.
+
 ## CI pipeline rules in deployment_exposure (UNVAR-137)
 
 - **New rules in `deployment_exposure`, not a new scanner or binary (owner's choice, option
@@ -2780,9 +2801,11 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 - **Winnowing window `min(32, min_tokens // 3)`, grams of `min_tokens - window + 1`.** Every
   run of `min_tokens` identical tokens then shares a fingerprint, and each fingerprint is
   paired with its first occurrence and extended to the maximal identical run, so within a
-  tool nearly every clone of at least `min_tokens` is found: a clone of up to about 160
-  tokens whose fingerprints all sit in a shorter core that also appears earlier elsewhere can
-  be missed (large clones are unaffected, and the share is slightly understated); about one
+  tool nearly every clone of at least `min_tokens` is found: a clone of up to
+  `min_tokens - 1 + 2 * (window - 1)` tokens (161 at the default) whose fingerprints all sit
+  in a shorter core that also appears earlier elsewhere can be missed (larger clones always
+  hold a fingerprint outside the core, and the share is slightly understated; a test pins the
+  bound, UNVAR-169); about one
   position in 16 is kept, so the hash set is small (a
   1 MB artifact for 120,000 lines). Across tools only fingerprints are compared, so shared
   code counts runs from the gram length (69 tokens at the default). *Cost if wrong:* the
@@ -2810,9 +2833,22 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   extension skips every other alignment of it, which keeps the scan linear, and reports the
   run once. A pair is checked against the eight earlier matches nearest by position, not all
   of them, so thousands of copies of one block stay linear too. *Cost if wrong:* the evidence shows two overlapping ranges in one file.
+  A repeat inside one line (or two inline scripts on one line) matches itself shifted and
+  both places cite the same `file:line` range; the group lists each range once, so it can
+  hold a single place ("1 place", UNVAR-169).
+- **Window hashes stay unkeyed (UNVAR-169).** `compare` joins the persisted fingerprints of
+  tools scanned in separate runs, so a per-run key would stop two tools from matching, and an
+  engagement key would have to be stored. Keying is not needed for cost: each fingerprint is
+  paired only with its first occurrence and every pair is verified by comparing the tokens,
+  so even if crafted input made every window hash collide (every position a fingerprint, all
+  in one bucket) the scan is linear and reports no false clone; a test of that worst case on
+  a million tokens takes about 3 s against the 30 s bound. *Cost if wrong:* a crafted
+  collision across two tools could add lines to the shared-code estimate, which never
+  changes a verdict on its own.
 - **Reruns.** The scan text version moved to 2026-12-08.3 (past UNVAR-157's .2), so every
   scan reruns once (deterministic) and writes the hash set; `compare` reads
-  `inventory/duplication.json` as an input.
+  `inventory/duplication.json` as an input. UNVAR-169's one-range-once change moved it again (2026-12-15.5);
+  the hash set's format is unchanged.
 
 ## Merge partners and merge chains (UNVAR-128)
 
@@ -4098,6 +4134,48 @@ buried.
   *Cost if wrong:* a line copied from a notebook's raw JSON, a file with CR-only line endings,
   or a file the census could not read gets a needless warning; the message shows the line
   count or says the file is missing, so the reviewer can see why.
+
+## unvarnish.tech's own mark: one source, generated icons (UNVAR-205)
+
+- **A Python generator beside `build_site_docs.py`, not a Node script in `site/`.** The ticket
+  names Utah Neat's `scripts/generate-icons.mjs` as an example; this repository's tooling is
+  Python and uv, and its verify has no Node step, so `scripts/build_site_icons.py` keeps the
+  generator out of the deployed root and runs its `--check` in `uv run pytest`. *Cost if
+  wrong:* none for the site; another product copying it gets a Python script, not a Node one.
+- **resvg-py 0.5.0 renders the SVG; Pillow 13.0.0 packs the PNG and ICO files; both pinned
+  exactly in the dev group.** PyPI shows no licence for resvg-py, so the wheel was read: its
+  `LICENSE` is the MIT licence (Copyright (C) 2024, baseplate-admin), and its CycloneDX SBOM
+  lists only permissive licences for the bundled Rust crates (MIT, Apache-2.0, BSD-2/3-Clause,
+  Zlib, Unicode-3.0, 0BSD, Unlicense; resvg itself is MIT OR Apache-2.0). It ships abi3 wheels
+  that need no system library (no cairo), so it renders the SVG exactly as written. Neither
+  package is a runtime dependency or reaches the served pages. *Cost if wrong:* if resvg-py
+  stops publishing wheels, the fallback is drawing the source's paths with Pillow at 8x
+  supersampling, parsing them from the committed SVG.
+- **The lock stamps hashes of the source and the outputs, not the renderer's version.**
+  `site/brand/icons.lock.json` holds the SHA-256 of `brand/unvarnish-mark.svg` (line endings
+  normalised) and of every output (text files normalised, PNG and ICO as bytes); `--check`
+  compares the committed files with it, never re-renders, so a different machine or a
+  Dependabot bump of either package does not turn CI red or force a `site/` regeneration.
+  `tests/test_site_icons.py` re-renders into memory and compares the decoded pixels with the
+  committed icons within two levels, which catches a generator edit that changes the
+  drawing. *Cost if wrong:* a renderer bump that moves pixels by more than two levels fails
+  that test, and the fix is regenerating in the same pull request (a `site/` change).
+- **The maskable icon scales the glyph to 80% about the centre on the full graphite ground.**
+  The drawing's farthest corner sits 43% from the centre, outside the W3C safe zone (a
+  centred circle of radius 40%); at 80% it sits at 34.5%. *Cost if wrong:* the maskable
+  icon's glyph looks a little smaller than the other icons' on a launcher.
+- **The header shows the mark as an `<img>` of `/favicon.svg`, not inline SVG,** at 18 px
+  (a little above the 22 px name's cap height), with `alt=""` and `aria-hidden="true"` in
+  place of the `.logo::before` accent square; the link's accessible name is unchanged. In
+  Night the tile keeps its graphite ground and gets `outline: 1px solid var(--line-strong)`
+  (3.87:1 on the Night ground; `--line-hairline` would be 1.4:1). One file serves both the tab
+  and the header, so the header is never a second drawing. *Cost if wrong:* one more request
+  per page, cached with the favicon.
+- **`vercel.json` is unchanged.** The CSP's `img-src 'self'` covers the icons and
+  `manifest-src` falls back to `default-src 'self'`; Vercel's own content type for
+  `.webmanifest` is checked by curl after the deploy rather than set here. *Cost if wrong:*
+  a browser that wants `application/manifest+json` ignores the manifest until a header is
+  added.
 
 ## The extract estimate is a range; CWE-346 joins the closed list (UNVAR-186)
 

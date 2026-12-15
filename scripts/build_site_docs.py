@@ -368,7 +368,10 @@ def _head(title: str, description: str, url: str, sources: list[str]) -> str:
     <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)">
     <link rel="canonical" href="{url}">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
     <meta property="og:title" content="{t}">
     <meta property="og:description" content="{d}">
     <meta property="og:type" content="article">
@@ -396,7 +399,7 @@ def _header(current: str) -> str:
     return f"""
 <header class="top">
     <div class="container bar">
-        <a class="logo" href="/" aria-label="Unvarnish, by Bonham Technologies"><b>UNVARNISH</b><span>by Bonham Technologies</span></a>
+        <a class="logo" href="/" aria-label="Unvarnish, by Bonham Technologies"><img class="logo-mark" src="/favicon.svg" alt="" aria-hidden="true" width="18" height="18"><b>UNVARNISH</b><span>by Bonham Technologies</span></a>
         <nav aria-label="Main">
             <ul class="nav-links">
 {links}

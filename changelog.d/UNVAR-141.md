@@ -1,0 +1,1 @@
+- `engagement.yaml` now rejects a `tools` entry outside the tool-name rule (lowercase letters, digits, `-` and `_`, up to 64 characters) on load, naming the entry and the allowed pattern, so a hand-edited name with a pipe or backtick cannot reach the brief, comparison or verdict text (UNVAR-141).
