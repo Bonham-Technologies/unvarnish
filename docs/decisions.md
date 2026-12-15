@@ -4002,6 +4002,29 @@ buried.
   a unit whose masked view changed is asked again anyway, since its masked digest joins its
   hash. *Cost if wrong:* none known.
 
+## Bearer tokens and key body lines in TODO evidence (UNVAR-202)
+
+- **A bearer token on a TODO or handler line is masked in the hygiene excerpt only.** After
+  `redact_text`, and before the 120-character cut, a run of 8 or more `A-Za-z0-9._~+/=-`
+  characters after `Bearer ` (any case) becomes `Bearer …[redacted]`. A letters-only word
+  under 20 characters, less any full stops that end it, is read as prose ("bearer
+  authentication.") and kept. The rule is not added to `redact_text`, so model text and
+  other scanners' excerpts are unchanged and `SECRETS_MASKED` stays. *Cost if wrong:* a
+  short letters-only token shows, and a token split from `Bearer` by a quote or a
+  concatenation is not masked (known-issues.md).
+- **A TODO marker is never looked for inside a private key.** `todo_lines` reads the file
+  through `mask_key_blocks`, which masks from any `-----BEGIN ... PRIVATE KEY-----` header,
+  reported or not, through the text before its `-----END` line, or to the end of the file
+  when none follows, so a base64 body line that matches `/XXX+` by chance is not counted.
+  The line count is kept, so the numbers still match the editor's. *Cost if wrong:* a real
+  TODO below a header with no END (a scanner that quotes the header as a string) is not
+  counted.
+- **Model excerpts are redacted, then cut to 200 characters,** in `to_findings` and
+  `to_module_findings`, as everywhere else. The phases already redact each excerpt before
+  calling them, so stored findings were not affected, and no model version is bumped.
+  `SCANNER_TEXT_VERSION` is 2026-12-15.1, so cached scans rerun once. *Cost if wrong:* none
+  known.
+
 ## Keychain keys: `keyring` is an optional extra (UNVAR-183)
 
 - **`keyring` is the `keychain` extra (`keyring>=25`, 25.7.0 locked), not a core

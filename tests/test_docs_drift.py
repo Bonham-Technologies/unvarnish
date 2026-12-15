@@ -35,3 +35,35 @@ def test_docs_describe_the_changelog_fragment_rule(name):
     assert "changelog.d/<KEY>.md" in text
     assert "user-visible changes in `CHANGELOG.md`" not in text
     assert "the record: `CHANGELOG.md`" not in text
+
+
+def _bad_fragments(directory: Path) -> list[str]:
+    """Names of changelog fragments in `directory` that are not exactly one "- " list line
+    (UNVAR-153). A missing or empty directory has none."""
+    if not directory.is_dir():
+        return []
+    bad = []
+    for path in sorted(directory.glob("*.md")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if len(lines) != 1 or not lines[0].startswith("- ") or not lines[0][2:].strip():
+            bad.append(path.name)
+    return bad
+
+
+def test_fragment_check_reports_bad_fragments(tmp_path):
+    (tmp_path / "UNVAR-1.md").write_text("- Fixed a thing. (UNVAR-1)\n", encoding="utf-8")
+    (tmp_path / "UNVAR-2.md").write_text("Fixed a thing without a bullet.\n", encoding="utf-8")
+    (tmp_path / "UNVAR-3.md").write_text("- One.\n- Two.\n", encoding="utf-8")
+    (tmp_path / "UNVAR-4.md").write_text("- One.\n\n", encoding="utf-8")
+    (tmp_path / "UNVAR-5.md").write_text("", encoding="utf-8")
+    assert _bad_fragments(tmp_path) == ["UNVAR-2.md", "UNVAR-3.md", "UNVAR-4.md", "UNVAR-5.md"]
+
+
+def test_fragment_check_passes_when_directory_is_absent_or_empty(tmp_path):
+    assert _bad_fragments(tmp_path / "missing") == []
+    assert _bad_fragments(tmp_path) == []
+
+
+def test_every_changelog_fragment_is_one_list_line():
+    bad = _bad_fragments(ROOT / "changelog.d")
+    assert not bad, f"changelog.d fragments must be exactly one '- ' line: {bad}"
