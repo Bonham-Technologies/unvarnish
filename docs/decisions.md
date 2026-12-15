@@ -4070,6 +4070,22 @@ buried.
   now sums the block's calls and says how many there were and how many came from the cache.
   *Cost if wrong:* none; the cost ledger was already right.
 
+## Keychain keys: `keyring` is an optional extra (UNVAR-183)
+
+- **`keyring` is the `keychain` extra (`keyring>=25`, 25.7.0 locked), not a core
+  dependency.** Most runs read keys from an environment variable, and the image and the
+  air-gapped site kit have no OS keychain to read; a core dependency would add keyring and,
+  on Linux, `secretstorage`, `jeepney` and `cryptography` to every install and to the image.
+  *Cost if wrong:* a keychain user must remember `--extra keychain` on every `uv sync`; the
+  fix is moving `keyring` into `dependencies`.
+- **`run --dry-run` checks only backends a model uses** (`models.default`, `models.phases`,
+  `models.refusal_fallback`) that read the keychain, which is when `api_key_env` is unset, as
+  `load_api_key` does. It fails even when every model phase is fresh, since the setup is
+  broken either way, and it imports `keyring` but never reads a key. `config check` already
+  resolved each backend and stopped on the runtime error; that error now carries the install
+  command, so all three say the same. *Cost if wrong:* a dry run that would have shown
+  nothing to run exits 2 until the extra is installed.
+
 ## A reviewer note without a dismissal or re-rating (UNVAR-187)
 
 - **`status: accepted`, not a bare `note:`.** A triage entry with `status: accepted` and a

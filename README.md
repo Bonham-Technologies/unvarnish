@@ -187,6 +187,26 @@ Keys come from the named environment variable (or `api_key_keychain: <service>` 
 Every model response is cached under `cache/responses/`, so re-running after a crash or a
 config tweak only pays for units whose inputs changed. Logs for each run land in `logs/`.
 
+### Keychain keys
+
+`api_key_keychain` needs the `keychain` extra, which installs `keyring`; a plain install
+leaves it out. In a checkout:
+
+    uv sync --locked --extra keychain     # add --all-groups for the dev tools too
+
+Every later `uv sync` drops the extra unless it is passed again. For an installed tool, put
+the extra in the install argument (pip and `uv tool install` take the same one):
+
+    pipx install 'unvarnish[keychain] @ git+https://github.com/Bonham-Technologies/unvarnish'
+
+The key is the keychain password whose service is the `api_key_keychain` value and whose
+account is the backend's name. Store it with `uv run keyring set unvarnish-anthropic anthropic`
+in a checkout, or `uvx keyring set unvarnish-anthropic anthropic` beside an installed tool
+(pipx and `uv tool install` put only unvarnish's own commands on PATH); either asks for the
+key rather than taking it as an argument. Without `keyring`, `unvarnish config check` and `unvarnish run --dry-run` stop with
+this install command before any work. macOS setup: [docs/operations.md](docs/operations.md),
+"Keys".
+
 ## Documents
 
 `unvarnish run` renders three documents per tool into `tools/<name>/docs/`:
