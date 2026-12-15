@@ -23,6 +23,7 @@ from typing import Any
 
 from unvarnish.analysis.languages import CONFIG_LANGS, DATA_EXTS, DOC_LANGS, Classification
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS, bundled_sensitive_patterns
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -748,7 +749,7 @@ class SensitiveDataScanner:
         """The structures one file declares; None when it holds nothing this pass reads."""
         suffix = Path(path).suffix.lower()
         try:
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            text = read_file_text(root / path)
         except OSError:
             return None
         if suffix == ".prisma":

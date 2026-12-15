@@ -19,6 +19,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from unvarnish.analysis.languages import Classification, tool_cache_dir
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -181,8 +182,7 @@ class HiddenTextScanner:
             if not (rule_file or mcp or rec.classification in classes):
                 continue
             try:
-                text = (ctx.source_root / rec.path).read_text(encoding="utf-8",
-                                                              errors="replace")
+                text = read_file_text(ctx.source_root / rec.path)
             except OSError:
                 continue
             if mcp:
