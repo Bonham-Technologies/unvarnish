@@ -243,7 +243,7 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   a download URL's host is hidden (`https://…`) whenever its word holds an `@` or its host
   ends in anything but `/`, `?`, `#`, a space or tab, or its closing quote, or whenever an
   `@` follows anywhere on the line (UNVAR-168), so `sh -c "$(curl https://host)"` and
-  `curl https://host/i | sh -s -- me@example.com` show no host. An `@` that only a variable supplies (`curl https://u:12 $REST | sh`) is not seen, so `u:12` shows as a host and port. A file named `*.gitlab-ci.yml` is read as a Kubernetes manifest only when
+  `curl https://host/i | sh -s -- me@example.com` show no host. A URL whose quote is still open at the end of its line (`sh -c "$(curl https://host` with `)"` on the next line) shows no host either. An `@` that only a variable supplies (`curl https://u:12 $REST | sh`) is not seen, so `u:12` shows as a host and port. A file named `*.gitlab-ci.yml` is read as a Kubernetes manifest only when
   `apiVersion:` and `kind:` are top-level YAML keys (UNVAR-168): a JSON manifest under that
   name, or one indented as a whole, is still read as GitLab CI.
 
