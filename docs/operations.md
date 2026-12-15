@@ -1400,7 +1400,9 @@ evaluate it.
   directory and fails the conversion if weasyprint reports a missing image, so a PDF never ships
   without its diagrams.
 - **Large schemas and the Anthropic API.** The tool-rollup schema is too large for the API's
-  grammar compiler; the call falls back to JSON-in-prompt automatically and logs a warning.
+  grammar compiler, so on Anthropic it goes in the prompt from the start (an INFO line says
+  so) and no call is spent on a rejection (UNVAR-200). Another server that rejects a schema as
+  too large gets the call resent in JSON-in-prompt mode once, with a warning.
 - **Small context windows.** On-prem endpoints with 32k windows can fail module rollups for very
   large files (recorded, not fatal); ask mode trims its own conversation to fit.
 
