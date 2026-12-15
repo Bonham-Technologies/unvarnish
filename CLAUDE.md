@@ -33,7 +33,8 @@ Markdown to DOCX, HTML, and PDF.
   `research/` (dated research notes), and `superpowers/` (spec and implementation plans).
 - `scripts/`: `smoke.sh` (live end-to-end run), `site-kit.sh` (air-gapped image bundle),
   `build-reference-docx.py` (Word export style), `build_site_docs.py` (generates
-  `site/docs/` from the user docs; rerun it after editing a published section).
+  `site/docs/` from the user docs and `site/sitemap.xml`; rerun it after editing a published
+  section or a page's `<main>`).
 - `branding/bonham/`: editable export style. `examples/`: on-prem engagement config.
 - `site/`: unvarnish.tech (unvarnish.com redirects to it), static HTML deployed by its own Vercel project; see `site/README.md`.
 - `Dockerfile`: the distributable image (scanners, pandoc, fonts, optional offline advisories);

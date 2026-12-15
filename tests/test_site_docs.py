@@ -260,3 +260,116 @@ def test_the_faq_ships_short_and_plain():
     faq = (ROOT / "docs" / "faq.md").read_text(encoding="utf-8")
     questions = re.findall(r"^## (.+\?)$", faq, re.M)
     assert 8 <= len(questions) <= 12, questions
+
+
+# ---------------------------------------------------------------- sitemap (UNVAR-170, UNVAR-204)
+
+WRITTEN = {
+    "index.html": "Home",
+    "demo/index.html": "Demo",
+    "case-study/escapesuite/index.html": "Case study",
+}
+
+
+def _written_site(root: Path) -> None:
+    """The hand-written pages, cut down to what the sitemap reads: a <main> and a footer."""
+    for rel, name in WRITTEN.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'<html><head><title>{name}</title></head><body>\n<main id="main">\n'
+                        f"    <h1>{name}</h1>\n    <p>What the {name} page says.</p>\n</main>\n"
+                        '<footer class="foot"><p>© 2026</p></footer>\n</body></html>\n',
+                        encoding="utf-8")
+
+
+def _lastmods(site: Path) -> dict[str, str]:
+    sitemap = (site / "sitemap.xml").read_text(encoding="utf-8")
+    return dict(re.findall(r"<loc>([^<]+)</loc><lastmod>([^<]+)</lastmod>", sitemap))
+
+
+def _run(gen, site: Path, lock: Path, *args: str) -> int:
+    return gen.main(["--site", str(site), "--lock", str(lock), *args])
+
+
+def test_the_sitemap_lists_the_written_pages_then_the_docs_with_a_lastmod_each(gen, tmp_path):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    sitemap = (tmp_path / "sitemap.xml").read_text(encoding="utf-8")
+    assert sitemap.startswith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns=')
+    locs = re.findall(r"<loc>([^<]+)</loc>", sitemap)
+    assert locs == [f"{SITE_URL}/", f"{SITE_URL}/demo/", f"{SITE_URL}/case-study/escapesuite/",
+                    f"{SITE_URL}/docs/", *(f"{SITE_URL}/docs/{slug}/" for slug in SLUGS)]
+    assert set(_lastmods(tmp_path).values()) == {"2026-12-01"}
+    assert len(re.findall(r"<url>", sitemap)) == len(locs) == len(_lastmods(tmp_path))
+    assert _run(gen, tmp_path, lock, "--check") == 0
+
+
+def test_the_lock_holds_one_page_per_line_in_sorted_order(gen, tmp_path):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    lines = lock.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "{" and lines[-1] == "}"
+    keys = [re.match(r'  "([^"]+)": \{"date": "2026-12-01", "sha256": "[0-9a-f]{64}"\},?$',
+                     line)[1] for line in lines[1:-1]]
+    assert keys == sorted(keys) and "/" in keys and "/docs/faq/" in keys
+    assert list(gen.json.loads(lock.read_text(encoding="utf-8"))) == keys
+
+
+def test_a_main_change_fails_check_and_moves_only_that_pages_lastmod(gen, tmp_path, capsys):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    before = _lastmods(tmp_path)
+    demo = tmp_path / "demo" / "index.html"
+    demo.write_text(demo.read_text(encoding="utf-8").replace("says.", "says now."),
+                    encoding="utf-8")
+    capsys.readouterr()
+    assert _run(gen, tmp_path, lock, "--check") == 1
+    err = capsys.readouterr().err
+    assert "demo/index.html" in err and "uv run python scripts/build_site_docs.py" in err
+    assert _run(gen, tmp_path, lock, "--today", "2027-01-02") == 0
+    after = _lastmods(tmp_path)
+    assert after.pop(f"{SITE_URL}/demo/") == "2027-01-02"
+    before.pop(f"{SITE_URL}/demo/")
+    assert after == before
+    assert _run(gen, tmp_path, lock, "--check") == 0
+
+
+def test_a_change_outside_main_moves_no_lastmod(gen, tmp_path):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    home = tmp_path / "index.html"
+    text = home.read_text(encoding="utf-8")
+    home.write_text(text.replace("© 2026", "© 2026 Bonham").replace("<title>Home", "<title>H"),
+                    encoding="utf-8")
+    assert _run(gen, tmp_path, lock, "--check") == 0
+    assert _run(gen, tmp_path, lock, "--today", "2027-01-02") == 0
+    assert set(_lastmods(tmp_path).values()) == {"2026-12-01"}
+
+
+def test_the_docs_nav_and_whitespace_are_not_content(gen):
+    page = ('<main id="main"><nav class="docs-nav" aria-label="Docs"><ul>{}</ul></nav>'
+            "<article>\n  <p>Text</p>\n</article></main>")
+    one = page.format('<li><a href="/docs/a/">A</a></li>')
+    two = page.format('<li><a href="/docs/a/">A</a></li><li><a href="/docs/b/">B</a></li>')
+    assert gen.main_hash(one) == gen.main_hash(two)
+    assert gen.main_hash(one) == gen.main_hash(one.replace("\n  ", "\n"))
+    assert gen.main_hash(one) != gen.main_hash(one.replace("Text", "Other text"))
+    with pytest.raises(ValueError, match="<main>"):
+        gen.main_hash("<html><body>No landmark</body></html>")
+
+
+def test_a_lock_entry_for_a_page_no_longer_published_fails_check(gen, tmp_path, capsys):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    (tmp_path / "case-study" / "escapesuite" / "index.html").unlink()
+    capsys.readouterr()
+    assert _run(gen, tmp_path, lock, "--check") == 1
+    assert "/case-study/escapesuite/" in capsys.readouterr().err
+    assert _run(gen, tmp_path, lock, "--today", "2027-01-02") == 0
+    assert "/case-study/escapesuite/" not in lock.read_text(encoding="utf-8")
+    assert f"{SITE_URL}/case-study/escapesuite/" not in _lastmods(tmp_path)

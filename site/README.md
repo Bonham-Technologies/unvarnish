@@ -10,11 +10,11 @@ launch is a recorded walkthrough plus static sample output, with no live model c
 | `demo/index.html` | The walkthrough: a real run on OWASP NodeGoat, command by command |
 | `demo/nodegoat-findings.{md,html,pdf}` | The findings document that run wrote, and its HTML and PDF exports, unedited |
 | `docs/` | The user docs (UNVAR-165), generated from the repository's Markdown: never edit by hand (see Docs, below) |
-| `../scripts/build_site_docs.py` | The generator for `docs/` and its manifest of published sections |
+| `../scripts/build_site_docs.py` | The generator for `docs/` and `sitemap.xml`, with its manifest of published sections |
 | `site.css` | Styles, built on the Bonham Technologies design system (see Design, below) |
 | `fonts/` | Archivo and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font Licence texts |
 | `og-image.png`, `favicon.svg` | Link-preview image (1200×630) and icon, both drawn from the stripped-layers motif |
-| `robots.txt`, `sitemap.xml` | Crawling: the sitemap lists the pages, with no hand-typed dates |
+| `robots.txt`, `sitemap.xml` | Crawling: the sitemap is generated, with each page's computed `lastmod` (see Search, below) |
 | `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, and the ignored-build step |
 | `.vercelignore` | Keeps this README off the deployed site |
 
@@ -76,13 +76,31 @@ The repository went public on 2026-11-18 (UNVAR-37). The licence section and bot
 `https://github.com/Bonham-Technologies/unvarnish`, and
 `test_every_page_links_the_public_repository` keeps it that way.
 
-## Search (UNVAR-160)
+## Search (UNVAR-160, UNVAR-170, UNVAR-204)
 
 The three report files in `demo/` are the run's output unedited: the `.md` and `.pdf`
 duplicate the `.html`, and the `.html` has a generated title, no site header and links
 copied from NodeGoat's own report. `vercel.json` serves the `.md` and `.pdf` with
 `X-Robots-Tag: noindex` and the `.html` with `noindex, nofollow`, and `sitemap.xml` leaves
 them out. The walkthrough at `/demo/` is the indexed page and links to all three.
+
+`sitemap.xml` is generated (UNVAR-170, UNVAR-204): `scripts/build_site_docs.py` writes the
+written pages (`WRITTEN` in the script: home, `/demo/`, the case study) and then the docs
+pages, each with a `<lastmod>`. Never type a date: a page's date is the UTC day the script
+first saw its current `<main>` content, and `scripts/site_lastmod.json` keeps that date with a
+sha256 of the content. The head, the header, the footer, the docs nav and whitespace are not
+content, so changing them moves no date. A pull request that changes what a page says in
+`<main>` reruns the script, which dates that page today:
+
+    uv run python scripts/build_site_docs.py           # also rewrites sitemap.xml and the lock
+    uv run python scripts/build_site_docs.py --check   # exit 1 if either is stale
+
+`--check` never reads the clock: it fails when a page's `<main>` no longer matches its hash
+in the lock, when the lock names a page the sitemap no longer has, or when `sitemap.xml`
+differs from the lock. It cannot tell a hand-edited date in the lock from a computed one, so
+never edit the lock by hand. A new hand-written page goes into `WRITTEN`, with its own
+canonical, title and description; `test_search_pages_stand_alone` checks every sitemap page
+for those, for no `noindex`, and for the links that reach it from the home page.
 
 ## Docs (UNVAR-165)
 
@@ -93,7 +111,7 @@ from named sections of `README.md`, `docs/site-kit.md`, `docs/operations.md` and
 carry. The site still has no build step: the output is committed.
 
     uv run python scripts/build_site_docs.py           # regenerate after editing a source
-    uv run python scripts/build_site_docs.py --check   # exit 1 if docs/ is stale
+    uv run python scripts/build_site_docs.py --check   # exit 1 if docs/ or the sitemap is stale
 
 `tests/test_site_docs.py` fails while the committed pages differ from what the sources
 produce, so an edit to a published section of those files must regenerate `docs/` in the

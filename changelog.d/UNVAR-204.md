@@ -1,0 +1,1 @@
+- unvarnish.tech: `scripts/build_site_docs.py` now generates `sitemap.xml` with a real `<lastmod>` per page, the day its `<main>` content last changed, kept in `scripts/site_lastmod.json` and checked by `--check` (UNVAR-204).

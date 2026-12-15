@@ -3560,7 +3560,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 
 - **`noindex` on the report files, not an edited report page.** The `.md` and `.pdf` are
   served `noindex`, the `.html` `noindex, nofollow`, and the sitemap lists only the pages
-  written for the site (with no hand-typed `lastmod`). The other route, keeping the `.html`
+  written for the site (with no hand-typed `lastmod`; since UNVAR-204 a computed one, below).
+  The other route, keeping the `.html`
   indexed with a site title, header and `nofollow` links, would mean editing a report the
   site publishes as the run wrote it. The walkthrough at `/demo/` stays the indexed proof and
   links to all three files. *Cost if wrong:* the report itself no longer appears in search;
@@ -4098,3 +4099,32 @@ buried.
   *Cost if wrong:* a line copied from a notebook's raw JSON, a file with CR-only line endings,
   or a file the census could not read gets a needless warning; the message shows the line
   count or says the file is missing, so the reviewer can see why.
+
+## unvarnish.tech sitemap: a computed `lastmod` (UNVAR-170, UNVAR-204)
+
+- **Each sitemap page has a `<lastmod>`, computed, not typed.** This amends UNVAR-160's "no
+  `lastmod`": the dates it removed were typed by hand and went stale, and Search Console
+  then listed six pages as unknown to Google. `scripts/build_site_docs.py` now writes
+  `site/sitemap.xml` too, and a page's date is the UTC day the script first saw its current
+  `<main>` content, kept with a sha256 of that content in `scripts/site_lastmod.json` (one
+  page per line, sorted, outside `site/` so it is never served). Git dates at build time were
+  the other route: CI checks out at depth 1, the site has no build step, and a squash merge
+  dates a page by its merge, not its edit. *Cost if wrong:* a date is the day someone ran the
+  generator, not the day the change merged; `--check` cannot tell a hand-edited date from a
+  computed one; and a pull request that changes a page's `<main>` fails `test_site_docs.py`
+  until it reruns the generator.
+- **Only `<main>` counts, without the docs nav and with whitespace collapsed.** The head,
+  header and footer change on every page at once (titles, nav items, the year), and the docs
+  nav inside `<main>` changes on every docs page when one is added or renamed; none of them
+  is a change to what the page says, so none moves a date. *Cost if wrong:* a fix made only
+  in the head, such as a new title or description, keeps the old date.
+- **The lock was seeded from history once.** Each page's first date is the date of the last
+  first-parent commit on `main` that changed its `<main>` hash (2026-11-24 for `/demo/`,
+  2026-12-10 for the case study, 2026-12-12 for the rest), not the page's last commit, which
+  is 2026-12-12 for every page. *Cost if wrong:* none known; a wrong seed date is corrected by
+  the page's next content change.
+- **The raw demo report stays `noindex` and out of the sitemap** (UNVAR-160, unchanged).
+  UNVAR-170 asked for `/demo/nodegoat-findings.html` to carry no `noindex`; that conflicts
+  with the UNVAR-160 ruling, so the page keeps its header until the owner decides, and Search
+  Console's "Discovered, not indexed" for it becomes "Excluded by noindex". *Cost if wrong:*
+  the report stays out of search; undo as UNVAR-160 says.

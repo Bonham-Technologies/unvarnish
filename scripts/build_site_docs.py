@@ -6,23 +6,34 @@ and docs/faq.md (the manifest, PAGES below); the same files ship in every releas
 and in the air-gapped site kit, so there is one source. Internal docs (decisions,
 known issues, plans, research, autopilot rules) are never sources.
 
-    uv run python scripts/build_site_docs.py           # rewrite site/docs/
-    uv run python scripts/build_site_docs.py --check   # exit 1 if site/docs/ is stale
+    uv run python scripts/build_site_docs.py           # rewrite site/docs/ and the sitemap
+    uv run python scripts/build_site_docs.py --check   # exit 1 if either is stale
 
 Markdown is rendered with markdown-it-py (pinned in the dev group): CommonMark plus tables,
 raw HTML escaped, and links markdown-it does not trust (javascript:, data: and the like)
 left as text. A link to a section published on a docs page goes to that page; any other
 relative link or anchor goes to the file on GitHub.
+
+It also writes site/sitemap.xml (UNVAR-170, UNVAR-204): the hand-written pages in WRITTEN,
+then the docs pages, each with a <lastmod>. A page's date is the day this script first saw
+its current <main> content, kept with a sha256 of that content in scripts/site_lastmod.json
+(the lock, outside site/): a run gives a page today's UTC date only where its hash changed,
+so the head, the header and the footer move no date, and neither does the docs nav, which
+sits inside <main> but changes on every docs page when one is added. `--check` never reads
+the clock: it fails when a hash in the lock is stale or the sitemap differs from the lock.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
+import json
 import posixpath
 import re
 import sys
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -34,6 +45,11 @@ SITE_URL = "https://unvarnish.tech"
 REPO_URL = "https://github.com/Bonham-Technologies/unvarnish"
 BLOB = f"{REPO_URL}/blob/main/"
 ALL = "all"  # Section.keep: every subsection
+SITE_DIR = REPO / "site"
+LOCK = REPO / "scripts" / "site_lastmod.json"
+# The hand-written pages in the sitemap, in its order, before the docs pages. The raw demo
+# report files are not here: they are served noindex (UNVAR-160).
+WRITTEN = ("index.html", "demo/index.html", "case-study/escapesuite/index.html")
 
 
 @dataclass(frozen=True)
@@ -505,29 +521,132 @@ def build() -> dict[str, str]:
     return files
 
 
+# ---------------------------------------------------------------- Sitemap
+
+_MAIN = re.compile(r"<main\b[^>]*>(.*?)</main>", re.S)
+_DOCS_NAV = re.compile(r'<nav class="docs-nav"[^>]*>.*?</nav>', re.S)
+
+
+def main_hash(page: str) -> str:
+    """The sha256 of a page's <main>, without the docs nav and with whitespace collapsed, so
+    only a change to what the page says gives it a new <lastmod>."""
+    found = _MAIN.search(page)
+    if not found:
+        raise ValueError("the page has no <main>")
+    content = " ".join(_DOCS_NAV.sub("", found[1]).split())
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _url_path(rel: str) -> str:
+    return "/" + rel.removesuffix("index.html")
+
+
+def sitemap_pages(site: Path, docs: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """Each sitemap page's URL path -> (its file under site/, its HTML), in sitemap order.
+    A hand-written page that is missing is left out; the docs pages are `docs`, as built."""
+    pages = {}
+    for rel in WRITTEN:
+        if (site / rel).is_file():
+            pages[_url_path(rel)] = (rel, (site / rel).read_text(encoding="utf-8"))
+    for rel, text in docs.items():
+        pages[_url_path(rel)] = (rel, text)
+    return pages
+
+
+def render_sitemap(dates: dict[str, str]) -> str:
+    urls = "".join(f"  <url><loc>{SITE_URL}{path}</loc><lastmod>{day}</lastmod></url>\n"
+                   for path, day in dates.items())
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            f"{urls}</urlset>\n")
+
+
+def render_lock(lock: dict[str, dict[str, str]]) -> str:
+    """One page per line, sorted, so two pull requests touching different pages merge."""
+    lines = [f"  {json.dumps(path)}: {json.dumps(lock[path], sort_keys=True)}"
+             for path in sorted(lock)]
+    return "{\n" + ",\n".join(lines) + "\n}\n"
+
+
+def _read_lock(path: Path) -> dict[str, dict[str, str]]:
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _hashes(pages: dict[str, tuple[str, str]]) -> dict[str, str]:
+    out = {}
+    for path, (rel, text) in pages.items():
+        try:
+            out[path] = main_hash(text)
+        except ValueError as exc:
+            raise ValueError(f"{rel}: {exc}") from None
+    return out
+
+
+def _shown(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(REPO).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true",
-                        help="exit 1 if the committed pages differ from what the sources produce")
-    parser.add_argument("--site", type=Path, default=REPO / "site", help=argparse.SUPPRESS)
+                        help="exit 1 if the committed pages or the sitemap differ from what "
+                             "the sources produce")
+    parser.add_argument("--site", type=Path, default=SITE_DIR, help=argparse.SUPPRESS)
+    # Tests only: another lock (a --site other than site/ keeps its own, never the real one)
+    # and another today, so no test touches the real lock or reads the clock.
+    parser.add_argument("--lock", type=Path, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--today", type=date.fromisoformat, default=None,
+                        help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     site: Path = args.site
+    lock_path: Path = args.lock or (
+        LOCK if site.resolve() == SITE_DIR else site / "site_lastmod.json")
     expected = build()
     present = {p.relative_to(site).as_posix() for p in (site / "docs").rglob("*") if p.is_file()}
+    pages = sitemap_pages(site, expected)
+    hashes = _hashes(pages)
+    lock = _read_lock(lock_path)
+    fresh = {path: lock[path] for path, digest in hashes.items()
+             if path in lock and lock[path].get("sha256") == digest
+             and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(lock[path].get("date", "")))}
     if args.check:
         stale = sorted(
             [rel for rel, text in expected.items()
              if not (site / rel).is_file() or (site / rel).read_text(encoding="utf-8") != text]
             + [rel for rel in present if rel not in expected])
+        dates = {path: lock.get(path, {}).get("date", "") for path in pages}
+        sitemap = site / "sitemap.xml"
+        if (not sitemap.is_file()
+                or sitemap.read_text(encoding="utf-8") != render_sitemap(dates)):
+            stale.append("sitemap.xml")
+        shown = _shown(lock_path)
+        for path in pages:
+            if path not in fresh:
+                stale.append(f"{shown}: {pages[path][0]} ({path}) has new <main> content "
+                             "and needs its <lastmod> date")
+        for path in sorted(set(lock) - set(pages)):
+            stale.append(f"{shown}: {path} is no longer in the sitemap")
+        if not stale and lock_path.read_text(encoding="utf-8") != render_lock(lock):
+            stale.append(f"{shown}: not in the generator's layout")
         if stale:
-            print("site/docs/ is out of date with the Markdown it is built from:", file=sys.stderr)
+            print("site/docs/ or site/sitemap.xml is out of date with what it is built from:",
+                  file=sys.stderr)
             for rel in stale:
                 print(f"  {rel}", file=sys.stderr)
-            print("Run `uv run python scripts/build_site_docs.py` and commit site/docs/. "
+            print("Run `uv run python scripts/build_site_docs.py` and commit site/docs/, "
+                  f"site/sitemap.xml and {shown}. "
                   "A markdown-it-py version bump also means running it again, since the HTML "
                   "may change.", file=sys.stderr)
             return 1
         return 0
+    today = (args.today or datetime.now(UTC).date()).isoformat()
+    new_lock = {path: fresh.get(path) or {"date": today, "sha256": hashes[path]}
+                for path in pages}
     for rel in present - expected.keys():
         (site / rel).unlink()
     for rel, text in expected.items():
@@ -536,7 +655,14 @@ def main(argv: list[str] | None = None) -> int:
     for folder in sorted((site / "docs").rglob("*"), reverse=True):
         if folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
-    print(f"Wrote {len(expected)} pages under {site / 'docs'}")
+    (site / "sitemap.xml").write_text(
+        render_sitemap({path: entry["date"] for path, entry in new_lock.items()}),
+        encoding="utf-8")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.write_text(render_lock(new_lock), encoding="utf-8")
+    dated = sorted(path for path in pages if path not in fresh)
+    print(f"Wrote {len(expected)} pages under {site / 'docs'} and {site / 'sitemap.xml'}"
+          + (f"; new <lastmod> {today} for {', '.join(dated)}" if dated else ""))
     return 0
 
 
