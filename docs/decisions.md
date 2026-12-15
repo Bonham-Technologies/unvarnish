@@ -4159,4 +4159,3 @@ buried.
   icon links and the header mark every page has. *Cost if wrong:* `/404.html` itself also
   answers 200 as a page of its own; it is `noindex` and linked from nowhere, so it does not
   reach search.
-
