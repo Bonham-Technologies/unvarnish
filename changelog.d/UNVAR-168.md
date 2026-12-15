@@ -1,0 +1,1 @@
+- Security: a URL password holding a space or no-break space no longer shows part of itself as the download host in `curl | sh` findings, a Kubernetes manifest named `*.gitlab-ci.yml` keeps its Kubernetes findings, and a manifest under `.github/workflows/` with a top-level `jobs:` but no `on:` is read as a manifest; cached scans rerun once (UNVAR-168)

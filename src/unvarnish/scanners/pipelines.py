@@ -215,6 +215,9 @@ URL_RE = re.compile(r"(?<![\w+.\-])(https?|ftps?)://([^\s/?#\"'()<>|;&`]{0,300})
                     re.IGNORECASE)
 HOST_RE = re.compile(r"[a-z0-9](?:[a-z0-9.\-]{0,252})(?::[0-9]{1,5})?", re.IGNORECASE)
 QUOTES = "\"'"
+# What the shell splits words on (UNVAR-168). A no-break space or other Unicode space is part of
+# the word, so a password holding one stays in the URL's word with its `@`.
+SHELL_SPACE = " \t\n"
 
 
 def _shell_word(text: str, pos: int) -> tuple[int, int, str | None]:
@@ -228,7 +231,7 @@ def _shell_word(text: str, pos: int) -> tuple[int, int, str | None]:
             seen, at_pos = True, quote
         c = text[i]
         if quote is None:
-            if c.isspace():
+            if c in SHELL_SPACE:
                 if i >= pos:
                     return start, i, at_pos
                 start = i + 1
@@ -251,11 +254,14 @@ def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:
     plain host and port, then a bare `…` when there is no URL. Never a path, query, user or
     password.
 
-    The host is shown only when its authority ends at `/`, `?`, `#`, unquoted whitespace, the
-    quote the URL was opened in, or the end of the line, and no `@` appears anywhere in the
+    The host is shown only when its authority ends at `/`, `?`, `#`, an unquoted space or tab,
+    the quote the URL was opened in, or the end of the line, and no `@` appears anywhere in the
     URL's whole word, read before any pipe split. Any other end (`;`, `&`, `|`, a parenthesis,
-    a backtick, another quote) may cut a password short (`"https://u:pw;rest@host"`), and an
-    `@` after it would leave its first part passing for a host."""
+    a backtick, another quote, a no-break or other Unicode space) may cut a password short
+    (`"https://u:pw;rest@host"`), and an `@` after it would leave its first part passing for
+    a host. A host with no path is shown only when no `@` follows on the rest of the line: a
+    space in an unquoted password (`https://u:12 34@host`) ends the shell's word, and the
+    first part would pass for a host and port (UNVAR-168)."""
     m = URL_RE.search(text, pos, len(text) if endpos is None else endpos)
     if m is None:
         return "…"
@@ -267,7 +273,9 @@ def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:
     nxt = text[stop] if stop < len(text) else ""
     if nxt in ("/", "?", "#"):
         return f"{m.group(1).lower()}://{m.group(2)}/…"
-    if nxt == "" or (nxt.isspace() and quote is None) or (quote and nxt == quote):
+    if "@" in text[stop:]:
+        return hidden
+    if nxt == "" or (nxt in SHELL_SPACE and quote is None) or (quote and nxt == quote):
         return f"{m.group(1).lower()}://{m.group(2)}"
     return hidden
 

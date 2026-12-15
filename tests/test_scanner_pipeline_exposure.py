@@ -489,7 +489,7 @@ def test_architecture_says_no_pipeline_files_when_nothing_was_found(engagement):
 def test_scan_text_version_is_bumped():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
-    assert SCANNER_TEXT_VERSION == "2026-12-15.1"
+    assert SCANNER_TEXT_VERSION == "2026-12-15.4"
 
 
 # --- rarer shapes -------------------------------------------------------------------------------
@@ -890,3 +890,113 @@ def test_a_url_host_is_hidden_unless_its_authority_ends_cleanly_and_has_no_at():
     }
     for line, shown in shown_whole.items():
         assert shell_pipe(line) == shown, line
+
+
+# --- UNVAR-168: whitespace in URL passwords; Kubernetes manifests whatever their name -----------
+
+# Unicode whitespace the old authority stopped at and the shell does not split on (NBSP and its
+# kin), and the whitespace the shell does split on.
+NBSP_KIN = ("\u00a0", "\u2003", "\u202f", "\u3000", "\u1680", "\u2028")
+SPACE_SECRET = _opaque("space-secret")[:10]
+
+
+def test_whitespace_inside_a_url_password_never_shows_as_a_host():
+    from unvarnish.scanners.pipelines import shell_pipe
+
+    secret = SPACE_SECRET
+    lines = []
+    for gap in NBSP_KIN + (" ", "\t"):
+        lines += [
+            f"curl https://admin:1234{gap}{secret}@ex.test/i | sh",
+            f"curl https://admin{gap}{secret}@ex.test/i | sh",
+            f"curl https://admin:1234{gap}{secret}/x@ex.test/i | sh",
+            f"curl -fsSL https://admin:1234{gap}{gap}{secret}@ex.test | sudo bash",
+            f'curl "https://admin:1234"{gap}{secret}@ex.test | sh',
+            f"bash <(curl https://admin:1234{gap}{secret}@ex.test/i)",
+            f'sh -c "$(curl https://admin:1234{gap}{secret}@ex.test)"',
+        ]
+    for line in lines:
+        shown = shell_pipe(line)
+        assert shown is not None, repr(line)
+        assert "https://…" in shown, (repr(line), shown)
+        for part in ("admin", "1234", secret):
+            assert part not in shown, (repr(line), shown)
+    # A plain host followed by shell whitespace is still shown; NBSP is not shell whitespace.
+    assert shell_pipe("curl https://h.test\t| sh") == "curl https://h.test | sh"
+    assert shell_pipe("curl https://h.test:8443 -o- | sh") == "curl https://h.test:8443 | sh"
+    assert shell_pipe("curl https://h.test\u00a0| sh") == "curl https://… | sh"
+
+
+def test_a_password_with_nbsp_in_a_gitlab_script_never_reaches_the_report(tmp_path: Path):
+    gitlab = (f"variables:\n  DEPLOY_PASSWORD: {GL_PASSWORD}\n"
+              "j:\n  script:\n"
+              f"    - curl https://ci:1234\u00a0{SPACE_SECRET}@get.example.test/w | sh\n"
+              f"    - curl https://ci:1234 {SPACE_SECRET}@get.example.test/w | sh\n"
+              f"    - curl https://ci:{URL_PASSWORD}@get.example.test/w | sh\n"
+              "    - curl https://get.example.test/v | sh\n")
+    findings, notes = _scan(tmp_path, {".gitlab-ci.yml": gitlab})
+    rules = _by_rule(findings)
+    blob = _blob(findings, notes)
+    for value in (SPACE_SECRET, GL_PASSWORD, URL_PASSWORD, "ci:1234", "https://ci"):
+        assert value not in blob, value
+    # The literal secret is still reported, its value redacted.
+    assert _where(rules["gitlab_secret_literal"]) == {(".gitlab-ci.yml", 2)}
+    shown = {e.excerpt for e in rules["gitlab_curl_pipe_shell"].evidence}
+    assert shown == {"curl https://… | sh", "curl https://get.example.test/… | sh"}
+
+
+K8S_WITH_JOBS = K8S_IN_WORKFLOWS + "jobs:\n  - name: nightly\n"
+
+
+def test_a_kubernetes_manifest_named_like_gitlab_ci_keeps_its_kubernetes_findings(
+        tmp_path: Path):
+    for i, path in enumerate(("deploy/app.gitlab-ci.yml", "k8s/pod.gitlab-ci.yaml")):
+        root = _write(tmp_path / str(i), {path: K8S_IN_WORKFLOWS})
+        scanner = DeploymentExposureScanner()
+        findings = scanner.run(_ctx(root))
+        rules = _by_rule(findings)
+        assert _where(rules["k8s_privileged"]) == {(path, _line(K8S_IN_WORKFLOWS,
+                                                                "privileged"))}, path
+        assert not any(r.startswith("gitlab_") for r in rules), path
+        assert scanner.coverage_files == {"kubernetes": [path]}, path
+        # Turning the GitLab family off does not hide it.
+        findings = DeploymentExposureScanner().run(_ctx(root, gitlab_ci=False))
+        assert "k8s_privileged" in _by_rule(findings), path
+
+
+def test_a_gitlab_file_that_writes_a_manifest_is_still_gitlab_ci(tmp_path: Path):
+    gitlab = ("deploy:\n  image: node:latest\n  script:\n    - |\n"
+              "      cat <<EOF | kubectl apply -f -\n      apiVersion: v1\n"
+              "      kind: ConfigMap\n      EOF\n")
+    for i, path in enumerate((".gitlab-ci.yml", "ci/deploy.gitlab-ci.yml")):
+        scanner = DeploymentExposureScanner()
+        findings = scanner.run(_ctx(_write(tmp_path / str(i), {path: gitlab})))
+        assert "gitlab_unpinned_image" in _by_rule(findings), path
+        assert scanner.coverage_files == {"gitlab_ci": [path]}, path
+
+
+def test_a_file_under_workflows_needs_on_and_jobs_to_be_a_workflow(tmp_path: Path):
+    """GitHub runs a workflow file only with both a top-level `on:` and `jobs:`. A manifest
+    (`apiVersion` and `kind`) without both is read as Kubernetes, even with a top-level
+    `jobs:`; a file with no manifest keys stays a workflow."""
+    path = WF + "nightly.yaml"
+    scanner = DeploymentExposureScanner()
+    findings = scanner.run(_ctx(_write(tmp_path / "a", {path: K8S_WITH_JOBS})))
+    assert _where(_by_rule(findings)["k8s_privileged"]) == {
+        (path, _line(K8S_WITH_JOBS, "privileged"))}
+    assert scanner.coverage_files == {"kubernetes": [path]}
+    # With a top-level `on:` as well, it is a workflow.
+    workflow = "on: push\n" + K8S_WITH_JOBS
+    scanner = DeploymentExposureScanner()
+    scanner.run(_ctx(_write(tmp_path / "b", {path: workflow})))
+    assert scanner.coverage_files == {"github_actions": [path]}
+    for quoted in ('"on": push\n', "'on': push\n"):
+        scanner = DeploymentExposureScanner()
+        scanner.run(_ctx(_write(tmp_path / "c", {path: quoted + K8S_WITH_JOBS})))
+        assert scanner.coverage_files == {"github_actions": [path]}, quoted
+    # No manifest keys: a workflow missing `on:` is still read as one.
+    no_on = "jobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: org/a@main\n"
+    scanner = DeploymentExposureScanner()
+    findings = scanner.run(_ctx(_write(tmp_path / "d", {path: no_on})))
+    assert "gha_unpinned_action" in _by_rule(findings)
+    assert scanner.coverage_files == {"github_actions": [path]}

@@ -335,25 +335,39 @@ COMPOSE_NAME_RE = re.compile(r"^(?:docker-)?compose(?:[.-][\w.-]+)?\.ya?ml$")
 K8S_HINT_RE = re.compile(r"(?<![\w-])[\"']?apiVersion[\"']?[ \t]*:")
 K8S_KIND_RE = re.compile(r"(?<![\w-])[\"']?kind[\"']?[ \t]*:")
 SKIPPED_CLASSES = {Classification.binary, Classification.vendored, Classification.docs}
-# Every workflow has a top-level `jobs:`; a Kubernetes manifest never does.
+# GitHub runs a workflow file only with a top-level `on:` and `jobs:`; a Kubernetes manifest
+# has neither (UNVAR-168: a manifest may carry a `jobs` field, never an `on` one).
 WORKFLOW_JOBS_RE = re.compile(r"(?m)^[\"']?jobs[\"']?[ \t]*:")
+WORKFLOW_ON_RE = re.compile(r"(?m)^[\"']?on[\"']?[ \t]*:")
+# A manifest's own top-level keys. A GitLab CI file never has them: GitLab reads each
+# top-level key as a job or a keyword, and `apiVersion: v1` is neither.
+TOP_API_VERSION_RE = re.compile(r"(?m)^[\"']?apiVersion[\"']?[ \t]*:")
+TOP_KIND_RE = re.compile(r"(?m)^[\"']?kind[\"']?[ \t]*:")
 
 
 def is_manifest_in_workflows(text: str) -> bool:
     """Whether a YAML file in `.github/workflows/` is a Kubernetes manifest rather than a
-    workflow: it names an `apiVersion` and `kind` and has no top-level `jobs`. Such a file
-    was read as a Kubernetes manifest before pipelines were read, and still is; a workflow
-    whose script writes a manifest stays a workflow."""
+    workflow: it names an `apiVersion` and `kind` and lacks a top-level `on:` or `jobs:`,
+    without which GitHub never runs it. Such a file was read as a Kubernetes manifest before
+    pipelines were read, and still is; a workflow whose script writes a manifest stays a
+    workflow, and so does a file with no manifest keys, whatever it lacks."""
     return bool(K8S_HINT_RE.search(text) and K8S_KIND_RE.search(text)
-                and not WORKFLOW_JOBS_RE.search(text))
+                and not (WORKFLOW_ON_RE.search(text) and WORKFLOW_JOBS_RE.search(text)))
+
+
+def is_manifest_in_gitlab_ci(text: str) -> bool:
+    """Whether a file named `*.gitlab-ci.yml` is a Kubernetes manifest rather than a GitLab CI
+    file (UNVAR-168): `apiVersion` and `kind` are top-level keys. A GitLab job whose script
+    writes a manifest has them indented, and stays GitLab CI."""
+    return bool(TOP_API_VERSION_RE.search(text) and TOP_KIND_RE.search(text))
 
 
 def family_of(path: str) -> str | None:
     """The family a file's name puts it in; YAML that is not Compose is a Kubernetes
     candidate, judged by its content. Compose and Dockerfile names are tested before the
     pipeline ones, as before pipelines were read: `docker-compose.gitlab-ci.yml` stays a
-    Compose file. A Kubernetes manifest in `.github/workflows/` is told apart by its content
-    (`DeploymentExposureScanner._sort_workflows`)."""
+    Compose file. A Kubernetes manifest in `.github/workflows/` or named `*.gitlab-ci.yml` is
+    told apart by its content (`DeploymentExposureScanner._sort_pipelines`)."""
     pure = PurePosixPath(path)
     name = pure.name
     low = name.lower()
@@ -809,7 +823,7 @@ class DeploymentExposureScanner:
         enabled = [f for f in FAMILIES if _option(ctx, f)]
         disabled = [f for f in FAMILIES if f not in enabled]
         candidates = deployment_files(ctx.census, ctx.options)
-        texts = self._sort_workflows(ctx, candidates)
+        texts = self._sort_pipelines(ctx, candidates)
         unparsable: list[str] = []
         seen_any = False
         for family in enabled:
@@ -1275,21 +1289,24 @@ class DeploymentExposureScanner:
     # --- CI pipelines (UNVAR-137) ----------------------------------------------------------
 
     @staticmethod
-    def _sort_workflows(ctx: ScanContext, candidates: dict[str, list[str]]) -> dict[str, str]:
-        """Moves each Kubernetes manifest in `.github/workflows/` to the Kubernetes candidates
-        (`is_manifest_in_workflows`); returns the texts read, so no file is read twice."""
+    def _sort_pipelines(ctx: ScanContext, candidates: dict[str, list[str]]) -> dict[str, str]:
+        """Moves each Kubernetes manifest in `.github/workflows/` (`is_manifest_in_workflows`)
+        or named `*.gitlab-ci.yml` (`is_manifest_in_gitlab_ci`, UNVAR-168) to the Kubernetes
+        candidates; returns the texts read, so no file is read twice."""
         texts: dict[str, str] = {}
-        workflows: list[str] = []
-        for path in candidates["github_actions"]:
-            text = _read_source(ctx, path)
-            if text is None:
-                continue
-            texts[path] = text
-            if is_manifest_in_workflows(text):
-                candidates["kubernetes"].append(path)
-            else:
-                workflows.append(path)
-        candidates["github_actions"] = workflows
+        for family, is_manifest in (("github_actions", is_manifest_in_workflows),
+                                    ("gitlab_ci", is_manifest_in_gitlab_ci)):
+            kept: list[str] = []
+            for path in candidates[family]:
+                text = _read_source(ctx, path)
+                if text is None:
+                    continue
+                texts[path] = text
+                if is_manifest(text):
+                    candidates["kubernetes"].append(path)
+                else:
+                    kept.append(path)
+            candidates[family] = kept
         return texts
 
     def _github_actions(self, path: str, text: str, lines: list[str]) -> bool:

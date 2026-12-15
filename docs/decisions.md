@@ -2251,6 +2251,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `jobs:`, so one whose script writes a manifest stays a workflow. *Cost if wrong:* a
   workflow written as one flow mapping (`{on: push, jobs: {...}}`) that also holds
   `apiVersion:` and `kind:` text is read as a manifest, finds nothing and is counted as one.
+  UNVAR-168 widened this to a file lacking `on:` or `jobs:`, and to manifests named
+  `*.gitlab-ci.yml` (below).
 - **The pipeline files read are recorded by path (`coverage_files`, additive in the scan
   artifact)** so architecture.md names them, up to ten, or says none were found; the scan
   text version moved to 2026-12-07.4 so earlier scans rerun once. *Cost if wrong:* a tool
@@ -4024,3 +4026,33 @@ buried.
   calling them, so stored findings were not affected, and no model version is bumped.
   `SCANNER_TEXT_VERSION` is 2026-12-15.1, so cached scans rerun once. *Cost if wrong:* none
   known.
+
+## Pipeline file families and URL passwords with spaces (UNVAR-168)
+
+- **Family order, by name then content.** A file's name is tested in this order: Compose,
+  Dockerfile, `*.gitlab-ci.yml`, `.github/workflows/*.yml`, `*.tf`, other YAML (a
+  Kubernetes candidate). Then content moves a pipeline-named file to the Kubernetes
+  candidates when it is a manifest: under `.github/workflows/` when it names `apiVersion`
+  and `kind` and lacks a top-level `on:` or `jobs:` (GitHub runs a workflow only with
+  both), and under a `*.gitlab-ci.yml` name when `apiVersion:` and `kind:` are top-level
+  keys (GitLab reads each top-level key as a job or keyword, and `apiVersion: v1` is
+  neither, so such a file never runs as a pipeline). A manifest keeps its Kubernetes
+  findings whatever its name, and turning the pipeline family off does not hide it.
+  *Cost if wrong:* a broken workflow with no `on:` whose script writes a manifest is read
+  as a manifest and its workflow findings are missed, but GitHub never runs that file; a
+  GitLab file with `apiVersion:` and `kind:` written as top-level keys is read as a
+  manifest, though GitLab would reject it.
+- **A file under `.github/workflows/` with a top-level `jobs:` but no `on:`** is a
+  Kubernetes manifest when it names `apiVersion` and `kind`, otherwise a workflow, as
+  before. *Cost if wrong:* as above.
+- **Only a space, tab or line break splits a URL's shell word; a host with no path is shown
+  only when no `@` follows on the line.** A no-break space or other Unicode space is part of
+  the word, as in the shell, and ends the authority without showing a host, so a password
+  holding one (`https://u:12\u00a034@host`) keeps its `@` in the word and shows as
+  `https://…`. An unquoted space in a password (`https://u:12 34@host`) does split the word,
+  so any `@` later on the line hides a host the URL did not follow with a `/`, `?` or `#`.
+  No secrets rule or masking changes, so `SECRETS_MASKED` stays; `SCANNER_TEXT_VERSION` is
+  2026-12-15.4, so cached scans rerun once. *Cost if wrong:* a plain host followed by an
+  email address later on the line (`curl https://host | sh -s -- me@example.com`) shows as
+  `https://…`.
+
