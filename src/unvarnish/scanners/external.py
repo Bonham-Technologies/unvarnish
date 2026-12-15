@@ -202,7 +202,7 @@ def validate_sarif_entries(value: Any) -> None:
         if not isinstance(entry, dict) or set(entry) != {"tool", "file"}:
             raise ValueError(f"{where}[{i}] must have exactly the keys tool and file")
         tool, rel = entry["tool"], entry["file"]
-        if not isinstance(tool, str) or not TOOL_NAME_RE.match(tool):
+        if not isinstance(tool, str) or not TOOL_NAME_RE.fullmatch(tool):
             raise ValueError(f"{where}[{i}].tool must be a tool name")
         if not isinstance(rel, str) or not rel.strip() or len(rel) > 1024:
             raise ValueError(f"{where}[{i}].file must be a path relative to the engagement "
