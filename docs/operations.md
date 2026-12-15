@@ -1054,7 +1054,9 @@ rewrites:
    (UNVAR-185): triage its own id, which acts on the whole group. An entry on an id listed
    under "Also seen at" changes nothing, and the warning names the id to move it to; a
    dismissed or re-rated finding that has members gets a warning saying how many locations
-   it now covers.
+   it now covers. A `triage.added` evidence entry on a file the tool's census does not hold,
+   or on a line past the end of its file, gets a warning naming the finding and the entry
+   (UNVAR-196); the finding still renders, so fix the path or line and rerun.
 
 A missing reason, or no reviewer name (`by`, `triage.reviewer` or `consultant`), refuses the
 configuration with the id in the message. Ids are per tool, so one block serves every tool.
