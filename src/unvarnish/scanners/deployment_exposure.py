@@ -336,13 +336,14 @@ K8S_HINT_RE = re.compile(r"(?<![\w-])[\"']?apiVersion[\"']?[ \t]*:")
 K8S_KIND_RE = re.compile(r"(?<![\w-])[\"']?kind[\"']?[ \t]*:")
 SKIPPED_CLASSES = {Classification.binary, Classification.vendored, Classification.docs}
 # GitHub runs a workflow file only with a top-level `on:` and `jobs:`; a Kubernetes manifest
-# has neither (UNVAR-168: a manifest may carry a `jobs` field, never an `on` one).
-WORKFLOW_JOBS_RE = re.compile(r"(?m)^[\"']?jobs[\"']?[ \t]*:")
-WORKFLOW_ON_RE = re.compile(r"(?m)^[\"']?on[\"']?[ \t]*:")
+# has neither (UNVAR-168: a manifest may carry a `jobs` field, never an `on` one). Each
+# top-level key may follow a byte order mark, which the file is read with.
+WORKFLOW_JOBS_RE = re.compile(r"(?m)^\ufeff?[\"']?jobs[\"']?[ \t]*:")
+WORKFLOW_ON_RE = re.compile(r"(?m)^\ufeff?[\"']?on[\"']?[ \t]*:")
 # A manifest's own top-level keys. A GitLab CI file never has them: GitLab reads each
 # top-level key as a job or a keyword, and `apiVersion: v1` is neither.
-TOP_API_VERSION_RE = re.compile(r"(?m)^[\"']?apiVersion[\"']?[ \t]*:")
-TOP_KIND_RE = re.compile(r"(?m)^[\"']?kind[\"']?[ \t]*:")
+TOP_API_VERSION_RE = re.compile(r"(?m)^\ufeff?[\"']?apiVersion[\"']?[ \t]*:")
+TOP_KIND_RE = re.compile(r"(?m)^\ufeff?[\"']?kind[\"']?[ \t]*:")
 
 
 def is_manifest_in_workflows(text: str) -> bool:

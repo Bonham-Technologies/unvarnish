@@ -4045,14 +4045,16 @@ buried.
 - **A file under `.github/workflows/` with a top-level `jobs:` but no `on:`** is a
   Kubernetes manifest when it names `apiVersion` and `kind`, otherwise a workflow, as
   before. *Cost if wrong:* as above.
-- **Only a space, tab or line break splits a URL's shell word; a host with no path is shown
-  only when no `@` follows on the line.** A no-break space or other Unicode space is part of
-  the word, as in the shell, and ends the authority without showing a host, so a password
-  holding one (`https://u:12\u00a034@host`) keeps its `@` in the word and shows as
-  `https://…`. An unquoted space in a password (`https://u:12 34@host`) does split the word,
-  so any `@` later on the line hides a host the URL did not follow with a `/`, `?` or `#`.
-  No secrets rule or masking changes, so `SECRETS_MASKED` stays; `SCANNER_TEXT_VERSION` is
+- **Only a space, tab or line break splits a URL's shell word; a host is shown only when no
+  `@` follows on the line.** A no-break space or other Unicode space is part of the word, as
+  in the shell, and ends the authority without showing a host, so a password holding one
+  (`https://u:12\u00a034@host`) keeps its `@` in the word and shows as `https://…`. An
+  unquoted space in a password (`https://u:12 34@host`) does split the word, and so does a
+  space or quote after a `/`, `?` or `#` in one (`https://u:12/x 34@host`, where `u:12`
+  would pass for a host and port before the path), so any `@` later on the line hides the
+  host, path or not. A YAML file's top-level keys may follow a byte order mark. No secrets
+  rule or masking changes, so `SECRETS_MASKED` stays; `SCANNER_TEXT_VERSION` is
   2026-12-15.4, so cached scans rerun once. *Cost if wrong:* a plain host followed by an
-  email address later on the line (`curl https://host | sh -s -- me@example.com`) shows as
-  `https://…`.
+  email address or another `@` later on the line (`curl https://host | sh -s --
+  me@example.com`, `curl https://host/i -o- 'u@x' | sh`) shows as `https://…`.
 

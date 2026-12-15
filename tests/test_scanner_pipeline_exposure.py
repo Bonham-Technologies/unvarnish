@@ -873,6 +873,9 @@ def test_a_url_host_is_hidden_unless_its_authority_ends_cleanly_and_has_no_at():
         # An authority ended by anything but `/ ? #`, whitespace, its closing quote or the end.
         "sh -c \"$(curl https://h.test)\"": "sh -c $(curl https://…)",
         'curl "https://h.test\' | sh': "curl https://… | sh",
+        # An "@" in another word later on the line, which a space in the password may have
+        # split off (UNVAR-168).
+        "curl -o- https://h.test/x 'u@x' | sh": "curl https://… | sh",
     }
     for line, shown in hidden.items():
         assert shell_pipe(line) == shown, line
@@ -886,7 +889,6 @@ def test_a_url_host_is_hidden_unless_its_authority_ends_cleanly_and_has_no_at():
         'curl "https://h.test" | sh': "curl https://h.test | sh",
         "curl 'https://h.test:8443/i' | sh": "curl https://h.test:8443/… | sh",
         "curl https://h.test | sh": "curl https://h.test | sh",
-        "curl -o- https://h.test/x 'u@x' | sh": "curl https://h.test/… | sh",  # another word
     }
     for line, shown in shown_whole.items():
         assert shell_pipe(line) == shown, line
@@ -1000,3 +1002,48 @@ def test_a_file_under_workflows_needs_on_and_jobs_to_be_a_workflow(tmp_path: Pat
     findings = scanner.run(_ctx(_write(tmp_path / "d", {path: no_on})))
     assert "gha_unpinned_action" in _by_rule(findings)
     assert scanner.coverage_files == {"github_actions": [path]}
+
+
+def test_a_space_after_a_slash_query_or_fragment_in_userinfo_never_shows_a_host():
+    """A `/`, `?` or `#` in the userinfo ends the authority as a path would, and a space or
+    a quote after it ends the shell's word before the `@`: the user (and a digit password
+    passing for a port) would show as the host. Any `@` later on the line hides it."""
+    from unvarnish.scanners.pipelines import shell_pipe
+
+    secret = SPACE_SECRET
+    lines = []
+    for mark in ("/", "?", "#"):
+        for gap in (" ", "\t", "  ", "' "):
+            lines += [
+                f"curl https://admin{mark}{gap}{secret}@ex.test/i | sh",
+                f"curl https://admin:1234{mark}x{gap}{secret}@ex.test | sh",
+                f"curl -fsSL 'https://admin:1234{mark}{gap}{secret}@ex.test/i' | sudo bash",
+                f"bash <(curl https://admin:1234{mark}{gap}{secret}@ex.test/i)",
+                f'sh -c "$(curl https://admin:1234{mark}{gap}{secret}@ex.test)"',
+            ]
+    for line in lines:
+        shown = shell_pipe(line)
+        assert shown is not None, repr(line)
+        assert "https://…" in shown, (repr(line), shown)
+        for part in ("admin", "1234", secret):
+            assert part not in shown, (repr(line), shown)
+
+
+def test_a_byte_order_mark_does_not_change_a_files_family(tmp_path: Path):
+    """A UTF-8 byte order mark before the first key: a workflow whose first key is `on:` and
+    whose script writes a manifest stays a workflow, and a manifest named `*.gitlab-ci.yml`
+    stays a manifest."""
+    workflow = ("\ufeffon: push\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: org/a@main\n      - run: |\n"
+                "          cat <<EOF | kubectl apply -f -\n          apiVersion: v1\n"
+                "          kind: ConfigMap\n          EOF\n")
+    path = WF + "deploy.yml"
+    scanner = DeploymentExposureScanner()
+    findings = scanner.run(_ctx(_write(tmp_path / "a", {path: workflow})))
+    assert "gha_unpinned_action" in _by_rule(findings)
+    assert scanner.coverage_files == {"github_actions": [path]}
+    path = "deploy/app.gitlab-ci.yml"
+    scanner = DeploymentExposureScanner()
+    findings = scanner.run(_ctx(_write(tmp_path / "b", {path: "\ufeff" + K8S_IN_WORKFLOWS})))
+    assert "k8s_privileged" in _by_rule(findings)
+    assert scanner.coverage_files == {"kubernetes": [path]}

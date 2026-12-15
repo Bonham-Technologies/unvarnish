@@ -259,9 +259,10 @@ def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:
     URL's whole word, read before any pipe split. Any other end (`;`, `&`, `|`, a parenthesis,
     a backtick, another quote, a no-break or other Unicode space) may cut a password short
     (`"https://u:pw;rest@host"`), and an `@` after it would leave its first part passing for
-    a host. A host with no path is shown only when no `@` follows on the rest of the line: a
-    space in an unquoted password (`https://u:12 34@host`) ends the shell's word, and the
-    first part would pass for a host and port (UNVAR-168)."""
+    a host. Nor is a host shown when an `@` follows anywhere on the rest of the line: a space
+    in an unquoted password (`https://u:12 34@host`), or a space or quote after a `/`, `?` or
+    `#` in one (`https://u:12/x 34@host`), ends the shell's word, and the first part would
+    pass for a host and port (UNVAR-168)."""
     m = URL_RE.search(text, pos, len(text) if endpos is None else endpos)
     if m is None:
         return "…"
@@ -271,10 +272,10 @@ def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:
         return hidden
     stop = m.end()
     nxt = text[stop] if stop < len(text) else ""
-    if nxt in ("/", "?", "#"):
-        return f"{m.group(1).lower()}://{m.group(2)}/…"
     if "@" in text[stop:]:
         return hidden
+    if nxt in ("/", "?", "#"):
+        return f"{m.group(1).lower()}://{m.group(2)}/…"
     if nxt == "" or (nxt in SHELL_SPACE and quote is None) or (quote and nxt == quote):
         return f"{m.group(1).lower()}://{m.group(2)}"
     return hidden
