@@ -61,10 +61,13 @@ def _risk(engagement: Engagement) -> tuple[int, int]:
     return row.secrets_current, row.secrets_history
 
 
+LABEL = "Credential-like values (secrets scanner; current / history only)"
+
+
 def _secrets_row(ctx) -> str:
     doc = ctx.paths.findings_doc.read_text(encoding="utf-8")
     return next(line for line in doc.splitlines()
-                if line.startswith("| Secrets (current / history only) |"))
+                if line.startswith(f"| {LABEL} |"))
 
 
 def _facts(stub: StubBackend, instruction: str) -> tuple[str, dict]:
@@ -83,7 +86,7 @@ def test_a_suppression_file_alone_counts_no_credential(engagement, tmp_path):
     assert [f.tags for f in scan if f.scanner == "secrets"] == [["suppression"]]
     # ...but it is not a credential-like value
     assert _risk(engagement) == (0, 0)
-    assert _secrets_row(ctx) == "| Secrets (current / history only) | 0 / 0 |"
+    assert _secrets_row(ctx) == f"| {LABEL} | 0 / 0 |"
 
 
 def test_one_credential_beside_a_suppression_file_counts_one(engagement, tmp_path):
@@ -91,7 +94,7 @@ def test_one_credential_beside_a_suppression_file_counts_one(engagement, tmp_pat
     scan = load_tool_inputs(engagement, TOOL).scan.findings
     assert any("suppression" in f.tags for f in scan)
     assert _risk(engagement) == (1, 0)
-    assert _secrets_row(ctx) == "| Secrets (current / history only) | 1 / 0 |"
+    assert _secrets_row(ctx) == f"| {LABEL} | 1 / 0 |"
 
 
 def test_dismissing_the_credential_counts_zero(engagement, tmp_path):
@@ -102,7 +105,7 @@ def test_dismissing_the_credential_counts_zero(engagement, tmp_path):
         key.id: {"status": "false_positive", "reason": "A revoked test key."}}})
     _rerender(ctx)
     assert _risk(engagement) == (0, 0)
-    assert _secrets_row(ctx) == "| Secrets (current / history only) | 0 / 0 |"
+    assert _secrets_row(ctx) == f"| {LABEL} | 0 / 0 |"
 
 
 # --- acceptance criterion 2: the prose prompts get the corrected count --------------------------

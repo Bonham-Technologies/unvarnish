@@ -31,7 +31,7 @@ Scanner findings: 13. Model findings: 7 (8 as reported, grouped by root cause; 5
 | Automated tests | **none** |
 | Test lines / source lines | 0 / 3,032 |
 | Test functions (tree-sitter) | none |
-| Secrets (current / history only) | 0 / 2 |
+| Credential-like values (secrets scanner; current / history only) | 0 / 2 |
 | Client-exposed credentials / open tables | 0 / 0 |
 | Dependencies declared | 2 |
 | Dependency vulnerabilities | not checked (disabled by UNVARNISH_DISABLE_OSV) |
