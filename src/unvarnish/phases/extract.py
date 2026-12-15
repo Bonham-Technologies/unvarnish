@@ -71,7 +71,7 @@ def to_findings(
             summary=c.summary, impact=c.impact, remediation=c.remediation,
             evidence=[Evidence(path=unit.path, cell=unit.cell, line_start=c.line_start,
                                line_end=c.line_end,
-                               excerpt=redact_text((c.excerpt or "")[:200]) or None)],
+                               excerpt=redact_text(c.excerpt or "")[:200] or None)],
             source=Source.model, model=model, confidence=c.confidence,
             effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
         ))
