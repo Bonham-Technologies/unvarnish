@@ -1,1 +1,0 @@
-- `unvarnish doctor` now lists Opengrep (with its version, or a link to its releases) and the `scanners.sast.rules` folder (not found, empty, or its rule-file count) when the sast scanner is configured, and fails when either is missing; without `scanners.sast.rules` it shows neither. (UNVAR-145)
