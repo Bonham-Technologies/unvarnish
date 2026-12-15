@@ -3,7 +3,7 @@
 {% if consultant %}**Prepared by:** {{ consultant | plain }} · {% endif %}**Generated:** {{ generated_at }} · **Tools:** {% for t in tools %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}
 
 {{ "" }}
-> Rendered from `comparison/comparison.json`. Prose sections are model-written ({{ analysis_mode }});
+> Rendered from `comparison/comparison.json`. {% if analysis_mode == "scanners only" %}No prose was written: no model ran (scanners only);{% else %}Prose sections are model-written ({{ analysis_mode }});{% endif %}{{ "" }}
 > every table and diagram is generated directly from the per-tool analysis. Tools without a model
 > analysis appear in the risk table only.
 {% if cmp.tools_not_run %}

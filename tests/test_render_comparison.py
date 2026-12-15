@@ -118,3 +118,14 @@ def test_comparison_omits_the_integration_diagram_when_there_is_nothing_to_draw(
     assert "unvarnish-diagram: integration" not in doc
     assert "```mermaid" not in doc
     assert "![" not in _exported(engagement, tmp_path / "after")
+
+
+def test_comparison_header_says_no_prose_was_written_without_a_model(engagement, synthetic_repo):
+    """UNVAR-151: "Prose sections are model-written (scanners only)" contradicted itself."""
+    stub = _compare_stub()
+    _two_tools(engagement, synthetic_repo, stub, model_for=())
+    results = run_comparison(engagement)
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    doc = engagement.comparison_doc.read_text(encoding="utf-8")
+    assert "model-written (scanners only)" not in doc
+    assert "No prose was written: no model ran" in doc

@@ -312,3 +312,21 @@ def test_extract_is_never_fresh_with_units_left_undone(ingested, fake_llm: FakeL
     assert state.data.units_done < state.data.units_total and not state.data.stopped_for_budget
     assert state.meta.inputs_hash == ""
     assert not is_fresh(ExtractPhase(), ctx)
+
+
+# --- UNVAR-202: a model's excerpt is redacted before it is cut -------------------------
+CUT_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0" + "K1l2M3n4O5p6Q7r8"  # built from pieces
+
+
+def test_to_findings_redacts_an_excerpt_before_cutting_it():
+    unit = Unit(id="u", tool="t", module_id="a.py", path="a.py", language="python",
+                kind=UnitKind.function, line_start=1, line_end=5, byte_start=0, byte_end=1,
+                token_estimate=1, split_method="structural")
+    excerpt = "x" * 190 + " " + CUT_TOKEN  # the token straddles the 200-character cut
+    cand = CandidateFinding(category=Category.security, severity=Severity.high, title="t",
+                            summary="s", impact="i", remediation="r", line_start=1,
+                            line_end=1, excerpt=excerpt, confidence=0.7)
+    [f], _ = to_findings([cand], unit, "t", "m")
+    shown = f.evidence[0].excerpt or ""
+    assert len(shown) <= 200
+    assert CUT_TOKEN[4:9] not in shown and shown.endswith(" ghp_…[red")

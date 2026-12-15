@@ -1,0 +1,1 @@
+- Record the first live Message Batches run (verify and render prose, 2026-12-12) in docs/known-issues.md, including confirmed cache reads inside batch requests (UNVAR-199).
