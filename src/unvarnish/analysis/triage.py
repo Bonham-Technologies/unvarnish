@@ -1,5 +1,6 @@
-"""The reviewer's triage of findings (UNVAR-132): dismissals, severity overrides and
-reviewer-added findings from `triage` in engagement.yaml.
+"""The reviewer's triage of findings (UNVAR-132): dismissals, severity overrides,
+reviewer-added findings and (UNVAR-187) reviewer notes on accepted findings, from `triage` in
+engagement.yaml.
 
 No model calls. Applied wherever findings are counted or listed (the findings document, the
 comparison's risk table and verdicts, the brief, the exports and the re-audit delta), never
@@ -70,17 +71,23 @@ def dismissed_kev(findings: list[Finding], triage: TriageConfig | None) -> int:
 
 
 def rerated(findings: list[Finding], triage: TriageConfig | None) -> list[Finding]:
-    """`findings` with each severity override applied, in the same order."""
+    """`findings` with each severity override applied, in the same order, and each accepted
+    finding carrying its reviewer note at its own severity (UNVAR-187). An override to the
+    severity a finding already has is refused: it changes nothing, and `run` and `compare`
+    warn (`same_severity_warnings`)."""
     t = active(triage)
     if t is None:
         return findings
     out = []
     for f in findings:
         e = t.findings.get(f.id)
-        if e is not None and e.severity is not None:
+        if e is not None and e.severity is not None and e.severity != f.severity:
             f = f.model_copy(update={"severity": e.severity, "triage": FindingTriage(
                 status="re_rated", by=_name(t, e.by), reason=e.reason,
                 original_severity=f.severity)})
+        elif e is not None and e.status == "accepted":
+            f = f.model_copy(update={"triage": FindingTriage(
+                status="accepted", by=_name(t, e.by), reason=e.reason)})
         out.append(f)
     return out
 
@@ -123,6 +130,29 @@ def triage_findings(tool: str, scan: list[Finding], model: list[Finding],
 def live_findings(tool: str, scan: list[Finding], model: list[Finding],
                   triage: TriageConfig | None, extra: Sequence[Finding] = ()) -> list[Finding]:
     return triage_findings(tool, scan, model, triage, extra).findings
+
+
+def same_severity_warnings(eng: Engagement) -> list[str]:
+    """One line per severity override naming the severity its finding already has
+    (UNVAR-187): refused, since a re-rating that changes nothing would still read and count as
+    one; the line points to `status: accepted`, which notes a finding as found."""
+    t = active(eng.config.triage)
+    if t is None:
+        return []
+    severity: dict[str, str] = {}
+    for tool in eng.tool_names():
+        p = eng.tool_paths(tool)
+        for f in (*_findings(p.scanner_findings, ScannerFindings),
+                  *_findings(p.model_findings, ModelFindings),
+                  *context_findings(tool, eng.config)):
+            severity[f.id] = f.severity.value
+    out = []
+    for i, e in sorted(t.findings.items()):
+        if e.severity is not None and severity.get(i) == e.severity.value:
+            out.append(f"triage.findings: {i} is already {e.severity.value}, so this severity "
+                       "override is refused and changes nothing; to note a finding without "
+                       "re-rating it, use status: accepted with the reason")
+    return out
 
 
 def _findings(path, cls) -> list[Finding]:

@@ -117,7 +117,7 @@ class FindingTriage(BaseModel):
     """The reviewer's judgement on a finding (UNVAR-132), set at render and export time from
     `triage` in engagement.yaml; never stored in the findings artifacts."""
 
-    status: Literal["false_positive", "re_rated", "added"]
+    status: Literal["false_positive", "re_rated", "added", "accepted"]  # accepted: UNVAR-187
     by: str
     reason: str | None = None
     original_severity: Severity | None = None  # re_rated: the severity before the override
