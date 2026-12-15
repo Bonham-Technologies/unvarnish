@@ -28,6 +28,7 @@ from typing import Any
 import yaml
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -1466,7 +1467,7 @@ def _read(node: yaml.Node | None) -> str | None:
 
 def _read_source(ctx: ScanContext, path: str) -> str | None:
     try:
-        return (ctx.source_root / path).read_text(encoding="utf-8", errors="replace")
+        return read_file_text(ctx.source_root / path)
     except OSError:
         return None
 

@@ -17,6 +17,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.metrics import SCRIPT_RE
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, grammar_cached
+from unvarnish.analysis.workbooks import is_workbook, read_file_bytes
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -90,10 +91,12 @@ class DuplicationScanner:
             return [self._segment(rel, c.number, nb.language, c.source.encode("utf-8"))
                     for c in nb.code_cells]
         try:
-            if path.stat().st_size > MAX_PARSE_BYTES:
+            if not is_workbook(rel) and path.stat().st_size > MAX_PARSE_BYTES:
                 return []
-            data = path.read_bytes()
+            data = read_file_bytes(path)  # a macro workbook's modules (UNVAR-181)
         except OSError:
+            return []
+        if len(data) > MAX_PARSE_BYTES:
             return []
         if language == "html":  # inline scripts, as JavaScript; markup and styles are not code
             return [self._segment(rel, None, "javascript", m.group(1),
