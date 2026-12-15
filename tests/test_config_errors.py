@@ -360,7 +360,7 @@ def test_odd_keys_keep_their_yaml_errors_and_name_scalar_duplicates(tmp_path):
         read_yaml(f, "c.yaml")
 
 
-@pytest.mark.parametrize("bad", ["a|b", "a`b", "Upper", "-lead", "x" * 65, ""])
+@pytest.mark.parametrize("bad", ["a|b", "a`b", "Upper", "-lead", "x" * 65, "", "abc\n"])
 def test_config_tool_name_outside_the_tool_name_rule_is_one_line_error(eng: Engagement, bad: str):
     """UNVAR-141: `tools:` in engagement.yaml was not checked against TOOL_NAME_RE on load."""
     from unvarnish.engagement import TOOL_NAME_RE, load_config
@@ -371,6 +371,15 @@ def test_config_tool_name_outside_the_tool_name_rule_is_one_line_error(eng: Enga
     text = str(err.value)
     assert repr(bad) in text and TOOL_NAME_RE.pattern in text
     assert "tools" in text
+
+
+def test_config_tool_name_from_a_yaml_block_scalar_keeps_no_trailing_newline(eng: Engagement):
+    """`- |` keeps a final newline, and `$` in TOOL_NAME_RE matches before one (UNVAR-141)."""
+    from unvarnish.engagement import load_config
+
+    eng.config_file.write_text("tools:\n- |\n  alpha\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"tool name 'alpha\\n'"):
+        load_config(eng.config_file)
 
 
 def test_config_valid_tool_names_load_unchanged(eng: Engagement):

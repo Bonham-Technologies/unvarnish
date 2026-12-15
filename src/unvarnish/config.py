@@ -556,11 +556,12 @@ class EngagementConfig(BaseModel):
     @classmethod
     def _tool_names_allowed(cls, v: list[str]) -> list[str]:
         """A hand-edited name with a pipe or backtick would reach prose and mermaid labels
-        that assume the rule `ingest` enforces (UNVAR-141)."""
+        that assume the rule `ingest` enforces (UNVAR-141). `fullmatch`: the pattern's `$`
+        also matches before a final newline, which a YAML block scalar (`- |`) keeps."""
         from unvarnish.engagement import TOOL_NAME_RE  # import cycle
 
         for name in v:
-            if not TOOL_NAME_RE.match(name):
+            if not TOOL_NAME_RE.fullmatch(name):
                 raise ValueError(f"tool name {name!r} must match {TOOL_NAME_RE.pattern} "
                                  "(lowercase, digits, - and _)")
         return v
