@@ -223,8 +223,8 @@ SHELL_SPACE = " \t\n"
 def _shell_word(text: str, pos: int) -> tuple[int, int, str | None, bool]:
     """The span of the whitespace-delimited word holding `pos`, quotes joining it as the shell
     does (`"a b"` is one word; `|`, `;`, `&` and parentheses do not split it), the quote open
-    at `pos`, and whether the word reaches the end of `text` inside a quote (so the shell's
-    word runs on past it). One pass over `text`."""
+    at `pos`, and whether the word reaches the end of `text` inside a quote or on a trailing
+    backslash (so the shell's word runs on past it). One pass over `text`."""
     start, quote, i, n = 0, None, 0, len(text)
     seen, at_pos = False, None
     while i < n:
@@ -247,7 +247,8 @@ def _shell_word(text: str, pos: int) -> tuple[int, int, str | None, bool]:
             i += 2
             continue
         i += 1
-    return start, n, at_pos if seen else quote, quote is not None
+    # a quote still open, or a trailing backslash that continues the line
+    return start, n, at_pos if seen else quote, quote is not None or i > n
 
 
 def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:

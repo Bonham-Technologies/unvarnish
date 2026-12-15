@@ -1084,13 +1084,21 @@ def test_a_folded_or_escaped_script_line_never_shows_its_user_or_password(tmp_pa
               f"      {secret}@get.example.test/i')\"\n"
               "    - |\n"
               "      bash <(curl 'https://admin:1234/x\n"
-              f"      {secret}@get.example.test/i')\n")
+              f"      {secret}@get.example.test/i')\n"
+              # a backslash after the closing quote joins the next line to the word
+              "g:\n  script:\n    - |\n"
+              "      bash <(curl 'https://admin:1234'\\\n"
+              f"      {secret}@get.example.test/i)\n"
+              "    - |\n"
+              "      bash <(curl \"https://admin:1234\"\\\n"
+              f"      {secret}@get.example.test/i)\n"
+              f"    - \"bash <(curl 'https://admin:1234'\\\\\\n{secret}@get.example.test/i)\"\n")
     findings, notes = _scan(tmp_path, {".gitlab-ci.yml": gitlab})
     blob = _blob(findings, notes)
     for value in (secret, "admin", "1234", "deploy-user"):
         assert value not in blob, value
     hits = _by_rule(findings)["gitlab_curl_pipe_shell"].evidence
-    assert len(hits) == 12
+    assert len(hits) == 15
     assert {e.excerpt for e in hits} == {
         "bash -c $(curl https://…)", "sh -c $(curl https://…)", "curl https://… | sh",
         "bash <(curl https://…)", "curl https://get.example.test/… | sh"}
