@@ -50,7 +50,12 @@ from unvarnish.model.prompts.rollup import ToolFacts, build_tool_rollup_request
 from unvarnish.model.prompts.verify import build_verify_request
 from unvarnish.model.reasoning import REASONING_WARN_SHARE
 from unvarnish.model.registry import resolve_model_ref
-from unvarnish.model.structured import first_request, is_schema_rejection, parse_reply
+from unvarnish.model.structured import (
+    first_request,
+    is_schema_rejection,
+    native_mode,
+    parse_reply,
+)
 from unvarnish.phases.verify import CREDENTIAL_CLAIM_RE, evidence_excerpt, is_verbatim
 from unvarnish.schemas.analysis import CandidateFinding, Unit, UnitExtraction, UnitKind
 from unvarnish.schemas.cost import Usage
@@ -233,7 +238,7 @@ class _Caller:
         in JSON-in-prompt mode, as a run does, while the call limit leaves room for the cases
         still to come."""
         case = SelftestCase(name=name, valid=False, calls=0)
-        native = self.backend.capabilities.json_schema
+        native = native_mode(self.backend, cls)  # a schema known too large goes in the prompt
         while True:
             case.calls += 1
             try:

@@ -1,0 +1,1 @@
+- Security: a bearer token on a TODO, FIXME or HACK line or in a swallowed-error excerpt is now masked in scanner-findings.json and findings.md, a private key's body lines are never taken as TODO markers, and a model's quoted line is redacted before it is cut to 200 characters, so no value is left half-shown; cached scans rerun once (UNVAR-202)
