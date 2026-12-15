@@ -115,6 +115,13 @@ def one_line(v: object) -> str:
     return " ".join(ln.strip() for ln in lines if ln.strip())
 
 
+def clause(v: object) -> str:
+    """Reviewer text that more words follow on its line, such as "Reviewer note: <text>, by
+    <name>" (UNVAR-187): on one line, without a closing full stop."""
+    text = one_line(v).strip()
+    return text[:-1].rstrip() if text.endswith(".") and not text.endswith("..") else text
+
+
 # A line that would open a block: an ATX heading, a blockquote, a bullet, a fence, a table row,
 # a link reference or footnote definition, whose label may also run onto the next line
 # (UNVAR-110), so a `[` not closed on its own line counts too. Ordered-list markers are handled
@@ -222,6 +229,7 @@ def make_env(override_dirs: Sequence[Path] = ()) -> Environment:
     env.filters["cell"] = cell
     env.filters["inert_block"] = inert_block
     env.filters["one_line"] = one_line
+    env.filters["clause"] = clause
     env.filters["plain"] = plain_text
     env.filters["first_sentence"] = first_sentence
     env.filters["cap"] = lambda seq, n=LIST_CAP: list(seq)[:n]
