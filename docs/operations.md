@@ -772,8 +772,9 @@ configuration error.
   not analysed.` Save an unencrypted, macro-enabled copy (File > Save As) to have it read.
 - The built-in scanners read the macro source and cite module lines. gitleaks, opengrep,
   external SARIF reports and git history read the file itself, so their findings in a
-  workbook name the file only, with no line and no excerpt. In the findings CSV the Lines
-  column reads `Module1, line 4`; in SARIF the location carries `vbaModule`,
+  workbook name the file only, with no line and no excerpt. The AI usage and sensitive-data
+  inventories cite module lines too (`book.xlsm, Module1, line 4`). In the findings CSV the
+  Lines column reads `Module1, line 4`; in SARIF the location carries `vbaModule`,
   `moduleLineStart` and `moduleLineEnd` properties instead of a region.
 - Inventories written before this change are rerun once, since the census hash names the
   reader whenever a tool holds a workbook; tools without one keep their fresh artifacts.

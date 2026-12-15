@@ -4178,10 +4178,13 @@ buried.
   wrong:* a legitimate add-in or template format is missed until its suffix is added.
 - **Limits:** 64 MB per workbook on disk and per VBA part, 1 MB for `[Content_Types].xml`
   and the decompressed `dir` stream, 1 MB per module, 5 MB for a project's source (split's
-  own file limit), 31-character module names that must be VBA identifiers (letters, digits,
-  `_`, Unicode letters allowed), no two names equal ignoring case. Decompression checks every
-  chunk and stops at the limit, so a crafted container costs at most the limit. *Cost if
-  wrong:* a real project past a limit is listed under "Not analysed" with the limit named.
+  own file limit; counted both as decompressed, `Attribute` lines included, and as shown, so
+  modules of nothing but `Attribute` lines cannot add up to unbounded work), 31-character
+  module names that must be VBA identifiers (letters, digits, `_`, Unicode letters allowed),
+  no two names equal ignoring case. Decompression checks every chunk and stops at the limit,
+  so a crafted container costs at most the limit. A compound file olefile cannot parse is
+  "corrupt", listed with its reason, like a broken zip. *Cost if wrong:* a real project past
+  a limit is listed under "Not analysed" with the limit named.
 - **No prompt version bump.** A VBA unit's extract prompt names the module and its lines
   (`module Module1, lines 1-9 of the module`), and the rollup labels the unit with its
   module; both branches run only for VBA units. A test pins the hash of every system prompt

@@ -296,7 +296,7 @@ def read_project(ole: olefile.OleFileIO, root: list[str]) -> list[tuple[str, str
     codec = _codec(codepage)
     out: list[tuple[str, str, str]] = []
     seen: set[str] = set()
-    total = 0
+    total = decompressed = 0
     for entry in entries:
         name = _name(entry, codec)
         if name.casefold() in seen:
@@ -310,10 +310,13 @@ def read_project(ole: olefile.OleFileIO, root: list[str]) -> list[tuple[str, str
         data = ole.openstream(path).read()
         if entry.offset > len(data):
             raise WorkbookError("a module's source offset is past its stream")
-        source = module_source(decompress(data[entry.offset:], MAX_MODULE_BYTES)
-                               .decode(codec, "replace"))
+        raw = decompress(data[entry.offset:], MAX_MODULE_BYTES)
+        # Every decompressed byte counts, Attribute lines included: modules of nothing but
+        # Attribute lines leave an empty view, yet each costs its decompression.
+        decompressed += len(raw)
+        source = module_source(raw.decode(codec, "replace"))
         total += len(source.encode("utf-8"))
-        if total > MAX_PROJECT_BYTES:
+        if max(total, decompressed) > MAX_PROJECT_BYTES:
             raise WorkbookError(f"VBA source over {MAX_PROJECT_BYTES:,} bytes")
         out.append((name, entry.kind, source))
     return out
@@ -363,7 +366,8 @@ def _from_zip(path: Path) -> list[tuple[str, str, str]] | None:
 
 def parse_workbook(path: Path) -> Workbook | None:
     """The workbook at `path`, or None when it holds no VBA project. Raises WorkbookError
-    when it holds one that cannot be read, and OSError when the file cannot be opened."""
+    when it holds one that cannot be read, and OSError when the file cannot be opened at
+    all; any error while its container is parsed is a WorkbookError."""
     with path.open("rb") as fh:
         head = fh.read(8)
     try:
@@ -376,9 +380,9 @@ def parse_workbook(path: Path) -> Workbook | None:
             return None  # neither a package nor an OLE file: no VBA project to read
     except WorkbookError:
         raise
-    except OSError:
-        raise
-    except Exception as exc:  # olefile, zipfile and struct on a corrupt file, a deep tree
+    except Exception as exc:  # olefile, zipfile and struct on a corrupt file, a deep tree;
+        # olefile's own errors are OSError subclasses, so an OSError here is a corrupt
+        # container, not a file that cannot be opened (that failed above)
         raise WorkbookError(f"corrupt ({type(exc).__name__})") from exc
     if modules is None:
         return None

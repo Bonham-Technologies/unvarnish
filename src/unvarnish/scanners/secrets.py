@@ -21,7 +21,7 @@ from unvarnish.analysis.languages import (
     tool_cache_dir,
 )
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
-from unvarnish.analysis.workbooks import read_file_text
+from unvarnish.analysis.workbooks import is_workbook, read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -2105,7 +2105,10 @@ class SecretsScanner:
             if not is_evidence_path(path):
                 uncitable.add(path)
                 continue
-            if not in_history and (path in skipped or (path, line) in tree_seen):
+            # a workbook's gitleaks lines are lines of the file, the built-in rules' lines of
+            # its modules (UNVAR-181): equal numbers say nothing, so neither hides the other
+            if not in_history and (path in skipped or ((path, line) in tree_seen
+                                                       and not is_workbook(path))):
                 continue
             if in_history and ((sha, path) in history_seen or (rule, path) in tree_rules):
                 continue

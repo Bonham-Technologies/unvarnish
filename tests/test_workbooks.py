@@ -567,16 +567,19 @@ def test_evidence_location(ev, shown):
 # workbook (a manifest, a lockfile, an ignore file, a test file parsed by its grammar) or a
 # read of the analysis's own artifacts and prompts.
 RAW_READS_ALLOWED = {
-    "analysis/workbooks.py": 2,  # the seam itself
+    "analysis/workbooks.py": 3,  # the seam itself, and the 8-byte signature
     "analysis/notebooks.py": 1,  # a notebook's JSON, by suffix
     "analysis/advisories.py": 1, "analysis/delta.py": 1, "analysis/eol.py": 1,
     "analysis/dependencies.py": 1,  # manifests by name
     "analysis/lockfiles.py": 1,  # lockfiles by name
-    "analysis/languages.py": 1,  # .gitignore
-    "analysis/testquality.py": 1,  # test files its grammars parse
+    "analysis/languages.py": 2,  # .gitignore; the sample that sniffs binary files
+    "analysis/metrics.py": 1,  # counts newlines, never keeps a byte
+    # test files its grammars parse; runner files by name, never a workbook
+    "analysis/testquality.py": 2,
     "scanners/dependencies.py": 2,  # manifests by name
     "scanners/opengrep.py": 1,  # rule files
-    "phases/base.py": 1, "phases/inventory.py": 2,  # artifacts
+    "phases/base.py": 2,  # artifacts
+    "phases/inventory.py": 3,  # artifacts; the sample that sniffs binary files
     "model/selftest.py": 1, "model/cache.py": 1,
     "model/prompts/extract.py": 1, "model/prompts/rollup.py": 1,
     "model/prompts/verify.py": 1, "model/prompts/compare.py": 1, "model/prompts/ask.py": 1,
@@ -588,7 +591,7 @@ def test_no_raw_read_of_a_census_file_outside_the_seam():
     read_file_text / read_file_bytes (or a notebook's read_source_*), so a macro workbook's
     cells are never read as text. A new raw read must go through the seam, or be added here
     with the reason it can never be a workbook."""
-    raw = re.compile(r"\.read_(?:text|bytes)\(")
+    raw = re.compile(r"\.read_(?:text|bytes)\(|(?:\.|\b)open\([^()]*[\"']rb[\"']\)")
     found: dict[str, int] = {}
     for sub in ("scanners", "analysis", "phases", "ask", "model"):
         for path in sorted((SRC / sub).rglob("*.py")):
@@ -596,3 +599,91 @@ def test_no_raw_read_of_a_census_file_outside_the_seam():
             if n:
                 found[path.relative_to(SRC).as_posix()] = n
     assert found == RAW_READS_ALLOWED
+
+
+# --- review fixes ------------------------------------------------------------------------------
+
+def test_modules_of_only_attribute_lines_count_toward_the_project_limit(tmp_path,
+                                                                        monkeypatch):
+    """Decompression work is bounded per project, not only per module: a module whose
+    decompressed source is all `Attribute` lines leaves an empty view, yet costs its bytes,
+    so many of them cannot add up to unbounded work."""
+    attrs = "".join(f"Attribute VB_A{i} = {i}\n" for i in range(20))
+    mods = [(f"M{i}", "std", attrs) for i in range(10)]
+    path = write_package(tmp_path / "attrs.xlsm", modules=mods)
+    assert load_workbook(path) is not None  # a real project of such modules still reads
+    monkeypatch.setattr(workbooks, "MAX_PROJECT_BYTES", len(attrs) * 3)
+    path2 = write_package(tmp_path / "attrs2.xlsm", modules=mods)
+    assert "VBA source over" in workbook_problem(path2)
+
+
+@pytest.mark.parametrize("cut", [600, 1200, 0.5])
+def test_a_corrupt_legacy_xls_is_listed_with_its_reason(tmp_path, cut):
+    """olefile raises OSError subclasses on a corrupt compound file: that is a workbook that
+    cannot be read (listed under "Not analysed"), not a file that cannot be opened."""
+    data = write_xls(tmp_path / "whole.xls").read_bytes()
+    path = tmp_path / "cut.xls"
+    path.write_bytes(data[:int(len(data) * cut) if cut < 1 else cut])
+    assert load_workbook(path) is None
+    assert "corrupt" in (workbook_problem(path) or "")
+    assert read_file_text(path) == "" and read_file_bytes(path) == b""
+
+
+def test_test_runner_scan_never_reads_a_workbook(tmp_path):
+    """A workbook under a CI folder is not a runner file: its cells are never read."""
+    from unvarnish.analysis.testquality import find_test_runners
+    from unvarnish.schemas.inventory import CensusTotals, FileRecord
+
+    write_xls(tmp_path / ".github" / "workflows" / "ci.xls")
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text("run: pytest\n",
+                                                               encoding="utf-8")
+    census = Census(tool="t", totals=CensusTotals(), files=[
+        FileRecord(path=".github/workflows/ci.xls", bytes=1, lines=1, language="vba",
+                   classification="source", excluded=False, exclusion_reason=None),
+        FileRecord(path=".github/workflows/ci.yml", bytes=1, lines=1, language="yaml",
+                   classification="config", excluded=False, exclusion_reason=None)])
+    out = find_test_runners(census, tmp_path)
+    assert ".github/workflows/ci.xls" not in out.read
+    assert not any(m in json.dumps(out.model_dump() if hasattr(out, "model_dump")
+                                   else out.__dict__, default=str) for m in MARKERS)
+
+
+def test_a_gitleaks_hit_in_a_workbook_is_kept_whatever_its_raw_line(engagement, tmp_path,
+                                                                     monkeypatch):
+    """gitleaks lines in a workbook are lines of the file, the built-in rules' are lines of
+    its modules: a gitleaks hit on a raw line whose number a built-in match happens to share
+    is not a duplicate of it."""
+    import unvarnish.scanners.secrets as secrets
+
+    write_package(tmp_path / "src" / BOOK)
+    tree = [{"File": BOOK, "StartLine": 2, "RuleID": "generic-api-key",
+             "Fingerprint": f"{BOOK}:generic-api-key:2", "Description": "key"}]
+    monkeypatch.setattr(secrets, "run_gitleaks", lambda *a, **k: (tree, [], None))
+    ingest_tool(engagement, "t", str(tmp_path / "src"), "files")
+    ctx = build_context(engagement, "t")
+    ctx.config.scanners.setdefault("secrets", {})["use_gitleaks"] = True
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase()]).run(ctx)
+    findings = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data.findings
+    builtin = [e for f in findings if f.scanner == "secrets" and "gitleaks" not in f.tags
+               for e in f.evidence if e.path == BOOK]
+    assert [(e.vba_module, e.line_start) for e in builtin] == [("Module1", 2)]
+    gl = [e for f in findings if "gitleaks" in f.tags for e in f.evidence]
+    assert [(e.path, e.line_start, e.excerpt) for e in gl] == [(BOOK, None, None)]
+
+
+def test_sensitive_fields_in_a_workbook_name_their_module(tmp_path):
+    """The sensitive-data inventory's rows in a workbook cite a module and a line in it, as
+    findings and the AI usage rows do; the requirements document shows them so."""
+    from unvarnish.phases.scan import place_workbook_rows
+    from unvarnish.render.requirements import _where_fields
+    from unvarnish.schemas.sensitive_data import SensitiveData, SensitiveField
+
+    write_package(tmp_path / BOOK)
+    row = SensitiveField(data_class="contact", field="email", store="t", store_kind="SQL table",
+                         persistent=True, path=BOOK, line=11, matched="email")
+    other = row.model_copy(update={"path": "a.sql", "line": 11})
+    data = SensitiveData(tool="t", fields=[row, other])
+    place_workbook_rows(data, tmp_path)
+    assert (row.vba_module, row.line) == ("ThisWorkbook", 2)
+    assert "vba_module" not in other.model_dump()
+    assert _where_fields([row, other]) == ["book.xlsm, ThisWorkbook, line 2", "a.sql:11"]

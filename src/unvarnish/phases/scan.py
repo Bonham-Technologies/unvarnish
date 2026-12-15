@@ -28,6 +28,7 @@ from unvarnish.schemas.finding import (
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.scan import ScannerFindings, SkippedScanner, SuiteQuality
+from unvarnish.schemas.sensitive_data import SensitiveData
 from unvarnish.util.plural import is_are, plural
 
 # Bump when scanner summaries, notes or detection rules change, so a scan written by an
@@ -120,11 +121,13 @@ def place_workbook_evidence(findings: list[Finding], source_root: Path) -> None:
             f.id = compute_finding_id(f.tool, f.category, f.title, f.evidence[0])
 
 
-def place_workbook_rows(usage: AIUsage, source_root: Path) -> None:
-    """The AI usage inventory's rows in a macro workbook as a VBA module and a line in it,
-    as `place_workbook_evidence` places findings (UNVAR-181)."""
+def place_workbook_rows(usage: AIUsage | SensitiveData, source_root: Path) -> None:
+    """The AI usage and sensitive-data inventories' rows in a macro workbook as a VBA module
+    and a line in it, as `place_workbook_evidence` places findings (UNVAR-181)."""
     loaded: dict[str, Workbook | None] = {}
-    for row in [*usage.services, *usage.calls, *usage.tool_definitions]:
+    rows = (usage.fields if isinstance(usage, SensitiveData)
+            else [*usage.services, *usage.calls, *usage.tool_definitions])
+    for row in rows:
         if not is_workbook(row.path) or row.vba_module is not None:
             continue
         if row.path not in loaded:
@@ -273,7 +276,7 @@ class ScanPhase:
         # as an empty inventory.
         for name, attr in INVENTORIES.items():
             path = getattr(ctx.paths, attr)
-            if isinstance(inventories.get(name), AIUsage):
+            if isinstance(inventories.get(name), AIUsage | SensitiveData):
                 place_workbook_rows(inventories[name], ctx.source_root)
             if name in inventories:
                 write_artifact(path, inventories[name], produced_by=self.name,
