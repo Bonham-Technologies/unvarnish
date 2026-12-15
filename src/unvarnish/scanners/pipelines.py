@@ -220,10 +220,11 @@ QUOTES = "\"'"
 SHELL_SPACE = " \t\n"
 
 
-def _shell_word(text: str, pos: int) -> tuple[int, int, str | None]:
+def _shell_word(text: str, pos: int) -> tuple[int, int, str | None, bool]:
     """The span of the whitespace-delimited word holding `pos`, quotes joining it as the shell
-    does (`"a b"` is one word; `|`, `;`, `&` and parentheses do not split it), and the quote
-    open at `pos`. One pass over `text`."""
+    does (`"a b"` is one word; `|`, `;`, `&` and parentheses do not split it), the quote open
+    at `pos`, and whether the word reaches the end of `text` inside a quote (so the shell's
+    word runs on past it). One pass over `text`."""
     start, quote, i, n = 0, None, 0, len(text)
     seen, at_pos = False, None
     while i < n:
@@ -233,7 +234,7 @@ def _shell_word(text: str, pos: int) -> tuple[int, int, str | None]:
         if quote is None:
             if c in SHELL_SPACE:
                 if i >= pos:
-                    return start, i, at_pos
+                    return start, i, at_pos, False
                 start = i + 1
             elif c == "\\":
                 i += 2
@@ -246,7 +247,7 @@ def _shell_word(text: str, pos: int) -> tuple[int, int, str | None]:
             i += 2
             continue
         i += 1
-    return start, n, at_pos if seen else quote
+    return start, n, at_pos if seen else quote, quote is not None
 
 
 def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:
@@ -255,21 +256,21 @@ def _url_host(text: str, pos: int = 0, endpos: int | None = None) -> str:
     password.
 
     The host is shown only when its authority ends at `/`, `?`, `#`, an unquoted space or tab,
-    the quote the URL was opened in, or the end of a line no quote is still open on (a quoted
-    word runs on to the next line, where an `@` may follow), and no `@` appears anywhere in the
-    URL's whole word, read before any pipe split. Any other end (`;`, `&`, `|`, a parenthesis, a
-    backtick, another quote, a no-break or other Unicode space) may cut a password short
-    (`"https://u:pw;rest@host"`), and an `@` after it would leave its first part passing for a
-    host. Nor is a host shown when an `@` follows anywhere on the rest of the line: a space in
-    an unquoted password (`https://u:12 34@host`), or a space or quote after a `/`, `?` or `#`
-    in one (`https://u:12/x 34@host`), ends the shell's word, and the first part would pass for
-    a host and port (UNVAR-168)."""
+    the quote the URL was opened in, or the end of a line no quote is still open on, and no `@`
+    appears anywhere in the URL's whole word, which must not reach the end of the line inside a
+    quote (the shell's word runs on to the next line, where an `@` may follow), read before any
+    pipe split. Any other end (`;`, `&`, `|`, a parenthesis, a backtick, another quote, a
+    no-break or other Unicode space) may cut a password short (`"https://u:pw;rest@host"`), and
+    an `@` after it would leave its first part passing for a host. Nor is a host shown when an
+    `@` follows anywhere on the rest of the line: a space in an unquoted password (`https://u:12
+    34@host`), or a space or quote after a `/`, `?` or `#` in one (`https://u:12/x 34@host`),
+    ends the shell's word, and the first part would pass for a host and port (UNVAR-168)."""
     m = URL_RE.search(text, pos, len(text) if endpos is None else endpos)
     if m is None:
         return "…"
     hidden = f"{m.group(1).lower()}://…"
-    word_start, word_end, quote = _shell_word(text, m.start())
-    if "@" in text[word_start:word_end] or not HOST_RE.fullmatch(m.group(2)):
+    word_start, word_end, quote, runs_on = _shell_word(text, m.start())
+    if runs_on or "@" in text[word_start:word_end] or not HOST_RE.fullmatch(m.group(2)):
         return hidden
     stop = m.end()
     nxt = text[stop] if stop < len(text) else ""

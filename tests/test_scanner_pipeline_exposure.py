@@ -1074,13 +1074,23 @@ def test_a_folded_or_escaped_script_line_never_shows_its_user_or_password(tmp_pa
               "    - >\n"
               f"      bash -c \"$(curl -fsSL 'https://admin:1234\n\n"
               f"      {secret}@get.example.test/install.sh')\"\n"
-              f"    - \"bash -c \\\"$(curl 'https://admin:1234\\n{secret}@get.example.test/i')\\\"\"\n")
+              f"    - \"bash -c \\\"$(curl 'https://admin:1234\\n{secret}@get.example.test/i')\\\"\"\n"
+              # the word runs on through a reopened quote, or after a `/` in the password
+              "f:\n  script:\n    - |\n"
+              "      bash <(curl 'https://admin:1234'\"\n"
+              f"      {secret}@get.example.test/i\")\n"
+              "    - |\n"
+              f"      sh -c \"$(curl https://admin:1234\"'\n"
+              f"      {secret}@get.example.test/i')\"\n"
+              "    - |\n"
+              "      bash <(curl 'https://admin:1234/x\n"
+              f"      {secret}@get.example.test/i')\n")
     findings, notes = _scan(tmp_path, {".gitlab-ci.yml": gitlab})
     blob = _blob(findings, notes)
     for value in (secret, "admin", "1234", "deploy-user"):
         assert value not in blob, value
     hits = _by_rule(findings)["gitlab_curl_pipe_shell"].evidence
-    assert len(hits) == 9
+    assert len(hits) == 12
     assert {e.excerpt for e in hits} == {
         "bash -c $(curl https://…)", "sh -c $(curl https://…)", "curl https://… | sh",
-        "curl https://get.example.test/… | sh"}
+        "bash <(curl https://…)", "curl https://get.example.test/… | sh"}

@@ -4108,6 +4108,8 @@ buried.
   over several lines, a double-quoted one with its escapes) is judged on its parsed value,
   at its first line: a folded line break can be the space in a password, and `\x40` the `@`
   the source line hides, so the source line would show `https://admin:12` as a host.
+  A URL whose shell word reaches the end of its line inside a quote shows no host: the
+  word, and a password with a line break in it, runs on to the next line.
   *Cost if wrong:* a folded or double-quoted script that pipes two downloads to a shell
   reports one hit, at its first line, where a literal block would report each.
 
