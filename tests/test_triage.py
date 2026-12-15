@@ -38,6 +38,9 @@ from unvarnish.schemas.verify import ModelFindings
 cli = CliRunner()
 
 
+LABEL = "Credential-like values (secrets scanner; current / history only)"
+
+
 def _f(title: str, path: str, line: int | None, *, severity: str = "medium",
        source: str = "scanner", tool: str = "t") -> Finding:
     return Finding(tool=tool, category="security", severity=severity, title=title,
@@ -218,7 +221,7 @@ def test_dismissal_leaves_the_counts_and_is_listed_with_reason_and_reviewer(
     assert doc != before
     assert f"{len(scan) - 1} findings" in doc and f"{len(scan)} findings" not in doc
     assert f"{n_high - 1} high" in doc and f"{n_high} high" not in doc
-    assert "Secrets (current / history only) | 0 / 1 |" in doc  # one of the two left
+    assert LABEL + " | 0 / 1 |" in doc  # one of the two left
     findings_part = doc.split("## Findings")[1].split("## Dismissed by the reviewer")[0]
     assert f"`{crit.id}`" not in findings_part
     dismissed = doc.split("## Dismissed by the reviewer")[1].split("## Not analysed")[0]

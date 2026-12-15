@@ -238,7 +238,8 @@ class HiddenTextScanner:
                     else "zero-width characters")
             out.append(self._finding(
                 rule, severity, title,
-                f"{plural(len(located), 'path')} carry {what} in a directory or file name "
+                f"{plural(len(located), 'path')} {'carries' if len(located) == 1 else 'carry'} "
+                f"{what} in a directory or file name "
                 f"that display as nothing or reorder the name on screen: {names}{more}. "
                 "They are shown here as [U+XXXX] escapes.",
                 "A name can look like a harmless file type or another path in a listing, a "

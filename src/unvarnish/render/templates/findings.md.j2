@@ -102,17 +102,17 @@ Reviewer's triage (`triage` in `engagement.yaml`): {{ triage.added }} added by t
 | Files analysed / total | {{ numbers.analysed_files | fmt_int }} / {{ census.totals.files | fmt_int }} |
 | Source lines | {{ numbers.source_lines | fmt_int }} |
 {% if numbers.largest_file %}
-| Largest source file | {{ numbers.largest_file.path | code_span | cell }} ({{ numbers.largest_file.lines | fmt_int }} lines) |
+| Largest source file | {{ numbers.largest_file.path | code_span | cell }} ({{ numbers.largest_file.lines | fmt_int }} {{ "line" if numbers.largest_file.lines == 1 else "lines" }}) |
 {% endif %}
 {% if numbers.longest_function %}
-| Longest source function | {{ numbers.longest_function.max_function_name | code_span | cell }} in {{ numbers.longest_function.path | code_span | cell }} ({{ numbers.longest_function.max_function_lines | fmt_int }} lines) |
+| Longest source function | {{ numbers.longest_function.max_function_name | code_span | cell }} in {{ numbers.longest_function.path | code_span | cell }} ({{ numbers.longest_function.max_function_lines | fmt_int }} {{ "line" if numbers.longest_function.max_function_lines == 1 else "lines" }}) |
 {% endif %}
 | Languages (source lines) | {% for lang, n in numbers.languages %}{{ lang }} {{ n | fmt_int }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
 | Frameworks | {{ census.frameworks | join(", ") if census.frameworks else "none detected" }} |
 | Automated tests | {{ "present" if numbers.tests_present else "**none**" }} |
 | Test lines / source lines | {{ numbers.tests.lines }} |
 | Test functions (tree-sitter) | {{ numbers.tests.functions }} |
-| Secrets (current / history only) | {{ numbers.secrets_current }} / {{ numbers.secrets_history }} |
+| Credential-like values (secrets scanner; current / history only) | {{ numbers.secrets_current }} / {{ numbers.secrets_history }} |
 | Client-exposed credentials / open tables | {% if numbers.client_exposure is none %}not checked{% else %}{{ numbers.client_exposure.credentials }} / {{ numbers.client_exposure.open_tables }}{% endif %} |
 | Dependencies declared | {{ numbers.dependencies.declared }}{% if numbers.dependencies.lockfiles %}; {{ numbers.dependencies.resolved | plural("package") }} resolved from {{ numbers.dependencies.lockfiles | plural("lockfile") }} ({{ numbers.dependencies.direct }} direct, {{ numbers.dependencies.transitive }} transitive){% endif %} |
 | Dependency vulnerabilities | {% if deps.advisories_checked %}{{ vulnerabilities }}{% if deps.advisories_note %}; {{ deps.advisories_note }}{% endif %}{% else %}not checked ({{ deps.advisories_note or "advisory database unavailable" }}){% endif %} |
