@@ -1693,11 +1693,32 @@ def test_a_quoted_legacy_env_key_is_read_as_a_secret_name(tmp_path: Path, instru
     assert _shows_none(findings, notes, O1, O2)
 
 
+@pytest.mark.parametrize("instruction", [
+    f'ENV DB_"PASSWORD" {O1}\n',
+    f"ENV 'DB'_PASSWORD {O1} {O2}\n",
+    f'ENV "API"_"TOKEN" {O1}\n',
+], ids=["inner-quotes", "leading-quotes", "two-quoted-parts"])
+def test_a_partly_quoted_legacy_env_key_is_read_as_a_secret_name(tmp_path: Path,
+                                                                  instruction: str):
+    """UNVAR-171 (2): Docker removes quotes anywhere in a legacy key, not only around it, so
+    `DB_"PASSWORD"` names a secret too. Where the name read is not on the line as written,
+    the line is withheld rather than cut."""
+    findings, notes = _scan(tmp_path, {"Dockerfile": "FROM a\nUSER b\n" + instruction})
+    (e,) = _by_rule(findings)["dockerfile_secret_literal"].evidence
+    assert e.line_start == 3
+    assert e.excerpt == "[line redacted]" or e.excerpt.endswith("chars]"), e.excerpt
+    assert _shows_none(findings, notes, O1, O2)
+
+
 @pytest.mark.parametrize("instruction, rule", [
     (f"ARG A=1 {O1} DB_PASSWORD\n", "dockerfile_secret_build_arg"),
-    (f"ARG API_TOKEN={O2} {O1} DB_PASSWORD\n", "dockerfile_secret_build_arg"),
+    # after a secret-named pair, its words (a secret name too) are read as its value
+    (f"ARG API_TOKEN={O2} {O1} DB_PASSWORD\n", "dockerfile_secret_literal"),
     (f"ARG A=1 {O1} B DB_PASSWORD\n", "dockerfile_secret_build_arg"),
-], ids=["pair-word-name", "secret-pair-word-name", "pair-words-name"])
+    # even a word shaped like a secret name may be the rest of a secret-named value
+    (f"ARG DB_PASS={O1} {O2}_TOKEN\n", "dockerfile_secret_literal"),
+], ids=["pair-word-name", "secret-pair-word-name", "pair-words-name",
+        "secret-pair-secret-word"])
 def test_an_arg_word_after_a_pair_withholds_the_line(tmp_path: Path, instruction: str,
                                                      rule: str):
     """UNVAR-171 (3): a bare word after `KEY=value` in an `ARG` is a name to Docker, but may be

@@ -1031,8 +1031,15 @@ class DeploymentExposureScanner:
             except ValueError:
                 tokens = args.split()
                 withheld = withheld or any(q in args for q in "\"'\\")
+            continuing = False  # bare ARG words after a secret-named `X=value`
             for i, t in enumerate(tokens):
                 k, sep, v = t.partition("=")
+                if not sep and continuing:
+                    # Words after a secret-named ARG pair may be the rest of its value, as
+                    # after a secret-named ENV key: never reported as names, whose notes
+                    # would show them, and the line is withheld (UNVAR-171).
+                    withheld = True
+                    continue
                 if not sep and word == "ENV":
                     # Docker refuses a bare word after `KEY=value`; read it as the legacy
                     # form, so the words after a bare key are its value. A later `K=V` that
@@ -1050,19 +1057,20 @@ class DeploymentExposureScanner:
                     withheld = True
                     break
                 prev = tokens[i - 1] if i else ""
+                pk, psep, _ = prev.partition("=")
                 if not sep and i and (prev.endswith("=")
-                                      or "=" in prev and not is_secret_name(k)
-                                      or "=" not in prev and is_secret_name(prev)):
+                                      or psep and (not is_secret_name(k)
+                                                   or is_secret_name(pk))
+                                      or not psep and is_secret_name(prev)):
                     # An ARG word after a bare secret name or an empty `X=` is a name to
                     # Docker, but may be the value its writer meant: never show it. So may
-                    # a plain word after `X=value`, the rest of that value (UNVAR-171).
+                    # a plain word after `X=value`, the rest of that value, and any word
+                    # after a secret-named `X=value` (UNVAR-171).
                     withheld = True
                 pairs.append((k, v if sep else None))
+                continuing = bool(sep) and is_secret_name(k)
         else:  # legacy `ENV KEY value with spaces`; Docker unquotes `"KEY"` (UNVAR-171)
-            key = first[0]
-            if len(key) > 2 and key[0] == key[-1] and key[0] in "\"'":
-                key = key[1:-1]
-            pairs.append((key, first[1].strip() if len(first) > 1 else ""))
+            pairs.append((_legacy_key(first[0]), first[1].strip() if len(first) > 1 else ""))
             withheld = bool(cuts)  # the key and its value do not sit on one line
         index: dict[str, int] | None = None
 
@@ -1534,6 +1542,20 @@ def literal_secrets(path: str, key: str, value: str) -> list[str]:
 
 PRINCIPAL_ANY_RE = re.compile(
     r"(?i)[\"']?principals?[\"']?\s*[:=]\s*(?:\{\s*[\"']?aws[\"']?\s*[:=]\s*)?\[?\s*[\"']\*[\"']")
+
+
+def _legacy_key(word: str) -> str:
+    """The key of a legacy `ENV KEY value`, as Docker reads it: quotes and escapes anywhere
+    in the word removed (`"DB_PASSWORD"`, `DB_"PASSWORD"`), as its word processing does
+    (UNVAR-171). A key already read as a secret name is kept as written, so its excerpt is
+    still cut at it; one that does not read as a single word is kept too."""
+    if is_secret_name(word) or not any(q in word for q in "\"'\\"):
+        return word
+    try:
+        words = shlex.split(word, posix=True)
+    except ValueError:
+        return word
+    return words[0] if len(words) == 1 and words[0] else word
 
 
 def _secret_values(key: str, value: str, *,
