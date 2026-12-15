@@ -382,9 +382,17 @@ def test_home_page_software_application_data_is_complete():
         r'<script type="application/ld\+json">(.*?)</script>', source, re.S
     )
     assert len(blocks) == 1
+    page = _parse("index.html")
+    # The parser counts every inline script, however its attributes are written.
+    assert page.inline_scripts == ["application/ld+json"]
     data = json.loads(blocks[0])
     assert data["@type"] == "SoftwareApplication"
     assert data["url"] == f"{SITE_URL}/"
+    # The keys the block carried before UNVAR-163 stay.
+    assert data["@context"] == "https://schema.org"
+    for key in ("name", "applicationCategory", "operatingSystem", "description"):
+        assert data.get(key), f"the JSON-LD lost {key}"
+    assert data.get("publisher", {}).get("@type") == "Organization"
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     version = pyproject["project"]["version"]
     assert data.get("softwareVersion") == version, (
@@ -397,7 +405,6 @@ def test_home_page_software_application_data_is_complete():
     )
     assert pyproject["project"]["license"] == "Apache-2.0"
     assert data.get("license") == "https://www.apache.org/licenses/LICENSE-2.0"
-    page = _parse("index.html")
     assert data.get("image") == page.meta["og:image"]
     assert (SITE / urlparse(data["image"]).path.lstrip("/")).is_file()
     assert "https://github.com/Bonham-Technologies/unvarnish" in data.get("sameAs", [])

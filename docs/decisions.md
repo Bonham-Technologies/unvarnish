@@ -4109,5 +4109,6 @@ buried.
   `downloadUrl` is `/releases/latest`, not a tag URL, so it never 404s in that window.
   `price` "0" and the Apache-2.0 `license` URL are public statements that match the page's
   licence section. *Cost if wrong:* a release PR that forgets the edit fails CI until it is
-  made; a version shown a few minutes early is cosmetic; if the test is ever skipped, the
-  structured data advertises a stale version to search engines.
+  made; the version shows from the release PR's merge until the tag is pushed and the workflow
+  publishes, which can be hours, and that accepted gap is cosmetic; if the test is ever skipped,
+  the structured data advertises a stale version to search engines.
