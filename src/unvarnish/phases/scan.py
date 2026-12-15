@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
+from unvarnish.analysis.workbooks import Workbook, is_workbook, load_workbook
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.render.markdown import code_span
@@ -17,10 +18,17 @@ from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.scanners.external import NAME as EXTERNAL
 from unvarnish.scanners.external import external_inputs_digest, run_import
 from unvarnish.scanners.sensitive_data import NAME as SENSITIVE_DATA
-from unvarnish.schemas.finding import SEVERITY_ORDER, Finding, is_evidence_path
+from unvarnish.schemas.ai_usage import AIUsage
+from unvarnish.schemas.finding import (
+    SEVERITY_ORDER,
+    Finding,
+    compute_finding_id,
+    is_evidence_path,
+)
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.scan import ScannerFindings, SkippedScanner, SuiteQuality
+from unvarnish.schemas.sensitive_data import SensitiveData
 from unvarnish.util.plural import is_are, plural
 
 # Bump when scanner summaries, notes or detection rules change, so a scan written by an
@@ -29,8 +37,8 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-93, UNVAR-100, UNVAR-108, UNVAR-109, UNVAR-127, UNVAR-133, UNVAR-134, UNVAR-136,
 # UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176,
 # UNVAR-177, UNVAR-178, UNVAR-190, UNVAR-192, UNVAR-198, UNVAR-180, UNVAR-201, UNVAR-195,
-# UNVAR-194, UNVAR-202, UNVAR-151).
-SCANNER_TEXT_VERSION = "2026-12-15.2"
+# UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182).
+SCANNER_TEXT_VERSION = "2026-12-15.8"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -65,6 +73,69 @@ def hide_notebook_json_excerpts(findings: list[Finding], source_root: Path) -> N
                 parsed[e.path] = load_notebook(source_root / e.path) is not None
             if parsed[e.path]:
                 e.excerpt = None
+
+
+# Findings whose lines are lines of the file on disk, never of what the built-in scanners
+# read: gitleaks and Opengrep read the files themselves, a SARIF import cites what its own
+# tool read, and git history holds the file as it was (UNVAR-181).
+RAW_FILE_TAGS = frozenset({"gitleaks", "opengrep", "history"})
+
+
+def cites_raw_file(f: Finding) -> bool:
+    return f.scanner == EXTERNAL or bool(RAW_FILE_TAGS & set(f.tags))
+
+
+def place_workbook_evidence(findings: list[Finding], source_root: Path) -> None:
+    """Evidence in a macro workbook as a VBA module and lines within it (UNVAR-181).
+
+    The built-in scanners read a workbook's view (its modules' source, never its cells), so
+    their lines are view lines: each becomes a module and a line in it, as the VBA editor
+    numbers it. Lines another tool read in the file itself (gitleaks, Opengrep, a SARIF
+    import, git history), or any line in a workbook whose macros are not read, are no line
+    of a module: the line and excerpt go, the path and note stay, so no cell's text reaches
+    a document, `ask` or the secret masking that reads gitleaks lines back from the scan. A
+    finding whose id was keyed on a view line is keyed on its module and line instead, as a
+    model finding is."""
+    loaded: dict[str, Workbook | None] = {}
+    for f in findings:
+        if not any(is_workbook(e.path) for e in f.evidence):
+            continue
+        first = f.evidence[0]
+        derived = f.id == compute_finding_id(f.tool, f.category, f.title, first)
+        raw = cites_raw_file(f)
+        for i, e in enumerate(f.evidence):
+            if not is_workbook(e.path) or e.vba_module is not None:
+                continue
+            if e.path not in loaded:
+                loaded[e.path] = load_workbook(source_root / e.path)
+            wb = loaded[e.path]
+            placed = (wb.evidence(e.path, e.line_start, e.line_end, excerpt=e.excerpt,
+                                  fingerprint=e.fingerprint, note=e.note)
+                      if wb is not None and not raw and e.line_start is not None else None)
+            if placed is not None:
+                f.evidence[i] = placed
+            else:
+                e.line_start = e.line_end = None
+                e.excerpt = None
+        if derived and f.evidence[0] is not first:
+            f.id = compute_finding_id(f.tool, f.category, f.title, f.evidence[0])
+
+
+def place_workbook_rows(usage: AIUsage | SensitiveData, source_root: Path) -> None:
+    """The AI usage and sensitive-data inventories' rows in a macro workbook as a VBA module
+    and a line in it, as `place_workbook_evidence` places findings (UNVAR-181)."""
+    loaded: dict[str, Workbook | None] = {}
+    rows = (usage.fields if isinstance(usage, SensitiveData)
+            else [*usage.services, *usage.calls, *usage.tool_definitions])
+    for row in rows:
+        if not is_workbook(row.path) or row.vba_module is not None:
+            continue
+        if row.path not in loaded:
+            loaded[row.path] = load_workbook(source_root / row.path)
+        wb = loaded[row.path]
+        where = wb.locate(row.line) if wb is not None else None
+        if where is not None:
+            row.vba_module, row.line = where
 
 
 def without_uncitable_paths(census: Census, metrics: Metrics, deps: Dependencies
@@ -205,12 +276,15 @@ class ScanPhase:
         # as an empty inventory.
         for name, attr in INVENTORIES.items():
             path = getattr(ctx.paths, attr)
+            if isinstance(inventories.get(name), AIUsage | SensitiveData):
+                place_workbook_rows(inventories[name], ctx.source_root)
             if name in inventories:
                 write_artifact(path, inventories[name], produced_by=self.name,
                                inputs_hash=self.inputs_hash(ctx))
             else:
                 path.unlink(missing_ok=True)
         hide_notebook_json_excerpts(findings, ctx.source_root)
+        place_workbook_evidence(findings, ctx.source_root)
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,
                               scanners_run=run_names, notes=notes, coverage=coverage,
                               coverage_files=coverage_files,

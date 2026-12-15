@@ -73,6 +73,9 @@ def unit_label(unit: Unit) -> str:
     if unit.cell is not None:
         first, last = unit.cell_lines()
         return f"{unit.path}, cell {unit.cell}, lines {first}-{last}"
+    if unit.vba_module is not None:  # `path, Module1, lines 1-9` (UNVAR-181)
+        first, last = unit.cell_lines()
+        return f"{unit.path}, {unit.vba_module}, lines {first}-{last}"
     return f"{unit.path}:{unit.line_start}-{unit.line_end}"
 
 

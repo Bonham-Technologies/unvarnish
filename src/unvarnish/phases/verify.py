@@ -9,6 +9,7 @@ from pathlib import Path
 from unvarnish.analysis.grouping import group_root_causes
 from unvarnish.analysis.languages import is_documentation_path
 from unvarnish.analysis.notebooks import load_notebook, read_source_text
+from unvarnish.analysis.workbooks import load_workbook
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, CompletionRequest
 from unvarnish.model.batch import find_batcher
@@ -118,9 +119,10 @@ def _merge(kept: Finding, f: Finding, *, evidence_only: bool = False) -> None:
     more occurrence. `kept` keeps its id, severity and wording. With `evidence_only` (a
     document repeating a code finding's claim, UNVAR-184) the confidence and CWE ids stay
     `kept`'s own, so the document's wording never strengthens what the code shows."""
-    seen = {(e.path, e.cell, e.line_start, e.line_end) for e in kept.evidence}
+    seen = {(e.path, e.cell, e.vba_module, e.line_start, e.line_end) for e in kept.evidence}
     kept.evidence.extend(e for e in f.evidence
-                         if (e.path, e.cell, e.line_start, e.line_end) not in seen)
+                         if (e.path, e.cell, e.vba_module, e.line_start, e.line_end)
+                         not in seen)
     if not evidence_only:
         known = [c for c in (kept.confidence, f.confidence) if c is not None]
         kept.confidence = max(known) if known else None
@@ -220,9 +222,13 @@ def evidence_excerpt(source_root: Path, ev: Evidence, context: int = CONTEXT_LIN
     if cited is None:
         return f"{ev.path}: (file not readable){recorded}"
     lines, masked = cited
-    where = ev.path if ev.cell is None else f"{ev.path}, cell {ev.cell}"
+    where, whole = ev.path, "file"
+    if ev.cell is not None:
+        where, whole = f"{ev.path}, cell {ev.cell}", "cell"
+    elif ev.vba_module is not None:  # a macro workbook's module (UNVAR-181)
+        where, whole = f"{ev.path}, {ev.vba_module}", "module"
     if ev.line_start is None:
-        return f"{where}: (whole {'file' if ev.cell is None else 'cell'} cited){recorded}"
+        return f"{where}: (whole {whole} cited){recorded}"
     lo = max(1, ev.line_start - context)
     hi = min(len(lines), (ev.line_end or ev.line_start) + context, lo + max_lines - 1)
     body = "\n".join(f"{n:>6}: {lines[n - 1]}" for n in range(lo, hi + 1))
@@ -242,6 +248,10 @@ def cited_lines(source_root: Path, ev: Evidence) -> list[str] | None:
             nb = load_notebook(path)
             cell = nb.cell(ev.cell) if nb is not None else None
             return cell.source.splitlines() if cell is not None else None
+        if ev.vba_module is not None:  # a macro workbook's module (UNVAR-181)
+            wb = load_workbook(path)
+            module = wb.module(ev.vba_module) if wb is not None else None
+            return module.source.splitlines() if module is not None else None
         return read_source_text(path).splitlines()
     except OSError:
         return None
@@ -253,6 +263,8 @@ def shown_cited_lines(source_root: Path, ev: Evidence,
     (UNVAR-109), and whether anything in them was. In a notebook the whole view is masked
     before the cell is cut from it, so the scanner's lines and values line up."""
     try:
+        if ev.vba_module is not None:
+            return _shown_module_lines(source_root, ev, secrets)
         if ev.cell is None:
             return shown_lines(source_root, ev.path, secrets)
         nb = load_notebook(source_root / ev.path)
@@ -269,6 +281,22 @@ def shown_cited_lines(source_root: Path, ev: Evidence,
         return shown.splitlines(), shown != cell.source
     except OSError:
         return None
+
+
+def _shown_module_lines(source_root: Path, ev: Evidence,
+                        secrets: ToolSecrets | None) -> tuple[list[str], bool] | None:
+    """A macro workbook module's lines as a model is shown them (UNVAR-181): the whole view
+    masked, as the scanners read it, then the module cut from it."""
+    wb = load_workbook(source_root / ev.path)
+    module = wb.module(ev.vba_module or "") if wb is not None else None
+    if wb is None or module is None:
+        return None
+    if not module.first_line:  # blank: not in the view, nothing to mask
+        return module.source.splitlines(), False
+    view = (secrets or ToolSecrets()).mask_text(ev.path, wb.view)
+    lo = module.first_line - 1
+    shown = "\n".join(view.split("\n")[lo:lo + module.lines]) + "\n"
+    return shown.splitlines(), shown != module.source
 
 
 WINDOW_CONTEXT = 12          # lines either side of a matching line
