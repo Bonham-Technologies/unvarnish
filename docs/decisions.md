@@ -4543,3 +4543,25 @@ buried.
   with the UNVAR-160 ruling, so the page keeps its header until the owner decides, and Search
   Console's "Discovered, not indexed" for it becomes "Excluded by noindex". *Cost if wrong:*
   the report stays out of search; undo as UNVAR-160 says.
+
+## UNVAR-167: multi-spec values and pnpm peer suffixes
+
+- **Each spec of a multi-spec value is masked on its own.** `mask_spec` splits a value at
+  whitespace and masks each word, so `^1.0.0 || github:user:password@org/repo` or a URL then
+  a git spec no longer shows the later credential. A password may hold a space or `||`, so a
+  word that may hold a credential (a URL, a git prefix, a `:` past a package protocol's own)
+  but has no `@` is masked together with the words after it up to the next one with an `@`,
+  and a word holding a bare `||` is masked both as one spec and as each of its parts, every
+  span either reading hides being hidden. `provenance.shown` masks the whole value the same
+  way before it splits it. *Cost if wrong:* a spec with no credential (`github:org/repo`)
+  followed by one with an `@` shows as one masked spec, and two git specs joined by a bare
+  `||` show as one (`github:***@o/s`), losing the first one's repository.
+- **A pnpm version that can hold no credential is cut at its peer suffix before it is
+  masked.** `18.2.0(b@file:../b)(c@file:../c)` masked whole read as an scp-style
+  `user:password@host:path` and became a garbled version (v6 keys) or lost its direct flag
+  (v9 importers). A version whose text before its first `(` has no URL, no git prefix and no
+  `:` but a package protocol's (`file:`, `link:`, ...) is cut there first; any other is still
+  masked whole, then cut, as UNVAR-134 ruled. `DEPENDENCY_RECORDS` gains `multi-spec` and
+  `SCANNER_TEXT_VERSION` is 2026-12-16.3, so stored inventories and scans rerun once.
+  *Cost if wrong:* a git spec with peers (`github:org/repo(b@file:../b)(c@file:../c)`) still
+  shows as a masked, garbled version; pnpm writes git packages as URLs, so none is known.
