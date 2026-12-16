@@ -416,6 +416,7 @@ FOOTER = f"""
         <p>© 2026 Bonham Technologies, LLC</p>
         <p><a href="/docs/">Docs</a> · <a href="{REPO_URL}">GitHub</a> · <a href="https://bonham.tech/">bonham.tech</a></p>
     </div>
+    <p class="container foot-more">More from Bonham Technologies: <a href="https://corelata.tech/">Corelata</a> · <a href="https://coglossa.tech/">Coglossa</a> · <a href="https://escapesuite.tech/">ESCAPE Suite</a></p>
 </footer>
 </body>
 </html>

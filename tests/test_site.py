@@ -177,6 +177,26 @@ def test_every_page_links_the_public_repository():
         assert set(ours) - reviewed - deep == {repo}, rel
 
 
+SIBLINGS = ["https://corelata.tech/", "https://coglossa.tech/", "https://escapesuite.tech/"]
+
+
+@pytest.mark.parametrize("rel", PAGES)
+def test_footer_links_the_other_bonham_products(rel):
+    # UNVAR-164: every page's footer points to the sibling Bonham Technologies products, in
+    # this order, and the footer's external links are exactly the repository, bonham.tech and
+    # those siblings.
+    text = (SITE / rel).read_text(encoding="utf-8")
+    footer = text[text.index('<footer class="foot">'):text.index("</footer>")]
+    line = re.search(r'<p class="container foot-more">(.*?)</p>', footer, re.S)
+    assert line, rel
+    assert line.group(1).startswith("More from Bonham Technologies: "), rel
+    assert re.findall(r'href="([^"]*)"', line.group(1)) == SIBLINGS, rel
+    external = set(re.findall(r'href="(https?://[^"]*)"', footer))
+    assert external == {"https://github.com/Bonham-Technologies/unvarnish",
+                        "https://bonham.tech/", *SIBLINGS}, rel
+    assert "rel=" not in line.group(1) and "target=" not in line.group(1), rel
+
+
 def test_demo_numbers_match_the_published_report():
     report = (SITE / "demo/nodegoat-findings.md").read_text(encoding="utf-8")
     total, critical = re.search(r"(\d+) findings?: (\d+) critical", report).groups()
