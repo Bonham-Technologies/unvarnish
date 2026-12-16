@@ -4593,6 +4593,41 @@ buried.
   do, and without the bump a cached scan of an unchanged tool keeps listing Rust as not read.
   *Cost if wrong:* one deterministic scan rerun per engagement, no model calls.
 
+## UNVAR-167: multi-spec values and pnpm peer suffixes
+
+- **A multi-spec value hides what it hid before, and each spec's credential too.** A
+  masking change must never show text that the mask before it hid. `mask_spec` hides the
+  union of: the whole value read as one spec (the mask before UNVAR-167); each word read
+  alone, and each of its bare-`||` parts; and each joined run. A password may hold a space or
+  `||`, so a word that may hold a credential (a URL, a git prefix, a `:` past a package
+  protocol's own) runs on through the words after it up to the next one with an `@`, and on
+  through the words after that which start no spec of their own (no `||`, URL, git prefix or
+  credential of their own: `github:u:p@q r@org/repo`), and a run is masked as one spec and
+  as its `||` parts. So `^1.0.0 || github:user:password@org/repo`,
+  `https://h/a.tgz github:u:password@org/repo` and `^1||github:u:pass word@o/r` show no
+  password. `provenance.shown` makes each URL safe first, then masks the whole value, so no
+  mask swallows the `?` or `#` a URL is cut at; `_pnpm_version` cuts at the first `(` the
+  whole value read as one spec leaves (`mask_spec_cut`), never later. *Cost if wrong:* a
+  value that starts with a git or scp spec hides up to its last `@`, so
+  `github:u:a@o/r github:u:b@o/s` and `github:u:a@o/r || github:u:b@o/s` show as
+  `github:***@o/s` and `^1.0.0 || u:p@h:o/r` as `***@h:o/r`, losing the first spec's
+  repository or range (the expected outputs of the first UNVAR-167 draft, which showed both
+  specs, were changed for this); a spec with no credential (`github:org/repo`) before one
+  with an `@` shows as one masked spec too.
+- **A pnpm version that can hold no credential is cut at its peer suffix before it is
+  masked.** `18.2.0(b@file:../b)(c@file:../c)` masked whole read as an scp-style
+  `user:password@host:path` and became a garbled version (v6 keys) or lost its direct flag
+  (v9 importers). A version whose text before its first `(` has no URL, no git prefix and no
+  `:` but a package protocol's (`file:`, `link:`, ...), and whose rest is a peer suffix as
+  pnpm writes one (balanced `(name@...)` groups and nothing else), is cut there first; any
+  other (`x(u:p@h:o/r`) is still masked whole, then cut, as UNVAR-134 ruled. This is the one
+  place text the mask before hid now shows: the version in front of such a suffix, which that
+  mask garbled. A v5 alias never reads a `(` as a peer suffix: pnpm v5 writes peers after
+  `_`. `DEPENDENCY_RECORDS` gains `multi-spec` and
+  `SCANNER_TEXT_VERSION` is 2026-12-16.3, so stored inventories and scans rerun once.
+  *Cost if wrong:* a git spec with peers (`github:org/repo(b@file:../b)(c@file:../c)`) still
+  shows as a masked, garbled version; pnpm writes git packages as URLs, so none is known.
+
 ## Deployment secret gaps left after UNVAR-171 (UNVAR-215)
 
 - **A no-break space is part of a URL password in `deployment_exposure`.** Only an ASCII

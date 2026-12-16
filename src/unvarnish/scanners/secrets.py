@@ -1113,17 +1113,11 @@ PACKAGE_PROTOCOLS = ("npm:", "patch:", "workspace:", "jsr:", "catalog:", "exec:"
                      "portal:", "file:")
 
 
-def mask_spec(token: str, mask: str = "***") -> str:
-    """A scheme-less git spec (`github:user:password@org/repo`, `git:token@host:path`)
-    without its user and password (UNVAR-134): everything between the prefix and the token's
-    last "@" becomes `mask`, so a password holding "/", "?", "#" or "@" is hidden whole,
-    never cut. `git@host:path` keeps its fixed user, which is no secret. An scp-style spec
-    with no prefix and a password (`user:password@host:path`: a ":" before the last "@",
-    and a host then a ":" after it) is masked the same way, from its start. Any other text,
-    a URL included, is returned as it is."""
+def _spec_secret(token: str) -> tuple[int, int] | None:
+    """The span of `token` that `mask_spec` hides, as (start, end), or None."""
     at = token.rfind("@")
     if at < 0 or "://" in token:
-        return token
+        return None
     low = token.lower()
     prefix = next((p for p in GIT_SPEC_PREFIXES if low.startswith(p)), None)
     if prefix is None:
@@ -1131,11 +1125,132 @@ def mask_spec(token: str, mask: str = "***") -> str:
         scp = (":" in token[:at] and colon and host
                and not any(c in host for c in "/?#() \t")
                and not low.startswith(PACKAGE_PROTOCOLS))
-        return mask + token[at:] if scp else token
+        return (0, at) if scp else None
     if prefix == "git@" and at == 3:
-        return token
+        return None
     start = 0 if prefix == "git@" else len(prefix)
-    return token[:start] + mask + token[at:] if at >= start else token
+    return (start, at) if at >= start else None
+
+
+def _token_spans(token: str, offset: int = 0) -> list[tuple[int, int]]:
+    """The spans `mask_spec` hides in one whitespace-free token, moved by `offset`: the token
+    read as one spec and, when it holds "||", each of its "||"-joined specs (UNVAR-167). A
+    "|" may sit in a password (`github:u:p||q@org/r`), so every span either reading hides is
+    hidden: two specs joined by a bare "||" may show as one, never with a credential."""
+    spans = [(offset + s[0], offset + s[1]) for s in [_spec_secret(token)] if s]
+    if "||" in token:
+        for part in token.split("||"):
+            if (span := _spec_secret(part)) is not None:
+                spans.append((offset + span[0], offset + span[1]))
+            offset += len(part) + 2
+    return spans
+
+
+def _apply_spans(text: str, spans: list[tuple[int, int]], mask: str) -> str:
+    """`text` with every span, merged where they meet, replaced by `mask`."""
+    if not spans:
+        return text
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    out, pos = [], 0
+    for start, end in merged:
+        out += [text[pos:start], mask]
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def may_hold_credential(spec: str) -> bool:
+    """Whether a spec may hold a user, password or token: a URL, a git spec, or a ":" past a
+    package protocol's own (`file:../a` and `18.2.0` cannot; `user:password@host:path` can)."""
+    low = spec.lower()
+    if "://" in low or low.startswith(GIT_SPEC_PREFIXES):
+        return True
+    rest = next((spec[len(p):] for p in PACKAGE_PROTOCOLS if low.startswith(p)), spec)
+    return ":" in rest
+
+
+def mask_spec(value: str, mask: str = "***") -> str:
+    """A scheme-less git spec (`github:user:password@org/repo`, `git:token@host:path`)
+    without its user and password (UNVAR-134): everything between the prefix and the spec's
+    last "@" becomes `mask`, so a password holding "/", "?", "#" or "@" is hidden whole,
+    never cut. `git@host:path` keeps its fixed user, which is no secret. An scp-style spec
+    with no prefix and a password (`user:password@host:path`: a ":" before the last "@",
+    and a host then a ":" after it) is masked the same way, from its start. Any other text,
+    a URL included, is returned as it is.
+
+    A value of several specs (UNVAR-167), joined by whitespace or "||", has each spec masked
+    on its own as well, so a range or URL in front of a spec never hides that spec's
+    credential. A password may hold a space or "||": a word that may hold a credential is
+    masked together with the words after it up to the next one with an "@", and on through
+    the words after that which start no spec of their own (`github:u:p@q r@org/repo`). The
+    result hides the union of what the whole value read as one spec hides, what each joined
+    run hides (read as one spec and as its "||" parts) and what each word hides alone, so
+    it never shows what the whole value masked before UNVAR-167 hid."""
+    if "@" not in value:
+        return value
+    return _apply_spans(value, _spec_spans(value), mask)
+
+
+def mask_spec_cut(value: str, cut: str, mask: str = "***") -> str:
+    """`mask_spec(value)` cut at its first `cut` character that is not masked, and never
+    later than the first one the value read as one spec leaves (UNVAR-134's rule: a password
+    may hold `cut`, so the value is masked before it is cut). A wider mask (UNVAR-167) that
+    swallows that character never lets the text after it show."""
+    whole = _spec_secret(value) if "@" in value else None
+    pos = value.find(cut)
+    if whole and whole[0] <= pos < whole[1]:
+        pos = value.find(cut, whole[1])
+    if pos < 0:
+        pos = len(value)
+    spans = [(s, min(e, pos)) for s, e in _spec_spans(value) if s < pos] if "@" in value \
+        else []
+    return _apply_spans(value[:pos], spans, mask).split(cut, 1)[0]
+
+
+def _spec_spans(value: str) -> list[tuple[int, int]]:
+    """The spans of `value` that `mask_spec` hides (one pass)."""
+    if not any(c.isspace() for c in value):
+        return _token_spans(value)
+    spans = [s for s in [_spec_secret(value)] if s]  # the whole value read as one spec
+    words = re.split(r"(\s+)", value)  # words at even places, the whitespace between them
+    n = len(words)
+    starts_at = [0] * n  # where each word starts in `value`
+    for i in range(1, n):
+        starts_at[i] = starts_at[i - 1] + len(words[i - 1])
+    own = [_token_spans(w, starts_at[i]) if "@" in w else [] for i, w in enumerate(words)]
+    # a word that starts a spec of its own: a run never joins one after its first "@"
+    starts = [bool(own[i]) or words[i] == "||" or "://" in words[i]
+              or words[i].lower().startswith(GIT_SPEC_PREFIXES) for i in range(n)]
+    # from the end, the next word holding an "@" and the next start at or after each even
+    # place; from the front, the last word holding an "@" at or before it: one pass each
+    next_at, next_start = [n] * (n + 2), [n] * (n + 2)
+    for i in range(n - 1 - (n - 1) % 2, -1, -2):
+        next_at[i] = i if "@" in words[i] else next_at[i + 2]
+        next_start[i] = i if starts[i] else next_start[i + 2]
+    prev_at = [-1] * n
+    for i in range(0, n, 2):
+        prev_at[i] = i if "@" in words[i] else (prev_at[i - 2] if i else -1)
+    i = 0
+    while i < n:
+        spans += own[i]
+        last = i
+        if words[i] and may_hold_credential(words[i]) and next_at[i] < n:
+            last = next_at[i]
+            stop = next_start[last + 2] if last + 2 < n else n
+            end = stop - 2 if stop < n else n - 1  # the last word before the next start
+            last = max(last, prev_at[end])
+        if last > i:
+            for j in range(i + 2, last + 1, 2):
+                spans += own[j]
+            run = value[starts_at[i]:starts_at[last] + len(words[last])]
+            spans += _token_spans(run, starts_at[i])
+        i = last + 2
+    return spans
 
 
 def fingerprint(raw: str) -> str:
