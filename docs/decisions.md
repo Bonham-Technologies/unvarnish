@@ -3718,6 +3718,33 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   2026-12-12.2 and `RISK_ROW_VERSION` 2026-12-12.1, so stored scans and comparisons gain the
   measures once. *Cost if wrong:* one more option name that does not apply to every rule.
 
+## Rust in test quality (UNVAR-227)
+
+- **`#[test]` functions, found by attribute path.** A Rust test is a `function_item` whose
+  outer attribute's path ends in `test` (`#[test]`, `#[tokio::test]`, `#[sqlx::test]`),
+  `rstest`, `test_case` or `wasm_bindgen_test`; `#[ignore]` skips it and `#[should_panic]`
+  makes it assert. Arguments are never read, so `#[cfg(test)]` on a helper or module makes no
+  test and `#[cfg_attr(windows, ignore)]` skips none. *Cost if wrong:* a custom runner
+  attribute is missed, and a conditionally ignored test can be listed as asserting nothing.
+- **Assertions are the `assert*!` macros.** A macro whose name, less `debug_` or `prop_`,
+  matches the shared assertion names (`assert!`, `assert_eq!`, `assert_ne!`, `ensure!`), or
+  a call named like one (`expect_get()`), asserts; a bare `.expect()` does not, because on
+  `Option` and `Result` it unwraps. *Cost if wrong:* a test that checks only that nothing
+  fails (`?`, `.unwrap()`) is listed (known-issues.md).
+- **Inline test modules are read from source files.** Rust keeps unit tests in
+  `#[cfg(test)]` modules of its source files, which the census classes as source. Live Rust
+  source files are read, and parsed only when their bytes hold a test attribute; their test
+  lines still count as source lines. *Cost if wrong:* every Rust source file is read once
+  more during the scan.
+- **`no_tests` depends on the measure, for every language.** hygiene measures the test
+  functions once, first, in its own guard: "No automated tests" fires only with no test file
+  and no measured test function, and documents call tests present on either (in practice only
+  Rust parses files that are not test files). When the measure fails, the file-only rule
+  decides and `test_quality` stays empty, as before. `SCANNER_TEXT_VERSION` is 2026-12-16.2
+  and `RISK_ROW_VERSION` 2026-12-16.2, so stored scans and comparisons pick this up once.
+  *Cost if wrong:* a crate whose only tests are inline loses "No automated tests" and shows 0
+  test lines beside its test functions.
+
 ## TODO evidence and private keys in free text are redacted (UNVAR-198)
 
 - **Hygiene excerpts go through `redact_text`, then are cut to 120 characters.** A TODO line
@@ -4543,3 +4570,109 @@ buried.
   with the UNVAR-160 ruling, so the page keeps its header until the owner decides, and Search
   Console's "Discovered, not indexed" for it becomes "Excluded by noindex". *Cost if wrong:*
   the report stays out of search; undo as UNVAR-160 says.
+
+## Sensitive data in Rust structs and enums (UNVAR-226)
+
+- **Rust is read with the tree-sitter grammar, from the cache only.** The pack's Rust grammar
+  is already in `grammar_languages()`, so `grammars fetch`, CI and the image ship it and no
+  lock changes. A regex reader like the TypeScript one was the alternative; Rust's lifetimes
+  (`'a`), raw strings and nested generics make bracket counting fragile. The pass checks
+  `grammar_cached("rust")` once per run and never downloads, so it stays offline and
+  deterministic: without the grammar, Rust files are counted as not read, as before, and the
+  SQL in their strings is still read. *Cost if wrong:* a machine without fetched grammars
+  reports Rust as not analysed, and a scan made before the grammar arrived reruns only when
+  the inventory does (a recovered grammar makes it stale, UNVAR-45).
+- **What counts as a field.** A struct's named fields, the fields of an enum's struct
+  variants, and the names of its tuple variants (`Ssn(String)` holds an SSN); not unit
+  variants (`Password` holds no value) and not tuple structs (no field names). Every struct
+  and enum is "data in memory or in transit" (not persistent), like a TypeScript interface:
+  derives such as Diesel's `Queryable` or sqlx's `FromRow` are not recognised, and the name
+  in `#[serde(rename = ...)]` is not read. *Cost if wrong:* a Diesel or SeaORM model is listed
+  as not persistent, and a field whose wire name alone is sensitive is missed.
+- **`SCANNER_TEXT_VERSION` is bumped** although no report text changes: the detection rules
+  do, and without the bump a cached scan of an unchanged tool keeps listing Rust as not read.
+  *Cost if wrong:* one deterministic scan rerun per engagement, no model calls.
+
+## UNVAR-167: multi-spec values and pnpm peer suffixes
+
+- **A multi-spec value hides what it hid before, and each spec's credential too.** A
+  masking change must never show text that the mask before it hid. `mask_spec` hides the
+  union of: the whole value read as one spec (the mask before UNVAR-167); each word read
+  alone, and each of its bare-`||` parts; and each joined run. A password may hold a space or
+  `||`, so a word that may hold a credential (a URL, a git prefix, a `:` past a package
+  protocol's own) runs on through the words after it up to the next one with an `@`, and on
+  through the words after that which start no spec of their own (no `||`, URL, git prefix or
+  credential of their own: `github:u:p@q r@org/repo`), and a run is masked as one spec and
+  as its `||` parts. So `^1.0.0 || github:user:password@org/repo`,
+  `https://h/a.tgz github:u:password@org/repo` and `^1||github:u:pass word@o/r` show no
+  password. `provenance.shown` makes each URL safe first, then masks the whole value, so no
+  mask swallows the `?` or `#` a URL is cut at; `_pnpm_version` cuts at the first `(` the
+  whole value read as one spec leaves (`mask_spec_cut`), never later. *Cost if wrong:* a
+  value that starts with a git or scp spec hides up to its last `@`, so
+  `github:u:a@o/r github:u:b@o/s` and `github:u:a@o/r || github:u:b@o/s` show as
+  `github:***@o/s` and `^1.0.0 || u:p@h:o/r` as `***@h:o/r`, losing the first spec's
+  repository or range (the expected outputs of the first UNVAR-167 draft, which showed both
+  specs, were changed for this); a spec with no credential (`github:org/repo`) before one
+  with an `@` shows as one masked spec too.
+- **A pnpm version that can hold no credential is cut at its peer suffix before it is
+  masked.** `18.2.0(b@file:../b)(c@file:../c)` masked whole read as an scp-style
+  `user:password@host:path` and became a garbled version (v6 keys) or lost its direct flag
+  (v9 importers). A version whose text before its first `(` has no URL, no git prefix and no
+  `:` but a package protocol's (`file:`, `link:`, ...), and whose rest is a peer suffix as
+  pnpm writes one (balanced `(name@...)` groups and nothing else), is cut there first; any
+  other (`x(u:p@h:o/r`) is still masked whole, then cut, as UNVAR-134 ruled. This is the one
+  place text the mask before hid now shows: the version in front of such a suffix, which that
+  mask garbled. A v5 alias never reads a `(` as a peer suffix: pnpm v5 writes peers after
+  `_`. `DEPENDENCY_RECORDS` gains `multi-spec` and
+  `SCANNER_TEXT_VERSION` is 2026-12-16.3, so stored inventories and scans rerun once.
+  *Cost if wrong:* a git spec with peers (`github:org/repo(b@file:../b)(c@file:../c)`) still
+  shows as a masked, garbled version; pnpm writes git packages as URLs, so none is known.
+
+## An npm alias beside a plain dependency, and a yarn alias with no range (UNVAR-212)
+
+- **Ruling.** A declared dependency takes the lockfile entries its own folder installs under
+  its name before any the lockfile installs under that name in no folder it names. A nested
+  copy at an alias's version (`node_modules/old/node_modules/lodash` 3.10.1 beside
+  `node_modules/my-alias` 3.10.1, or a yarn berry entry keyed `lodash@npm:^3.0.0,
+  my-alias@npm:lodash@^3.0.0`) is then the alias's, and the plain `lodash` takes its own
+  top-level version instead of being left unresolved. In a classic yarn.lock, which writes
+  `npm:` only for an alias, a key `x@npm:lodash` names lodash, for the inventory and for the
+  integrity and source readers alike; berry writes `npm:` before every range and tag
+  (`lodash@npm:latest`), so there a word after it is never read as a name, and berry's
+  `resolution` already names the package. `SCANNER_TEXT_VERSION` is 2026-12-16.4 and
+  `DEPENDENCY_RECORDS` carries `npm-alias.2`, so stored inventories and scans rerun once.
+  *Cost if wrong:* a berry lockfile entry with no `resolution` keyed by an alias with no range
+  is still read under the alias's name, as a transitive record of its own.
+
+## Deployment secret gaps left after UNVAR-171 (UNVAR-215)
+
+- **A no-break space is part of a URL password in `deployment_exposure`.** Only an ASCII
+  space, tab or line break ends a URL's user information there (`URL_AUTH_RE`), as UNVAR-168
+  ruled for script lines, so a Compose, Dockerfile, GitHub Actions or GitLab value such as
+  `postgres://u:ab cd@h/db` is reported and its whole password masked. GitHub Actions
+  `env:` and GitLab `variables:` values are judged by the secrets scanner's rules, which end
+  a password at any Unicode space, so a URL password holding one is added there, without
+  their placeholder check. The pattern is still one character class before the `@`. The
+  secrets scanner's own URL rules and `mask_userinfo` are unchanged (known issue).
+  *Cost if wrong:* text after a URL that is joined to a later `@` only by Unicode spaces
+  (`https://host me@x`) is masked from the scheme to that `@`, more than needed, never
+  less.
+- **After an `ARG` pair reported for a URL password, the words are its value**, whatever the
+  pair's name (`ARG DB_URL=postgres://u:pw@h/db <word>_TOKEN`), as after a secret-named pair
+  (UNVAR-171): withheld and not reported as names. *Cost if wrong:* a build arg declared
+  after such a pair (`ARG DB_URL=postgres://u:pw@h/db NPM_TOKEN`) is not reported on its
+  own, though the pair on its line is.
+- **No note names a build arg after the first word of a withheld `ARG` or mixed `ENV`.** Such
+  a word may be the value its writer meant (`ARG DB_PASSWORD <word>_TOKEN`, `ARG A=1
+  <word>_TOKEN B`, `ARG DB_PASSWORD= <word>_TOKEN`), and a value shaped like a secret name is
+  still reported; withholding the excerpt while the note named it showed the value anyway.
+  The finding stays, its note saying a secret-shaped name that may be a value is not shown.
+  This replaces the UNVAR-171 known issue that let the note show it. *Cost if wrong:* a real
+  secret name on an ambiguous line (`ARG A=1 B DB_PASSWORD`) is not named in its note; the
+  file and line still say where to look.
+- **`sk.` is a secret under every public name, and the docs now say so.** The code already
+  reported a value starting `sk.` under any key holding a `public_names` entry, while
+  known-issues called it Mapbox's alone. The code is kept, because that is the safer side:
+  a public name holding a secret-scope token is the mistake the exception exists to catch,
+  and a false report costs the reader one look where a miss costs a leak. *Cost if wrong:* a
+  value under a public name that starts `sk.` and is not a secret is reported as one.

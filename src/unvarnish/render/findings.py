@@ -13,7 +13,7 @@ from unvarnish.analysis.effort import (
 )
 from unvarnish.analysis.hotspots import code_churn, code_files
 from unvarnish.analysis.languages import Classification
-from unvarnish.analysis.testquality import count_test_lines, lines_ratio
+from unvarnish.analysis.testquality import INLINE_TEST_LANGS, count_test_lines, lines_ratio
 from unvarnish.config import EffortDays
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.inputs import RenderInputs
@@ -315,10 +315,18 @@ def hotspots_context(census: Census, git: GitStats, scan: ScannerFindings,
     return {"unavailable": None, "rows": rows, "files": len(code_files(census)), "n": n}
 
 
+def tests_present(census: Census, scan: ScannerFindings) -> bool:
+    """A live test file, or test functions the hygiene scanner measured in source files
+    (Rust's `#[cfg(test)]` modules, UNVAR-227)."""
+    return any(f.classification == Classification.test for f in census.files
+               if not f.excluded) or bool(scan.test_quality and scan.test_quality.functions)
+
+
 def suite_numbers(census: Census, scan: ScannerFindings) -> dict[str, str]:
     """findings.md's two test-quality rows (UNVAR-180): test lines against source lines, and
-    the test functions tree-sitter found; "none" without test code, "not checked" when the
-    hygiene scanner did not measure them."""
+    the test functions tree-sitter found; "none" without test lines or measured test
+    functions (Rust's inline `#[cfg(test)]` modules have functions and no test lines,
+    UNVAR-227), "not checked" when the hygiene scanner did not measure them."""
     live = [f for f in census.files if not f.excluded]
     source = sum(f.lines for f in live if f.classification == Classification.source)
     test_lines = count_test_lines(census)[1]
@@ -326,7 +334,11 @@ def suite_numbers(census: Census, scan: ScannerFindings) -> dict[str, str]:
     if test_lines:
         lines += f" ({lines_ratio(test_lines, source)})"
     q = scan.test_quality
-    if not test_lines:
+    # Without test lines, only an inline language's tests (measured, or named unmeasured
+    # because its grammar is missing) make a count; any other language reads "none" as before.
+    inline_unmeasured = q is not None and any(
+        n.split(" ", 1)[0] in INLINE_TEST_LANGS for n in q.not_measured)
+    if not test_lines and (q is None or not (q.functions or inline_unmeasured)):
         functions = "none"
     elif q is None:
         functions = "not checked"
@@ -418,7 +430,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "largest_file": largest[0] if largest else None,
         "longest_function": longest,
         "languages": languages,
-        "tests_present": any(f.classification == Classification.test for f in live),
+        "tests_present": tests_present(census, scan),
         "tests": suite_numbers(census, scan),
         "secrets_current": secrets_current,
         "secrets_history": secrets_history,

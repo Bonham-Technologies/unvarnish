@@ -5,10 +5,13 @@ Three measures, none of which runs a test, starts a process or asks a model:
 - `count_test_lines`: the census lines of live test files in a programming language (fixture
   JSON, YAML and the like, and docs, left out), against the tool's source lines.
 - `measure_test_functions`: test functions found with tree-sitter in Python, JavaScript,
-  TypeScript, Go, Java and C#, each marked as asserting something (directly, through a
-  same-file helper, or by declaration such as `@Test(expected=...)`) and as skipped. Other
-  languages are named as not measured; a supported language whose grammar is not on disk is
-  named "grammar not installed", and is never downloaded.
+  TypeScript, Go, Java, C# and Rust, each marked as asserting something (directly, through a
+  same-file helper, or by declaration such as `@Test(expected=...)` or `#[should_panic]`) and
+  as skipped. Rust's tests are `#[test]` functions (`#[tokio::test]` and the like), found in
+  test files and in the `#[cfg(test)]` modules of its source files, and its assertions are the
+  `assert*!` macros (UNVAR-227). Other languages are named as not measured; a supported
+  language whose grammar is not on disk is named "grammar not installed", and is never
+  downloaded.
 - `find_test_runners`: CI files and package scripts that run the suite. Every file read is
   chosen from live census records, never by globbing or opening a path under the root.
 
@@ -38,7 +41,9 @@ from unvarnish.analysis.treesitter import (
 from unvarnish.analysis.workbooks import is_workbook
 from unvarnish.schemas.inventory import Census, FileRecord
 
-MEASURED = ("python", "javascript", "typescript", "tsx", "go", "java", "c_sharp")
+MEASURED = ("python", "javascript", "typescript", "tsx", "go", "java", "c_sharp", "rust")
+# Languages whose tests also live in source files: Rust's `#[cfg(test)] mod tests`.
+INLINE_TEST_LANGS = frozenset({"rust"})
 NOT_INSTALLED = "grammar not installed"
 
 # --- test functions -----------------------------------------------------------------------
@@ -83,6 +88,16 @@ JAVA_CHAIN_HOPS = 50  # how far back along a call chain `then()` is looked for
 CS_TEST_ATTRIBUTES = {"Test", "TestCase", "TestCaseSource", "Fact", "Theory", "TestMethod",
                       "DataTestMethod"}
 CS_SKIP_RE = re.compile(r"^\s*Skip\s*=")
+# An attribute is matched by its path's last segment, never its arguments: `#[test]`,
+# `#[tokio::test]`, `#[sqlx::test]` are tests; `#[cfg(test)]` is not, nor does
+# `#[cfg_attr(windows, ignore)]` skip one.
+RUST_TEST_ATTRIBUTES = {"test", "rstest", "test_case", "wasm_bindgen_test"}
+# A source file is parsed only when its bytes hold such an attribute; bounded and linear.
+RUST_TEST_ATTRIBUTE_RE = re.compile(
+    rb"#\s*\[\s*(?:[A-Za-z_]\w*\s*::\s*)*(?:test|rstest|test_case|wasm_bindgen_test)\s*[\](]")
+RUST_MACRO_PREFIX_RE = re.compile(r"^(?:debug_|prop_)")  # debug_assert!, prop_assert_eq!
+# `Option::expect` and `Result::expect` unwrap; mockall's `expect_get()` still asserts.
+RUST_NOT_ASSERT_NAMES = {"expect"}
 
 
 @dataclass
@@ -500,6 +515,60 @@ def _cs_call(node: Any, st: _File) -> None:
     st.call(last, asserts)
 
 
+# --- Rust ---
+
+def _rust_path_last(node: Any, src: bytes) -> str:
+    """The last segment of a path: `tokio::test` -> "test", `assert_eq` -> "assert_eq"."""
+    if node is None:
+        return ""
+    if node.type == "scoped_identifier":
+        return _field_text(node, "name", src)
+    return _text(node, src) if node.type == "identifier" else ""
+
+
+def _rust_attributes(node: Any, src: bytes) -> set[str]:
+    """The last path segment of each outer attribute on an item; the pack's grammar puts them
+    in an `attributes` child of the item. Arguments are never read."""
+    out: set[str] = set()
+    for child in node.children:
+        if child.type != "attributes":
+            continue
+        for item in child.named_children:
+            if item.type != "attribute_item":
+                continue
+            for attr in item.named_children:
+                if attr.type == "attribute" and attr.named_children:
+                    out.add(_rust_path_last(attr.named_children[0], src))
+    return out
+
+
+def _rust_function(node: Any, st: _File) -> None:
+    name = _field_text(node, "name", st.src)
+    attrs = _rust_attributes(node, st.src)
+    is_test = bool(attrs & RUST_TEST_ATTRIBUTES)
+    st.push(node, name, name if is_test else None, skipped=is_test and "ignore" in attrs,
+            asserts=is_test and "should_panic" in attrs)
+
+
+def _rust_macro(node: Any, st: _File) -> None:
+    last = RUST_MACRO_PREFIX_RE.sub("", _rust_path_last(node.child_by_field_name("macro"),
+                                                        st.src))
+    st.call("", bool(ASSERT_NAME_RE.match(last)))
+
+
+def _rust_call(node: Any, st: _File) -> None:
+    func = node.child_by_field_name("function")
+    if func is not None and func.type == "generic_function":
+        func = func.child_by_field_name("function")
+    if func is None:
+        return
+    if func.type == "field_expression":
+        last = _field_text(func, "field", st.src)
+    else:
+        last = _rust_path_last(func, st.src)
+    st.call(last, bool(ASSERT_NAME_RE.match(last)) and last not in RUST_NOT_ASSERT_NAMES)
+
+
 Handler = Callable[[Any, _File], None]
 _JS: dict[str, Handler] = {
     "call_expression": _js_call,
@@ -517,6 +586,8 @@ HANDLERS: dict[str, dict[str, Handler]] = {
              "assert_statement": lambda n, st: st.assertion()},
     "c_sharp": {"method_declaration": _cs_method, "local_function_statement": _cs_method,
                 "invocation_expression": _cs_call},
+    "rust": {"function_item": _rust_function, "macro_invocation": _rust_macro,
+             "call_expression": _rust_call},
 }
 
 
@@ -566,35 +637,59 @@ def _code_language(rec: FileRecord) -> bool:
     return rec.language is not None and rec.language not in CONFIG_LANGS | DOC_LANGS
 
 
+def _suite_files(census: Census) -> Iterator[tuple[FileRecord, bool]]:
+    """Live test files in a programming language, and live source files of a language whose
+    tests can sit inline (Rust), each with whether it is such a source file, by path."""
+    for rec in sorted(census.files, key=lambda r: r.path):
+        if rec.excluded or not _code_language(rec):
+            continue
+        if rec.classification == Classification.test:
+            yield rec, False
+        elif rec.classification == Classification.source and rec.language in INLINE_TEST_LANGS:
+            yield rec, True
+
+
+def _read_suite_file(root: Path, rel: str) -> bytes | None:
+    """The file's bytes, or None when it is over MAX_PARSE_BYTES or unreadable."""
+    try:
+        path = root / rel
+        if path.stat().st_size > MAX_PARSE_BYTES:
+            return None
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
 def measure_test_functions(census: Census, root: Path) -> SuiteMeasure:
-    """The test functions of every live test file in a measured language, from grammars
-    already on disk (never downloaded)."""
+    """The test functions of every live test file in a measured language, and of every live
+    Rust source file holding a test attribute, from grammars already on disk (never
+    downloaded). A source file without one is read but never parsed."""
     unavailable = set(census.grammars_unavailable)
     cached: dict[str, bool] = {}
     out = SuiteMeasure()
     measured: set[str] = set()
     not_measured: set[str] = set()
-    for rec in _live_tests(census):
-        lang = rec.language
-        if not _code_language(rec):
-            continue
+    for rec, inline in _suite_files(census):
+        lang: str = rec.language  # type: ignore[assignment]
         if lang not in MEASURED:
-            not_measured.add(lang)  # type: ignore[arg-type]
+            not_measured.add(lang)
             continue
+        src: bytes | None = None
+        if inline:
+            src = _read_suite_file(root, rec.path)
+            if src is None or not RUST_TEST_ATTRIBUTE_RE.search(src):
+                continue
         if lang not in cached:
             cached[lang] = lang not in unavailable and grammar_cached(lang)
         parser = get_parser(lang) if cached[lang] else None
         if parser is None:
             not_measured.add(f"{lang} ({NOT_INSTALLED})")
             continue
-        try:
-            path = root / rec.path
-            if path.stat().st_size > MAX_PARSE_BYTES:
+        if src is None:
+            src = _read_suite_file(root, rec.path)
+            if src is None:
                 continue
-            src = path.read_bytes()
-        except OSError:
-            continue
-        measured.add(lang)  # type: ignore[arg-type]
+        measured.add(lang)
         out.functions += _walk(parser.parse(src), _File(rec.path, lang, src))
     out.measured = sorted(measured)
     out.not_measured = sorted(not_measured)

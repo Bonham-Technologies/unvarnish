@@ -455,8 +455,14 @@ K8S_ENV_VALUE_FIRST_RE = re.compile(
 # A command-line flag and its value: `--password hunter2`, `'--password', 'hunter2'`.
 FLAG_RE = re.compile(r"(?<![\w-])--?([A-Za-z][\w\-]*)(?:[\"']?\s*,\s*[\"']?|\s+|=)(?=\S)")
 # A URL's user information, up to the last `@` before the host: `redis://:pw@h`,
-# `postgres://u:p@ss@h`, `https://<token>@h`.
-URL_AUTH_RE = re.compile(r"((?<![\w+.-])[a-z][\w+.-]*://)([^/\s]*)@", re.I)
+# `postgres://u:p@ss@h`, `https://<token>@h`. Only an ASCII space, tab or line break ends the
+# URL's word, as in the shell: a no-break space or other Unicode space is part of a password
+# (UNVAR-215, as UNVAR-168 ruled for script lines). One character class before the `@`, so a
+# long run of either kind of space costs one pass from each scheme.
+URL_AUTH_RE = re.compile(r"((?<![\w+.-])[a-z][\w+.-]*://)([^/ \t\r\n]*)@", re.I)
+# Whitespace that does not end a URL's word: what is left of `\s` once it holds none of
+# the characters above.
+OTHER_SPACE_RE = re.compile(r"\s")
 # Values this short are replaced only between non-word characters, so a weak password such
 # as `a` or `postgres` does not blank every word that contains it.
 SHORT_RAW = 8
@@ -1086,8 +1092,12 @@ class DeploymentExposureScanner:
                 pairs.append((k, v if sep else None))
                 # Only a pair that is itself reported holds words back: after an empty or
                 # switch value (`X_TOKEN=`, `X_TOKEN=false`) a later secret name is reported.
-                continuing = bool(sep) and is_secret_name(k) and (
-                    "$" in v or any(_secret_values(k, v, defaults=False)))
+                # In an ARG, a pair reported for a URL password holds them too, whatever its
+                # name (`ARG DB_URL=postgres://u:pw@h/db <word>`, UNVAR-215); an ENV reads
+                # them as the legacy form, which reports the secrets after them.
+                continuing = bool(sep) and (
+                    is_secret_name(k) and ("$" in v or any(_secret_values(k, v, defaults=False)))
+                    or word == "ARG" and any(url_passwords(v)))
         else:  # legacy `ENV KEY value with spaces`; Docker unquotes `"KEY"` (UNVAR-171)
             pairs.append((_legacy_key(first[0]), first[1].strip() if len(first) > 1 else ""))
             withheld = bool(cuts)  # the key and its value do not sit on one line
@@ -1105,14 +1115,21 @@ class DeploymentExposureScanner:
                         index.setdefault(name, i)
             return index.get(key, span[0])
 
-        for key, value in pairs:
+        for i, (key, value) in enumerate(pairs):
             if value is None or "$" in value:
                 if is_secret_name(key):
                     n = line_of_key(key)
+                    # In an ambiguous instruction a bare name after the first word may be
+                    # the value its writer meant (`ARG DB_PASSWORD <word>_TOKEN`, `ARG A=1
+                    # <word>_TOKEN B`): its note does not name it, as its excerpt does not
+                    # show it (UNVAR-215). The first word is always a name.
+                    named = not (withheld and value is None and i)
                     # The value (`Pa$$word`, `${X:-fallback}`) may hold a literal: cut it.
                     self._hit("dockerfile_secret_build_arg", path, n, lines[n - 1],
-                              f"{word} {code_span(key)}", key=key if value else None,
-                              withheld=withheld)
+                              f"{word} {code_span(key)}" if named else
+                              f"{word} with a secret-shaped name that may be a value "
+                              "(not shown)",
+                              key=key if value else None, withheld=withheld)
                 continue
             for kind, raw in _secret_values(key, value, defaults=False):
                 n = line_of_key(key)
@@ -1564,6 +1581,9 @@ def literal_secrets(path: str, key: str, value: str) -> list[str]:
     found = [m.raw for m in scan_text(path, f"{key}: {value}")]
     if not found and '"' not in value and "\n" not in value:
         found = [m.raw for m in scan_text(path, f'{key}: "{value}"')]
+    # The secrets rules end a URL password at any Unicode space, where a no-break space is
+    # part of it (UNVAR-215): such a password is read here. Others stay the rules' to judge.
+    found += [pw for pw in url_passwords(value) if OTHER_SPACE_RE.search(pw)]
     return list(dict.fromkeys(found))
 
 

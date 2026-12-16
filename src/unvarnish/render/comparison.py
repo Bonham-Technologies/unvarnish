@@ -59,7 +59,7 @@ def ai_services_cell(services: dict[str, list[str]] | None) -> str:
 def _test_functions(r: RiskRow) -> str:
     if r.test_lines is None:
         return "—"
-    if not r.test_lines:
+    if not r.test_lines and not r.test_functions:
         return "none"
     if r.test_functions is None:
         return "not checked"

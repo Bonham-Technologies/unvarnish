@@ -70,6 +70,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Assertions are matched by name, so a
   helper named `check_*` or `verify_*` that checks nothing makes its test count as asserting.
   Test files over 5 MB are not parsed.
+- [UNVAR-227] Rust test quality: a test whose only check is `?`, `.unwrap()` or a bare
+  `.expect("...")` is listed as asserting nothing (those unwrap a value; only the `assert*!`
+  macros, `#[should_panic]`, same-file helpers and calls named like an assertion, such as
+  mockall's `expect_get()`, count). In a source file, any function holding an `assert*!` or `debug_assert!`
+  macro is a helper by its bare name, so a test that only calls `Vec::new()` beside a `fn new`
+  that asserts counts as asserting. Tests written inside a macro (`proptest! { ... }`,
+  `quickcheck!`) and assertion macros nested in another macro's arguments
+  (`println!("{}", assert!(x))`) are not seen, because tree-sitter reads a macro's arguments
+  as tokens. A crate whose only tests are `#[cfg(test)]` modules in its source files shows 0
+  test lines (those lines count as source), so the check for tests that no CI file or script
+  runs does not fire for it. A test attribute is matched by its path alone, so
+  `#[cfg_attr(..., ignore)]` does not mark a test skipped, and a custom runner attribute whose
+  last segment is not `test`, `rstest`, `test_case` or `wasm_bindgen_test` is not a test.
 - [UNVAR-198] TODO and swallowed-error excerpts (`hygiene`) are redacted by Unvarnish's own
   secret rules, as `sast` excerpts are: an unquoted value outside a config file (`# TODO
   API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In free text
@@ -193,11 +206,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   says nothing (`notes`, `payload`, `data`) is not classified, and a short or common word is
   not in the bundled set (`name`, `token`, `children`, `location`, `age`). It reads SQL
   `CREATE TABLE` and `ALTER TABLE ... ADD`, Python model and typed classes, Django and
-  Alembic migrations, Prisma, TypeScript interfaces and object types, TypeORM entities and
-  Mongoose, Zod and Drizzle schemas; Sequelize, Rails and other migration DSLs, GraphQL,
-  OpenAPI and JSON Schema, schemas and migrations kept in configuration files (Liquibase or
-  Hasura YAML), Go, Java, C# and other languages' types are not read (SQL in their
-  strings is). A Python class counts when its base or decorator is recognised in the same
+  Alembic migrations, Prisma, TypeScript interfaces and object types, TypeORM entities,
+  Mongoose, Zod and Drizzle schemas, and Rust structs and enums; Sequelize, Rails and other
+  migration DSLs, GraphQL, OpenAPI and JSON Schema, schemas and migrations kept in
+  configuration files (Liquibase or Hasura YAML), Go, Java, C# and other languages' types
+  are not read (SQL in their strings is). [UNVAR-226] Rust is read with its tree-sitter
+  grammar only when the grammar is already on disk; without it (no `unvarnish grammars
+  fetch`) Rust files are reported as not read, as before. Of a Rust enum, the fields of
+  struct variants and the names of tuple variants are read (a tuple variant names the value
+  it holds), but not unit variants, which hold none; a tuple struct (`struct Email(String)`)
+  names no field and is not read, so the two tuple forms are treated differently. The name
+  in `#[serde(rename = "...")]` is not read, only the field's own name; Diesel `table!`
+  macros (and other macro-declared schemas) are not read; every Rust struct and enum counts
+  as data in memory or in transit, never as persistent, whatever it derives. A Python class counts when its base or decorator is recognised in the same
   file (a model whose base class is imported from another module counts only with a
   `__tablename__`). A TypeScript body is followed by counting brackets outside strings, so
   a bracket in a regular expression inside a type body can end it early. The destinations
@@ -427,6 +448,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `dependsOn`, so it waits for its own ticket.
 - [UNVAR-104] A truncated YAML or Gemfile.lock that still parses is read as far as it goes;
   only a file that fails to parse, or an entry without a version, falls back with a note.
+- [UNVAR-167] A value that starts with a git or scp spec is masked up to its last `@`, as
+  before UNVAR-167, so two specs there show as one (`github:***@o/s`) and lose the first
+  one's repository; so do a git spec with no `@` before a word with one, and two git specs
+  joined by a bare `||`. A pnpm git spec with a peer suffix of two `file:` specs
+  (`github:org/repo(b@file:../b)(c@file:../c)`) still shows a garbled version. All stay
+  masked, since a password may hold a space, `||` or `(` (docs/decisions.md).
 - [UNVAR-93] Licence findings cover dev-only packages from a lockfile too, which are not
   distributed with the tool; the finding lists them by name for the consultant to judge.
 - [UNVAR-93] Licence identifiers match exactly (case aside): an allowlist with `GPL-3.0-only`
@@ -571,10 +598,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `X=value` in an `ARG` (Docker reads it as another name, but it may be the value meant, or
   the rest of it, UNVAR-171; after a secret-named `X=value` that is itself reported, such
   words are read as its value, so a build arg named there is not reported on its own; after
-  an empty or switch value they are read as names. A word shaped like a secret name after a
-  bare secret-named `ARG` name, as in `ARG DB_PASSWORD <word>_TOKEN`, is still reported as a
-  name and its note shows it, though it may be the value meant: the line is withheld, but the
-  note can show a value its writer meant for the first name),
+  an empty or switch value they are read as names. After a pair reported for a URL password
+  (`ARG DB_URL=postgres://u:pw@h/db <word>`), whatever its name, the words are read as its
+  value too (UNVAR-215). A word shaped like a secret name that may be a value, as in
+  `ARG DB_PASSWORD <word>_TOKEN` or `ARG A=1 <word>_TOKEN B`, is still reported as a build
+  arg, but when the line is withheld no note names any build arg after the instruction's
+  first word (UNVAR-215), real names such as the `DB_PASSWORD` in `ARG A=1 B DB_PASSWORD`
+  included: the reader opens the file for them),
   a word, quoted value or legacy-form value that runs across a continued line (an escaped
   space or tab, NBSP, `\v` or `\f` at the line break joins the words), and an
   instruction with a quote or backslash that is read without shlex (over 64 KB, or an
@@ -586,6 +616,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   instruction, where Docker skips it. A `# escape=` parser directive is not read, so a
   Dockerfile continued with a backtick is split at each line and a secret on a continuation
   line is not reported (never shown).
+- [UNVAR-215] A no-break space or other Unicode space in a URL password is read as part of
+  it only by `deployment_exposure` (Compose, Dockerfile, GitHub Actions `env:` and GitLab
+  `variables:` values, and every excerpt it shows). The secrets scanner's URL rules and the
+  shared `mask_userinfo` mask still end a password at any Unicode space, so such a password
+  in source code or another config file is not reported, and a model prompt or a model's
+  text is masked only up to the space (a password with a no-break space is not one any
+  client sends unescaped, so this is left open). In a Dockerfile, a build arg reported
+  from a withheld `ARG` or mixed `ENV` after its first word is named in no note, a real
+  secret name included.
 - [UNVAR-155] The quoted secret rule (`password = "..."`) reads a backslash as escaping the
   next character in every quoted value, as JSON, YAML double quotes and most languages do,
   and a doubled opening quote (`'it''s'`) as part of the value. A YAML or shell
@@ -653,8 +692,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `correct-horse-battery` under such a key is missed; `JWT_SECRET` and `client_secret` are
   read as before. A key holding a `public_names` entry
   (`ANON_KEY`, `PUBLISHABLE`, `FIREBASE_API_KEY`, ...) is never reported by these rules,
-  unless its value is a Mapbox secret token (`sk.`, UNVAR-171), so another vendor's secret
-  filed under a public name is missed;
+  unless its value starts `sk.` (UNVAR-171): the prefix of a Mapbox secret token, checked
+  under every public name, not only Mapbox's (UNVAR-215), so `FIREBASE_API_KEY=sk.<...>` is
+  reported too. Another vendor's secret without that prefix filed under a public name is
+  missed;
   the list is `client_exposure`'s default, and a list set in `engagement.yaml` does not
   change it. The two-line Kubernetes `env` form is reported only in a list whose parent
   key holds `env` (`env`, `extraEnv`, `environment`) or whose parent is not known, so a

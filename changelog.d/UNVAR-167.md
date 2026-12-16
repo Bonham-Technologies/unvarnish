@@ -1,0 +1,1 @@
+- Dependency trust: a pnpm peer suffix of two `file:` specs no longer garbles a version or drops its direct flag, and every credential in a value of several specs (joined by spaces or `||`) is masked.
