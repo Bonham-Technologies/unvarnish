@@ -98,7 +98,13 @@ class FakeEnv:
     def grammars(self, state: str) -> None:
         names = treesitter.grammar_languages()
         have = {"present": names, "partial": names[:3], "absent": []}[state]
-        self.mp.setattr(pack, "downloaded_languages", lambda: list(have))
+
+        def load(_self, name: str):
+            if name not in have:
+                raise pack.CacheMissError(f"Cache miss: language '{name}' is not present")
+            return object()
+
+        self.mp.setattr(pack.Pack, "language_cache_only", load)
 
     def data(self, name: str, state: str) -> None:
         """Make one data set present (3 days old), stale (400 days old) or absent."""

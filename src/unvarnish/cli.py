@@ -1166,7 +1166,7 @@ def grammars_fetch(
 
 @grammars_app.command("status")
 def grammars_status() -> None:
-    """Show which grammars are on disk, without downloading anything."""
+    """Show which grammars load from the cache, without downloading anything."""
     from unvarnish.analysis import treesitter
 
     where, missing, total = treesitter.grammar_status()
