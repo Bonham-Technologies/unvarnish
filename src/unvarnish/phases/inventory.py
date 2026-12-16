@@ -68,8 +68,9 @@ WORKBOOK_READER = "vba-modules.1"
 WORKBOOK_PROMOTED_FROM = {Classification.binary, Classification.data}
 # Mixed into the inputs hash of a tool with a `build` directory under a source root
 # (src/build, lib/build, apps/x/src/build), whose own code is now analysed (UNVAR-173); bump
-# when how such a directory is judged changes. Without one nothing is added.
-SOURCE_BUILD_DIRS = "source-build.1"
+# when how such a directory is judged changes (UNVAR-182: quoted markers, leading-comment
+# banners, inline maps, tsc typings). Without one nothing is added.
+SOURCE_BUILD_DIRS = "source-build.2"
 # `scanners.dependencies` options only the scanner reads: changing one reruns the scan, never
 # the inventory's osv-scanner lookup (UNVAR-93, UNVAR-134).
 SCANNER_ONLY_OPTIONS = frozenset({"licences", "ignore_rules", "max_evidence"})
