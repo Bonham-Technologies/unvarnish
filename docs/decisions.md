@@ -4465,3 +4465,17 @@ buried.
   *Cost if wrong:* a folded or double-quoted script that pipes two downloads to a shell
   reports one hit, at its first line, where a literal block would report each.
 
+## UNVAR-152: an npm alias is recorded as the package it names
+
+- **Ruling.** A `package.json` entry `"my-alias": "npm:lodash@^3.0.0"` becomes a record named
+  `lodash` with constraint `^3.0.0` and `alias: my-alias`; the lockfile resolves it by the real
+  name, and the SBOM purl and the advisory lookup use that name, with `unvarnish:alias` kept as a
+  component property. `SCANNER_TEXT_VERSION` is 2026-12-15.3 and `DEPENDENCY_RECORDS` gains
+  `npm-alias`, so stored inventories and scans rerun once. A tool that declares both `lodash` and
+  an alias of it has two records named lodash; each takes the lockfile entry its own folder
+  installs under its own name (package-lock's install path, a v1 key whose version reads
+  `npm:lodash@3.10.1`, a yarn key's name, a pnpm importer's key, whose alias version reads
+  `lodash@3.10.1` or, in v5, `/lodash/3.10.1`), so neither takes the other's version, nor a
+  workspace member's. An alias never falls back to an entry installed under another name.
+  *Cost if wrong:* an alias the lockfile does not show installed under its name stays
+  unresolved, with the manifest's constraint, rather than take another version of the package.

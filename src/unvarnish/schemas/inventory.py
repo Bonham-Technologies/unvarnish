@@ -97,6 +97,9 @@ class DependencyRecord(BaseModel):
     version: str | None = Field(default=None, exclude_if=lambda v: v is None)
     lockfile: str | None = Field(default=None, exclude_if=lambda v: v is None)
     direct: bool = Field(default=True, exclude_if=lambda v: v)
+    # An npm alias (`"my-alias": "npm:lodash@^3.0.0"`): `name` is the package it names and
+    # this is the name the tool imports it by (UNVAR-152).
+    alias: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class PackageLicences(BaseModel):
