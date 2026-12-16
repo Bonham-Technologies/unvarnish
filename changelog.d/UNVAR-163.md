@@ -1,0 +1,1 @@
+- Completed the home page's SoftwareApplication structured data (version, free offer, download, licence, image, repository) and added a test that keeps its version in step with pyproject.toml. (UNVAR-163)

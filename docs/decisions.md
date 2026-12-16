@@ -4479,3 +4479,17 @@ buried.
   workspace member's. An alias never falls back to an entry installed under another name.
   *Cost if wrong:* an alias the lockfile does not show installed under its name stays
   unresolved, with the manifest's constraint, rather than take another version of the package.
+
+## The home page's structured data carries the release version (UNVAR-163)
+
+- **`softwareVersion` in the JSON-LD of `site/index.html` is tied to `pyproject.toml` by a test,
+  not a build step.** The site has no build step and adding one is hosting config. The test
+  fails in the release PR's own CI and names the fix, so every release PR now edits
+  `site/index.html` (a `site/` PR, owner-merge, with a Vercel deploy). The site shows the new
+  version from that PR's merge, before the tag workflow publishes the release.
+  `downloadUrl` is `/releases/latest`, not a tag URL, so it never 404s in that window.
+  `price` "0" and the Apache-2.0 `license` URL are public statements that match the page's
+  licence section. *Cost if wrong:* a release PR that forgets the edit fails CI until it is
+  made; the version shows from the release PR's merge until the tag is pushed and the workflow
+  publishes, which can be hours, and that accepted gap is cosmetic; if the test is ever skipped,
+  the structured data advertises a stale version to search engines.
