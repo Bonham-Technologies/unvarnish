@@ -32,7 +32,13 @@ from unvarnish.schemas.analysis import CandidateFinding, Unit, UnitExtraction
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.toolmodel import ToolCandidateFinding
-from unvarnish.util.cwe import CWE_IDS, CWE_TOP25_2024, normalise_cwe, parse_cwe
+from unvarnish.util.cwe import (
+    CWE_IDS,
+    CWE_MODEL_EXTRA,
+    CWE_TOP25_2024,
+    normalise_cwe,
+    parse_cwe,
+)
 
 CWE_ID = re.compile(r"^CWE-[1-9]\d*$")
 WEAKNESS_CATEGORIES = {Category.security, Category.data_handling, Category.dependency}
@@ -100,11 +106,12 @@ def test_table_spot_checks():
     assert all(CWE_RULES["deployment_exposure"][r] == ("CWE-798",) for r in literals)
 
 
-def test_closed_list_is_the_top_25_and_every_table_id():
+def test_closed_list_is_the_top_25_every_table_id_and_the_ruled_extras():
     assert len(CWE_TOP25_2024) == 25 and len(set(CWE_TOP25_2024)) == 25
     assert {"CWE-79", "CWE-89", "CWE-798", "CWE-306", "CWE-862"} <= set(CWE_TOP25_2024)
     table = {i for rules in CWE_RULES.values() for ids in rules.values() for i in ids}
-    assert set(CWE_TOP25_2024) | table == set(CWE_IDS)
+    assert CWE_MODEL_EXTRA == ("CWE-346",)  # UNVAR-186; each one is a ruling in decisions.md
+    assert set(CWE_TOP25_2024) | table | set(CWE_MODEL_EXTRA) == set(CWE_IDS)
     assert list(CWE_IDS) == normalise_cwe(list(CWE_IDS))
 
 
@@ -192,6 +199,21 @@ def test_candidate_keeps_known_ids_and_drops_others_with_a_log(caplog):
     t = ToolCandidateFinding.model_validate({**_cand(cwe=["CWE-306", "CWE-4"]),
                                              "paths": ["a.py"]})
     assert t.cwe == ["CWE-306"]
+
+
+def test_a_finding_citing_cwe_346_keeps_it(caplog):
+    """UNVAR-186: the case-study run's model proposed CWE-346 (Origin Validation Error) for a
+    missing postMessage origin check, and it was dropped as off the list."""
+    assert "CWE-346" in CWE_IDS
+    with caplog.at_level(logging.WARNING, logger="unvarnish.cwe"):
+        c = CandidateFinding.model_validate(_cand(cwe=["CWE-346"]))
+        t = ToolCandidateFinding.model_validate({**_cand(cwe="cwe-346"), "paths": ["app.py"]})
+    assert c.cwe == ["CWE-346"] and t.cwe == ["CWE-346"]
+    assert "CWE-346" not in caplog.text
+    [f], _ = to_findings([c], _unit(), "t", "m")
+    assert f.cwe == ["CWE-346"]
+    items = strict_schema(UnitExtraction)["$defs"]["CandidateFinding"]["properties"]["cwe"]
+    assert "CWE-346" in items["items"]["enum"]
 
 
 def test_strict_schema_offers_the_closed_list():
@@ -396,3 +418,24 @@ def test_prompt_versions_bumped_exactly_where_the_cwe_changed_the_prompt():
     for name, (version, _) in now.items():
         old = BEFORE_CWE[name][0]
         assert (version > old) if name in changed else (version == old), name
+
+
+# Versions and fingerprints on main before UNVAR-186 (97db56e). CWE-346 joins the schema's
+# enum, which the extract and rollup system prompts carry.
+BEFORE_CWE_346 = {"extract": ("2026-12-09.1", "d514edc342ef323e"),
+                  "rollup_module": ("2026-12-09.1", "1d5579bdca0d8f58"),
+                  "rollup_tool": ("2026-12-09.1", "f1c2ed6435a60fbe"),
+                  "verify": ("2026-11-10.1", "bef7e77e73e89061"),
+                  "compare": ("2026-11-10.1", "008c946eea13cb45"),
+                  "ask": ("2026-12-09.1", "306d60ba3cc853e7"),
+                  "prose": ("2026-12-10.1", "b80bad6502ccc1bc")}
+
+
+def test_prompt_versions_bumped_where_cwe_346_changed_the_prompt():
+    from tests.test_remediation_effort import _prompts
+
+    now = _prompts()
+    changed = {n for n, (_, fp) in now.items() if fp != BEFORE_CWE_346[n][1]}
+    assert {"extract", "rollup_module", "rollup_tool"} <= changed
+    for name in changed:
+        assert now[name][0] > BEFORE_CWE_346[name][0], name

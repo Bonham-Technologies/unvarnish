@@ -196,7 +196,7 @@ class Engagement:
         return list(self.config.tools)
 
     def register_tool(self, name: str) -> None:
-        if not TOOL_NAME_RE.match(name):
+        if not TOOL_NAME_RE.fullmatch(name):
             raise ValueError(
                 f"tool name {name!r} must match {TOOL_NAME_RE.pattern} (lowercase, digits, - and _)"
             )

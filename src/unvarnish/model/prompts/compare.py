@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from functools import cache
 from importlib import resources
@@ -12,7 +11,7 @@ from unvarnish.analysis.context import prompt_line
 from unvarnish.analysis.effort import days_text, effort_text
 from unvarnish.config import ConsolidationConstraints, EffortDays, ToolBusinessContext
 from unvarnish.model.base import CompletionRequest, Message
-from unvarnish.model.structured import strict_schema
+from unvarnish.model.structured import prompt_schema, strict_schema
 from unvarnish.schemas.comparison import (
     CapabilityNormalisation,
     Consolidation,
@@ -37,8 +36,7 @@ DESCRIPTION_CHARS = 300
 def _system(template_name: str, schema_cls: type[BaseModel]) -> str:
     template = (resources.files("unvarnish.model.prompts").joinpath(template_name)
                 .read_text(encoding="utf-8"))
-    return template.replace("{{SCHEMA}}", json.dumps(strict_schema(schema_cls), indent=1,
-                                                     sort_keys=True))
+    return template.replace("{{SCHEMA}}", prompt_schema(strict_schema(schema_cls)))
 
 
 def build_normalise_system() -> str:

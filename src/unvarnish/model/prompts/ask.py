@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from functools import cache
 from importlib import resources
@@ -9,7 +8,7 @@ from unvarnish.ask.index import AskIndex
 from unvarnish.ask.tools import TOOL_SPECS
 from unvarnish.engagement import Engagement
 from unvarnish.model.base import CompletionRequest, Message
-from unvarnish.model.structured import strict_schema
+from unvarnish.model.structured import prompt_schema, strict_schema
 
 ASK_PROMPT_VERSION = "2026-12-09.1"  # bump whenever ask_system.md changes
 ASK_MAX_TOKENS = 4000
@@ -38,7 +37,7 @@ def build_ask_system(summary: str, max_calls: int) -> str:
     from unvarnish.ask.loop import AskStep  # local import: loop imports this module
 
     tools = "\n".join(f"- {spec}" for spec in TOOL_SPECS.values())
-    schema = json.dumps(strict_schema(AskStep), indent=1, sort_keys=True)
+    schema = prompt_schema(strict_schema(AskStep))
     return (_template().replace("{{ENGAGEMENT}}", summary).replace("{{TOOLS}}", tools)
             .replace("{{MAX_CALLS}}", str(max_calls)).replace("{{SCHEMA}}", schema))
 

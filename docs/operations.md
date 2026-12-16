@@ -97,6 +97,14 @@ Prices are per model, so mixed-model runs cost correctly:
 
 Use `unvarnish run --dry-run` for a per-phase token estimate before spending, and set
 `budget.max_tokens` for unattended runs; a capped run exits 3 and resumes on the next `run`.
+How far to trust the estimate: the extract row shows a range, the estimate and up to 1.5
+times it (UNVAR-186). On the ESCAPESUITE case study (a large TypeScript repo, extract on
+Sonnet 5.5 at low effort) extract spent 1.42 times the estimate, so expect a run of that shape
+near the top. The other phases show one figure; on that run they spent more than estimated
+too (about 1.9M tokens against 1.0M), but under a tenth of the run. Size `budget.max_tokens`
+and any quote to the top of the range, not the estimate. A model that thinks more (higher
+effort, a reasoning model) or fails more calls can still go past the top; `unvarnish cost`
+after the run shows what it spent.
 The cap and `unvarnish cost` count failed calls too: retries, repair calls and refusals spend
 tokens whether or not the item succeeds (UNVAR-191).
 The dry run lists each stale phase and every phase downstream of it, so it may list a phase
@@ -1414,7 +1422,8 @@ Unvarnish's severity, category, source, verification and confidence, and `basis:
 documentation` for a model finding that rests on documentation alone (UNVAR-184). A finding the reviewer
 dismissed (`triage` in `engagement.yaml`) is still a result, with a `suppressions` entry
 (kind `external`, status `accepted`, the reason as `justification`, the reviewer under
-`properties`), which code scanning shows as a dismissed alert; a re-rated one carries its
+`properties`), which code scanning shows as a dismissed alert (the run's other results then carry
+an empty `suppressions` array, as SARIF requires all or none; a run with no dismissals has none); a re-rated one carries its
 new level and `originalSeverity`.
 
 **Jira.** The CSV has the columns `Summary`, `Description` (summary, impact and remediation,
