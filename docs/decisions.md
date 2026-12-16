@@ -3168,10 +3168,18 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `rk_test_` or `cs_test_`, or a PaymentIntent client secret (`pi_..._secret_`) in a test
   file, is capped at medium (low when it is also a test credential), with the reason in the
   note ("Stripe test-mode key (sk_test_): reaches test data only; live keys start sk_live_")
-  and the tag `stripe-test-mode`; `sk_live_` and `rk_live_` keep their severity. A client
+  and the tag `stripe-test-mode`; `sk_live_` and `rk_live_` keep their severity. Any
+  `sk_test_`, `rk_test_` or `cs_test_` value in a test file is low, not medium, because the
+  `test` in its prefix makes it read as a fixture (UNVAR-182). A client secret that holds
+  `_live_` anywhere (`pi_x_secret_sk_live_...`) is not capped, as `reads_as_fixture` already
+  decides (UNVAR-182). A client
   secret is not a key and cannot be rolled, so it gets its own impact and remediation (it
   lets a holder confirm or read that one payment; treat it as test data and do not ship it)
-  and the extra tag `stripe-client-secret`. There is no
+  and the extra tag `stripe-client-secret`. So does a `cs_test_` value, a Checkout Session
+  secret: its note reads "Stripe test-mode Checkout Session secret (cs_test_): reaches test
+  data only; live ones start cs_live_", and its remediation says to create the session when
+  it is needed and expire it if it is still open, never to roll a key (UNVAR-182,
+  `SCANNER_TEXT_VERSION` 2026-12-15.8). There is no
   built-in Stripe rule: the prefix is read on a value found after a secret-named key.
   gitleaks' `stripe-access-token` hits are redacted, so their mode cannot be seen and they
   stay critical or high. *Cost if wrong:* a test-mode key that reaches real customer test
@@ -3212,12 +3220,20 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   Markdown alone never counts) and no build marker: a compiled file (`.class`, `.jar`,
   `.dex`, `.o`, `.so`, `.dll`, `.pyc`, `.wasm`, `.apk`, `.aar`), a generated name
   (`GENERATED_NAME_RE`, such as `.min.js`), a `.map` or `.tsbuildinfo` file, a generated
-  marker in a file's first or last 1 KB, a source-map comment (`//# sourceMappingURL=` or
-  `/*# sourceMappingURL= */`) that ends the file, where bundlers write it, or a
+  marker in the leading comment of a file's first 1 KB (the BOM, shebang, blank lines and
+  `#`, `//`, `--`, `/* */` and `<!-- -->` comments before its first code; UNVAR-182), a
+  source-map comment (`//# sourceMappingURL=` or `/*# sourceMappingURL= */`) with a URL (no
+  quote, space or backslash) that ends the file, where bundlers write it, plain tsc output
+  (`x.d.ts` beside `x.js` with no `x.ts` or `x.tsx`, and the `.d.mts`/`.mjs` and
+  `.d.cts`/`.cjs` pairs; UNVAR-182), or a
   subdirectory named `intermediates`, `generated`, `classes`, `static`, `reports`,
   `outputs` or `tmp` (Gradle commits `build/reports/` and the like). A `sourceMappingURL=`
-  anywhere else, such as a test asserting a bundle has none or a regex that strips it, is
-  ordinary build-tooling source and no marker. An image beside the source is no marker.
+  anywhere else, such as a test asserting a bundle has none, a regex that strips it, or a
+  last line that quotes it (`export const MARK = '//# sourceMappingURL=';`), is ordinary
+  build-tooling source and no marker; so is a generated marker in code, such as the banner
+  string a codegen helper writes (UNVAR-182). The source-map comment is read in a file's last
+  1 KB, or in the whole file when it is at most 8 KB, so an inline `data:` map in such a file
+  is seen (UNVAR-182). An image beside the source is no marker.
   One marker anywhere below condemns the whole directory: a `src/build/dist/x.min.js`
   excludes all of `src/build`, its sources included, the conservative direction. The files
   weighed are those the census's own `gitignore` test leaves in: a tracked file always
@@ -3228,10 +3244,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   below it still count (`src/build/dist/x.js` is `build_output:dist`), so the vendored-code
   finding needs no change. A root `build/`, `dist/`, `out/` and the rest are decided by name
   as before. The dry-run estimate uses the same rule. A tool with such a directory reruns
-  its inventory once (`SOURCE_BUILD_DIRS` in the inputs hash); others keep their hash.
+  its inventory once (`SOURCE_BUILD_DIRS` in the inputs hash, `source-build.2` since
+  UNVAR-182); others keep their hash.
   *Cost if wrong:* real output under `src/build/` with none of these markers is analysed
-  and costs model spend; a tooling source file with "DO NOT EDIT" in its first 1 KB
-  condemns its whole directory; `classes`, `static`, `generated`, `reports`, `outputs` and
+  and costs model spend, including a generated file whose banner is in a Python docstring
+  rather than a comment, and a file over 8 KB whose inline `data:` map starts more than 1 KB
+  before its end; a tooling source file with "DO NOT EDIT" in its leading comment
+  condemns its whole directory, and so do hand-written typings beside hand-written
+  JavaScript (`x.d.ts` and `x.js` with no `x.ts`); `classes`, `static`, `generated`,
+  `reports`, `outputs` and
   `tmp` are also common source folder names, and such a directory stays excluded, as it was
   before.
 - **Ingest still decides by name.** `is_dependency_or_build_dir` is unchanged, so an
@@ -4236,3 +4257,37 @@ buried.
   text for tools without a workbook is unchanged. *Cost if wrong:* a cached result for a
   workbook from before this change cannot exist, since workbooks were binary and never
   extracted.
+
+## A reviewer note without a dismissal or re-rating (UNVAR-187)
+
+- **`status: accepted`, not a bare `note:`.** A triage entry with `status: accepted` and a
+  `reason` (the note) and a reviewer name keeps the finding at its own severity and in every
+  count; `findings.md` shows "Reviewer note: <reason>, by <reviewer>" under the finding (after
+  the title in a compact row), the triage summary line counts it, and the CSV `Triage` column
+  reads `accepted by <reviewer>: <reason>`. A status says what the entry does, as
+  `false_positive` does, so the validator keeps "every entry says what it does" and a
+  missing reason is refused with the id, as for a dismissal; a bare `note:` would be a third
+  shape beside `status` and `severity`. `accepted` with a `severity` is refused (an accepted
+  finding keeps its severity). The word is shared with `baseline.accepted` (risk accepted by
+  the client in a re-audit), which is a different list. *Cost if wrong:* a reviewer who
+  expects to write `note:` gets a validation error naming the fields; adding `note:` later
+  as another spelling is additive.
+- **A severity override to the severity a finding has is refused, at run time.** The
+  configuration cannot know a finding's severity, so the entry is not applied (no "Re-rated.
+  medium → medium", no re-rated count) and `run` and `compare` print a warning naming the id
+  and pointing to `status: accepted`, like the other entries that change nothing. *Cost if
+  wrong:* the check uses the artifacts' severity, so an override that a model rerun makes
+  redundant goes quiet with a warning rather than failing the run; a reviewer who misses the
+  warning loses the reason, which the documents no longer show.
+- **SARIF: a result property, not a suppression.** SARIF 2.1.0 §3.27.23 calls each
+  suppression object "a request to suppress a result (that is, to exclude it from result
+  lists, bug counts, etc.)", and §3.35.3's `underReview` means "the engineering team is
+  discussing the result to decide if they will suppress it": neither is what an accepted
+  finding is (the reviewer has decided it stands), and a consumer may hide or dismiss any
+  result that has suppressions. So an accepted result has no `suppressions` and carries the
+  note in `properties.triage` (`accepted by <reviewer>: <reason>`), like a re-rating's;
+  every viewer shows it as found at its severity. *Cost if wrong:* a consumer that reads only
+  standard fields never sees the note. Note: §3.27.23 also says a run's results' `suppressions`
+  are all null or all non-null, which the dismissals' suppressions (UNVAR-132) already do not
+  meet; this change adds no suppression, so it neither fixes nor worsens that.
+
