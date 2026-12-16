@@ -8,7 +8,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.testquality import count_test_lines
 from unvarnish.analysis.triage import live_findings, without_dismissed
 from unvarnish.config import TriageConfig
-from unvarnish.render.findings import ai_indicators
+from unvarnish.render.findings import ai_indicators, tests_present
 from unvarnish.scanners.client_exposure import exposure_counts
 from unvarnish.scanners.secrets import credential_counts
 from unvarnish.schemas.ai_usage import AIUsage
@@ -139,8 +139,9 @@ def integration_map(models: dict[str, ToolModel],
 
 # Bump whenever risk_row counts something differently, so a stored comparison.json's risk
 # table is recomputed (UNVAR-188: credential-like values count credential matches only;
-# UNVAR-180: test lines and test functions).
-RISK_ROW_VERSION = "2026-12-12.1"
+# UNVAR-180: test lines and test functions; UNVAR-227: Rust's inline test functions make tests
+# present).
+RISK_ROW_VERSION = "2026-12-16.2"
 
 
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
@@ -167,7 +168,7 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         files_analysed=sum(1 for f in live if f.classification != Classification.binary),
         source_lines=sum(f.lines for f in live if f.classification == Classification.source),
         largest_file_lines=max((m.lines for m in metrics.files), default=0),
-        tests_present=any(f.classification == Classification.test for f in live),
+        tests_present=tests_present(census, scan),
         secrets_current=secrets_current, secrets_history=secrets_history,
         bus_factor=git.bus_factor, top_author_share=git.top_author_share,
         findings_by_severity=by_sev,
