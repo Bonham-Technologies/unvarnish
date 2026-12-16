@@ -4550,12 +4550,16 @@ buried.
   whitespace and masks each word, so `^1.0.0 || github:user:password@org/repo` or a URL then
   a git spec no longer shows the later credential. A password may hold a space or `||`, so a
   word that may hold a credential (a URL, a git prefix, a `:` past a package protocol's own)
-  but has no `@` is masked together with the words after it up to the next one with an `@`,
-  and a word holding a bare `||` is masked both as one spec and as each of its parts, every
-  span either reading hides being hidden. `provenance.shown` masks the whole value the same
-  way before it splits it. *Cost if wrong:* a spec with no credential (`github:org/repo`)
-  followed by one with an `@` shows as one masked spec, and two git specs joined by a bare
-  `||` show as one (`github:***@o/s`), losing the first one's repository.
+  is masked together with the words after it up to the next one with an `@`, and on through
+  the words after that which start no spec of their own (no `||`, URL, git prefix or credential
+  of their own: `github:u:p@q r@org/repo`). A word holding a bare `||`, and a joined run, are
+  masked both as one spec and as each of their parts, every span either reading hides being
+  hidden, so `https://h/a.tgz github:u:password@org/repo` never shows the password.
+  `provenance.shown` masks the whole value the same way before it splits it. *Cost if
+  wrong:* a spec with no credential (`github:org/repo`) followed by one with an `@` shows as
+  one masked spec, and two git specs joined by a bare `||` show as one (`github:***@o/s`),
+  losing the first one's repository; a password holding a space then text that reads as a
+  spec of its own (`github:u:p@q git@h:o/r`) is cut there.
 - **A pnpm version that can hold no credential is cut at its peer suffix before it is
   masked.** `18.2.0(b@file:../b)(c@file:../c)` masked whole read as an scp-style
   `user:password@host:path` and became a garbled version (v6 keys) or lost its direct flag

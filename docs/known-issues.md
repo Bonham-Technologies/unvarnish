@@ -431,7 +431,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   before another word with one, show as one masked spec (`github:***@o/s`), and a pnpm git
   spec with a peer suffix of two `file:` specs (`github:org/repo(b@file:../b)(c@file:../c)`)
   still shows a garbled version: both stay masked whole, since a password may hold a space,
-  `||` or `(` (docs/decisions.md).
+  `||` or `(` (docs/decisions.md). A password holding a space then a word that starts a spec
+  of its own (a git prefix, a URL, `||`, or a credential of its own) is read as two specs.
 - [UNVAR-93] Licence findings cover dev-only packages from a lockfile too, which are not
   distributed with the tool; the finding lists them by name for the consultant to judge.
 - [UNVAR-93] Licence identifiers match exactly (case aside): an allowlist with `GPL-3.0-only`

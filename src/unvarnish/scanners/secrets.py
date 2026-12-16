@@ -1131,31 +1131,35 @@ def _spec_secret(token: str) -> tuple[int, int] | None:
     return (start, at) if at >= start else None
 
 
-def _mask_token(token: str, mask: str) -> str:
-    """One whitespace-free token, each of its "||"-joined specs masked (UNVAR-167). A "|" may
-    sit in a password (`github:u:p||q@org/r`), so the token is also masked as one spec and
-    every span either reading hides is hidden: two specs joined by a bare "||" may show as
-    one, never with a credential."""
-    spans = [s for s in [_spec_secret(token)] if s]
+def _token_spans(token: str, offset: int = 0) -> list[tuple[int, int]]:
+    """The spans `mask_spec` hides in one whitespace-free token, moved by `offset`: the token
+    read as one spec and, when it holds "||", each of its "||"-joined specs (UNVAR-167). A
+    "|" may sit in a password (`github:u:p||q@org/r`), so every span either reading hides is
+    hidden: two specs joined by a bare "||" may show as one, never with a credential."""
+    spans = [(offset + s[0], offset + s[1]) for s in [_spec_secret(token)] if s]
     if "||" in token:
-        offset = 0
         for part in token.split("||"):
             if (span := _spec_secret(part)) is not None:
                 spans.append((offset + span[0], offset + span[1]))
             offset += len(part) + 2
+    return spans
+
+
+def _apply_spans(text: str, spans: list[tuple[int, int]], mask: str) -> str:
+    """`text` with every span, merged where they meet, replaced by `mask`."""
     if not spans:
-        return token
+        return text
     merged: list[list[int]] = []
-    for start, end in sorted(spans):  # in order already but for the whole token's span
+    for start, end in sorted(spans):
         if merged and start <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], end)
         else:
             merged.append([start, end])
     out, pos = [], 0
     for start, end in merged:
-        out += [token[pos:start], mask]
+        out += [text[pos:start], mask]
         pos = end
-    out.append(token[pos:])
+    out.append(text[pos:])
     return "".join(out)
 
 
@@ -1180,25 +1184,51 @@ def mask_spec(value: str, mask: str = "***") -> str:
 
     A value of several specs (UNVAR-167), joined by whitespace or "||", has each spec masked
     on its own, so a range or URL in front of a spec never hides that spec's credential. A
-    password may hold a space or "||": a word that may hold a credential but has no "@" is
-    masked together with the words after it up to the next one with an "@", and a word
-    holding "||" is masked both as one spec and as each of its parts."""
+    password may hold a space or "||": a word that may hold a credential is masked together
+    with the words after it up to the next one with an "@", and on through the words after
+    that which start no spec of their own (`github:u:p@q r@org/repo`), and a word holding
+    "||" is masked both as one spec and as each of its parts. A joined run hides what it
+    hides read as one spec and what each of its words hides on its own."""
     if "@" not in value:
         return value
     if not any(c.isspace() for c in value):
-        return _mask_token(value, mask)
+        return _apply_spans(value, _token_spans(value), mask)
     words = re.split(r"(\s+)", value)  # words at even places, the whitespace between them
-    # the next word at or after each place that holds an "@", found from the end: one pass
-    next_at = [len(words)] * (len(words) + 2)
-    for i in range(len(words) - 1 - (len(words) - 1) % 2, -1, -2):
+    n = len(words)
+    spans = [_token_spans(w) if "@" in w else [] for w in words]
+    # a word that starts a spec of its own: a run never joins one after its first "@"
+    starts = [bool(spans[i]) or words[i] == "||" or "://" in words[i]
+              or words[i].lower().startswith(GIT_SPEC_PREFIXES)
+              for i in range(n)]
+    # from the end, the next word holding an "@" and the next start at or after each even
+    # place; from the front, the last word holding an "@" at or before it: one pass each
+    next_at, next_start = [n] * (n + 2), [n] * (n + 2)
+    for i in range(n - 1 - (n - 1) % 2, -1, -2):
         next_at[i] = i if "@" in words[i] else next_at[i + 2]
+        next_start[i] = i if starts[i] else next_start[i + 2]
+    prev_at = [-1] * n
+    for i in range(0, n, 2):
+        prev_at[i] = i if "@" in words[i] else (prev_at[i - 2] if i else -1)
     out, i = [], 0
-    while i < len(words):
+    while i < n:
         last = i
-        if "@" not in words[i] and words[i] and may_hold_credential(words[i]):
-            last = next_at[i] if next_at[i] < len(words) else i
-        out.append(_mask_token("".join(words[i:last + 1]), mask))
-        if last + 1 < len(words):
+        if words[i] and may_hold_credential(words[i]) and next_at[i] < n:
+            last = next_at[i]
+            stop = next_start[last + 2] if last + 2 < n else n
+            end = stop - 2 if stop < n else n - 1  # the last word before the next start
+            last = max(last, prev_at[end])
+        if last == i:
+            out.append(_apply_spans(words[i], spans[i], mask))
+        else:
+            group, offset, group_spans = [], 0, []
+            for j in range(i, last + 1):
+                group_spans += [(offset + s, offset + e) for s, e in spans[j]]
+                group.append(words[j])
+                offset += len(words[j])
+            text = "".join(group)
+            group_spans += [s for s in [_spec_secret(text)] if s]
+            out.append(_apply_spans(text, group_spans, mask))
+        if last + 1 < n:
             out.append(words[last + 1])
         i = last + 2
     return "".join(out)

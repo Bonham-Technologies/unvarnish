@@ -1392,6 +1392,24 @@ def test_a_password_holding_a_space_or_a_bare_double_bar_never_shows(value):
     assert provenance.shown(value).count(PART_A) == 0
 
 
+@pytest.mark.parametrize("value", [
+    # a credential-capable word with no "@" joined to the next spec never unmasks that spec
+    f"https://h.example/a.tgz github:u:{PART_A}@o/r",
+    f"git+ssh://h.example/x u:{PART_A}@h.example:o/r",
+    f"file:a:b u:{PART_A}@h.example:o/r",
+    f"https://h.example/a.tgz ^1 || github:u:{PART_A}@o/r",
+    # a password holding an "@" then a space stays hidden whole, as it was before UNVAR-167
+    f"github:u:x@{PART_A} {PART_B}@o/r",
+    f"u:x@{PART_A} {PART_B}@h.example:o/r",
+    f"github:u:x@{PART_A} y {PART_B}@o/r",
+])
+def test_no_credential_shows_where_one_spec_runs_into_the_next(value):
+    from unvarnish.scanners.secrets import mask_spec, mask_userinfo
+
+    for shown in (mask_spec(mask_userinfo(value)), provenance.shown(value)):
+        assert PART_A not in shown and PART_B not in shown, shown
+
+
 def test_masking_a_line_of_ten_thousand_specs_is_linear():
     """Compared, not timed against a bound (UNVAR-97, UNVAR-207): masking n and 4n specs on
     one line, best of five each, grows about 4x when linear and about 16x when quadratic."""
