@@ -5,7 +5,7 @@ import html
 import json
 import re
 import tomllib
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
@@ -372,12 +372,84 @@ def test_raw_demo_report_files_are_kept_out_of_search():
     assert not any("/demo/".startswith(d) or d.startswith("/demo") for d in disallowed)
 
 
-def test_no_sitemap_page_is_served_noindex_and_none_has_a_typed_lastmod():
+def test_no_sitemap_page_is_served_noindex_and_each_has_its_computed_lastmod():
     sitemap = (SITE / "sitemap.xml").read_text(encoding="utf-8")
     for loc in re.findall(r"<loc>([^<]+)</loc>", sitemap):
         assert not any("noindex" in t for t in _robots_tags(urlparse(loc).path)), loc
-    # UNVAR-160: hand-typed dates went stale; with none, crawlers use their own.
-    assert "<lastmod>" not in sitemap
+    # UNVAR-160 dropped hand-typed dates, which went stale. UNVAR-204: each <lastmod> is the
+    # date scripts/build_site_docs.py last saw the page's <main> change, kept in its lock.
+    lock = json.loads((ROOT / "scripts" / "site_lastmod.json").read_text(encoding="utf-8"))
+    today = datetime.now(UTC).date()
+    urls = re.findall(r"<url>(.*?)</url>", sitemap, re.S)
+    assert urls
+    for url in urls:
+        loc = re.search(r"<loc>([^<]+)</loc>", url)[1]
+        dates = re.findall(r"<lastmod>([^<]*)</lastmod>", url)
+        assert len(dates) == 1 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", dates[0]), loc
+        assert date.fromisoformat(dates[0]) <= today, loc
+        assert lock[urlparse(loc).path]["date"] == dates[0], loc
+
+
+def _main_words(rel: str) -> int:
+    text = (SITE / rel).read_text(encoding="utf-8")
+    main = re.search(r"<main\b[^>]*>(.*?)</main>", text, re.S)
+    assert main, f"{rel}: no <main>"
+    return len(re.sub(r"<[^>]+>", " ", main[1]).split())
+
+
+def _hrefs(rel: str) -> set[str]:
+    return {urlparse(h)._replace(fragment="").geturl() for h in _parse(rel).links}
+
+
+def _anchors(rel: str) -> list[str]:
+    return re.findall(r'<a\b[^>]*\bhref="([^"]+)"', (SITE / rel).read_text(encoding="utf-8"))
+
+
+def test_search_pages_stand_alone():
+    """UNVAR-170, UNVAR-204: each page in the sitemap can be indexed on its own (its own
+    canonical, no noindex, its own title and description) and a crawler reaches it from the
+    home page through plain links."""
+    sitemap = (SITE / "sitemap.xml").read_text(encoding="utf-8")
+    titles, descriptions = [], []
+    for loc in re.findall(r"<loc>([^<]+)</loc>", sitemap):
+        path = urlparse(loc).path
+        rel = str(_resolve("index.html", path).relative_to(SITE))
+        page = _parse(rel)
+        assert page.canonical == loc, loc
+        assert not any("noindex" in t for t in _robots_tags(path)), loc
+        assert "noindex" not in page.meta.get("robots", "").lower(), loc
+        source = (SITE / rel).read_text(encoding="utf-8")
+        titles.append(_text(html.unescape(re.search(r"<title>(.*?)</title>", source, re.S)[1])))
+        descriptions.append(page.meta["description"])
+        if not path.startswith("/docs/"):
+            # The written pages carry their own text; the docs pages are the user docs.
+            assert _main_words(rel) >= 200, f"{loc}: {_main_words(rel)} words in <main>"
+    assert len(set(titles)) == len(titles), titles
+    assert len(set(descriptions)) == len(descriptions), descriptions
+    assert {"/demo/", "/docs/", "/case-study/escapesuite/"} <= _hrefs("index.html")
+    assert "/demo/nodegoat-findings.html" in _hrefs("demo/index.html")
+    assert {f"/docs/{slug}/" for slug in DOCS} <= _hrefs("docs/index.html")
+    # And a crawler that starts at the home page and follows <a href> links reaches every
+    # sitemap page, a new one included.
+    reached, queue = set(), ["index.html"]
+    while queue:
+        rel = queue.pop()
+        if rel in reached:
+            continue
+        reached.add(rel)
+        for href in _anchors(rel):
+            url = urlparse(href)
+            if url.scheme in ("http", "https") and url.netloc != urlparse(SITE_URL).netloc:
+                continue
+            if url.scheme not in ("", "http", "https"):
+                continue
+            target = _resolve(rel, url._replace(scheme="", netloc="").geturl())
+            if target.suffix == ".html" and target.is_file():
+                queue.append(target.relative_to(SITE).as_posix())
+    unreached = [loc for loc in re.findall(r"<loc>([^<]+)</loc>", sitemap)
+                 if _resolve("index.html", urlparse(loc).path).relative_to(SITE).as_posix()
+                 not in reached]
+    assert not unreached, unreached
 
 
 def test_every_sitemap_page_names_itself_as_canonical():
