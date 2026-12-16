@@ -759,6 +759,34 @@ configuration error.
   listed under "Not analysed" with the reason; convert it with `jupyter nbconvert --to
   notebook` to have it read cell by cell.
 
+## Macro workbooks
+
+- A `.xlsm`, `.xlsb`, `.xls` or `.docm` file is opened and its VBA project read (UNVAR-181):
+  each standard, class or document module (`ThisWorkbook`, `Sheet1`, a form's code) is a unit
+  in the language `vba`, and evidence reads `book.xlsm, Module1, line 4`. Line numbers count
+  the module's code as the VBA editor shows it: the hidden `Attribute` lines are left out, so
+  line 1 is the first line you see. A module of only `Attribute` lines (an empty sheet
+  module) is left out. A long module is split into windows like any long file.
+- Only the macro source goes to the scanners and the models. Cell values, formulas, sheet
+  names, the document's text, defined names and embedded objects are never read, so nothing
+  in a cell reaches a prompt, an artifact, a document or `ask`. The census counts a
+  workbook's bytes and lines from its macro source, and `run --dry-run` prices it the same
+  way. A workbook under a vendored or generated folder stays excluded and binary.
+- A workbook with no VBA project (a plain `.xls`, or a `.xlsm` saved without macros) is
+  read as nothing and listed nowhere. One whose project cannot be read (encrypted with a
+  password to open, corrupt, a VBA part at a non-standard place, over 64 MB on disk or
+  5 MB of macro source) stays binary, and the document lists it under "Not analysed" with
+  the reason, for example `book.xlsm: VBA macros not read (encrypted), so its modules were
+  not analysed.` Save an unencrypted, macro-enabled copy (File > Save As) to have it read.
+- The built-in scanners read the macro source and cite module lines. gitleaks, opengrep,
+  external SARIF reports and git history read the file itself, so their findings in a
+  workbook name the file only, with no line and no excerpt. The AI usage and sensitive-data
+  inventories cite module lines too (`book.xlsm, Module1, line 4`). In the findings CSV the
+  Lines column reads `Module1, line 4`; in SARIF the location carries `vbaModule`,
+  `moduleLineStart` and `moduleLineEnd` properties instead of a region.
+- Inventories written before this change are rerun once, since the census hash names the
+  reader whenever a tool holds a workbook; tools without one keep their fresh artifacts.
+
 ## Private repositories over SSH
 
 - git never prompts during a run. Unvarnish appends `-o BatchMode=yes` to your
@@ -1040,8 +1068,9 @@ rewrites:
 
 1. Read the ids in `findings.md` (each detailed finding's header, and the compact tables'
    JSON files). Dismiss a false positive with `status: false_positive` and a `reason`; change
-   a severity with `severity:` and a `reason`; add what an interview or walkthrough showed
-   under `triage.added`.
+   a severity with `severity:` and a `reason`; note a finding that stands as found (accepted
+   by design, say) with `status: accepted` and the note as its `reason`, which keeps its
+   severity and counts; add what an interview or walkthrough showed under `triage.added`.
 2. `unvarnish run` and `unvarnish compare`. Only `render`, `compare`, `render_comparison` and
    `render_brief` rerun; extract and verify do not. The prose blocks are rewritten from the
    new counts (one prose call per changed document; unchanged ones come from the cache).
@@ -1049,7 +1078,8 @@ rewrites:
    own effort counts, so it stays as it was, while the risk table and verdicts count the
    triage.
 3. Read the warnings: an id no tool has means the finding moved (its id holds its first line)
-   or was fixed; update the entry or delete it.
+   or was fixed; update the entry or delete it. A severity override to the severity the
+   finding already has is refused and changes nothing: make it `status: accepted`.
    Findings that share one root cause are one finding with an "Also seen at" list
    (UNVAR-185): triage its own id, which acts on the whole group. An entry on an id listed
    under "Also seen at" changes nothing, and the warning names the id to move it to; a

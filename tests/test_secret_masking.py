@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -311,22 +312,45 @@ def test_masking_a_long_periodic_value_found_in_another_file_is_fast():
     assert lines[1] == f"tail = '{LONG_PERIOD * 3}'"  # too short to hold the value
 
 
-def test_masking_many_long_keys_that_share_a_prefix_is_fast():
+def test_masking_many_long_keys_that_share_a_prefix_is_fast(monkeypatch):
     """Project keys run past the trie's length: each is searched only on a line where its
-    head appears, not once per key over every line."""
-    import time
-
-    from unvarnish.scanners.secret_mask import ToolSecrets
+    head appears, not once per key over every line. Counted, not timed (UNVAR-207: a 2 s
+    bound failed under CI load): every per-key search is recorded where `_Matcher` makes it,
+    so a search of each key on every line (3000 keys times 10,001 lines) fails at once."""
+    from unvarnish.scanners import secret_mask
+    from unvarnish.scanners.secret_mask import MAX_TRIE_VALUE, ToolSecrets
 
     prefix, tail = "sk-" + "proj-", "Q7mX2pL9vR4tW8yZ3bN6cK1dF5gH0jS" * 5
     values = frozenset(f"{prefix}{i:06d}{tail}" for i in range(3000))
     key = f"{prefix}002109{tail}"
-    text = (prefix + "0000") * 50_000 + f" {key}\n" + ("y" * 150 + "\n") * 10_000
-    start = time.monotonic()
+    first = (prefix + "0000") * 50_000 + f" {key}"
+    text = first + "\n" + ("y" * 150 + "\n") * 10_000
+    searched: list[tuple[bool, str]] = []  # (on the first line, key) per per-key search
+
+    def record(line: str, keys: Iterable[str]) -> None:
+        for k in keys:
+            if k[:MAX_TRIE_VALUE] not in line:
+                pytest.fail(f"a key was searched on a {len(line)}-character line without "
+                            f"its head ({len(searched)} searches before it)")
+            searched.append((line == first, k))
+
+    long_hits, group_hits = secret_mask._long_hits, secret_mask._LongValues.hits
+
+    def counted_long_hits(line, value, period):  # one key, with str.find
+        record(line, [value])
+        return long_hits(line, value, period)
+
+    def counted_group_hits(self, line, stretches):  # the keys under one head, per stretch
+        record(line, self.by_length)
+        return group_hits(self, line, stretches)
+
+    monkeypatch.setattr(secret_mask, "_long_hits", counted_long_hits)
+    monkeypatch.setattr(secret_mask._LongValues, "hits", counted_group_hits)
     shown = ToolSecrets(values=values).mask_text("bundle.min.js", text)
-    assert time.monotonic() - start < 2
     _same_shape(text, shown)
     assert "002109" not in shown and tail[:8] not in shown
+    # Only the first line holds a head, the key's: one search, of that key, on that line.
+    assert searched == [(True, key)]
 
 
 SHARED_HEAD = ("Q7mX2pL9vR4tW8yZ" + "3bN6cK1dF5gH0jS") * 5  # past the trie's length

@@ -1,0 +1,1 @@
+- VBA macros in `.xlsm`, `.xlsb`, `.xls` and `.docm` files are now analysed module by module, with evidence such as `book.xlsm, Module1, line 4`; cell contents are never read, and a workbook whose macros cannot be read (encrypted, corrupt, too large) is listed under "Not analysed" (UNVAR-181).
