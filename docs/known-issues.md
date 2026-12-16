@@ -70,6 +70,17 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Assertions are matched by name, so a
   helper named `check_*` or `verify_*` that checks nothing makes its test count as asserting.
   Test files over 5 MB are not parsed.
+- [UNVAR-227] Rust test quality: a test whose only check is `?`, `.unwrap()` or a bare
+  `.expect("...")` is listed as asserting nothing (those unwrap a value; only the `assert*!`
+  macros, `#[should_panic]`, same-file helpers and calls named like an assertion, such as
+  mockall's `expect_get()`, count). Tests written inside a macro (`proptest! { ... }`,
+  `quickcheck!`) and assertion macros nested in another macro's arguments
+  (`println!("{}", assert!(x))`) are not seen, because tree-sitter reads a macro's arguments
+  as tokens. A crate whose only tests are `#[cfg(test)]` modules in its source files shows 0
+  test lines (those lines count as source), so the check for tests that no CI file or script
+  runs does not fire for it. A test attribute is matched by its path alone, so
+  `#[cfg_attr(..., ignore)]` does not mark a test skipped, and a custom runner attribute whose
+  last segment is not `test`, `rstest`, `test_case` or `wasm_bindgen_test` is not a test.
 - [UNVAR-198] TODO and swallowed-error excerpts (`hygiene`) are redacted by Unvarnish's own
   secret rules, as `sast` excerpts are: an unquoted value outside a config file (`# TODO
   API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In free text

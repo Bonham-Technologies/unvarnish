@@ -6,6 +6,7 @@ import re
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.testquality import (
+    SuiteMeasure,
     count_test_lines,
     find_test_runners,
     measure_test_functions,
@@ -115,7 +116,16 @@ class HygieneScanner:
         names_lower = {f.path.lower() for f in files}
         findings: list[Finding] = []
 
-        no_tests = not any(f.classification == Classification.test for f in files)
+        # The test functions are measured once, first, in their own guard (UNVAR-227): a
+        # Rust crate whose only tests are `#[cfg(test)]` modules in its source files has
+        # tests. When the measure fails, no test file decides, as before.
+        try:
+            measure: SuiteMeasure | None = measure_test_functions(ctx.census, root)
+        except Exception as exc:
+            measure = None
+            log.warning("hygiene: test quality not checked for %s: %r", ctx.tool, exc)
+        no_tests = not any(f.classification == Classification.test for f in files) and not (
+            measure is not None and measure.functions)
         if no_tests:
             findings.append(self._presence(
                 ctx, "no_tests", "No automated tests", Severity.medium, Category.process,
@@ -218,16 +228,16 @@ class HygieneScanner:
         # What the tests check (UNVAR-180), in its own guard: a failure costs these two
         # rules and leaves test_quality None, never the findings above.
         try:
-            findings += self._test_quality(ctx, no_tests, max_evidence)
+            if measure is not None:
+                findings += self._test_quality(ctx, no_tests, max_evidence, measure)
         except Exception as exc:
             self.test_quality = None
             log.warning("hygiene: test quality not checked for %s: %r", ctx.tool, exc)
         return findings
 
-    def _test_quality(self, ctx: ScanContext, no_tests: bool,
-                      max_evidence: int) -> list[Finding]:
+    def _test_quality(self, ctx: ScanContext, no_tests: bool, max_evidence: int,
+                      measure: SuiteMeasure) -> list[Finding]:
         test_files, test_lines = count_test_lines(ctx.census)
-        measure = measure_test_functions(ctx.census, ctx.source_root)
         runners = find_test_runners(ctx.census, ctx.source_root)
         free = sorted(measure.assertion_free, key=lambda f: (f.path, f.line_start, f.name))
         quality = SuiteQuality(

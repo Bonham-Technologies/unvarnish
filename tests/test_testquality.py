@@ -441,15 +441,158 @@ def test_csharp_tests(tmp_path):
     assert fns["Slow"].skipped and fns["Off"].skipped and m.skipped == 2
 
 
+# --- Rust (UNVAR-227) -------------------------------------------------------------------
+# No `_need("rust")`: these fail, never skip, where the grammar is missing.
+
+RUST_LIB = """\
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+
+#[cfg(test)]
+fn check_sum(n: i32) { assert_eq!(n, 3); }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adds() {
+        assert_eq!(add(1, 2), 3);
+        assert_ne!(add(1, 2), 4);
+        assert!(add(0, 0) == 0);
+    }
+
+    #[test]
+    fn nothing() {
+        add(1, 2);
+        let v = Some(1).expect("present");
+        let _ = v;
+    }
+
+    /// Panics on purpose: the attribute is the check.
+    #[test]
+    #[should_panic(expected = "overflow")]
+    fn panics() { add(i32::MAX, 1); }
+
+    #[test]
+    #[ignore = "slow"]
+    fn ignored() {}
+
+    #[test]
+    #[cfg_attr(not(feature = "slow"), ignore)]
+    fn configured() {}
+
+    #[tokio::test]
+    async fn tokio_helper() { check_sum(add(1, 2)); }
+
+    #[test]
+    fn debug_and_closure() { let f = || debug_assert!(true); f(); }
+
+    #[test]
+    fn mocked() { let mut m = MockStore::new(); m.expect_get().times(1); }
+
+    #[cfg(test)]
+    fn helper_only() {}
+}
+"""
+
+RUST_INTEGRATION = """\
+use calc::add;
+
+#[test]
+fn integration_adds() { pretty_assertions::assert_eq!(add(2, 2), 4); }
+
+#[test]
+fn integration_nothing() { add(2, 2); }
+"""
+
+
+def test_rust_tests_inline_and_integration(tmp_path):
+    m = _measure(tmp_path, {"src/lib.rs": RUST_LIB, "tests/integration.rs": RUST_INTEGRATION,
+                            "src/main.rs": "fn main() { assert!(true); }\n"})
+    fns = _by_name(m)
+    assert set(fns) == {"adds", "nothing", "panics", "ignored", "configured", "tokio_helper",
+                        "debug_and_closure", "mocked", "integration_adds",
+                        "integration_nothing"}
+    assert sorted(f.name for f in m.assertion_free) == ["configured", "integration_nothing",
+                                                         "nothing"]
+    assert fns["panics"].asserts and not fns["panics"].skipped
+    assert fns["tokio_helper"].asserts  # through the same-file helper check_sum
+    assert fns["ignored"].skipped and m.skipped == 1  # cfg_attr(..., ignore) is no #[ignore]
+    assert fns["adds"].path == "src/lib.rs" and fns["adds"].language == "rust"
+    assert fns["integration_adds"].path == "tests/integration.rs"
+    assert m.measured == ["rust"] and m.not_measured == []
+
+
+def test_rust_attributes_are_matched_by_path_not_arguments(tmp_path):
+    """`#[cfg(test)]` names `test` only in its arguments: a helper or module so marked is no
+    test, and `#[cfg_attr(..., ignore)]` does not skip one."""
+    m = _measure(tmp_path, {"src/lib.rs": """\
+#[cfg(test)]
+fn helper() {}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(test)]
+    fn inner() { assert!(true); }
+
+    #[test]
+    #[cfg_attr(windows, ignore)]
+    fn runs() {}
+
+    #[my_crate::test]
+    fn custom_runner() {}
+
+    #[derive_test(ignore)]
+    fn not_a_test() {}
+}
+"""})
+    fns = _by_name(m)
+    assert set(fns) == {"runs", "custom_runner"}
+    assert not fns["runs"].skipped and m.skipped == 0
+    assert sorted(f.name for f in m.assertion_free) == ["custom_runner", "runs"]
+
+
+def test_rust_source_without_test_attributes_is_not_parsed(tmp_path, monkeypatch):
+    asked: list[str] = []
+    real = testquality.get_parser
+    monkeypatch.setattr(testquality, "get_parser",
+                        lambda language: asked.append(language) or real(language))
+    m = _measure(tmp_path, {"src/lib.rs": "#[cfg(test)]\nfn t() { assert!(true); }\n",
+                            "src/main.rs": "#[derive(Debug)]\nstruct A;\nfn main() {}\n"})
+    assert m.functions == [] and m.measured == [] and m.not_measured == []
+    assert asked == []
+
+
+def test_rust_missing_grammar_is_named_for_inline_tests_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(testquality, "grammar_cached", lambda language: language != "rust")
+    m = _measure(tmp_path, {"src/lib.rs": RUST_LIB})
+    assert m.functions == [] and m.not_measured == ["rust (grammar not installed)"]
+    m = _measure(tmp_path / "b", {"src/lib.rs": "fn plain() {}\n"})
+    assert m.not_measured == []
+
+
+def test_rust_many_tests_and_deep_modules_stay_fast(tmp_path):
+    n, d = 4000, 2000
+    flat = "".join(f"#[test]\nfn t{i}() {{ h{i}(); }}\nfn h{i}() {{ assert!(true); }}\n"
+                   for i in range(n))
+    deep = "mod m { " * d + "#[test] fn deep() { }" + " }" * d + "\n"
+    start = time.perf_counter()
+    m = _measure(tmp_path, {"src/lib.rs": flat, "src/deep.rs": deep})
+    elapsed = time.perf_counter() - start
+    assert len(m.functions) == n + 1
+    assert [f.name for f in m.assertion_free] == ["deep"]
+    assert elapsed < 2, elapsed
+
+
 # --- languages not measured ---------------------------------------------------------------
 
 def test_other_languages_are_named_not_measured(tmp_path):
-    m = _measure(tmp_path, {"tests/lib_test.rs": "#[test]\nfn t() {}\n",
+    m = _measure(tmp_path, {"tests/CalcTest.kt": "@Test\nfun t() {}\n",
                             "spec/calc_spec.rb": "it 'x' do\nend\n",
                             "tests/fixtures/data.json": '{"a": 1}\n',
                             "tests/README.md": "# tests\n"})
     assert m.functions == []
-    assert m.not_measured == ["ruby", "rust"]
+    assert m.not_measured == ["kotlin", "ruby"]
 
 
 def test_missing_grammar_is_not_measured_grammar_not_installed(tmp_path, monkeypatch):
@@ -459,9 +602,9 @@ def test_missing_grammar_is_not_measured_grammar_not_installed(tmp_path, monkeyp
     monkeypatch.setattr(testquality, "get_parser",
                         lambda language: asked.append(language) or real(language))
     m = _measure(tmp_path, {"tests/test_a.py": "def test_a():\n    pass\n",
-                            "tests/lib_test.rs": "fn t() {}\n"})
+                            "tests/CalcTest.kt": "fun t() {}\n"})
     assert m.functions == [] and "python" not in asked
-    assert m.not_measured == ["python (grammar not installed)", "rust"]
+    assert m.not_measured == ["kotlin", "python (grammar not installed)"]
 
 
 # --- test lines ---------------------------------------------------------------------------
@@ -684,7 +827,7 @@ def test_assertion_free_finding(tmp_path):
         ".github/workflows/ci.yml": "steps:\n  - run: pytest\n",
         "tests/test_a.py": "def test_ok():\n    assert 1\n\n\ndef test_b():\n    pass\n\n\n"
                            "def test_a():\n    pass\n",
-        "tests/lib_test.rs": "fn t() {}\n",
+        "tests/CalcTest.kt": "fun t() {}\n",
         "app.py": "x = 1\n" * 9,
     })
     f = found["Tests that assert nothing"]
@@ -693,12 +836,12 @@ def test_assertion_free_finding(tmp_path):
     assert [(e.path, e.line_start, e.line_end, e.note) for e in f.evidence] == [
         ("tests/test_a.py", 5, 6, "`test_b` has no assertion"),
         ("tests/test_a.py", 9, 10, "`test_a` has no assertion")]
-    assert "rust" in f.summary
+    assert "kotlin" in f.summary
     assert "Tests not run by any pipeline or script" not in found
     q = scanner.test_quality
     assert (q.test_files, q.test_lines, q.functions, q.assertion_free, q.skipped) == (
         2, 11, 3, 2, 0)
-    assert q.measured_languages == ["python"] and q.not_measured == ["rust"]
+    assert q.measured_languages == ["python"] and q.not_measured == ["kotlin"]
     assert q.runners == [".github/workflows/ci.yml"]
 
 
@@ -768,6 +911,48 @@ def test_test_quality_failure_leaves_the_other_findings(tmp_path, monkeypatch):
     assert "No continuous integration configuration" in found
     assert "Tests that assert nothing" not in found
     assert scanner.test_quality is None
+
+
+def test_inline_only_rust_crate_has_tests(tmp_path):
+    """A crate whose only tests are `#[cfg(test)]` modules in `src/` has tests: no "No
+    automated tests" finding, its empty test is listed, and the documents count it."""
+    from unvarnish.render.findings import suite_numbers
+
+    scanner, found = _hygiene(tmp_path, {"src/lib.rs": RUST_LIB})
+    assert "No automated tests" not in found
+    f = found["Tests that assert nothing"]
+    assert [(e.path, e.note) for e in f.evidence] == [
+        ("src/lib.rs", "`nothing` has no assertion"),
+        ("src/lib.rs", "`configured` has no assertion")]
+    q = scanner.test_quality
+    assert (q.test_files, q.test_lines, q.functions, q.assertion_free, q.skipped) == (
+        0, 0, 8, 2, 1)
+    census = _census(tmp_path / "src")
+    scan = ScannerFindings(tool="t", test_quality=q)
+    assert suite_numbers(census, scan)["functions"] == "8; 2 with no assertion; 1 skipped"
+
+
+def test_inline_only_crate_falls_back_when_the_measure_fails(tmp_path, monkeypatch):
+    """The early measure failing leaves today's behaviour: the file-only `no_tests` decides,
+    test_quality is None and the other hygiene findings stand."""
+    def boom(*a, **k):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr("unvarnish.scanners.hygiene.measure_test_functions", boom)
+    scanner, found = _hygiene(tmp_path, {"src/lib.rs": RUST_LIB})
+    assert "No automated tests" in found
+    assert "No continuous integration configuration" in found
+    assert "Tests that assert nothing" not in found
+    assert scanner.test_quality is None
+
+
+def test_the_measure_runs_once_per_scan(tmp_path, monkeypatch):
+    calls: list[str] = []
+    real = measure_test_functions
+    monkeypatch.setattr("unvarnish.scanners.hygiene.measure_test_functions",
+                        lambda census, root: calls.append("x") or real(census, root))
+    _hygiene(tmp_path, {"src/lib.rs": RUST_LIB, "tests/it.rs": RUST_INTEGRATION})
+    assert calls == ["x"]
 
 
 def test_test_quality_resets_between_runs(tmp_path, monkeypatch):
@@ -851,8 +1036,12 @@ def test_findings_numbers_rows(tmp_path):
     assert n["functions"] == "20; 3 with no assertion; 1 skipped; not measured: rust"
     assert suite_numbers(census, ScannerFindings(tool="t"))["functions"] == "not checked"
     bare = _census_with(tmp_path / "b", {"app.py": "x = 1\n" * 4})
-    n = suite_numbers(bare, ScannerFindings(tool="t", test_quality=_quality()))
+    n = suite_numbers(bare, ScannerFindings(tool="t", test_quality=_quality(functions=0)))
     assert n == {"lines": "0 / 4", "functions": "none"}
+    assert suite_numbers(bare, ScannerFindings(tool="t"))["functions"] == "none"
+    # inline tests (Rust's `#[cfg(test)]` modules) without test lines are still counted
+    n = suite_numbers(bare, ScannerFindings(tool="t", test_quality=_quality()))
+    assert n == {"lines": "0 / 4", "functions": "20; 3 with no assertion; 1 skipped"}
 
 
 def _row(tmp_path, quality):
@@ -878,13 +1067,31 @@ def test_risk_row_and_comparison_rows(tmp_path):
     old = row.model_copy(update={"test_lines": None, "test_functions": None,
                                  "assertion_free_tests": None, "skipped_tests": None})
     bare = row.model_copy(update={"test_lines": 0, "test_functions": 0})
-    measures = _risk_measures(SimpleNamespace(risk_table=[row, unchecked, old, bare]))
+    inline = row.model_copy(update={"test_lines": 0})
+    measures = _risk_measures(SimpleNamespace(risk_table=[row, unchecked, old, bare, inline]))
     labels = [m["label"] for m in measures]
     at = labels.index("Automated tests")
     assert labels[at + 1:at + 3] == ["Test lines per source line",
                                      "Test functions (no assertion / skipped)"]
-    assert measures[at + 1]["cells"] == ["0.50", "0.50", "—", "0.00"]
-    assert measures[at + 2]["cells"] == ["20 (3 / 1)", "not checked", "—", "none"]
+    assert measures[at + 1]["cells"] == ["0.50", "0.50", "—", "0.00", "0.00"]
+    assert measures[at + 2]["cells"] == ["20 (3 / 1)", "not checked", "—", "none",
+                                         "20 (3 / 1)"]
+
+
+def test_risk_row_counts_inline_tests_as_present(tmp_path):
+    from unvarnish.analysis.comparison import risk_row
+
+    root = _write(tmp_path / "src", {"src/lib.rs": RUST_LIB})
+    row = risk_row("t", _census(root), Metrics(tool="t", files=[]),
+                   GitStats(tool="t", available=False),
+                   ScannerFindings(tool="t", test_quality=_quality(test_files=0, test_lines=0,
+                                                                   functions=8)),
+                   None, Dependencies(tool="t", dependencies=[]))
+    assert row.tests_present and row.test_lines == 0 and row.test_functions == 8
+    bare = risk_row("t", _census(root), Metrics(tool="t", files=[]),
+                    GitStats(tool="t", available=False), ScannerFindings(tool="t"), None,
+                    Dependencies(tool="t", dependencies=[]))
+    assert not bare.tests_present
 
 
 def test_verdict_cites_the_tests_without_changing_the_verdict():
@@ -908,3 +1115,7 @@ def test_verdict_cites_the_tests_without_changing_the_verdict():
     none = tool_verdicts([inp(source_lines=10, test_lines=0, test_functions=0,
                               assertion_free_tests=0)], [], None, normalised=True)[0]
     assert none.facts[-1] == "tests: no test code"
+    inline = tool_verdicts([inp(source_lines=10, test_lines=0, test_functions=8,
+                                assertion_free_tests=2)], [], None, normalised=True)[0]
+    assert inline.facts[-1] == ("tests: in source files only, 2 of 8 test functions "
+                                "assert nothing")
