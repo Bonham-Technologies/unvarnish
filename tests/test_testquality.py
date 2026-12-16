@@ -1044,6 +1044,25 @@ def test_findings_numbers_rows(tmp_path):
     assert n == {"lines": "0 / 4", "functions": "20; 3 with no assertion; 1 skipped"}
 
 
+def test_findings_numbers_without_test_lines_stay_none_for_other_languages(tmp_path):
+    """Only an inline language's unmeasured tests turn "none" into a count (UNVAR-227): an
+    empty test file of another language reads "none", as before."""
+    from unvarnish.render.findings import suite_numbers
+
+    census = _census_with(tmp_path, {"app.py": "x = 1\n" * 4, "tests/CalcTest.kt": "",
+                                     "tests/test_a.py": ""})
+    for not_measured in (["kotlin"], ["python (grammar not installed)"]):
+        q = _quality(test_files=2, test_lines=0, functions=0, assertion_free=0, skipped=0,
+                     not_measured=not_measured)
+        n = suite_numbers(census, ScannerFindings(tool="t", test_quality=q))
+        assert n == {"lines": "0 / 4", "functions": "none"}
+    q = _quality(test_lines=0, functions=0, assertion_free=0, skipped=0,
+                 not_measured=["rust (grammar not installed)"])
+    n = suite_numbers(census, ScannerFindings(tool="t", test_quality=q))
+    assert n["functions"] == ("0; 0 with no assertion; 0 skipped; "
+                              "not measured: rust (grammar not installed)")
+
+
 def _row(tmp_path, quality):
     from unvarnish.analysis.comparison import risk_row
 

@@ -13,7 +13,7 @@ from unvarnish.analysis.effort import (
 )
 from unvarnish.analysis.hotspots import code_churn, code_files
 from unvarnish.analysis.languages import Classification
-from unvarnish.analysis.testquality import count_test_lines, lines_ratio
+from unvarnish.analysis.testquality import INLINE_TEST_LANGS, count_test_lines, lines_ratio
 from unvarnish.config import EffortDays
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.inputs import RenderInputs
@@ -334,7 +334,11 @@ def suite_numbers(census: Census, scan: ScannerFindings) -> dict[str, str]:
     if test_lines:
         lines += f" ({lines_ratio(test_lines, source)})"
     q = scan.test_quality
-    if not test_lines and (q is None or not (q.functions or q.not_measured)):
+    # Without test lines, only an inline language's tests (measured, or named unmeasured
+    # because its grammar is missing) make a count; any other language reads "none" as before.
+    inline_unmeasured = q is not None and any(
+        n.split(" ", 1)[0] in INLINE_TEST_LANGS for n in q.not_measured)
+    if not test_lines and (q is None or not (q.functions or inline_unmeasured)):
         functions = "none"
     elif q is None:
         functions = "not checked"
