@@ -1405,7 +1405,8 @@ Unvarnish's severity, category, source, verification and confidence, and `basis:
 documentation` for a model finding that rests on documentation alone (UNVAR-184). A finding the reviewer
 dismissed (`triage` in `engagement.yaml`) is still a result, with a `suppressions` entry
 (kind `external`, status `accepted`, the reason as `justification`, the reviewer under
-`properties`), which code scanning shows as a dismissed alert; a re-rated one carries its
+`properties`), which code scanning shows as a dismissed alert (the run's other results then carry
+an empty `suppressions` array, as SARIF requires all or none; a run with no dismissals has none); a re-rated one carries its
 new level and `originalSeverity`.
 
 **Jira.** The CSV has the columns `Summary`, `Description` (summary, impact and remediation,
