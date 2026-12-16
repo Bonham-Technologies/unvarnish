@@ -4399,3 +4399,25 @@ buried.
   validation in WebSockets; CWE-940, an unverified source of a communication channel) is
   tagged CWE-346, the closest id on the list.
 
+## Live Message Batches smoke (UNVAR-159)
+
+- **Off unless `UNVARNISH_LIVE_BATCH_SMOKE=1` and `ANTHROPIC_API_KEY` are both set; then it
+  prints that it skipped and exits 0.** The key alone does not turn it on, because the
+  ordinary smoke already needs it and a batch run spends more money and minutes.
+  `scripts/smoke.sh --batch-only` runs the check alone, so checking batch mode does not
+  also pay for the full smoke on Opus. *Cost if wrong:* someone wanting both sets the flag.
+- **It runs `claude-sonnet-5-5` at low effort on a one-file fixture with two obvious high
+  flaws** (`tests/data/batch-smoke/`), the model of the first live batch run (UNVAR-199), so
+  that verify has findings to batch and the run costs cents. *Cost if wrong:* if the model
+  reports no high finding, no verify batch runs and the check fails saying so, a false alarm
+  rather than a false pass.
+- **The check reads the cost ledger, not the log.** A batch reply that is errored, expired,
+  refused or does not parse is sent again as an ordinary call, and only ordinary calls are
+  billed as non-batch `verify` or `render` entries (cache hits cost nothing), so any such
+  entry is a fallback; `failures.json` catches a request that failed both ways. Its logic is
+  tested against batched runs on the stub backend. *Cost if wrong:* a fallback that bills no
+  tokens would pass unseen; none does today.
+- **Both engagement files in `smoke.sh` are now written whole after `init`, not appended.**
+  `init` writes every key, so the appended `backends:` had become a duplicate-key error and
+  the ordinary smoke stopped at its first `add`. A test loads both blocks. *Cost if wrong:*
+  none; the files hold only the keys they set, and the rest take their defaults.

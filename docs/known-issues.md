@@ -705,7 +705,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   the cache. That run needed `uv run --with keyring` because of UNVAR-183. Still open: only
   one model and one small tool were tried, so larger runs, other models, structured-output
   retries and repairs, refusals and expired batches are checked only against fakes built from
-  the SDK's own types. The live smoke test is UNVAR-159.
+  the SDK's own types. The opt-in live batch smoke (UNVAR-159,
+  `scripts/smoke.sh --batch-only`) repeats that check on demand on one small tool; CI never
+  runs it, so a change that breaks batch mode against the live API shows only when someone
+  runs it.
 - [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
   SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
   `a \[b\](c)`. The documents render it as written.

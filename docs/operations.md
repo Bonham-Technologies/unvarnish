@@ -14,6 +14,8 @@ Practical notes for running Unvarnish on an engagement, from the live runs so fa
 3. Run `scripts/smoke.sh` with a real key once per machine and model. It ingests two small tools,
    runs every phase, compares, asks one question, and exports HTML. Two bugs that the offline
    suite could not see were found this way (see `docs/decisions.md`, live smoke test).
+   It ends with the live batch check, which runs only when `UNVARNISH_LIVE_BATCH_SMOKE=1`
+   is set as well (see "Batch mode (Anthropic)" below).
 4. For document exports, `pandoc` 2.19 or later, Graphviz `dot`, and `weasyprint` (PDF only)
    must be on PATH, or use the Docker image (SARIF and CSV exports need none of them).
    `apt install pandoc` on Ubuntu 22.04 or Debian 12 is too old; `unvarnish export` says so
@@ -164,6 +166,22 @@ The provider keeps batch results for 29 days, and batches are not eligible for z
 retention; `config check` says so for each batch backend. Leave batch mode off for a client
 with a zero-retention agreement. `batch: true` on an `openai_compatible` backend is a
 configuration error.
+
+To check batch mode against the live Message Batches API (UNVAR-159), run the opt-in batch
+smoke. It spends a few cents (the first live batch run, on a two-file tool, cost at most
+USD 0.12) and usually takes a few minutes, since each batch is checked every 30 seconds:
+
+    UNVARNISH_LIVE_BATCH_SMOKE=1 ANTHROPIC_API_KEY=... scripts/smoke.sh --batch-only
+
+It analyses the one-file tool in `tests/data/batch-smoke/` with `batch: true` on
+`claude-sonnet-5-5` at low effort, then `scripts/check_batch_smoke.py` reads the
+engagement's `cost.json` and `failures.json`: it passes only when verify and render each
+billed a message batch, neither billed an ordinary call (an errored, expired, refused or
+unparseable batch reply goes again as one), and `failures.json` holds nothing for either.
+Otherwise it names each problem and the script exits 1. Without both variables the check
+prints that it skipped and exits 0; plain `scripts/smoke.sh` ends with it, so it skips there
+too unless turned on. The key stays in the environment: the engagement names only the
+variable. CI never runs it.
 
 ## Docker
 
