@@ -4,6 +4,9 @@ metadata and headers the launch needs, and the demo's numbers match its publishe
 import html
 import json
 import re
+import tomllib
+from datetime import date, timedelta
+
 from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
@@ -23,6 +26,10 @@ ESCAPESUITE_COMMIT_URL = (
     "https://github.com/Bonham-Technologies/ESCAPESUITE/tree/f7e321cb4c4b532c1e4c61999cd4146e5acbcc62"
 )
 REPO_BLOB_URL = "https://github.com/Bonham-Technologies/unvarnish/blob/main/"
+REPO_URL = "https://github.com/Bonham-Technologies/unvarnish"
+# The not-found page Vercel serves, with status 404, for any path no file answers (UNVAR-161).
+# It has no canonical, so it stays out of PAGES and joins the checks that need none.
+NOT_FOUND = "404.html"
 
 pytestmark = pytest.mark.skipif(not SITE.exists(), reason="needs the repository checkout")
 
@@ -82,7 +89,7 @@ def _resolve(rel: str, href: str) -> Path:
     return target / "index.html" if path.endswith("/") else target
 
 
-@pytest.mark.parametrize("rel", PAGES)
+@pytest.mark.parametrize("rel", [*PAGES, NOT_FOUND])
 def test_every_internal_link_resolves(rel):
     page = _parse(rel)
     for href in page.links:
@@ -157,7 +164,7 @@ def test_every_page_links_the_public_repository():
     # it is the only Bonham Technologies repository the pages link (the demo also links the
     # project it scanned). Docs pages (UNVAR-165) may also deep-link a file on main, where a
     # source sentence points at a file or section the site does not publish.
-    for rel in PAGES:
+    for rel in [*PAGES, NOT_FOUND]:
         text = (SITE / rel).read_text(encoding="utf-8")
         assert 'href="https://github.com/Bonham-Technologies/unvarnish"' in text, rel
         assert "will be published" not in text and "once it goes public" not in text, rel
@@ -251,6 +258,84 @@ def _robots_tags(path: str) -> list[str]:
         if re.fullmatch(entry["source"], path):
             tags += [h["value"] for h in entry["headers"] if h["key"] == "X-Robots-Tag"]
     return tags
+
+
+def _redirect_source(source: str) -> re.Pattern[str]:
+    """Translate a vercel.json redirect source, written in path-to-regexp, into a regex.
+
+    Only the forms the redirects use are accepted: literal text and `:name+` (one or more
+    whole segments). Anything else fails here rather than being guessed at.
+    """
+    out = []
+    for part in re.split(r"(:[A-Za-z_]\w*\+)", source):
+        if part.startswith(":") and part.endswith("+"):
+            out.append(rf"(?P<{part[1:-1]}>[^/]+(?:/[^/]+)*)")
+        else:
+            assert not re.search(r"[:()*?+\\]", part), f"untranslated pattern in {source}"
+            out.append(re.escape(part))
+    return re.compile("".join(out))
+
+
+def _redirect(path: str) -> str | None:
+    """Where vercel.json's first matching redirect sends a path, or None when none matches."""
+    config = json.loads((SITE / "vercel.json").read_text(encoding="utf-8"))
+    for entry in config.get("redirects", []):
+        match = _redirect_source(entry["source"]).fullmatch(path)
+        if match:
+            destination = entry["destination"]
+            for name, value in match.groupdict().items():
+                destination = destination.replace(f":{name}+", value)
+            return destination
+    return None
+
+
+def test_index_html_urls_redirect_to_the_slash_form():
+    # UNVAR-161: trailingSlash already sends /demo to /demo/, but /index.html and every
+    # /<dir>/index.html answered 200 as a second URL for the same page.
+    config = json.loads((SITE / "vercel.json").read_text(encoding="utf-8"))
+    assert config["trailingSlash"] is True and config["cleanUrls"] is False
+    # No rewrite or route may answer an unknown path, so it keeps its 404 status.
+    assert "rewrites" not in config and "routes" not in config
+    assert config["redirects"], "vercel.json has no redirects"
+    for entry in config["redirects"]:
+        assert entry["permanent"] is True, entry
+    assert _redirect("/index.html") == "/"
+    pages = sorted(p.relative_to(SITE).as_posix() for p in SITE.rglob("index.html"))
+    assert set(PAGES) <= set(pages)
+    for rel in pages:
+        if rel == "index.html":
+            continue
+        assert _redirect(f"/{rel}") == f"/{rel.removesuffix('index.html')}", rel
+    # The slash URLs themselves, and every file that is not an index page, are left alone.
+    for path in ("/", "/demo/", "/docs/faq/", "/demo/nodegoat-findings.html",
+                 "/demo/nodegoat-findings.md", "/demo/nodegoat-findings.pdf", "/sitemap.xml",
+                 "/robots.txt", "/.well-known/security.txt", "/404.html", "/site.css",
+                 "/favicon.svg", "/site.webmanifest", "/demo/index.html.bak"):
+        assert _redirect(path) is None, path
+
+
+def test_not_found_page_is_branded_and_noindex():
+    # UNVAR-161: unknown paths got Vercel's plain-text NOT_FOUND; Vercel serves 404.html in
+    # its place, still with status 404, at whatever depth the mistyped path was.
+    text = (SITE / NOT_FOUND).read_text(encoding="utf-8")
+    page = _parse(NOT_FOUND)
+    assert page.lang == "en" and page.h1 == 1
+    assert "noindex" in page.meta.get("robots", "")
+    assert page.canonical is None and "og:url" not in page.meta
+    assert page.meta.get("viewport") and not page.inline_scripts and "<script" not in text
+    for href in ("/", "/demo/", "/docs/", REPO_URL):
+        assert href in page.links, href
+    for link in page.links:
+        # Relative URLs would resolve against the mistyped path, so every one is root-absolute.
+        assert link.startswith(("/", "#", "https://")) and not link.startswith("//"), link
+    for icon in ('<link rel="icon" href="/favicon.ico" sizes="32x32">',
+                 '<link rel="icon" href="/favicon.svg" type="image/svg+xml">',
+                 '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+                 '<link rel="manifest" href="/site.webmanifest">'):
+        assert icon in text, icon
+    assert '<link rel="stylesheet" href="/site.css">' in text
+    assert NOT_FOUND not in (SITE / ".vercelignore").read_text(encoding="utf-8").split()
+    assert "404" not in (SITE / "sitemap.xml").read_text(encoding="utf-8")
 
 
 def test_raw_demo_report_files_are_kept_out_of_search():
@@ -374,7 +459,7 @@ def test_fonts_are_self_hosted_and_no_page_calls_a_font_service():
     families = {p.name.split("-latin")[0] for p in (SITE / "fonts").glob("*.woff2")}
     for family in families:
         assert list((SITE / "fonts").glob(f"OFL-{family}*.txt")), f"no licence text for {family}"
-    for rel in PAGES:
+    for rel in [*PAGES, NOT_FOUND]:
         text = (SITE / rel).read_text(encoding="utf-8")
         assert "fonts.googleapis.com" not in text and "fonts.gstatic.com" not in text, rel
     config = json.loads((SITE / "vercel.json").read_text(encoding="utf-8"))
@@ -392,7 +477,7 @@ def test_stylesheet_carries_both_themes_and_the_parent_action_colour():
     assert "--signal-fill: #ec5308" in css and "--signal-fill: #ff6a1f" in css
     for old in ("#f59e0b", "Instrument Serif", "DM Sans", "Geist Mono"):
         assert old not in css, f"{old} is from the retired look"
-    for rel in PAGES:
+    for rel in [*PAGES, NOT_FOUND]:
         text = (SITE / rel).read_text(encoding="utf-8")
         assert 'media="(prefers-color-scheme: dark)"' in text, f"{rel}: no Night theme-color"
 
@@ -420,7 +505,7 @@ class _Logo(HTMLParser):
             self._depth -= 1
 
 
-@pytest.mark.parametrize("rel", PAGES)
+@pytest.mark.parametrize("rel", [*PAGES, NOT_FOUND])
 def test_header_lockup_shows_the_mark_beside_the_name(rel):
     # UNVAR-205: the mark, first in the lockup and hidden from assistive technology; the
     # link's accessible name and the visible name stay as they were.
@@ -498,3 +583,39 @@ def test_home_page_title_and_description_carry_the_search_terms():
     assert "code review for ai-generated and internal tools" in lede.lower(), lede
     # The H1 stays: og-image.png renders the same tagline.
     assert "<em>unvarnished</em> truth about internally built software" in source
+
+
+def test_home_page_software_application_data_is_complete():
+    """UNVAR-163: the SoftwareApplication JSON-LD names the version, price, download, licence,
+    image and repository, and its version cannot drift from the one pyproject.toml ships."""
+    source = (SITE / "index.html").read_text(encoding="utf-8")
+    blocks = re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>', source, re.S
+    )
+    assert len(blocks) == 1
+    page = _parse("index.html")
+    # The parser counts every inline script, however its attributes are written.
+    assert page.inline_scripts == ["application/ld+json"]
+    data = json.loads(blocks[0])
+    assert data["@type"] == "SoftwareApplication"
+    assert data["url"] == f"{SITE_URL}/"
+    # The keys the block carried before UNVAR-163 stay.
+    assert data["@context"] == "https://schema.org"
+    for key in ("name", "applicationCategory", "operatingSystem", "description"):
+        assert data.get(key), f"the JSON-LD lost {key}"
+    assert data.get("publisher", {}).get("@type") == "Organization"
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = pyproject["project"]["version"]
+    assert data.get("softwareVersion") == version, (
+        f"set softwareVersion in site/index.html to {version} "
+        "(every release PR edits it; see site/README.md)"
+    )
+    assert data.get("offers") == {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+    assert data.get("downloadUrl") == (
+        "https://github.com/Bonham-Technologies/unvarnish/releases/latest"
+    )
+    assert pyproject["project"]["license"] == "Apache-2.0"
+    assert data.get("license") == "https://www.apache.org/licenses/LICENSE-2.0"
+    assert data.get("image") == page.meta["og:image"]
+    assert (SITE / urlparse(data["image"]).path.lstrip("/")).is_file()
+    assert "https://github.com/Bonham-Technologies/unvarnish" in data.get("sameAs", [])
