@@ -84,6 +84,8 @@ def triage_text(f: Finding) -> str:
         return f"dismissed as a false positive by {t.by}: {t.reason}"
     if t.status == "re_rated":
         return f"re-rated from {t.original_severity} by {t.by}: {t.reason}"
+    if t.status == "accepted":  # a reviewer note; the finding stands as found (UNVAR-187)
+        return f"accepted by {t.by}: {t.reason}"
     return f"added by {t.by}"
 
 
@@ -180,6 +182,10 @@ def _result(f: Finding, rid: str, index: int) -> dict:
         props["alsoSeenAt"] = [a.id for a in f.also_seen_at]
     if f.triage is not None and f.triage.original_severity is not None:  # (UNVAR-132)
         props["originalSeverity"] = f.triage.original_severity.value
+        props["triage"] = triage_text(f)
+    if f.triage is not None and f.triage.status == "accepted":
+        # A property, not a suppression (UNVAR-187): any suppression may make a viewer hide
+        # the result, and an accepted finding stands as found.
         props["triage"] = triage_text(f)
     result: dict = {
         "ruleId": rid, "ruleIndex": index, "level": LEVELS[f.severity],

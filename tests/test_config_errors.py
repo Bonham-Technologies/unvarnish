@@ -387,3 +387,25 @@ def test_config_valid_tool_names_load_unchanged(eng: Engagement):
 
     _set(eng.config_file, "tools", ["t1", "a_b-2", "9x"])
     assert load_config(eng.config_file).tools == ["t1", "a_b-2", "9x"]
+
+
+def test_register_tool_refuses_a_trailing_newline(eng: Engagement):
+    """UNVAR-209: `$` matches before a final newline, so `.match` let 'abc\\n' through."""
+    with pytest.raises(ValueError, match=r"tool name 'abc\\n'"):
+        eng.register_tool("abc\n")
+    assert "abc\n" not in eng.config.tools
+
+
+def test_ingest_tool_refuses_a_trailing_newline(eng: Engagement, tmp_path: Path):
+    origin = tmp_path / "origin-209"
+    origin.mkdir()
+    with pytest.raises(ValueError, match=r"tool name 'abc\\n'"):
+        ingest_tool(eng, "abc\n", str(origin), "files")
+
+
+def test_external_sarif_entry_refuses_a_tool_name_with_a_trailing_newline():
+    from unvarnish.scanners.external import validate_sarif_entries
+
+    validate_sarif_entries([{"tool": "abc", "file": "x.sarif"}])
+    with pytest.raises(ValueError, match=r"\.tool must be a tool name"):
+        validate_sarif_entries([{"tool": "abc\n", "file": "x.sarif"}])

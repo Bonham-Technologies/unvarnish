@@ -642,15 +642,22 @@ STRIPE_TEST_RE = re.compile(r"(sk|rk|cs)_test_")
 STRIPE_CLIENT_SECRET_RE = re.compile(r"pi_[A-Za-z0-9]{1,64}_secret_")
 STRIPE_CLIENT_SECRET_NOTE = ("Stripe PaymentIntent client secret in a test file: read as test "
                              "mode, which reaches test data only")
+# cs_test_ is a Checkout Session secret, not a key: nothing to roll (UNVAR-182).
+STRIPE_CHECKOUT_NOTE = ("Stripe test-mode Checkout Session secret (cs_test_): reaches test data "
+                        "only; live ones start cs_live_")
 
 
 def stripe_test_note(m: SecretMatch) -> str | None:
     """Why a value is a Stripe test-mode credential, or None. A PaymentIntent client secret
-    carries no mode, so it counts as test mode only in a test file."""
+    carries no mode, so it counts as test mode only in a test file, and never when it holds
+    `_live_`, as reads_as_fixture decides (UNVAR-182)."""
     if prefix := STRIPE_TEST_RE.match(m.raw):
+        if prefix.group(1) == "cs":
+            return STRIPE_CHECKOUT_NOTE
         return (f"Stripe test-mode key ({prefix.group(0)}): reaches test data only; live keys "
                 f"start {prefix.group(1)}_live_")
-    if is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw):
+    if (is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw)
+            and "_live_" not in m.raw.lower()):
         return STRIPE_CLIENT_SECRET_NOTE
     return None
 
@@ -690,10 +697,14 @@ class IgnoreEntry:
     line: int
 
 
+LEADING_DOT_SLASH_RE = re.compile(r"(?:\./)++")
+
+
 def _ignore_path(path: str) -> str:
-    while path.startswith("./"):
-        path = path[2:]
-    return path
+    """The entry's path without its leading `./` pairs, taken off in one slice: one pair per
+    pass copied the line each time, quadratic in a long run (UNVAR-182)."""
+    m = LEADING_DOT_SLASH_RE.match(path)
+    return path[m.end():] if m else path
 
 
 def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
@@ -1911,6 +1922,19 @@ STRIPE_CLIENT_SECRET = Rating(
     summary=(" It is a Stripe PaymentIntent client secret in a test file, read as test mode, "
              "so it is rated no higher than medium."),
     tags=("stripe-test-mode", "stripe-client-secret"))
+# A Checkout Session secret (cs_test_) is a client secret too: one session, nothing to roll.
+STRIPE_CHECKOUT_SECRET = Rating(
+    impact=("A Stripe test-mode Checkout Session secret lets whoever holds it reach that one "
+            "Checkout Session, nothing else on the account; in test mode it moves no money."),
+    remediation=("Treat it as test data and do not ship it: create the Checkout Session when it "
+                 "is needed instead of hardcoding its secret, and keep the value out of shipped "
+                 "code and logs. A session secret cannot be rolled; if its session is still "
+                 "open, expire that session."),
+    summary=(" It is a Stripe test-mode Checkout Session secret, so it is rated no higher than "
+             "medium."),
+    tags=("stripe-test-mode", "stripe-client-secret"))
+STRIPE_RATINGS = {STRIPE_CLIENT_SECRET_NOTE: STRIPE_CLIENT_SECRET,
+                  STRIPE_CHECKOUT_NOTE: STRIPE_CHECKOUT_SECRET}
 
 
 def _rate(severity: Severity, note: str, test_cred: bool,
@@ -1922,8 +1946,7 @@ def _rate(severity: Severity, note: str, test_cred: bool,
         if SEVERITY_ORDER[severity] < SEVERITY_ORDER[Severity.medium]:
             severity = Severity.medium
         note += f"; {stripe}"
-        rating = (STRIPE_CLIENT_SECRET if stripe == STRIPE_CLIENT_SECRET_NOTE
-                  else STRIPE_TEST_MODE)
+        rating = STRIPE_RATINGS.get(stripe, STRIPE_TEST_MODE)
     if test_cred:
         severity = Severity.low
         note += f"; {TEST_CREDENTIAL_NOTE}"
