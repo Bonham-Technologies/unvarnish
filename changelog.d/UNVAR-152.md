@@ -1,0 +1,1 @@
+- An npm alias dependency (`"my-alias": "npm:lodash@^3.0.0"`) is now recorded as the package it names, with the alias kept as a property, resolved to its lockfile version as a direct dependency, and the SBOM purl names the real package. (UNVAR-152)
