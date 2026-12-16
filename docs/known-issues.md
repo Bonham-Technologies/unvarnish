@@ -571,10 +571,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `X=value` in an `ARG` (Docker reads it as another name, but it may be the value meant, or
   the rest of it, UNVAR-171; after a secret-named `X=value` that is itself reported, such
   words are read as its value, so a build arg named there is not reported on its own; after
-  an empty or switch value they are read as names. A word shaped like a secret name after a
-  bare secret-named `ARG` name, as in `ARG DB_PASSWORD <word>_TOKEN`, is still reported as a
-  name and its note shows it, though it may be the value meant: the line is withheld, but the
-  note can show a value its writer meant for the first name),
+  an empty or switch value they are read as names. After a pair reported for a URL password
+  (`ARG DB_URL=postgres://u:pw@h/db <word>`), whatever its name, the words are read as its
+  value too (UNVAR-215). A word shaped like a secret name that may be a value, as in
+  `ARG DB_PASSWORD <word>_TOKEN` or `ARG A=1 <word>_TOKEN B`, is still reported as a build
+  arg, but when the line is withheld no note names any build arg after the instruction's
+  first word (UNVAR-215), real names such as the `DB_PASSWORD` in `ARG A=1 B DB_PASSWORD`
+  included: the reader opens the file for them),
   a word, quoted value or legacy-form value that runs across a continued line (an escaped
   space or tab, NBSP, `\v` or `\f` at the line break joins the words), and an
   instruction with a quote or backslash that is read without shlex (over 64 KB, or an
@@ -586,6 +589,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   instruction, where Docker skips it. A `# escape=` parser directive is not read, so a
   Dockerfile continued with a backtick is split at each line and a secret on a continuation
   line is not reported (never shown).
+- [UNVAR-215] A no-break space or other Unicode space in a URL password is read as part of
+  it only by `deployment_exposure` (Compose, Dockerfile, GitHub Actions `env:` and GitLab
+  `variables:` values, and every excerpt it shows). The secrets scanner's URL rules and the
+  shared `mask_userinfo` mask still end a password at any Unicode space, so such a password
+  in source code or another config file is not reported, and a model prompt or a model's
+  text is masked only up to the space (a password with a no-break space is not one any
+  client sends unescaped, so this is left open). In a Dockerfile, a build arg reported
+  from a withheld `ARG` or mixed `ENV` after its first word is named in no note, a real
+  secret name included.
 - [UNVAR-155] The quoted secret rule (`password = "..."`) reads a backslash as escaping the
   next character in every quoted value, as JSON, YAML double quotes and most languages do,
   and a doubled opening quote (`'it''s'`) as part of the value. A YAML or shell
@@ -653,8 +665,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `correct-horse-battery` under such a key is missed; `JWT_SECRET` and `client_secret` are
   read as before. A key holding a `public_names` entry
   (`ANON_KEY`, `PUBLISHABLE`, `FIREBASE_API_KEY`, ...) is never reported by these rules,
-  unless its value is a Mapbox secret token (`sk.`, UNVAR-171), so another vendor's secret
-  filed under a public name is missed;
+  unless its value starts `sk.` (UNVAR-171): the prefix of a Mapbox secret token, checked
+  under every public name, not only Mapbox's (UNVAR-215), so `FIREBASE_API_KEY=sk.<...>` is
+  reported too. Another vendor's secret without that prefix filed under a public name is
+  missed;
   the list is `client_exposure`'s default, and a list set in `engagement.yaml` does not
   change it. The two-line Kubernetes `env` form is reported only in a list whose parent
   key holds `env` (`env`, `extraEnv`, `environment`) or whose parent is not known, so a

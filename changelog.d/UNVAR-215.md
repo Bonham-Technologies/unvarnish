@@ -1,0 +1,1 @@
+- Deployment exposure: a URL password holding a no-break space is reported and masked whole in Compose, Dockerfile, GitHub Actions and GitLab values, and a word that may be a build-arg value is no longer named in a finding's note. Scans rerun once. (UNVAR-215)
