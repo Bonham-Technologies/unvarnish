@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from functools import cache
 from importlib import resources
@@ -10,7 +9,7 @@ from pydantic import BaseModel
 from unvarnish.analysis.tokens import estimate_tokens
 from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
-from unvarnish.model.structured import strict_schema
+from unvarnish.model.structured import prompt_schema, strict_schema
 from unvarnish.schemas.analysis import UnitResult
 from unvarnish.schemas.finding import Category, Finding, Severity
 from unvarnish.schemas.rollup import ModuleDigest, ModuleRollup
@@ -31,7 +30,7 @@ def _system(template_name: str, schema_cls: type[BaseModel]) -> str:
                 .read_text(encoding="utf-8"))
     cats = ", ".join(c.value for c in Category)
     sevs = ", ".join(s.value for s in Severity)
-    schema = json.dumps(strict_schema(schema_cls), indent=1, sort_keys=True)
+    schema = prompt_schema(strict_schema(schema_cls))
     return (template.replace("{{CATEGORIES}}", cats).replace("{{SEVERITIES}}", sevs)
             .replace("{{EFFORT}}", EFFORT_GUIDE).replace("{{SCHEMA}}", schema))
 
