@@ -3,6 +3,10 @@
   "cleanUrls": false,
   "trailingSlash": true,
   "ignoreCommand": "git diff --quiet HEAD^ HEAD -- .",
+  "redirects": [
+    { "source": "/index.html", "destination": "/", "permanent": true },
+    { "source": "/:path+/index.html", "destination": "/:path+/", "permanent": true }
+  ],
   "headers": [
     {
       "source": "/(.*)",

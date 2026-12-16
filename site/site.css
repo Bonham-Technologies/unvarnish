@@ -298,6 +298,7 @@ tbody tr:last-child td { border-bottom: 0; }
 /* Footer */
 .foot { border-top: 1px solid var(--line-hairline); padding: var(--space-8) 0; color: var(--ink-subtle); font-size: 14px; line-height: 20px; }
 .foot-bar { display: flex; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
+.foot-more { margin-top: var(--space-4); }
 .foot a { color: var(--ink-muted); }
 .foot a:hover { color: var(--ink-primary); }
 

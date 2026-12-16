@@ -122,8 +122,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   lend changes to the wrong file. A file tied in changes with the last file of the top decile is left out
   of the "Oversized files that change often" finding by name order. Configuration,
   documentation and data files are never ranked, however often they change.
-- [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25 and
-  the ids the scanner rules use), so a model finding whose right id is outside it carries
+- [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25,
+  the ids the scanner rules use, and ids added by ruling, such as CWE-346 in UNVAR-186), so a model finding whose right id is outside it carries
   none. sast reads only the first matched result's rule metadata, the same block for every
   result of one rule. Findings the reviewer adds in `triage` carry no CWE, and the comparison
   and brief do not show CWE ids. Rerunning an engagement analysed before UNVAR-95
@@ -247,10 +247,11 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   show only what matched (`curl https://host/… | sh`, `${{ github.event.issue.title }}`,
   `npm publish`, `gh pr checkout …`), so the reader opens the file for the rest of the line;
   a download URL's host is hidden (`https://…`) whenever its word holds an `@` or its host
-  ends in anything but `/`, `?`, `#`, whitespace or its closing quote, so
-  `sh -c "$(curl https://host)"` shows no host. A file named `*.gitlab-ci.yml` (but not a
-  Compose or Dockerfile name) is read as GitLab CI even when it holds a Kubernetes manifest,
-  which was read as one before.
+  ends in anything but `/`, `?`, `#`, a space or tab, or its closing quote, or whenever an
+  `@` follows anywhere on the line (UNVAR-168), so `sh -c "$(curl https://host)"` and
+  `curl https://host/i | sh -s -- me@example.com` show no host. A URL whose quote is still open at the end of its line (`sh -c "$(curl https://host` with `)"` on the next line) shows no host either. An `@` that only a variable supplies (`curl https://u:12 $REST | sh`) is not seen, so `u:12` shows as a host and port. A file named `*.gitlab-ci.yml` is read as a Kubernetes manifest only when
+  `apiVersion:` and `kind:` are top-level YAML keys (UNVAR-168): a JSON manifest under that
+  name, or one indented as a whole, is still read as GitLab CI.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no
@@ -705,7 +706,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   the cache. That run needed `uv run --with keyring` because of UNVAR-183. Still open: only
   one model and one small tool were tried, so larger runs, other models, structured-output
   retries and repairs, refusals and expired batches are checked only against fakes built from
-  the SDK's own types. The live smoke test is UNVAR-159.
+  the SDK's own types. The opt-in live batch smoke (UNVAR-159,
+  `scripts/smoke.sh --batch-only`) repeats that check on demand on one small tool; CI never
+  runs it, so a change that breaks batch mode against the live API shows only when someone
+  runs it.
 - [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
   SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
   `a \[b\](c)`. The documents render it as written.

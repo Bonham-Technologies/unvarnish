@@ -1449,3 +1449,233 @@ def test_folders_and_versions_compare_as_the_lockfile_means_them():
     assert not lockfiles._same_version("npm", None, "1.0.0")
     assert lockfiles._folder_key("./packages/a/") == "packages/a"
     assert lockfiles._folder_key("") == lockfiles._folder_key(".") == "."
+
+
+# --- UNVAR-152: an npm alias is recorded as the package it names --------------------------------
+
+ALIAS_MANIFEST = json.dumps({"name": "t", "dependencies": {"my-alias": "npm:lodash@^3.0.0"}})
+ALIAS_LOCK = json.dumps({
+    "name": "t", "lockfileVersion": 3, "requires": True,
+    "packages": {
+        "": {"name": "t", "dependencies": {"my-alias": "npm:lodash@^3.0.0"}},
+        "node_modules/my-alias": {"name": "lodash", "version": "3.10.1"},
+    }})
+
+
+def test_an_npm_alias_is_recorded_as_the_real_package_and_resolves_direct(tmp_path):
+    deps, _, notes = _resolve(tmp_path, {"package.json": ALIAS_MANIFEST,
+                                         "package-lock.json": ALIAS_LOCK})
+    assert notes == []
+    assert [(d.name, d.version, d.direct, d.alias) for d in deps] == [
+        ("lodash", "3.10.1", True, "my-alias")]
+    assert deps[0].constraint == "^3.0.0"
+
+    from datetime import UTC, datetime
+    doc = cyclonedx_document("t", Dependencies(tool="t", dependencies=deps),
+                             timestamp=datetime.now(UTC))
+    (comp,) = doc["components"]
+    assert comp["purl"] == "pkg:npm/lodash@3.10.1"
+    assert {"name": "unvarnish:alias", "value": "my-alias"} in comp["properties"]
+
+
+def test_an_npm_alias_of_a_scoped_or_unversioned_package(tmp_path):
+    manifest = json.dumps({"dependencies": {"a": "npm:@acme/real@1.2.3", "b": "npm:left-pad",
+                                            "c": "^1.0.0"}})
+    deps, _, _ = _resolve(tmp_path, {"package.json": manifest})
+    assert [(d.name, d.constraint, d.alias) for d in deps] == [
+        ("@acme/real", "1.2.3", "a"), ("left-pad", None, "b"), ("c", "^1.0.0", None)]
+
+
+def test_an_npm_alias_spec_that_names_nothing_or_is_not_npm_stays_as_written(tmp_path):
+    manifest = json.dumps({"dependencies": {
+        "a": "npm:", "b": "npm:@", "c": "npm:@acme/real", "d": "git+https://h/org/x.git",
+        "e": "file:../x", "f": "npm:left-pad@~1.3.0"}})
+    deps, _, _ = _resolve(tmp_path, {"package.json": manifest})
+    assert [(d.name, d.constraint, d.alias) for d in deps] == [
+        ("a", "npm:", None), ("b", "npm:@", None), ("@acme/real", None, "c"),
+        ("d", "git+https://h/org/x.git", None), ("e", "file:../x", None),
+        ("left-pad", "~1.3.0", "f")]
+
+
+# A tool that declares lodash and an alias of an older lodash: each record takes the version
+# installed under its own name, never the other's, in every npm lockfile.
+BOTH_MANIFEST = json.dumps({"name": "t", "dependencies": {
+    "lodash": "^4.17.0", "my-alias": "npm:lodash@^3.0.0"}})
+BOTH_LOCKS = {
+    "package-lock.json": json.dumps({"name": "t", "lockfileVersion": 3, "packages": {
+        "": {"name": "t", "dependencies": {"lodash": "^4.17.0",
+                                           "my-alias": "npm:lodash@^3.0.0"}},
+        "node_modules/lodash": {"version": "4.17.21"},
+        "node_modules/my-alias": {"name": "lodash", "version": "3.10.1"}}}),
+    "pnpm-lock.yaml": """lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      lodash:
+        specifier: ^4.17.0
+        version: 4.17.21
+      my-alias:
+        specifier: npm:lodash@^3.0.0
+        version: lodash@3.10.1
+packages:
+  lodash@3.10.1:
+    resolution: {integrity: sha512-x}
+  lodash@4.17.21:
+    resolution: {integrity: sha512-y}
+""",
+    "yarn.lock": '''# yarn lockfile v1
+
+"my-alias@npm:lodash@^3.0.0":
+  version "3.10.1"
+
+lodash@^4.17.0:
+  version "4.17.21"
+''',
+}
+
+
+BOTH_LOCKS_OLDER = {
+    "package-lock.json v1": json.dumps({"name": "t", "lockfileVersion": 1, "dependencies": {
+        "lodash": {"version": "4.17.21"}, "my-alias": {"version": "npm:lodash@3.10.1"}}}),
+    "pnpm-lock.yaml v6": """lockfileVersion: '6.0'
+importers:
+  .:
+    dependencies:
+      lodash:
+        specifier: ^4.17.0
+        version: 4.17.21
+      my-alias:
+        specifier: npm:lodash@^3.0.0
+        version: /lodash@3.10.1
+packages:
+  /lodash@3.10.1:
+    resolution: {integrity: sha512-x}
+  /lodash@4.17.21:
+    resolution: {integrity: sha512-y}
+""",
+    "pnpm-lock.yaml v5": """lockfileVersion: 5.4
+specifiers:
+  lodash: ^4.17.0
+  my-alias: npm:lodash@^3.0.0
+dependencies:
+  lodash: 4.17.21
+  my-alias: /lodash/3.10.1
+packages:
+  /lodash/3.10.1:
+    resolution: {integrity: sha512-x}
+    dev: false
+  /lodash/4.17.21:
+    resolution: {integrity: sha512-y}
+    dev: false
+""",
+    "yarn.lock berry": """__metadata:
+  version: 8
+
+"lodash@npm:^4.17.0":
+  version: 4.17.21
+  resolution: "lodash@npm:4.17.21"
+
+"my-alias@npm:lodash@^3.0.0":
+  version: 3.10.1
+  resolution: "lodash@npm:3.10.1"
+
+"t@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "t@workspace:."
+  dependencies:
+    lodash: "npm:^4.17.0"
+    my-alias: "npm:lodash@^3.0.0"
+""",
+}
+
+
+@pytest.mark.parametrize("lock", sorted(BOTH_LOCKS) + sorted(BOTH_LOCKS_OLDER))
+def test_an_npm_alias_beside_the_package_it_names_resolves_each_to_its_own(tmp_path, lock):
+    text = BOTH_LOCKS.get(lock) or BOTH_LOCKS_OLDER[lock]
+    deps, _, notes = _resolve(tmp_path, {"package.json": BOTH_MANIFEST, lock.split()[0]: text})
+    assert notes == []
+    assert sorted((d.name, d.version, d.direct, d.alias or "") for d in deps) == [
+        ("lodash", "3.10.1", True, "my-alias"), ("lodash", "4.17.21", True, "")]
+
+
+@pytest.mark.parametrize("lock", ["package-lock.json v1", "pnpm-lock.yaml v5"])
+def test_an_older_lockfile_resolves_an_alias_alone_and_adds_no_record_named_after_it(
+        tmp_path, lock):
+    text = BOTH_LOCKS_OLDER[lock]
+    if lock.startswith("package-lock"):
+        text = json.dumps({"name": "t", "lockfileVersion": 1, "dependencies": {
+            "my-alias": {"version": "npm:lodash@3.10.1"}}})
+    else:
+        text = text.replace("  lodash: ^4.17.0\n", "").replace("  lodash: 4.17.21\n", "")
+    deps, _, _ = _resolve(tmp_path, {"package.json": ALIAS_MANIFEST, lock.split()[0]: text})
+    assert ("lodash", "3.10.1", True, "my-alias") in [
+        (d.name, d.version, d.direct, d.alias) for d in deps]
+    assert all(d.name == "lodash" and ":" not in (d.version or "") for d in deps)
+
+
+def test_an_alias_installed_under_no_known_name_stays_unresolved(tmp_path):
+    """Unresolved is better than another package's version: a v1 lock that lists only the
+    real package never resolves the alias to it."""
+    lock = json.dumps({"name": "t", "lockfileVersion": 1, "dependencies": {
+        "lodash": {"version": "4.17.21"}}})
+    deps, _, _ = _resolve(tmp_path, {"package.json": BOTH_MANIFEST, "package-lock.json": lock})
+    rows = {(d.name, d.version, d.alias) for d in deps if d.manifest == "package.json"}
+    assert rows == {("lodash", None, "my-alias"), ("lodash", "4.17.21", None)}
+
+
+def test_a_workspace_member_alias_does_not_take_another_members_plain_package(tmp_path):
+    """packages/a declares lodash 3.10.1; packages/b declares lodash 4 and an alias of 3.10.1.
+    Each record takes the entry its own folder installs under its own name."""
+    lock = """lockfileVersion: '9.0'
+importers:
+  .: {}
+  packages/a:
+    dependencies:
+      lodash:
+        specifier: ^3.0.0
+        version: 3.10.1
+  packages/b:
+    dependencies:
+      my-alias:
+        specifier: npm:lodash@^3.0.0
+        version: lodash@3.10.1
+      lodash:
+        specifier: ^4.17.0
+        version: 4.17.21
+packages:
+  lodash@3.10.1:
+    resolution: {integrity: sha512-x}
+  lodash@4.17.21:
+    resolution: {integrity: sha512-y}
+"""
+    deps, _, _ = _resolve(tmp_path, {
+        "package.json": json.dumps({"name": "r"}),
+        "packages/a/package.json": json.dumps({"name": "a", "dependencies": {"lodash": "^3.0.0"}}),
+        "packages/b/package.json": BOTH_MANIFEST, "pnpm-lock.yaml": lock})
+    assert sorted((d.manifest, d.version, d.direct, d.alias or "") for d in deps) == [
+        ("packages/a/package.json", "3.10.1", True, ""),
+        ("packages/b/package.json", "3.10.1", True, "my-alias"),
+        ("packages/b/package.json", "4.17.21", True, "")]
+
+
+def test_a_pnpm_alias_alone_is_direct_and_a_v5_peer_suffix_is_no_alias(tmp_path):
+    lock = BOTH_LOCKS["pnpm-lock.yaml"].replace(
+        "      lodash:\n        specifier: ^4.17.0\n        version: 4.17.21\n", "")
+    deps, _, _ = _resolve(tmp_path, {"package.json": ALIAS_MANIFEST, "pnpm-lock.yaml": lock})
+    assert [(d.name, d.version, d.direct, d.alias) for d in deps if d.manifest == "package.json"
+            ] == [("lodash", "3.10.1", True, "my-alias")]
+    assert lockfiles._pnpm_alias("@acme/real@1.2.3(react@18.0.0)", 9) == ("@acme/real", "1.2.3")
+    assert lockfiles._pnpm_alias("18.2.0_react@18.2.0", 0) is None
+    assert lockfiles._pnpm_alias("18.2.0(react@18.2.0)", 9) is None
+    assert lockfiles._pnpm_alias("lodash@3.10.1", 5) is None
+    assert lockfiles._pnpm_alias("link:../x", 9) is None
+    assert lockfiles._pnpm_alias("git@github.com:org/repo.git#abc", 9) is None
+    assert lockfiles._pnpm_alias("/@acme/real/1.2.3_react@18.0.0", 5) == ("@acme/real", "1.2.3")
+    assert lockfiles._pnpm_alias("4.17.21", 5) is None
+
+
+def test_a_v1_alias_without_a_version_resolves_nothing_but_its_nested_packages_are_read():
+    text = json.dumps({"lockfileVersion": 1, "dependencies": {
+        "my-alias": {"version": "npm:lodash", "dependencies": {"x": {"version": "1.0.0"}}}}})
+    assert [(e.name, e.version, e.direct) for e in lockfiles.parse_package_lock(text)] == [
+        ("x", "1.0.0", False)]

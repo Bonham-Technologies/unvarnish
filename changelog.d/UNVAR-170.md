@@ -1,0 +1,1 @@
+- unvarnish.tech: every page in the sitemap is checked to stand alone in search (its own canonical, no noindex, its own title and description) and to be reached from the home page by plain links; the raw demo report stays noindex and out of the sitemap, as UNVAR-160 ruled (UNVAR-170).

@@ -10,14 +10,18 @@ launch is a recorded walkthrough plus static sample output, with no live model c
 | `demo/index.html` | The walkthrough: a real run on OWASP NodeGoat, command by command |
 | `demo/nodegoat-findings.{md,html,pdf}` | The findings document that run wrote, and its HTML and PDF exports, unedited |
 | `docs/` | The user docs (UNVAR-165), generated from the repository's Markdown: never edit by hand (see Docs, below) |
-| `../scripts/build_site_docs.py` | The generator for `docs/` and its manifest of published sections |
+| `../scripts/build_site_docs.py` | The generator for `docs/` and `sitemap.xml`, with its manifest of published sections |
 | `site.css` | Styles, built on the Bonham Technologies design system (see Design, below) |
 | `fonts/` | Archivo and IBM Plex Mono (Latin subsets), self-hosted, with their SIL Open Font Licence texts |
 | `og-image.png` | Link-preview image (1200×630), drawn from the stripped-layers motif |
 | `favicon.svg`, `favicon.ico`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `site.webmanifest` | The mark and its icons, generated from `brand/`: never edit by hand (see Mark, below) |
 | `brand/` | The mark's one source drawing and the lock of what was generated from it; not served |
 | `../scripts/build_site_icons.py` | The generator for the mark's icons and manifest |
+| `404.html` | The not-found page Vercel serves, with status 404, for any path no file answers (see Not found, below) |
 | `robots.txt`, `sitemap.xml` | Crawling: the sitemap lists the pages, with no hand-typed dates |
+| `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, the `index.html` redirects, and the ignored-build step |
+
+| `robots.txt`, `sitemap.xml` | Crawling: the sitemap is generated, with each page's computed `lastmod` (see Search, below) |
 | `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, and the ignored-build step |
 | `.vercelignore` | Keeps this README and `brand/` off the deployed site |
 
@@ -99,8 +103,9 @@ drawing (out of scope for UNVAR-205).
    Pro (about $20 a month per seat).
 5. GitHub: require approval before workflows run for outside contributors; passkeys or 2FA on
    GitHub, Vercel and Porkbun.
-6. After the first deploy, check that `https://unvarnish.tech/README.md` returns 404
-   (`.vercelignore` keeps it off the site) and that the response headers match `vercel.json`.
+6. After the first deploy, check that `https://unvarnish.tech/README.md` answers 404 with
+   the site's own not-found page, not the README (`.vercelignore` keeps it off the site), and
+   that the response headers match `vercel.json`.
 
 ## Since launch
 
@@ -108,13 +113,59 @@ The repository went public on 2026-11-18 (UNVAR-37). The licence section and bot
 `https://github.com/Bonham-Technologies/unvarnish`, and
 `test_every_page_links_the_public_repository` keeps it that way.
 
+## Footer (UNVAR-164)
+
+Every page's footer carries a second line, `More from Bonham Technologies:`, linking Corelata,
+Coglossa and ESCAPE Suite (class `foot-more`). The docs pages take it from `FOOTER` in
+`scripts/build_site_docs.py`; rerun that script after editing it. The raw demo export has no
+footer. `test_footer_links_the_other_bonham_products` pins the three links and the footer's
+external hosts.
+
 ## Search (UNVAR-160)
+
+## Search (UNVAR-160, UNVAR-170, UNVAR-204)
 
 The three report files in `demo/` are the run's output unedited: the `.md` and `.pdf`
 duplicate the `.html`, and the `.html` has a generated title, no site header and links
 copied from NodeGoat's own report. `vercel.json` serves the `.md` and `.pdf` with
 `X-Robots-Tag: noindex` and the `.html` with `noindex, nofollow`, and `sitemap.xml` leaves
 them out. The walkthrough at `/demo/` is the indexed page and links to all three.
+
+## Not found and redirects (UNVAR-161)
+
+Each page has one URL, the slash form. `trailingSlash: true` sends `/demo` to `/demo/` (308),
+and two permanent redirects in `vercel.json` send `/index.html` to `/` and any
+`/<dir>/index.html` to `/<dir>/`. Files that are not index pages (the demo report, the
+sitemap, `robots.txt`, the icons) match no redirect. `vercel.json` has no rewrites or routes,
+so a path no file answers still gets status 404, and Vercel serves `404.html` as its body:
+`noindex`, no canonical, the usual header and footer, and links to the home page, the demo,
+the docs and the repository. It is served at whatever depth the mistyped path was, so every
+URL in it is root-absolute. `tests/test_site.py` checks the redirects against every
+`index.html` under `site/` and checks the page; the status codes themselves are only visible
+on a deploy:
+
+    curl -sI https://unvarnish.tech/index.html        # 308, location: /
+    curl -sI https://unvarnish.tech/demo/index.html   # 308, location: /demo/
+    curl -sI https://unvarnish.tech/no-such-page/     # 404, the branded page
+
+`sitemap.xml` is generated (UNVAR-170, UNVAR-204): `scripts/build_site_docs.py` writes the
+written pages (`WRITTEN` in the script: home, `/demo/`, the case study) and then the docs
+pages, each with a `<lastmod>`. Never type a date: a page's date is the UTC day the script
+first saw its current `<main>` content, and `scripts/site_lastmod.json` keeps that date with a
+sha256 of the content. The head, the header, the footer, the docs nav and whitespace are not
+content, so changing them moves no date. A pull request that changes what a page says in
+`<main>` reruns the script, which dates that page today:
+
+    uv run python scripts/build_site_docs.py           # also rewrites sitemap.xml and the lock
+    uv run python scripts/build_site_docs.py --check   # exit 1 if either is stale
+
+`--check` never reads the clock: it fails when a page's `<main>` no longer matches its hash
+in the lock, when the lock names a page the sitemap no longer has, or when `sitemap.xml`
+differs from the lock. It cannot tell a hand-edited date in the lock from a computed one, so
+never edit the lock by hand; after a merge conflict in it, keep either side of each
+conflicted line and rerun the script. A new hand-written page goes into `WRITTEN`, with its own
+canonical, title and description; `test_search_pages_stand_alone` checks every sitemap page
+for those, for no `noindex`, and for the links that reach it from the home page.
 
 ## Docs (UNVAR-165)
 
@@ -125,7 +176,7 @@ from named sections of `README.md`, `docs/site-kit.md`, `docs/operations.md` and
 carry. The site still has no build step: the output is committed.
 
     uv run python scripts/build_site_docs.py           # regenerate after editing a source
-    uv run python scripts/build_site_docs.py --check   # exit 1 if docs/ is stale
+    uv run python scripts/build_site_docs.py --check   # exit 1 if docs/ or the sitemap is stale
 
 `tests/test_site_docs.py` fails while the committed pages differ from what the sources
 produce, so an edit to a published section of those files must regenerate `docs/` in the
@@ -135,6 +186,17 @@ docs (`decisions.md`, `known-issues.md`, plans, research, autopilot rules) are n
 sources; a published sentence that links one, or a section the site does not publish, links
 the file on GitHub, and `test_every_page_links_the_public_repository` allows exactly those
 deep links on docs pages. Each page's title, description and summary live in the manifest.
+
+## Structured data and releases (UNVAR-163)
+
+The `SoftwareApplication` JSON-LD in `index.html` carries `softwareVersion`, which must equal
+`version` in `pyproject.toml`; `tests/test_site.py` fails otherwise and names the fix. So **every
+release PR edits `site/index.html`** (set `softwareVersion` to the new version), which makes it a
+`site/` PR and a Vercel deploy. The site shows the new version from that PR's merge, before the
+tag workflow publishes the release; `downloadUrl` points at `/releases/latest`, which keeps
+working in that window (it still serves the previous release). The gap is accepted. The block
+stays valid JSON and the page's only inline script. Checking it against schema.org's validator
+is manual; expect "valid" but no rich result, which also wants a rating or review.
 
 ## Refreshing the demo
 
