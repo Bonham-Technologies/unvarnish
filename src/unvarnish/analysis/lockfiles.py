@@ -34,7 +34,7 @@ import yaml
 from unvarnish.analysis.licences import normal_name
 from unvarnish.export.sbom import exact_version
 from unvarnish.scanners.hardcoded_infra import mask_userinfo
-from unvarnish.scanners.secrets import mask_spec
+from unvarnish.scanners.secrets import mask_spec, mask_spec_cut, may_hold_credential
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
 # A monorepo's lockfile can run to tens of megabytes; one over this is noted, not parsed.
@@ -320,10 +320,41 @@ def _pnpm_version(version: str) -> str:
     """A pnpm version as a key or an importer writes it, without its peer suffix. A URL or
     git spec (`https://user:password@host/x.tgz(react@18.2.0)`) is masked whole first
     (`mask_userinfo`, `mask_spec`), then cut at its "(" only: a password may hold "_" or
-    "(", which must never cut it into a part the masks no longer recognise."""
+    "(", which must never cut it into a part the masks no longer recognise. A version that
+    holds no credential before its first "(", where a well-formed peer suffix follows, is cut
+    there first (UNVAR-167): its peers (`18.2.0(b@file:../b)(c@file:../c)`) are no part of
+    it, and masked whole they read as an scp-style `user:password@host:path`."""
     if ":" not in version:
         return _strip_peers(version)
-    return mask_spec(mask_userinfo(version)).split("(", 1)[0]
+    head, paren, _ = version.partition("(")
+    if paren and not may_hold_credential(head) and _peer_suffix(version, len(head)):
+        return mask_spec(mask_userinfo(head))
+    return mask_spec_cut(mask_userinfo(version), "(")
+
+
+# where a pnpm peer group starts: "(" then a package name, scoped or not, then "@"
+PEER_GROUP_RE = re.compile(r"\((?:@[\w.~-]+/)?[\w.~-]+@")
+
+
+def _peer_suffix(version: str, start: int) -> bool:
+    """Whether `version[start:]` is a pnpm peer suffix as pnpm writes one: one or more
+    "(name@version)" groups, each balanced, a group's own peers nested inside it, with
+    nothing between or after them. One pass: each "(" is checked once."""
+    depth = 0
+    for i in range(start, len(version)):
+        c = version[i]
+        if c == "(":
+            if (depth == 0 and i > start and version[i - 1] != ")") or \
+                    not PEER_GROUP_RE.match(version, i):
+                return False
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+        elif depth == 0:
+            return False  # text outside every group
+    return depth == 0
 
 
 def _pnpm_key(key: str, major: int) -> tuple[str | None, str | None]:
@@ -345,9 +376,10 @@ def _pnpm_alias(version: str, major: int) -> tuple[str, str] | None:
     """An importer's version for an npm alias as (the package it names, its version):
     `lodash@3.10.1` or `@scope/real@1.0.0(peer@1)` (v6, v9), `/lodash/3.10.1` (v5). None for
     any other version: a plain one, its peers after it (`18.2.0_react@18.2.0`), or a URL,
-    git or link spec, which always holds a ':'."""
-    if ":" in version:
-        return None
+    git or link spec, which always holds a ':' before any peer suffix (a peer's own spec,
+    `(b@file:../b)`, may hold one too: UNVAR-167)."""
+    if ":" in (version if major and major < 6 else version.split("(", 1)[0]):
+        return None  # pnpm v5 writes its peers after "_", never in "(...)"
     if major and major < 6:
         if not version.startswith("/"):
             return None

@@ -98,9 +98,11 @@ def shown(value: str) -> str:
     """A spec or URL safe to print: each `scheme://` token of any scheme (git+ssh, svn, git
     and the rest, not only those `scrub_text` recognises) without its user, password, query,
     fragment or token-like path segments, each scheme-less git spec without its user and
-    password (`mask_spec`), then every recognised secret redacted."""
+    password (`mask_spec`, over the whole value once each URL is made safe: a password may
+    hold a space, UNVAR-167, and a mask must never swallow the "?" or "#" a URL is cut at),
+    then every recognised secret redacted."""
     tokens = value.strip().split()
-    return scrub_text(" ".join(safe_url(t) if "://" in t else mask_spec(t) for t in tokens))
+    return scrub_text(mask_spec(" ".join(safe_url(t) if "://" in t else t for t in tokens)))
 
 
 def _safe(value: str | None) -> str | None:

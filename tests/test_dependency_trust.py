@@ -1288,3 +1288,220 @@ def test_scp_style_specs_with_a_password_are_masked_whole(tmp_path):
     assert locked is not None and locked.version is None
     assert locked.constraint == "***@h.example:o/d.git"
     assert provenance.spec_kind("@scope/x@1", "npm") is None
+
+
+# --- UNVAR-167: pnpm peer suffixes with two file: specs, and multi-spec values ---------------
+
+# a peer suffix of two local specs: the ":" of the first and the "@" of the second once read
+# as an scp-style `user:password@host:path`, so the version was masked into garbage
+TWO_FILE_PEERS = "(b@file:../b)(c@file:../c)"
+
+
+def _pnpm_two_file_peers(major: int) -> str:
+    if major >= 9:
+        return ("lockfileVersion: '9.0'\n\nimporters:\n  .:\n    dependencies:\n"
+                "      react-dom:\n        specifier: ^18.2.0\n"
+                f"        version: 18.2.0{TWO_FILE_PEERS}\n"
+                "      a:\n        specifier: file:../a\n"
+                f"        version: file:../a{TWO_FILE_PEERS}\n\n"
+                "packages:\n\n  react-dom@18.2.0:\n    resolution: {integrity: sha512-x}\n"
+                "    requiresBuild: true\n\n"
+                "  a@file:../a:\n    resolution: {directory: ../a, type: directory}\n\n"
+                f"snapshots:\n\n  react-dom@18.2.0{TWO_FILE_PEERS}: {{}}\n\n"
+                f"  a@file:../a{TWO_FILE_PEERS}: {{}}\n")
+    return ("lockfileVersion: '6.0'\n\ndependencies:\n  react-dom:\n"
+            f"    specifier: ^18.2.0\n    version: 18.2.0{TWO_FILE_PEERS}\n\n"
+            f"packages:\n\n  /react-dom@18.2.0{TWO_FILE_PEERS}:\n"
+            "    resolution: {integrity: sha512-x}\n    requiresBuild: true\n    dev: false\n")
+
+
+@pytest.mark.parametrize("major", [6, 9])
+def test_a_pnpm_peer_suffix_of_two_file_specs_keeps_the_version_and_direct_flag(major):
+    from unvarnish.analysis import lockfiles
+
+    text = _pnpm_two_file_peers(major)
+    locked = lockfiles.parse_pnpm_lock(text)
+    assert [(e.name, e.version, e.constraint, e.direct, e.dev) for e in locked] == [
+        ("react-dom", "18.2.0", None, True, False)]  # the local package `a` is no record
+    entries = provenance._pnpm_lock(text)
+    assert [(e.name, e.version, e.direct, e.install_script) for e in entries] == [
+        ("react-dom", "18.2.0", True, True)]
+
+
+def test_a_pnpm_key_or_version_with_two_file_peers_is_cut_at_its_peer_suffix():
+    from unvarnish.analysis import lockfiles
+
+    assert lockfiles._pnpm_key(f"a@file:../a{TWO_FILE_PEERS}", 9) == ("a", "file:../a")
+    assert lockfiles._pnpm_key(f"/react-dom@18.2.0{TWO_FILE_PEERS}", 6) == (
+        "react-dom", "18.2.0")
+    assert lockfiles._pnpm_key("x@1.0.0(b@file:../b(d@file:../d))(c@file:../c)", 9) == (
+        "x", "1.0.0")  # a peer's own peers nest inside its group
+    assert lockfiles._pnpm_version(f"18.2.0{TWO_FILE_PEERS}") == "18.2.0"
+    assert lockfiles._pnpm_version(f"file:../a{TWO_FILE_PEERS}") == "file:../a"
+    assert lockfiles._pnpm_version(f"link:../a{TWO_FILE_PEERS}") == "link:../a"
+    assert lockfiles._pnpm_alias(f"@acme/real@1.2.3{TWO_FILE_PEERS}", 9) == (
+        "@acme/real", "1.2.3")
+    # a spec that can hold a credential is still masked whole before it is cut
+    assert lockfiles._pnpm_version(
+        f"https://ci:{PART_C}({PART_D}@h.example/x.tgz{TWO_FILE_PEERS}") == \
+        "https://***@h.example/x.tgz"
+    assert lockfiles._pnpm_version(f"github:u:{PART_C}({PART_D}@org/r#abc") == \
+        "github:***@org/r#abc"
+    assert lockfiles._pnpm_version(f"u:{PART_C}({PART_D}@h.example:o/r") == \
+        "***@h.example:o/r"
+
+
+@pytest.mark.parametrize("value, masked", [
+    # read as one spec, a value that starts with a git or scp spec hides up to its last "@",
+    # as it did before UNVAR-167: the first spec's repository goes with it
+    (f"github:u:{PART_A}@o/r github:u:{PART_B}@o/s", "github:***@o/s"),
+    (f"github:u:{PART_A}@o/r || github:u:{PART_B}@o/s", "github:***@o/s"),
+    (f"git:{PART_A}@h.example:o/r git:{PART_B}@h.example:o/s", "git:***@h.example:o/s"),
+    (f"u:{PART_A}@h.example:o/r\tv:{PART_B}@h.example:o/s", "***@h.example:o/s"),
+    (f"^1.0.0 || u:{PART_A}@h.example:o/r", "***@h.example:o/r"),
+    (f"^1.0.0 || github:u:{PART_A}@o/r || github:u:{PART_B}@o/s",
+     "^1.0.0 || github:***@o/r || github:***@o/s"),
+    (f"^1.0.0||github:u:{PART_A}@o/r", "^1.0.0||github:***@o/r"),
+    (f"github:u:{PART_A}@o/r||^2.0.0", "github:***@o/r||^2.0.0"),
+    (f"https://u:{PART_A}@h.example/a.tgz || github:u:{PART_B}@o/r",
+     "https://***@h.example/a.tgz || github:***@o/r"),
+    (f"github:u:{PART_A}@o/r  https://u:{PART_B}@h.example/a.tgz",
+     "github:***@o/r  https://***@h.example/a.tgz"),
+    ("^1.0.0 || ^2.0.0", "^1.0.0 || ^2.0.0"),
+    ("npm:a@1 || git@h.example:o/r.git", "npm:a@1 || git@h.example:o/r.git"),
+])
+def test_every_spec_of_a_multi_spec_value_is_masked(value, masked):
+    from unvarnish.scanners.secrets import mask_spec, mask_userinfo
+
+    assert mask_spec(mask_userinfo(value)) == masked
+
+
+@pytest.mark.parametrize("value", [
+    f"github:u:{PART_A}@o/r||github:u:{PART_B}@o/s",  # both, with no space at the "||"
+    f"github:u:{PART_A}||{PART_B}@o/r",  # a password holding "||" stays hidden whole
+    f"u:{PART_A}||{PART_B}@h.example:o/r",
+    f"^1||u:{PART_A}||{PART_B}@h.example:o/r || ^2",
+    f"u:{PART_A} {PART_B}@h.example:o/r",  # a password holding a space stays hidden whole
+    f"^1.0.0 || github:u:{PART_A}\t{PART_B}@o/r",
+    f"git:{PART_A} x {PART_B}@h.example:o/r",
+    f"github:o/r github:u:{PART_A}@o/s",  # a spec with no "@" may join the next: hidden too
+])
+def test_a_password_holding_a_space_or_a_bare_double_bar_never_shows(value):
+    from unvarnish.scanners.secrets import mask_spec
+
+    shown = mask_spec(value)
+    assert PART_A not in shown and PART_B not in shown
+    assert provenance.shown(value).count(PART_A) == 0
+
+
+@pytest.mark.parametrize("value", [
+    # a credential-capable word with no "@" joined to the next spec never unmasks that spec
+    f"https://h.example/a.tgz github:u:{PART_A}@o/r",
+    f"git+ssh://h.example/x u:{PART_A}@h.example:o/r",
+    f"file:a:b u:{PART_A}@h.example:o/r",
+    f"https://h.example/a.tgz ^1 || github:u:{PART_A}@o/r",
+    # a password holding an "@" then a space stays hidden whole, as it was before UNVAR-167
+    f"github:u:x@{PART_A} {PART_B}@o/r",
+    f"u:x@{PART_A} {PART_B}@h.example:o/r",
+    f"github:u:x@{PART_A} y {PART_B}@o/r",
+])
+def test_no_credential_shows_where_one_spec_runs_into_the_next(value):
+    from unvarnish.scanners.secrets import mask_spec, mask_userinfo
+
+    for shown in (mask_spec(mask_userinfo(value)), provenance.shown(value)):
+        assert PART_A not in shown and PART_B not in shown, shown
+
+
+@pytest.mark.parametrize("value, masked", [
+    # whatever the value read as one spec hid before UNVAR-167 is still hidden
+    (f"github:u:p@{PART_A} || word@o/r", "github:***@o/r"),
+    (f"github:u:p@{PART_A} git@h:o/r", "github:***@h:o/r"),
+    (f"github:u:p@{PART_A} x:y@h:r", "github:***@h:r"),
+    (f"my {PART_A}:x@h.example:o/r", "***@h.example:o/r"),
+    (f"git@{PART_A} || x@1", "***@1"),
+    # a password holding a space after a bare "||"
+    (f"^1||github:u:{PART_A} {PART_B}@o/r", "^1||github:***@o/r"),
+    (f"^1||github:u:pa@{PART_A} {PART_B}@o/r", "^1||github:***@o/r"),
+])
+def test_what_a_value_read_as_one_spec_hid_stays_hidden(value, masked):
+    from unvarnish.scanners.secrets import mask_spec, mask_userinfo
+
+    assert mask_spec(mask_userinfo(value)) == masked
+    shown = provenance.shown(value)
+    assert PART_A not in shown and PART_B not in shown, shown
+
+
+def test_a_pnpm_version_is_cut_early_only_before_a_well_formed_peer_suffix():
+    from unvarnish.analysis import lockfiles
+
+    # "(" then no package name: not a peer suffix, so masked whole as before UNVAR-167
+    assert PART_A not in lockfiles._pnpm_version(f"{PART_A}(x:y@h.example:o/r")
+    assert PART_A not in lockfiles._pnpm_version(f"{PART_A}(x:y@h.example:o/r)")
+    assert lockfiles._pnpm_version(
+        f"github:u:p@{PART_A} word@o/r{TWO_FILE_PEERS}") == "github:***@file:../c)"
+    assert lockfiles._pnpm_version("1.0.0(@types/node@20.1.0)(b@file:../b)") == "1.0.0"
+
+
+@pytest.mark.parametrize("version", [
+    f" git:(@{PART_A}",  # a wider mask that swallows the "(" never moves the cut past it
+    f"x gitlab:(@{PART_A}",
+    f"(u:@{PART_A}git:: || git@",
+    f" git@(npm:{PART_B}@{PART_A}",
+])
+def test_a_pnpm_version_is_never_cut_later_than_before(version):
+    from unvarnish.analysis import lockfiles
+
+    shown = lockfiles._pnpm_version(version)
+    assert PART_A not in shown and PART_B not in shown, shown
+
+
+def test_a_url_is_made_safe_before_a_spec_mask_can_swallow_its_fragment():
+    shown = provenance.shown(f"git+@_github:#git@||{PART_A}h:https://^1.0.0")
+    assert PART_A not in shown, shown
+
+
+def test_a_v5_alias_never_reads_a_paren_as_a_peer_suffix():
+    from unvarnish.analysis import lockfiles
+
+    assert lockfiles._pnpm_alias("/react@18.2.0(b@file:../b)", 5) is None
+    assert lockfiles._pnpm_alias("/react/18.2.0", 5) == ("react", "18.2.0")
+
+
+def test_masking_a_line_of_ten_thousand_specs_is_linear():
+    """Compared, not timed against a bound (UNVAR-97, UNVAR-207): masking n and 4n specs on
+    one line, best of five each, grows about 4x when linear and about 16x when quadratic."""
+    from unvarnish.analysis import lockfiles
+    from unvarnish.scanners.secrets import mask_spec, mask_userinfo
+
+    def spec(i: int) -> str:
+        if i % 3 == 0:
+            return f"github:u:p{i}@o/r{i}||u:q{i}@h.example:o/s{i}"
+        return f"https://u:p{i}@h.example/a{i}.tgz" if i % 3 == 1 else f"^{i}.0.0"
+
+    def line(n: int) -> tuple[str, str]:
+        specs = (spec(i) for i in range(n))
+        peers = "".join(f"(b{i}@file:../b{i})" for i in range(n))
+        tail = " ".join(f"u:w{i}" for i in range(n))  # words with no "@" after the last one
+        return (" || ".join(specs) + " " + "||".join(f"git:t{i}@h:o" for i in range(n))
+                + " " + tail, peers)
+
+    def cost(n: int) -> float:
+        value, peers = line(n)
+        best = float("inf")
+        for _ in range(5):
+            started = time.perf_counter()
+            shown = mask_spec(mask_userinfo(value))
+            version = lockfiles._pnpm_version("18.2.0" + peers)
+            best = min(best, time.perf_counter() - started)
+        assert "p1@" not in shown and "q0@" not in shown and "t5@" not in shown
+        assert version == "18.2.0"
+        return best
+
+    small, large = cost(2_500), cost(10_000)
+    assert large / small < 9, f"n: {small:.4f} s, 4n: {large:.4f} s"
+
+
+def test_an_inventory_from_before_multi_spec_masking_reruns_once():
+    from unvarnish.phases import inventory
+
+    assert "multi-spec" in inventory.DEPENDENCY_RECORDS
