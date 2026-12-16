@@ -1,0 +1,1 @@
+- unvarnish.tech now sends /index.html and every /<dir>/index.html to its slash URL with a permanent redirect, so each page has one URL, and an unknown path gets a branded, noindex not-found page (still with status 404) linking the home page, demo, docs and GitHub repository in place of Vercel's plain-text NOT_FOUND (UNVAR-161)

@@ -17,8 +17,9 @@ launch is a recorded walkthrough plus static sample output, with no live model c
 | `favicon.svg`, `favicon.ico`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `site.webmanifest` | The mark and its icons, generated from `brand/`: never edit by hand (see Mark, below) |
 | `brand/` | The mark's one source drawing and the lock of what was generated from it; not served |
 | `../scripts/build_site_icons.py` | The generator for the mark's icons and manifest |
+| `404.html` | The not-found page Vercel serves, with status 404, for any path no file answers (see Not found, below) |
 | `robots.txt`, `sitemap.xml` | Crawling: the sitemap lists the pages, with no hand-typed dates |
-| `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, and the ignored-build step |
+| `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, the `index.html` redirects, and the ignored-build step |
 | `.vercelignore` | Keeps this README and `brand/` off the deployed site |
 
 ## Design (UNVAR-74)
@@ -99,8 +100,9 @@ drawing (out of scope for UNVAR-205).
    Pro (about $20 a month per seat).
 5. GitHub: require approval before workflows run for outside contributors; passkeys or 2FA on
    GitHub, Vercel and Porkbun.
-6. After the first deploy, check that `https://unvarnish.tech/README.md` returns 404
-   (`.vercelignore` keeps it off the site) and that the response headers match `vercel.json`.
+6. After the first deploy, check that `https://unvarnish.tech/README.md` answers 404 with
+   the site's own not-found page, not the README (`.vercelignore` keeps it off the site), and
+   that the response headers match `vercel.json`.
 
 ## Since launch
 
@@ -115,6 +117,23 @@ duplicate the `.html`, and the `.html` has a generated title, no site header and
 copied from NodeGoat's own report. `vercel.json` serves the `.md` and `.pdf` with
 `X-Robots-Tag: noindex` and the `.html` with `noindex, nofollow`, and `sitemap.xml` leaves
 them out. The walkthrough at `/demo/` is the indexed page and links to all three.
+
+## Not found and redirects (UNVAR-161)
+
+Each page has one URL, the slash form. `trailingSlash: true` sends `/demo` to `/demo/` (308),
+and two permanent redirects in `vercel.json` send `/index.html` to `/` and any
+`/<dir>/index.html` to `/<dir>/`. Files that are not index pages (the demo report, the
+sitemap, `robots.txt`, the icons) match no redirect. `vercel.json` has no rewrites or routes,
+so a path no file answers still gets status 404, and Vercel serves `404.html` as its body:
+`noindex`, no canonical, the usual header and footer, and links to the home page, the demo,
+the docs and the repository. It is served at whatever depth the mistyped path was, so every
+URL in it is root-absolute. `tests/test_site.py` checks the redirects against every
+`index.html` under `site/` and checks the page; the status codes themselves are only visible
+on a deploy:
+
+    curl -sI https://unvarnish.tech/index.html        # 308, location: /
+    curl -sI https://unvarnish.tech/demo/index.html   # 308, location: /demo/
+    curl -sI https://unvarnish.tech/no-such-page/     # 404, the branded page
 
 ## Docs (UNVAR-165)
 
