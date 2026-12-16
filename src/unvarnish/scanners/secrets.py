@@ -1183,23 +1183,48 @@ def mask_spec(value: str, mask: str = "***") -> str:
     a URL included, is returned as it is.
 
     A value of several specs (UNVAR-167), joined by whitespace or "||", has each spec masked
-    on its own, so a range or URL in front of a spec never hides that spec's credential. A
-    password may hold a space or "||": a word that may hold a credential is masked together
-    with the words after it up to the next one with an "@", and on through the words after
-    that which start no spec of their own (`github:u:p@q r@org/repo`), and a word holding
-    "||" is masked both as one spec and as each of its parts. A joined run hides what it
-    hides read as one spec and what each of its words hides on its own."""
+    on its own as well, so a range or URL in front of a spec never hides that spec's
+    credential. A password may hold a space or "||": a word that may hold a credential is
+    masked together with the words after it up to the next one with an "@", and on through
+    the words after that which start no spec of their own (`github:u:p@q r@org/repo`). The
+    result hides the union of what the whole value read as one spec hides, what each joined
+    run hides (read as one spec and as its "||" parts) and what each word hides alone, so
+    it never shows what the whole value masked before UNVAR-167 hid."""
     if "@" not in value:
         return value
+    return _apply_spans(value, _spec_spans(value), mask)
+
+
+def mask_spec_cut(value: str, cut: str, mask: str = "***") -> str:
+    """`mask_spec(value)` cut at its first `cut` character that is not masked, and never
+    later than the first one the value read as one spec leaves (UNVAR-134's rule: a password
+    may hold `cut`, so the value is masked before it is cut). A wider mask (UNVAR-167) that
+    swallows that character never lets the text after it show."""
+    whole = _spec_secret(value) if "@" in value else None
+    pos = value.find(cut)
+    if whole and whole[0] <= pos < whole[1]:
+        pos = value.find(cut, whole[1])
+    if pos < 0:
+        pos = len(value)
+    spans = [(s, min(e, pos)) for s, e in _spec_spans(value) if s < pos] if "@" in value \
+        else []
+    return _apply_spans(value[:pos], spans, mask).split(cut, 1)[0]
+
+
+def _spec_spans(value: str) -> list[tuple[int, int]]:
+    """The spans of `value` that `mask_spec` hides (one pass)."""
     if not any(c.isspace() for c in value):
-        return _apply_spans(value, _token_spans(value), mask)
+        return _token_spans(value)
+    spans = [s for s in [_spec_secret(value)] if s]  # the whole value read as one spec
     words = re.split(r"(\s+)", value)  # words at even places, the whitespace between them
     n = len(words)
-    spans = [_token_spans(w) if "@" in w else [] for w in words]
+    starts_at = [0] * n  # where each word starts in `value`
+    for i in range(1, n):
+        starts_at[i] = starts_at[i - 1] + len(words[i - 1])
+    own = [_token_spans(w, starts_at[i]) if "@" in w else [] for i, w in enumerate(words)]
     # a word that starts a spec of its own: a run never joins one after its first "@"
-    starts = [bool(spans[i]) or words[i] == "||" or "://" in words[i]
-              or words[i].lower().startswith(GIT_SPEC_PREFIXES)
-              for i in range(n)]
+    starts = [bool(own[i]) or words[i] == "||" or "://" in words[i]
+              or words[i].lower().startswith(GIT_SPEC_PREFIXES) for i in range(n)]
     # from the end, the next word holding an "@" and the next start at or after each even
     # place; from the front, the last word holding an "@" at or before it: one pass each
     next_at, next_start = [n] * (n + 2), [n] * (n + 2)
@@ -1209,29 +1234,22 @@ def mask_spec(value: str, mask: str = "***") -> str:
     prev_at = [-1] * n
     for i in range(0, n, 2):
         prev_at[i] = i if "@" in words[i] else (prev_at[i - 2] if i else -1)
-    out, i = [], 0
+    i = 0
     while i < n:
+        spans += own[i]
         last = i
         if words[i] and may_hold_credential(words[i]) and next_at[i] < n:
             last = next_at[i]
             stop = next_start[last + 2] if last + 2 < n else n
             end = stop - 2 if stop < n else n - 1  # the last word before the next start
             last = max(last, prev_at[end])
-        if last == i:
-            out.append(_apply_spans(words[i], spans[i], mask))
-        else:
-            group, offset, group_spans = [], 0, []
-            for j in range(i, last + 1):
-                group_spans += [(offset + s, offset + e) for s, e in spans[j]]
-                group.append(words[j])
-                offset += len(words[j])
-            text = "".join(group)
-            group_spans += [s for s in [_spec_secret(text)] if s]
-            out.append(_apply_spans(text, group_spans, mask))
-        if last + 1 < n:
-            out.append(words[last + 1])
+        if last > i:
+            for j in range(i + 2, last + 1, 2):
+                spans += own[j]
+            run = value[starts_at[i]:starts_at[last] + len(words[last])]
+            spans += _token_spans(run, starts_at[i])
         i = last + 2
-    return "".join(out)
+    return spans
 
 
 def fingerprint(raw: str) -> str:

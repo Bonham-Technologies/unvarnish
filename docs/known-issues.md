@@ -427,12 +427,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `dependsOn`, so it waits for its own ticket.
 - [UNVAR-104] A truncated YAML or Gemfile.lock that still parses is read as far as it goes;
   only a file that fails to parse, or an entry without a version, falls back with a note.
-- [UNVAR-167] Two git specs joined by a bare `||` (no spaces), or a git spec with no `@`
-  before another word with one, show as one masked spec (`github:***@o/s`), and a pnpm git
-  spec with a peer suffix of two `file:` specs (`github:org/repo(b@file:../b)(c@file:../c)`)
-  still shows a garbled version: both stay masked whole, since a password may hold a space,
-  `||` or `(` (docs/decisions.md). A password holding a space then a word that starts a spec
-  of its own (a git prefix, a URL, `||`, or a credential of its own) is read as two specs.
+- [UNVAR-167] A value that starts with a git or scp spec is masked up to its last `@`, as
+  before UNVAR-167, so two specs there show as one (`github:***@o/s`) and lose the first
+  one's repository; so do a git spec with no `@` before a word with one, and two git specs
+  joined by a bare `||`. A pnpm git spec with a peer suffix of two `file:` specs
+  (`github:org/repo(b@file:../b)(c@file:../c)`) still shows a garbled version. All stay
+  masked, since a password may hold a space, `||` or `(` (docs/decisions.md).
 - [UNVAR-93] Licence findings cover dev-only packages from a lockfile too, which are not
   distributed with the tool; the finding lists them by name for the consultant to judge.
 - [UNVAR-93] Licence identifiers match exactly (case aside): an allowlist with `GPL-3.0-only`

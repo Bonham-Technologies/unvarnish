@@ -1352,13 +1352,15 @@ def test_a_pnpm_key_or_version_with_two_file_peers_is_cut_at_its_peer_suffix():
 
 
 @pytest.mark.parametrize("value, masked", [
-    (f"github:u:{PART_A}@o/r github:u:{PART_B}@o/s", "github:***@o/r github:***@o/s"),
-    (f"github:u:{PART_A}@o/r || github:u:{PART_B}@o/s", "github:***@o/r || github:***@o/s"),
-    (f"git:{PART_A}@h.example:o/r git:{PART_B}@h.example:o/s",
-     "git:***@h.example:o/r git:***@h.example:o/s"),
-    (f"u:{PART_A}@h.example:o/r\tv:{PART_B}@h.example:o/s",
-     "***@h.example:o/r\t***@h.example:o/s"),
-    (f"^1.0.0 || u:{PART_A}@h.example:o/r", "^1.0.0 || ***@h.example:o/r"),
+    # read as one spec, a value that starts with a git or scp spec hides up to its last "@",
+    # as it did before UNVAR-167: the first spec's repository goes with it
+    (f"github:u:{PART_A}@o/r github:u:{PART_B}@o/s", "github:***@o/s"),
+    (f"github:u:{PART_A}@o/r || github:u:{PART_B}@o/s", "github:***@o/s"),
+    (f"git:{PART_A}@h.example:o/r git:{PART_B}@h.example:o/s", "git:***@h.example:o/s"),
+    (f"u:{PART_A}@h.example:o/r\tv:{PART_B}@h.example:o/s", "***@h.example:o/s"),
+    (f"^1.0.0 || u:{PART_A}@h.example:o/r", "***@h.example:o/r"),
+    (f"^1.0.0 || github:u:{PART_A}@o/r || github:u:{PART_B}@o/s",
+     "^1.0.0 || github:***@o/r || github:***@o/s"),
     (f"^1.0.0||github:u:{PART_A}@o/r", "^1.0.0||github:***@o/r"),
     (f"github:u:{PART_A}@o/r||^2.0.0", "github:***@o/r||^2.0.0"),
     (f"https://u:{PART_A}@h.example/a.tgz || github:u:{PART_B}@o/r",
@@ -1408,6 +1410,61 @@ def test_no_credential_shows_where_one_spec_runs_into_the_next(value):
 
     for shown in (mask_spec(mask_userinfo(value)), provenance.shown(value)):
         assert PART_A not in shown and PART_B not in shown, shown
+
+
+@pytest.mark.parametrize("value, masked", [
+    # whatever the value read as one spec hid before UNVAR-167 is still hidden
+    (f"github:u:p@{PART_A} || word@o/r", "github:***@o/r"),
+    (f"github:u:p@{PART_A} git@h:o/r", "github:***@h:o/r"),
+    (f"github:u:p@{PART_A} x:y@h:r", "github:***@h:r"),
+    (f"my {PART_A}:x@h.example:o/r", "***@h.example:o/r"),
+    (f"git@{PART_A} || x@1", "***@1"),
+    # a password holding a space after a bare "||"
+    (f"^1||github:u:{PART_A} {PART_B}@o/r", "^1||github:***@o/r"),
+    (f"^1||github:u:pa@{PART_A} {PART_B}@o/r", "^1||github:***@o/r"),
+])
+def test_what_a_value_read_as_one_spec_hid_stays_hidden(value, masked):
+    from unvarnish.scanners.secrets import mask_spec, mask_userinfo
+
+    assert mask_spec(mask_userinfo(value)) == masked
+    shown = provenance.shown(value)
+    assert PART_A not in shown and PART_B not in shown, shown
+
+
+def test_a_pnpm_version_is_cut_early_only_before_a_well_formed_peer_suffix():
+    from unvarnish.analysis import lockfiles
+
+    # "(" then no package name: not a peer suffix, so masked whole as before UNVAR-167
+    assert PART_A not in lockfiles._pnpm_version(f"{PART_A}(x:y@h.example:o/r")
+    assert PART_A not in lockfiles._pnpm_version(f"{PART_A}(x:y@h.example:o/r)")
+    assert lockfiles._pnpm_version(
+        f"github:u:p@{PART_A} word@o/r{TWO_FILE_PEERS}") == "github:***@file:../c)"
+    assert lockfiles._pnpm_version("1.0.0(@types/node@20.1.0)(b@file:../b)") == "1.0.0"
+
+
+@pytest.mark.parametrize("version", [
+    f" git:(@{PART_A}",  # a wider mask that swallows the "(" never moves the cut past it
+    f"x gitlab:(@{PART_A}",
+    f"(u:@{PART_A}git:: || git@",
+    f" git@(npm:{PART_B}@{PART_A}",
+])
+def test_a_pnpm_version_is_never_cut_later_than_before(version):
+    from unvarnish.analysis import lockfiles
+
+    shown = lockfiles._pnpm_version(version)
+    assert PART_A not in shown and PART_B not in shown, shown
+
+
+def test_a_url_is_made_safe_before_a_spec_mask_can_swallow_its_fragment():
+    shown = provenance.shown(f"git+@_github:#git@||{PART_A}h:https://^1.0.0")
+    assert PART_A not in shown, shown
+
+
+def test_a_v5_alias_never_reads_a_paren_as_a_peer_suffix():
+    from unvarnish.analysis import lockfiles
+
+    assert lockfiles._pnpm_alias("/react@18.2.0(b@file:../b)", 5) is None
+    assert lockfiles._pnpm_alias("/react/18.2.0", 5) == ("react", "18.2.0")
 
 
 def test_masking_a_line_of_ten_thousand_specs_is_linear():
