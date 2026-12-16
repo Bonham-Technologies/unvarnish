@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from functools import cache
 from importlib import resources
 
 from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
-from unvarnish.model.structured import strict_schema
+from unvarnish.model.structured import prompt_schema, strict_schema
 from unvarnish.schemas.analysis import Unit, UnitExtraction
 from unvarnish.schemas.finding import Category, Severity
 
-PROMPT_VERSION = "2026-12-09.1"  # bump whenever the system prompt or unit message changes
+PROMPT_VERSION = "2026-12-15.1"  # bump whenever the system prompt or unit message changes
 NEIGHBOURHOOD_MAX = 8
 NEIGHBOURHOOD_CHARS = 200
 ROUTE_NOTE = (
@@ -40,7 +39,7 @@ def build_system_prompt(categories: tuple[str, ...] | None = None) -> str:
     )
     cats = ", ".join(categories or tuple(c.value for c in Category))
     sevs = ", ".join(s.value for s in Severity)
-    schema = json.dumps(strict_schema(UnitExtraction), indent=1, sort_keys=True)
+    schema = prompt_schema(strict_schema(UnitExtraction))
     return (template.replace("{{CATEGORIES}}", cats).replace("{{SEVERITIES}}", sevs)
             .replace("{{EFFORT}}", EFFORT_GUIDE).replace("{{SCHEMA}}", schema))
 

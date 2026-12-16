@@ -602,6 +602,33 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   wrong:* the pack renames that environment variable or the `prefetch` API in a later major,
   and the image falls back to first-use downloads; `grammars status` in the site-kit check
   and the CI fetch step would fail on it.
+  **Superseded 2026-12-15 (UNVAR-203, Dependabot #173): pack 2.x, `>=2.2,<3`.** 2.0 replaced
+  the module functions with a `Pack` handle, as this entry's cost foresaw. Each call builds
+  `Pack.default()`, because 2.x's Python `Pack` is unsendable: one used from another thread
+  raises pyo3's PanicException, a BaseException the loader's `except Exception` misses, so a
+  shared pack would crash parallel inventory (a test loads 8 grammars in 8 threads). Building
+  one costs microseconds; parsers stay cached per thread and are py-tree-sitter `Parser`s
+  built from `Pack.language()`, so the walks are unchanged. `grammars status`, `doctor` and
+  `grammar_cached` (the inventory's freshness check) use `language_cache_only`, so a grammar
+  counts only when it loads past the pack's digest check: they never download, and they remove
+  a grammar file that fails its digest when the cache is writable. That also settles the next
+  entry's "on disk is not loads" cost. `grammars fetch --dir` sets
+  `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` for the fetch and restores it after, rather than using
+  `pack_with_config`: a non-default cache is trusted only through the default root, which runs
+  reach through that variable, so fetch and load agree. The floor is 2.2 because the code needs
+  `Pack` (1.x lacks it) and 2.0 and 2.1 lack the GHSA-2r66-mx56-cpj6 fixes (a repository's
+  `language-pack.toml` could redirect the cache; unanchored digests), which matter for a tool
+  run inside client code; `<3` because the pack breaks its Python API in majors.
+  `DownloadManager.install_from_dir`, suggested for the air-gapped kit, exists only in the Rust
+  crate (not in 2.1.1's or 2.2.0's Python module), so the kit keeps baking grammars into the
+  image; the Dockerfile's bundle clean-up glob already matches `v2.2.0/bundles`. 2.1+ wheels
+  are `manylinux_2_38` and `macosx_15_0_arm64` only, so native installs on Intel Macs and
+  Linux below glibc 2.38 move to the Docker image (README, FAQ). *Cost if wrong:* a user
+  pinned to 2.0 or 2.1 must upgrade; a later 2.x that tightens how the variable's root is
+  trusted breaks `grammars fetch --dir` followed by a move; concurrent first-use downloads
+  from several threads on a native install that never ran `grammars fetch` are untested (each
+  thread builds its own pack and the pack's `.download.lock` is the only guard); rollback is
+  reverting the change, whose old `v1.29.0/` cache is reused untouched.
 - **A missing grammar is a note, not a failure (UNVAR-45).** The run still finishes with line
   counts; the warning is logged once per language per process, the census records
   `grammars_unavailable` and a note per language, and the findings document lists the notes
@@ -2748,7 +2775,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   root.
 - **SARIF keeps a dismissed finding as a result with a `suppressions` entry** (kind
   `external`, status `accepted`, the reason as justification), so code scanning shows it as
-  dismissed instead of reopening it on the next upload; **CSV lists it last with a `Triage`
+  dismissed instead of reopening it on the next upload; in a run with any dismissed result every
+  other result carries `suppressions: []`, because SARIF 2.1.0 §3.27.23 allows all or none
+  (UNVAR-214), and a run with none omits the property; **CSV lists it last with a `Triage`
   cell saying so**, and `Triage` is the last column so existing column mappings still hold.
   *Cost if wrong:* a CSV import that files every row also files the dismissed ones; the
   operations guide says to filter them.
@@ -4120,6 +4149,7 @@ buried.
   setting it would save those tokens but change the cache key of every prompt-mode rollup
   request (on-prem servers without `json_schema` included), so it is left for its own change.
   *Cost if wrong:* about 1,500 input tokens per tool rollup, as the fallback already paid.
+  UNVAR-211 made that change: prompt-mode requests now show the schema once (below).
 - **The prose log line counts every call of a block.** After a render batch, the first call
   for a block is answered from the response cache with no tokens; when the reply misstates a
   count, the rewrite (UNVAR-94) is an ordinary call. The DEBUG line printed the first call's
@@ -4290,6 +4320,107 @@ buried.
   standard fields never sees the note. Note: §3.27.23 also says a run's results' `suppressions`
   are all null or all non-null, which the dismissals' suppressions (UNVAR-132) already do not
   meet; this change adds no suppression, so it neither fixes nor worsens that.
+
+## JSON-in-prompt requests show the schema once (UNVAR-211)
+
+- **The system template keeps the schema; the JSON-in-prompt suffix drops it.** Every
+  structured system prompt (extract, the three rollups, verify, the three compare prompts,
+  ask) already shows its schema through `{{SCHEMA}}`, where the instructions around it refer
+  to it. In prompt mode `structured.py` used to append `JSON_IN_PROMPT_SUFFIX` and the schema
+  again (about 1,500 input tokens per rollup request); now, when the system already shows the
+  schema, it appends `JSON_IN_PROMPT_SHORT` ("the schema above"), as ask mode always did.
+  Keeping the template's copy leaves native structured-output requests byte for byte as they
+  were, so their response cache keys (Anthropic's included) do not move; dropping the
+  template's copy instead would have changed every native request. *Cost if wrong:* a model
+  that followed the schema better when it sat at the very end of the prompt validates less
+  often on the first attempt and spends a retry or a repair call; prompt-mode cached replies
+  (extract, rollups, verify, compare; not ask) are asked once more after the upgrade.
+- **"Already shows the schema" is detected, not declared.** `schema_shown` is true when the
+  request sets `schema_in_system` or its system contains `prompt_schema(schema)`, the exact
+  rendering every template uses (`json.dumps(..., indent=1, sort_keys=True)`, now one shared
+  function). Setting `schema_in_system` on the builders instead would have changed the
+  request's fields, and with them every native cache key. A system that shows a different
+  schema, or none (prose), still gets the full suffix. `tests/test_prompt_schema_once.py`
+  checks each builder in both modes. *Cost if wrong:* a template that renders its schema some
+  other way goes back to carrying it twice, which costs tokens, never correctness.
+
+## The extract estimate is a range; CWE-346 joins the closed list (UNVAR-186)
+
+- **The dry run shows extract as a range: the estimate, and up to 1.5 times it.** The
+  ESCAPESUITE case-study run (UNVAR-174; unvarnish 15e0547, extract on Sonnet 5.5) estimated
+  13.4M extract tokens and spent 18.97M (+42%). The estimator has not changed since that run:
+  15e0547's `estimate_extract` prices the same, with the same 2,593-token system prompt (7,780
+  bytes at 3 bytes a token). What it leaves out, read from the code:
+  1. *Output.* A flat 700 tokens a unit. Sonnet 5.5 and Opus 5.5 always think, and thinking
+     is billed as output even at low effort; the JSON also grows with a unit's findings.
+  2. *Tokenizer.* `BYTES_PER_TOKEN` is 3, set against tokenizers near 3.5 bytes a token. The
+     tokenizer Sonnet 5.5 and Opus 5.5 share counts up to 1.35 times as many tokens for the
+     same text as the older ones, and the system prompt is dense JSON schema. This applies to
+     every input token, the system prompt's cache reads included.
+  3. *The unit message.* A flat 300 tokens for the header and neighbourhood; the message can
+     carry eight 200-character neighbour purposes (about 540 tokens), plus scanner notes for
+     route handlers and model calls (about 100 tokens each) that are not priced at all.
+  4. *Retries.* The estimate prices one call a unit. A unit that succeeds after a retry or
+     a repair call (a full re-send plus the bad output) spends more, and that run's ledger
+     counted it. A unit that failed outright was not counted: UNVAR-191, which charges failed
+     calls, landed after 15e0547. So a run of the same shape today records at least what
+     that run did, and more if any unit fails.
+  5. *Cache writes.* Each worker's first call writes the system prompt instead of reading it.
+     A few thousand tokens per worker, well under 1% here.
+
+  Spread over the 1,402 units operations.md records for ESCAPESUITE, the gap is about 4,000
+  tokens a unit: more than the 1,000 a unit the estimate prices beyond the source and system
+  prompt, so no single missing constant explains it, and the run's ledger is kept outside the
+  repo, so its split between input, cache and output could not be read here. Without that
+  split no point estimate within 15% can be justified for a repo of this shape, so the dry run
+  shows the range the ticket allows instead: `≈ <estimate> tokens, up to <1.5 × estimate>`,
+  each with its price. 1.5 covers the recorded 1.42 with about 6% to spare, less whatever
+  failed units that ledger left out (`HIGH_FACTORS` in `model/estimate.py`), scaling every
+  kind of token alike, and `tests/test_extract_estimate_range.py` pins it against a fixture
+  derived from the ticket's figures, not read from the ledger. The other model phases keep
+  one figure. On that run they spent about 1.9M tokens against about 1.0M estimated (the
+  run's 20.85M against the dry run's 14.4M, less extract), part of it in engagement phases
+  the dry run does not price; at about 9% of the run that is small, and the extract top plus
+  their estimates (about 21.1M) still covers the run's total.
+  *Cost if wrong:* a run that thinks or fails more than the case study (a weaker model,
+  higher effort, many findings a unit) can still pass the top, and a `budget.max_tokens` sized
+  to it stops the run partway (exit 3, resumable); a small repo shows a top higher than it
+  will spend. Recalibrate the factor, or split it into input and output factors, from the
+  `unvarnish cost` table of the next large run.
+- **CWE-346 joins the closed list as a ruled extra.** The case-study run's model proposed
+  CWE-346 (Origin Validation Error), the usual id for a missing postMessage or CORS origin
+  check, and the closed list dropped it. It is neither in the 2024 Top 25 nor in the rule
+  table, so `CWE_MODEL_EXTRA` in `util/cwe.py` holds it, and later ids a real run shows to be
+  missing join it by the same kind of ruling. The schema's enum is in the extract, module and
+  tool rollup system prompts, so `PROMPT_VERSION`, `ROLLUP_PROMPT_VERSION` and
+  `TOOL_ROLLUP_PROMPT_VERSION` are 2026-12-15.1, and the next `unvarnish run` on an existing
+  engagement re-extracts every unit and reruns the rollups once, at full model cost.
+  *Cost if wrong:* a finding whose weakness is a neighbouring one (CWE-1385, missing origin
+  validation in WebSockets; CWE-940, an unverified source of a communication channel) is
+  tagged CWE-346, the closest id on the list.
+
+## Live Message Batches smoke (UNVAR-159)
+
+- **Off unless `UNVARNISH_LIVE_BATCH_SMOKE=1` and `ANTHROPIC_API_KEY` are both set; then it
+  prints that it skipped and exits 0.** The key alone does not turn it on, because the
+  ordinary smoke already needs it and a batch run spends more money and minutes.
+  `scripts/smoke.sh --batch-only` runs the check alone, so checking batch mode does not
+  also pay for the full smoke on Opus. *Cost if wrong:* someone wanting both sets the flag.
+- **It runs `claude-sonnet-5-5` at low effort on a one-file fixture with two obvious high
+  flaws** (`tests/data/batch-smoke/`), the model of the first live batch run (UNVAR-199), so
+  that verify has findings to batch and the run costs cents. *Cost if wrong:* if the model
+  reports no high finding, no verify batch runs and the check fails saying so, a false alarm
+  rather than a false pass.
+- **The check reads the cost ledger, not the log.** A batch reply that is errored, expired,
+  refused or does not parse is sent again as an ordinary call, and only ordinary calls are
+  billed as non-batch `verify` or `render` entries (cache hits cost nothing), so any such
+  entry is a fallback; `failures.json` catches a request that failed both ways. Its logic is
+  tested against batched runs on the stub backend. *Cost if wrong:* a fallback that bills no
+  tokens would pass unseen; none does today.
+- **Both engagement files in `smoke.sh` are now written whole after `init`, not appended.**
+  `init` writes every key, so the appended `backends:` had become a duplicate-key error and
+  the ordinary smoke stopped at its first `add`. A test loads both blocks. *Cost if wrong:*
+  none; the files hold only the keys they set, and the rest take their defaults.
 
 ## The home page's structured data carries the release version (UNVAR-163)
 

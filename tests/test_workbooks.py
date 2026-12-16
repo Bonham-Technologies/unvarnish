@@ -498,9 +498,10 @@ def test_extract_refuses_a_workbook_that_no_longer_reads(wb_tool):
 
 # --- what stays as it was ----------------------------------------------------------------------
 
+# The system prompts list the allowed CWE ids, so UNVAR-186's CWE-346 changed their hashes.
 PROMPT_HASHES = {
-    "system": "d514edc342ef323e", "module": "1d5579bdca0d8f58", "directory": "624ca87658c7d7c4",
-    "tool": "209f8f6ebab7a21e", "verify": "89de94213ea56221", "plain": "513ba0b1b546aac8",
+    "system": "668c2487a3ca3abd", "module": "bbc9d9d03e8ebce3", "directory": "17701d6e5c3f3c0f",
+    "tool": "0e7108c002675d06", "verify": "89de94213ea56221", "plain": "513ba0b1b546aac8",
     "plain_rollup": "c614042c092858d5", "cell": "fa96212051284a72",
     "cell_rollup": "a6cb25efcb0d623c",
 }

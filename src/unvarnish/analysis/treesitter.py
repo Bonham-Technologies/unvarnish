@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -20,6 +21,8 @@ PACK_NAMES = {"c_sharp": "csharp"}
 # workbook is measured by lines and split one unit per module (UNVAR-181).
 NO_GRAMMAR = frozenset({"jupyter", "text", "vba"})
 FETCH_HINT = "run `unvarnish grammars fetch` where GitHub is reachable, then rerun"
+# The pack's default cache root; `grammars fetch --dir` sets it for the fetch (UNVAR-203).
+CACHE_DIR_VAR = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"
 
 FUNCTION_NODE_TYPES: dict[str, set[str]] = {
     "python": {"function_definition"},
@@ -88,7 +91,7 @@ def pack_name(language: str) -> str:
 def grammar_languages() -> list[str]:
     """The pack grammars Unvarnish loads, one for each language the census detects.
 
-    The pack (1.x) ships no grammars: it downloads them from GitHub on first use. This is the
+    The pack (2.x) ships no grammars: it downloads them from GitHub on first use. This is the
     list `unvarnish grammars fetch` downloads ahead of time, for CI, the image and laptops."""
     from unvarnish.analysis.languages import EXTENSION_MAP, FILENAME_MAP, SHEBANG_MAP
 
@@ -96,14 +99,39 @@ def grammar_languages() -> list[str]:
     return sorted({pack_name(i) for i in ids - NO_GRAMMAR})
 
 
-def grammar_status() -> tuple[str, list[str], int]:
-    """(the pack's cache folder, grammars not on disk, grammars Unvarnish uses), read from
-    disk only: nothing is downloaded."""
-    import tree_sitter_language_pack as pack
+def _default_pack() -> Any:
+    """A pack on the default cache root (`TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`, else
+    `~/.cache`), read when it is built.
 
+    A new one per call: 2.x's Python `Pack` is unsendable, and using one from another thread
+    raises pyo3's PanicException, a BaseException that `except Exception` misses. Building one
+    costs microseconds; the per-thread parsers stay cached in `get_parser` (UNVAR-203)."""
+    import tree_sitter_language_pack as tslp
+
+    return tslp.Pack.default()
+
+
+def _loads_from_cache(pack: Any, name: str) -> bool:
+    """Whether `name`'s grammar loads from the cache past the pack's digest check.
+
+    Never downloads; removes a grammar file that fails its digest (the pack's
+    `language_cache_only` does so when the cache is writable)."""
+    try:
+        pack.language_cache_only(name)
+        return True
+    except Exception:
+        return False
+
+
+def grammar_status() -> tuple[str, list[str], int]:
+    """(the pack's cache folder, grammars that don't load from it, grammars Unvarnish uses).
+
+    Each grammar counts only if it loads from the cache: never downloads; removes a grammar
+    file that fails its digest."""
+    pack = _default_pack()
     names = grammar_languages()
-    have = set(pack.downloaded_languages())
-    return str(pack.cache_dir()), [n for n in names if n not in have], len(names)
+    missing = [n for n in names if not _loads_from_cache(pack, n)]
+    return str(pack.cache_dir()), missing, len(names)
 
 
 # Grammars that failed to load in this process: our language id -> why. Shared by the threads
@@ -118,11 +146,10 @@ def grammar_unavailable(language: str) -> str | None:
 
 
 def grammar_cached(language: str) -> bool:
-    """Whether `language`'s grammar is in the pack's cache directory. Never downloads."""
+    """Whether `language`'s grammar loads from the pack's cache. Never downloads; removes a
+    grammar file that fails its digest."""
     try:
-        from tree_sitter_language_pack import downloaded_languages
-
-        return pack_name(language) in downloaded_languages()
+        return _loads_from_cache(_default_pack(), pack_name(language))
     except Exception:
         return False
 
@@ -174,9 +201,9 @@ def _load_parser(language: str) -> Any | None:
     if grammar_unavailable(language) is not None:
         return None
     try:
-        import tree_sitter_language_pack as pack
+        from tree_sitter import Parser
 
-        return pack.get_parser(name)  # type: ignore[arg-type]
+        return Parser(_default_pack().language(name))
     except Exception as exc:
         _note_unavailable(language, exc)
         return None
@@ -192,12 +219,25 @@ def fetch_grammars(cache_dir: str | Path | None = None, attempts: int = 4,
     """Download every grammar in `grammar_languages()` into the pack's cache, retrying with
     exponential backoff. Returns the cache directory and the grammars still missing.
 
-    `cache_dir` is the base directory (the pack's TREE_SITTER_LANGUAGE_PACK_CACHE_DIR);
-    grammars already on disk are not downloaded again."""
-    import tree_sitter_language_pack as pack
+    `cache_dir` is the base directory (the pack's TREE_SITTER_LANGUAGE_PACK_CACHE_DIR): the
+    variable is set to it for the fetch and restored after, so the grammars land where a run
+    that sets the variable loads them from. Grammars already on disk are not downloaded again."""
+    if cache_dir is None:
+        return _fetch(attempts, backoff, sleep)
+    before = os.environ.get(CACHE_DIR_VAR)
+    os.environ[CACHE_DIR_VAR] = str(cache_dir)
+    try:
+        return _fetch(attempts, backoff, sleep)
+    finally:
+        if before is None:
+            os.environ.pop(CACHE_DIR_VAR, None)
+        else:
+            os.environ[CACHE_DIR_VAR] = before
 
-    if cache_dir is not None:
-        pack.configure(pack.PackConfig(cache_dir=str(cache_dir)))
+
+def _fetch(attempts: int, backoff: float,
+           sleep: Callable[[float], None]) -> tuple[str, list[str]]:
+    pack = _default_pack()
     names = grammar_languages()
     for attempt in range(1, attempts + 1):
         try:
@@ -212,7 +252,7 @@ def fetch_grammars(cache_dir: str | Path | None = None, attempts: int = 4,
                         attempt, attempts, delay, exc)
             sleep(delay)
     have = set(pack.downloaded_languages())
-    return pack.cache_dir(), [n for n in names if n not in have]
+    return str(pack.cache_dir()), [n for n in names if n not in have]
 
 
 def _node_name(node: Any, source: bytes) -> str:

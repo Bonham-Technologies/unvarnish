@@ -37,6 +37,27 @@ VERIFY_OUTPUT_TOKENS = 150
 PROSE_INPUT_TOKENS = 3000
 PROSE_OUTPUT_TOKENS = 500
 
+# How far above its estimate a phase can land, for the phases the dry run shows as a range
+# (UNVAR-186). The ESCAPESUITE case-study run spent 1.42 times the extract estimate (18.97M
+# tokens against 13.4M): the estimate prices one call per unit at a flat output and at 3 bytes
+# a token, and leaves out reasoning output, a denser tokenizer, the neighbourhood's worst case
+# and failed calls (docs/decisions.md). Recalibrate from the cost ledger of the next large run.
+HIGH_FACTORS: dict[str, float] = {"extract": 1.5}
+
+
+def estimate_high(phase: str, usage: Usage) -> Usage | None:
+    """The top of a phase's estimate range, or None for a phase shown as one figure."""
+    factor = HIGH_FACTORS.get(phase)
+    if factor is None:
+        return None
+
+    def up(n: int) -> int:
+        return math.ceil(n * factor)
+
+    return Usage(input_tokens=up(usage.input_tokens), output_tokens=up(usage.output_tokens),
+                 cache_read_tokens=up(usage.cache_read_tokens),
+                 cache_write_tokens=up(usage.cache_write_tokens))
+
 
 def estimate_extract(index: UnitsIndex, done_ids: Collection[str] = frozenset(), *,
                      cached_system: bool = False) -> Usage:

@@ -122,8 +122,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   lend changes to the wrong file. A file tied in changes with the last file of the top decile is left out
   of the "Oversized files that change often" finding by name order. Configuration,
   documentation and data files are never ranked, however often they change.
-- [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25 and
-  the ids the scanner rules use), so a model finding whose right id is outside it carries
+- [UNVAR-95] CWE ids: a model may choose only from the closed list (the 2024 CWE Top 25,
+  the ids the scanner rules use, and ids added by ruling, such as CWE-346 in UNVAR-186), so a model finding whose right id is outside it carries
   none. sast reads only the first matched result's rule metadata, the same block for every
   result of one rule. Findings the reviewer adds in `triage` carry no CWE, and the comparison
   and brief do not show CWE ids. Rerunning an engagement analysed before UNVAR-95
@@ -705,7 +705,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   the cache. That run needed `uv run --with keyring` because of UNVAR-183. Still open: only
   one model and one small tool were tried, so larger runs, other models, structured-output
   retries and repairs, refusals and expired batches are checked only against fakes built from
-  the SDK's own types. The live smoke test is UNVAR-159.
+  the SDK's own types. The opt-in live batch smoke (UNVAR-159,
+  `scripts/smoke.sh --batch-only`) repeats that check on demand on one small tool; CI never
+  runs it, so a change that breaks batch mode against the live API shows only when someone
+  runs it.
 - [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
   SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
   `a \[b\](c)`. The documents render it as written.

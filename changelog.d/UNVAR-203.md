@@ -1,0 +1,1 @@
+- Moved the tree-sitter grammar loader to tree-sitter-language-pack 2.2 (floor 2.2, below 3): `grammars status`, `doctor` and the inventory count a grammar only when it loads past the pack's digest check, and native installs now need Linux with glibc 2.38+ or macOS 15+ on Apple Silicon (Intel Macs and older Linux use the Docker image). (UNVAR-203)
