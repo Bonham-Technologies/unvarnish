@@ -1740,9 +1740,12 @@ def test_a_secret_name_after_a_secret_pair_with_no_value_is_still_reported(
         tmp_path: Path, instruction: str, name: str):
     """A secret-named pair whose value is empty or a switch reports nothing itself, so the
     words after it are not withheld as its value: the build arg after it is still reported,
-    as it was before UNVAR-171."""
+    as it was before UNVAR-171. It may still be the value meant, so its note does not name
+    it (UNVAR-215)."""
     findings, _ = _scan(tmp_path, {"Dockerfile": "FROM a\nUSER b\n" + instruction})
-    assert name in str(_by_rule(findings)["dockerfile_secret_build_arg"].model_dump())
+    (e,) = _by_rule(findings)["dockerfile_secret_build_arg"].evidence
+    assert e.line_start == 3 and e.excerpt == "[line redacted]"
+    assert e.note and "may be a value" in e.note and name not in e.note, e.note
 
 
 def test_plain_arg_names_keep_their_excerpt(tmp_path: Path):
@@ -1752,3 +1755,94 @@ def test_plain_arg_names_keep_their_excerpt(tmp_path: Path):
     excerpts = {e.line_start: e.excerpt
                 for e in _by_rule(findings)["dockerfile_secret_build_arg"].evidence}
     assert excerpts == {3: "ARG A B DB_PASSWORD", 4: "ARG VERSION=1 NPM_TOKEN"}
+
+
+# --- UNVAR-215: a no-break space in a URL password; secret-shaped words in build-arg notes ----
+
+NBSP = "\u00a0"
+
+
+@pytest.mark.parametrize("files, rule, line", [
+    ({"docker-compose.yml": ("services:\n  a:\n    image: x\n    environment:\n"
+                             f"      LINK: postgres://u:{O1}{NBSP}{O2}@h/db\n")},
+     "compose_literal_password", 5),
+    ({"docker-compose.yml": ("services:\n  a:\n    image: x\n    environment:\n"
+                             f"      - LINK=redis://:{O1}{NBSP}{O2}@h:6379\n")},
+     "compose_literal_password", 5),
+    ({"Dockerfile": f"FROM a\nUSER b\nENV LINK=postgres://u:{O1}{NBSP}{O2}@h/db\n"},
+     "dockerfile_secret_literal", 3),
+    ({".gitlab-ci.yml": (f"variables:\n  LINK: postgres://u:{O1}{NBSP}{O2}@h/db\n"
+                         "j:\n  script:\n    - echo\n")},
+     "gitlab_secret_literal", 2),
+    ({".github/workflows/ci.yml": ("on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
+                                   f"    env:\n      LINK: postgres://u:{O1}{NBSP}{O2}@h/db\n"
+                                   "    steps:\n      - run: echo\n")},
+     "gha_secret_literal", 6),
+], ids=["compose-map", "compose-list", "dockerfile-env", "gitlab-variable", "actions-env"])
+def test_a_url_password_with_a_no_break_space_is_reported_and_masked(
+        tmp_path: Path, files: dict[str, str], rule: str, line: int):
+    """UNVAR-215 (1): a no-break space is part of a URL's word, as UNVAR-168 ruled for script
+    lines, so a password holding one is found and masked whole, never shown in part."""
+    findings, notes = _scan(tmp_path, files)
+    rules = _by_rule(findings)
+    assert rule in rules, sorted(rules)
+    assert _where(rules[rule]) == {(next(iter(files)), line)}
+    assert _shows_none(findings, notes, O1, O2)
+
+
+def test_url_passwords_read_a_no_break_space_as_part_of_the_password():
+    from unvarnish.scanners.deployment_exposure import redact_excerpt, url_passwords
+
+    assert list(url_passwords(f"postgres://u:{O1}{NBSP}{O2}@h/db")) == [f"{O1}{NBSP}{O2}"]
+    assert list(url_passwords(f"https://{O1}{NBSP}x:{O2}@h")) == [O2]
+    # an ASCII space or tab still ends the URL's word, as before
+    assert list(url_passwords(f"postgres://u:{O1} {O2}@h/db")) == []
+    assert list(url_passwords(f"postgres://u:{O1}\t{O2}@h/db")) == []
+    shown = redact_excerpt(f"LINK=postgres://u:{O1}{NBSP}{O2}@h/db")
+    assert shown.startswith("LINK=postgres://") and shown.endswith("@h/db"), shown
+    assert O1[:4] not in shown and O2[:4] not in shown, shown
+
+
+def test_url_auth_stays_linear_on_long_unicode_space_runs(tmp_path: Path):
+    import time
+
+    from unvarnish.scanners.deployment_exposure import redact_excerpt, url_passwords
+
+    runs = [f"postgres://u:{NBSP * 200_000}x", ("a://" + NBSP * 50) * 4_000,
+            "x " + ("b://u:" + "\u2003" * 100 + " ") * 2_000]
+    start = time.monotonic()
+    for text in runs:
+        assert list(url_passwords(text)) == []
+        redact_excerpt(text)
+    assert time.monotonic() - start < 5  # milliseconds here; quadratic would take minutes
+
+
+@pytest.mark.parametrize("instruction, rule", [
+    # documented by UNVAR-171: the word may be the value meant for the bare name before it
+    (f"ARG DB_PASSWORD {O1}_TOKEN\n", "dockerfile_secret_build_arg"),
+    # the word may be the rest of `A`'s value; the name after it is withheld
+    (f"ARG A=1 {O1}_TOKEN DB_PASSWORD\n", "dockerfile_secret_build_arg"),
+    # after a pair reported for its URL password, the words are that value's too
+    (f"ARG DB_URL=postgres://u:{O2}@h/db {O1}_TOKEN\n", "dockerfile_secret_literal"),
+    # after an empty or switch value: a word that may be the value meant
+    (f"ARG DB_PASSWORD= {O1}_TOKEN\n", "dockerfile_secret_build_arg"),
+    (f"ARG DEBUG_TOKEN=false {O1}_TOKEN\n", "dockerfile_secret_build_arg"),
+    # the mixed ENV form: the words after a bare key are its value
+    (f"ENV A=x B {O1}_TOKEN\n", "dockerfile_secret_build_arg"),
+], ids=["bare-name-then-word", "pair-then-word-then-name", "url-pair-then-word",
+        "empty-pair-then-word", "switch-pair-then-word", "env-mixed-word"])
+def test_a_secret_shaped_word_that_may_be_a_value_never_reaches_a_note(
+        tmp_path: Path, instruction: str, rule: str):
+    """UNVAR-215 (2): a word Docker reads as a build-arg name, but that may be a value, is
+    never shown: not in the excerpt (withheld) and not in any note, though secret-shaped."""
+    findings, notes = _scan(tmp_path, {"Dockerfile": "FROM a\nUSER b\n" + instruction})
+    rules = _by_rule(findings)
+    assert rule in rules, sorted(rules)
+    secret = [e for f in findings if _rule(f).startswith("dockerfile_secret")
+              for e in f.evidence]
+    assert secret and all(e.excerpt == "[line redacted]" for e in secret), \
+        [e.excerpt for e in secret]
+    text = _blob(findings, notes) + "\n".join(
+        [f.summary for f in findings] + [f"{e.excerpt}\n{e.note}" for e in secret])
+    assert f"{O1}_TOKEN" not in text, text
+    assert _shows_none(findings, notes, O1, O2)

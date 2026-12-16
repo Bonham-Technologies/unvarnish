@@ -1848,6 +1848,22 @@ def test_a_mapbox_secret_token_under_a_public_name_is_reported(path: str, line: 
     assert scan_text(path, line.format(MAPBOX_PUBLIC) + "\n") == [], line
 
 
+@pytest.mark.parametrize("path, line", [
+    (".env", "STRIPE_PUBLISHABLE_API_KEY={}"),
+    (".env", "NEXT_PUBLIC_FIREBASE_API_KEY={}"),
+    (".env", "RECAPTCHA_SITE_KEY_SECRET={}"),
+    ("app.yaml", "supabase_anon_key_token: {}"),
+])
+def test_a_sk_value_under_any_public_name_is_reported(path: str, line: str):
+    """UNVAR-215 (3): the `sk.` exception holds under every secret-named key that holds a
+    `public_names` entry, not only Mapbox's: a secret-scope token filed under another public
+    name is still a secret, and a false report there costs a reader one look where a miss
+    would cost a leak."""
+    assert [m.raw for m in scan_text(path, line.format(MAPBOX_SECRET) + "\n")] \
+        == [MAPBOX_SECRET], line
+    assert scan_text(path, line.format(MAPBOX_PUBLIC) + "\n") == [], line
+
+
 @pytest.mark.parametrize("host", ["localhost", "db.localhost", "localhost:5432"])
 def test_a_docs_url_password_on_localhost_is_not_a_documentation_example(
         engagement: Engagement, tmp_path: Path, host: str):

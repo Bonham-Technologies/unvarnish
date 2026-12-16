@@ -260,7 +260,8 @@ MAPBOX_SECRET_PREFIX = "sk."
 
 def unquoted_noise(path: str, key: str, raw: str) -> bool:
     """True when an unquoted value under `key` is no secret: a public-by-design name (unless
-    the value is a Mapbox secret token), or, in a YAML file, a reference to a Kubernetes
+    the value starts `sk.`, a Mapbox secret token's prefix, under any public name: UNVAR-215),
+    or, in a YAML file, a reference to a Kubernetes
     Secret by its name. A Secret is named only in a manifest or values file: in a properties,
     `.env` or INI file (or free text, `path` "") `jwt.secret=acme-portal-signing-key` is the
     hardcoded secret it looks like."""

@@ -4643,3 +4643,36 @@ buried.
   `DEPENDENCY_RECORDS` carries `npm-alias.2`, so stored inventories and scans rerun once.
   *Cost if wrong:* a berry lockfile entry with no `resolution` keyed by an alias with no range
   is still read under the alias's name, as a transitive record of its own.
+
+## Deployment secret gaps left after UNVAR-171 (UNVAR-215)
+
+- **A no-break space is part of a URL password in `deployment_exposure`.** Only an ASCII
+  space, tab or line break ends a URL's user information there (`URL_AUTH_RE`), as UNVAR-168
+  ruled for script lines, so a Compose, Dockerfile, GitHub Actions or GitLab value such as
+  `postgres://u:ab cd@h/db` is reported and its whole password masked. GitHub Actions
+  `env:` and GitLab `variables:` values are judged by the secrets scanner's rules, which end
+  a password at any Unicode space, so a URL password holding one is added there, without
+  their placeholder check. The pattern is still one character class before the `@`. The
+  secrets scanner's own URL rules and `mask_userinfo` are unchanged (known issue).
+  *Cost if wrong:* text after a URL that is joined to a later `@` only by Unicode spaces
+  (`https://host me@x`) is masked from the scheme to that `@`, more than needed, never
+  less.
+- **After an `ARG` pair reported for a URL password, the words are its value**, whatever the
+  pair's name (`ARG DB_URL=postgres://u:pw@h/db <word>_TOKEN`), as after a secret-named pair
+  (UNVAR-171): withheld and not reported as names. *Cost if wrong:* a build arg declared
+  after such a pair (`ARG DB_URL=postgres://u:pw@h/db NPM_TOKEN`) is not reported on its
+  own, though the pair on its line is.
+- **No note names a build arg after the first word of a withheld `ARG` or mixed `ENV`.** Such
+  a word may be the value its writer meant (`ARG DB_PASSWORD <word>_TOKEN`, `ARG A=1
+  <word>_TOKEN B`, `ARG DB_PASSWORD= <word>_TOKEN`), and a value shaped like a secret name is
+  still reported; withholding the excerpt while the note named it showed the value anyway.
+  The finding stays, its note saying a secret-shaped name that may be a value is not shown.
+  This replaces the UNVAR-171 known issue that let the note show it. *Cost if wrong:* a real
+  secret name on an ambiguous line (`ARG A=1 B DB_PASSWORD`) is not named in its note; the
+  file and line still say where to look.
+- **`sk.` is a secret under every public name, and the docs now say so.** The code already
+  reported a value starting `sk.` under any key holding a `public_names` entry, while
+  known-issues called it Mapbox's alone. The code is kept, because that is the safer side:
+  a public name holding a secret-scope token is the mistake the exception exists to catch,
+  and a false report costs the reader one look where a miss costs a leak. *Cost if wrong:* a
+  value under a public name that starts `sk.` and is not a secret is reported as one.
