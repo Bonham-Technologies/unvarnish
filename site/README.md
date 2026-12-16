@@ -113,6 +113,16 @@ The repository went public on 2026-11-18 (UNVAR-37). The licence section and bot
 `https://github.com/Bonham-Technologies/unvarnish`, and
 `test_every_page_links_the_public_repository` keeps it that way.
 
+## Footer (UNVAR-164)
+
+Every page's footer carries a second line, `More from Bonham Technologies:`, linking Corelata,
+Coglossa and ESCAPE Suite (class `foot-more`). The docs pages take it from `FOOTER` in
+`scripts/build_site_docs.py`; rerun that script after editing it. The raw demo export has no
+footer. `test_footer_links_the_other_bonham_products` pins the three links and the footer's
+external hosts.
+
+## Search (UNVAR-160)
+
 ## Search (UNVAR-160, UNVAR-170, UNVAR-204)
 
 The three report files in `demo/` are the run's output unedited: the `.md` and `.pdf`
