@@ -1,0 +1,1 @@
+- Sensitive data: Rust structs and enums are now read (with the Rust tree-sitter grammar when it is on disk), so Rust files are no longer listed as not analysed.
