@@ -55,7 +55,7 @@ from unvarnish.model.base import (
 from unvarnish.model.batch import RETENTION_NOTICE, batch_configured
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, load_ledger, record_cost
 from unvarnish.model.cache import CachingBackend, clear_cache
-from unvarnish.model.estimate import estimate_plan
+from unvarnish.model.estimate import estimate_high, estimate_plan
 from unvarnish.model.limit import allow_new_calls, stop_new_calls
 from unvarnish.model.probe import PROBE_CAP_TOKENS, probe_context
 from unvarnish.model.registry import (
@@ -473,10 +473,12 @@ def run(
                                   "run split first for a token estimate")
                     continue
                 usage, note = est
-                table.add_row(name, p_name, "estimate",
-                              f"≈ {usage.total():,} tokens"
-                              f"{_usd(usage, _phase_price(eng, p_name),
-                                      batch=batch_configured(eng.config, p_name))} · {note}")
+                price = _phase_price(eng, p_name)
+                batch = batch_configured(eng.config, p_name)
+                detail = f"≈ {usage.total():,} tokens{_usd(usage, price, batch=batch)}"
+                if (high := estimate_high(p_name, usage)) is not None:  # UNVAR-186
+                    detail += f", up to {high.total():,} tokens{_usd(high, price, batch=batch)}"
+                table.add_row(name, p_name, "estimate", f"{detail} · {note}")
         if table.row_count:
             console.print(table)
         else:  # `phase` passed runner.plan's check, so it is a known name, safe as markup
@@ -1164,7 +1166,7 @@ def grammars_fetch(
 
 @grammars_app.command("status")
 def grammars_status() -> None:
-    """Show which grammars are on disk, without downloading anything."""
+    """Show which grammars load from the cache, without downloading anything."""
     from unvarnish.analysis import treesitter
 
     where, missing, total = treesitter.grammar_status()

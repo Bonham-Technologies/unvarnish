@@ -91,9 +91,26 @@ def _parse_package_json(text: str, manifest: str) -> list[DependencyRecord]:
     out = []
     for key, dev in (("dependencies", False), ("devDependencies", True)):
         for name, constraint in (data.get(key) or {}).items():
-            out.append(DependencyRecord(ecosystem="npm", name=name, constraint=str(constraint),
-                                        manifest=manifest, dev=dev))
+            real, constraint, alias = _npm_alias(name, str(constraint))
+            out.append(DependencyRecord(ecosystem="npm", name=real, constraint=constraint,
+                                        manifest=manifest, dev=dev, alias=alias))
     return out
+
+
+def _npm_alias(name: str, constraint: str) -> tuple[str, str | None, str | None]:
+    """(package, constraint, alias) for a package.json entry. `"my-alias": "npm:lodash@^3"`
+    installs lodash under the name my-alias: the record names lodash, with the range after
+    its name as the constraint and my-alias kept as the alias (UNVAR-152). Any other entry
+    comes back as it was."""
+    c = constraint.strip()
+    if not c.startswith("npm:"):
+        return name, constraint, None
+    rest = c[4:]
+    at = rest.find("@", 1)
+    real, rng = (rest[:at], rest[at + 1:]) if at > 0 else (rest, "")
+    if real in ("", "@") or ":" in real:
+        return name, constraint, None  # `npm:` or `npm:@` alone names nothing
+    return real, rng or None, name
 
 
 def _table_constraint(spec: object) -> str | None:
