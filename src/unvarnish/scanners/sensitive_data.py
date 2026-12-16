@@ -4,7 +4,8 @@ Reads the names of columns, model fields and typed-structure properties: SQL `CR
 and `ALTER TABLE ... ADD` (in `.sql` files and in SQL strings in any source file), Python
 classes (Django, SQLAlchemy, SQLModel, Pydantic, dataclasses, TypedDict, NamedTuple,
 MongoEngine) and migrations (Django, Alembic), Prisma models, TypeScript interfaces and
-object types, TypeORM entities, and Mongoose, Zod and Drizzle schemas. Each name is matched
+object types, TypeORM entities, Mongoose, Zod and Drizzle schemas, and Rust structs and enums
+(UNVAR-226, with the tree-sitter grammar when it is on disk). Each name is matched
 word by word against the pattern set in `sensitive_data.yaml`, which
 `scanners.sensitive_data.patterns` overrides. The result is an inventory
 (`inventory/sensitive-data.json`), not findings, plus one finding for notebooks committed
@@ -23,6 +24,7 @@ from typing import Any
 
 from unvarnish.analysis.languages import CONFIG_LANGS, DATA_EXTS, DOC_LANGS, Classification
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
+from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, grammar_cached
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS, bundled_sensitive_patterns
 from unvarnish.render.markdown import code_span
@@ -46,9 +48,10 @@ _GAP = 300
 PYTHON_SUFFIXES = {".py", ".pyi"}
 TS_SUFFIXES = {".ts", ".tsx", ".mts", ".cts"}
 JS_SUFFIXES = {".js", ".jsx", ".mjs", ".cjs"}
+RUST_SUFFIXES = {".rs"}
 # Source languages that declare data structures this pass does not read: reported as
-# "not analysed" with their file counts.
-UNREAD_LANGUAGES = {"go", "rust", "java", "kotlin", "ruby", "php", "c_sharp", "swift",
+# "not analysed" with their file counts. Rust joins them in a run without its grammar on disk.
+UNREAD_LANGUAGES = {"go", "java", "kotlin", "ruby", "php", "c_sharp", "swift",
                     "scala", "dart", "elixir", "graphql", "proto", "vue", "svelte"}
 
 
@@ -633,6 +636,62 @@ def _js_structures(text: str, typescript: bool) -> list[_Struct]:
     return [s for _, s in sorted(found, key=lambda x: x[0])]
 
 
+# Rust ----------------------------------------------------------------------------------------
+
+def _rust_name(node: Any, source: bytes) -> str:
+    name = source[node.start_byte:node.end_byte].decode("utf-8", "replace")
+    return name.removeprefix("r#")  # a raw identifier (`r#type`) names `type`
+
+
+def _rust_fields(body: Any, source: bytes) -> list[tuple[str, int]]:
+    """Named fields of a `{ ... }` body, whatever attributes and types surround them."""
+    out: list[tuple[str, int]] = []
+    for child in body.named_children:
+        if child.type == "field_declaration":
+            name = child.child_by_field_name("name")
+            if name is not None:
+                out.append((_rust_name(name, source), name.start_point.row + 1))
+    return out
+
+
+def _rust_structures(parser: Any, text: str) -> list[_Struct]:
+    """Structs with named fields and enums, wherever they are declared (modules, functions).
+    A struct's fields are read; of an enum, the fields of its struct variants and the names of
+    its tuple variants, which name the value they hold. A unit variant holds no value and a
+    tuple struct names no field, so neither is read."""
+    source = text.encode("utf-8")
+    tree = parser.parse(source)
+    out: list[_Struct] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in {"struct_item", "enum_item"}:
+            name = node.child_by_field_name("name")
+            body = node.child_by_field_name("body")
+            if name is not None and body is not None:
+                if node.type == "struct_item":
+                    if body.type == "field_declaration_list":
+                        out.append(_Struct(_rust_name(name, source), "Rust struct", False,
+                                           _rust_fields(body, source)))
+                else:
+                    enum = _Struct(_rust_name(name, source), "Rust enum", False)
+                    for variant in body.named_children:
+                        if variant.type != "enum_variant":
+                            continue
+                        vname = variant.child_by_field_name("name")
+                        vbody = variant.child_by_field_name("body")
+                        if vbody is None or vname is None:
+                            continue
+                        if vbody.type == "field_declaration_list":
+                            enum.fields += _rust_fields(vbody, source)
+                        elif vbody.type == "ordered_field_declaration_list":
+                            enum.fields.append((_rust_name(vname, source),
+                                                vname.start_point.row + 1))
+                    out.append(enum)
+        stack.extend(reversed(node.named_children))
+    return out  # in declaration order: a pre-order walk
+
+
 # --- the scanner -----------------------------------------------------------------------------
 
 class SensitiveDataScanner:
@@ -651,16 +710,22 @@ class SensitiveDataScanner:
         out = SensitiveData(tool=ctx.tool, classes=patterns.labels(),
                             patterns_overridden=raw != bundled_patterns())
         not_read: dict[str, int] = {}
+        # Rust's grammar only if it is already on disk: the pass never downloads one, so an
+        # air-gapped scan reports Rust as not read instead of waiting on the network. Looked up
+        # only for a tool with Rust files.
+        has_rust = any(rec.language == "rust" for rec in ctx.census.files)
+        rust = get_parser("rust") if has_rust and grammar_cached("rust") else None
+        unread = UNREAD_LANGUAGES if rust is not None else UNREAD_LANGUAGES | {"rust"}
         hits: set[tuple[str, str, str, str, int]] = set()
         for rec in ctx.census.files:
             if rec.excluded or rec.classification not in classes or rec.bytes > MAX_FILE_BYTES:
                 continue
             if not opens(rec.path, rec.language):
                 continue
-            if rec.classification == Classification.source and rec.language in UNREAD_LANGUAGES:
+            if rec.classification == Classification.source and rec.language in unread:
                 not_read[rec.language] = not_read.get(rec.language, 0) + 1
             try:
-                structs = self._structures(ctx.source_root, rec.path, out)
+                structs = self._structures(ctx.source_root, rec.path, out, rust)
             except Exception:  # a parser broken by one file costs that file, not the pass
                 out.unparsed.append(rec.path)
                 continue
@@ -745,8 +810,10 @@ class SensitiveDataScanner:
             **rule_effort(ctx, self.name, "notebook_outputs"),
         )]
 
-    def _structures(self, root: Path, path: str, out: SensitiveData) -> list[_Struct] | None:
-        """The structures one file declares; None when it holds nothing this pass reads."""
+    def _structures(self, root: Path, path: str, out: SensitiveData,
+                    rust: Any | None = None) -> list[_Struct] | None:
+        """The structures one file declares; None when it holds nothing this pass reads.
+        `rust` is the Rust parser, None when its grammar is not on disk."""
         suffix = Path(path).suffix.lower()
         try:
             text = read_file_text(root / path)
@@ -765,4 +832,7 @@ class SensitiveDataScanner:
             structs = (python or []) + structs
         elif suffix in TS_SUFFIXES or suffix in JS_SUFFIXES:
             structs = _js_structures(text, typescript=suffix in TS_SUFFIXES) + structs
+        elif suffix in RUST_SUFFIXES and rust is not None \
+                and len(text.encode("utf-8")) <= MAX_PARSE_BYTES:
+            structs = _rust_structures(rust, text) + structs
         return structs or None

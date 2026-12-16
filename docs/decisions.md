@@ -4570,3 +4570,25 @@ buried.
   with the UNVAR-160 ruling, so the page keeps its header until the owner decides, and Search
   Console's "Discovered, not indexed" for it becomes "Excluded by noindex". *Cost if wrong:*
   the report stays out of search; undo as UNVAR-160 says.
+
+## Sensitive data in Rust structs and enums (UNVAR-226)
+
+- **Rust is read with the tree-sitter grammar, from the cache only.** The pack's Rust grammar
+  is already in `grammar_languages()`, so `grammars fetch`, CI and the image ship it and no
+  lock changes. A regex reader like the TypeScript one was the alternative; Rust's lifetimes
+  (`'a`), raw strings and nested generics make bracket counting fragile. The pass checks
+  `grammar_cached("rust")` once per run and never downloads, so it stays offline and
+  deterministic: without the grammar, Rust files are counted as not read, as before, and the
+  SQL in their strings is still read. *Cost if wrong:* a machine without fetched grammars
+  reports Rust as not analysed, and a scan made before the grammar arrived reruns only when
+  the inventory does (a recovered grammar makes it stale, UNVAR-45).
+- **What counts as a field.** A struct's named fields, the fields of an enum's struct
+  variants, and the names of its tuple variants (`Ssn(String)` holds an SSN); not unit
+  variants (`Password` holds no value) and not tuple structs (no field names). Every struct
+  and enum is "data in memory or in transit" (not persistent), like a TypeScript interface:
+  derives such as Diesel's `Queryable` or sqlx's `FromRow` are not recognised, and the name
+  in `#[serde(rename = ...)]` is not read. *Cost if wrong:* a Diesel or SeaORM model is listed
+  as not persistent, and a field whose wire name alone is sensitive is missed.
+- **`SCANNER_TEXT_VERSION` is bumped** although no report text changes: the detection rules
+  do, and without the bump a cached scan of an unchanged tool keeps listing Rust as not read.
+  *Cost if wrong:* one deterministic scan rerun per engagement, no model calls.

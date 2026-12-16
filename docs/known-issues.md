@@ -206,11 +206,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   says nothing (`notes`, `payload`, `data`) is not classified, and a short or common word is
   not in the bundled set (`name`, `token`, `children`, `location`, `age`). It reads SQL
   `CREATE TABLE` and `ALTER TABLE ... ADD`, Python model and typed classes, Django and
-  Alembic migrations, Prisma, TypeScript interfaces and object types, TypeORM entities and
-  Mongoose, Zod and Drizzle schemas; Sequelize, Rails and other migration DSLs, GraphQL,
-  OpenAPI and JSON Schema, schemas and migrations kept in configuration files (Liquibase or
-  Hasura YAML), Go, Java, C# and other languages' types are not read (SQL in their
-  strings is). A Python class counts when its base or decorator is recognised in the same
+  Alembic migrations, Prisma, TypeScript interfaces and object types, TypeORM entities,
+  Mongoose, Zod and Drizzle schemas, and Rust structs and enums; Sequelize, Rails and other
+  migration DSLs, GraphQL, OpenAPI and JSON Schema, schemas and migrations kept in
+  configuration files (Liquibase or Hasura YAML), Go, Java, C# and other languages' types
+  are not read (SQL in their strings is). [UNVAR-226] Rust is read with its tree-sitter
+  grammar only when the grammar is already on disk; without it (no `unvarnish grammars
+  fetch`) Rust files are reported as not read, as before. Of a Rust enum, the fields of
+  struct variants and the names of tuple variants are read (a tuple variant names the value
+  it holds), but not unit variants, which hold none; a tuple struct (`struct Email(String)`)
+  names no field and is not read, so the two tuple forms are treated differently. The name
+  in `#[serde(rename = "...")]` is not read, only the field's own name; Diesel `table!`
+  macros (and other macro-declared schemas) are not read; every Rust struct and enum counts
+  as data in memory or in transit, never as persistent, whatever it derives. A Python class counts when its base or decorator is recognised in the same
   file (a model whose base class is imported from another module counts only with a
   `__tablename__`). A TypeScript body is followed by counting brackets outside strings, so
   a bracket in a regular expression inside a type body can end it early. The destinations
