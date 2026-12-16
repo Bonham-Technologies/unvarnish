@@ -4543,3 +4543,19 @@ buried.
   with the UNVAR-160 ruling, so the page keeps its header until the owner decides, and Search
   Console's "Discovered, not indexed" for it becomes "Excluded by noindex". *Cost if wrong:*
   the report stays out of search; undo as UNVAR-160 says.
+
+## An npm alias beside a plain dependency, and a yarn alias with no range (UNVAR-212)
+
+- **Ruling.** A declared dependency takes the lockfile entries its own folder installs under
+  its name before any the lockfile installs under that name in no folder it names. A nested
+  copy at an alias's version (`node_modules/old/node_modules/lodash` 3.10.1 beside
+  `node_modules/my-alias` 3.10.1, or a yarn berry entry keyed `lodash@npm:^3.0.0,
+  my-alias@npm:lodash@^3.0.0`) is then the alias's, and the plain `lodash` takes its own
+  top-level version instead of being left unresolved. In a classic yarn.lock, which writes
+  `npm:` only for an alias, a key `x@npm:lodash` names lodash, for the inventory and for the
+  integrity and source readers alike; berry writes `npm:` before every range and tag
+  (`lodash@npm:latest`), so there a word after it is never read as a name, and berry's
+  `resolution` already names the package. `SCANNER_TEXT_VERSION` is 2026-12-16.4 and
+  `DEPENDENCY_RECORDS` carries `npm-alias.2`, so stored inventories and scans rerun once.
+  *Cost if wrong:* a berry lockfile entry with no `resolution` keyed by an alias with no range
+  is still read under the alias's name, as a transitive record of its own.

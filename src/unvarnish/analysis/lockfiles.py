@@ -206,17 +206,22 @@ def _package_lock_v1(deps: dict, top: bool, out: list[Locked]) -> None:
 
 # --- npm: yarn.lock (classic v1 and berry) -------------------------------------------------------
 
-def _spec_name(spec: str) -> str:
-    """"@scope/ui@^1.2" -> "@scope/ui"; an alias "x@npm:real@^1" -> "real". A key that is
-    a bare URL or git spec (`https://user:password@host/x.tgz`, `github:u:p@org/repo`) is
-    no name: no npm name holds a ':', so it comes back whole, never cut at its userinfo's
-    "@" into a part a URL mask no longer recognises."""
+def _spec_name(spec: str, classic: bool = False) -> str:
+    """"@scope/ui@^1.2" -> "@scope/ui"; an alias "x@npm:real@^1" -> "real". In a classic
+    (v1) yarn.lock, whose keys carry `npm:` only for an alias, an alias with no range,
+    "x@npm:real", names "real" too (UNVAR-212); berry writes `npm:` before every range
+    ("lodash@npm:^4", "lodash@npm:latest"), so there the word after it is no name. A key
+    that is a bare URL or git spec (`https://user:password@host/x.tgz`,
+    `github:u:p@org/repo`) is no name: no npm name holds a ':', so it comes back whole,
+    never cut at its userinfo's "@" into a part a URL mask no longer recognises."""
     at = spec.find("@", 1)
     if at < 0 or ":" in spec[:at]:
         return spec
     name, rng = spec[:at], spec[at + 1:]
-    if rng.startswith("npm:") and rng.find("@", 5) > 0:
-        return rng[4:rng.find("@", 5)]
+    if rng.startswith("npm:") and (end := rng.find("@", 5)) > 0:
+        return rng[4:end]
+    if classic and rng.startswith("npm:") and rng[4:] not in ("", "@") and ":" not in rng[4:]:
+        return rng[4:]  # `npm:` or `npm:@` alone names nothing, as the manifest parser reads
     return name
 
 
@@ -259,7 +264,8 @@ def _yarn_classic(text: str) -> list[Locked]:
     for e in entries:
         if not e["version"]:
             raise ValueError(f"no version for {e['specs'][0]}")  # a truncated file
-        entry = _entry(_spec_name(e["specs"][0]), e["version"], specs=frozenset(e["specs"]),
+        entry = _entry(_spec_name(e["specs"][0], classic=True), e["version"],
+                       specs=frozenset(e["specs"]),
                        installed=_installed(e["specs"]))
         if entry:
             out.append(entry)
@@ -706,7 +712,11 @@ def _pick(rec: DependencyRecord, rel: str, eco: str, by_spec: dict[str, Locked],
         scoped = [e for e in found if rel in e.importers]
         found = scoped if rel != "." else (scoped or found)
         want = rec.alias or rec.name
-        named = [e for e in found if (rel, want) in e.installed or (ANY, want) in e.installed]
+        # an entry the lockfile says this folder installs under the name comes before one it
+        # installs under the name somewhere: a nested copy at an alias's version is "lodash,
+        # anywhere" as well as the alias's, and never the plain lodash's (UNVAR-212)
+        named = ([e for e in found if (rel, want) in e.installed]
+                 or [e for e in found if (ANY, want) in e.installed])
         # an alias never takes an entry installed under another name, or under none the
         # lockfile names: unresolved is better than another package's version
         found = named if rec.alias else (named or found)

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_sbom_licences import STAMP, schema_errors
-from unvarnish.analysis import lockfiles
+from unvarnish.analysis import lockfiles, provenance
 from unvarnish.analysis.dependencies import parse_manifests
 from unvarnish.analysis.languages import LOCKFILES, Classification
 from unvarnish.analysis.lockfiles import apply_lockfiles
@@ -1679,3 +1679,104 @@ def test_a_v1_alias_without_a_version_resolves_nothing_but_its_nested_packages_a
         "my-alias": {"version": "npm:lodash", "dependencies": {"x": {"version": "1.0.0"}}}}})
     assert [(e.name, e.version, e.direct) for e in lockfiles.parse_package_lock(text)] == [
         ("x", "1.0.0", False)]
+
+
+# --- UNVAR-212: a plain dependency beside an alias, and an alias with no range ------------------
+
+# lodash 4 declared plainly, an alias of lodash 3, and a dependency that pulls in its own lodash
+# 3: the nested copy is installed as lodash in no folder the lockfile names, and shares the
+# alias's version, so the entry the alias resolves to is also "lodash, anywhere".
+NESTED_LOCKS = {
+    "package-lock.json": json.dumps({"name": "t", "lockfileVersion": 3, "packages": {
+        "": {"name": "t", "dependencies": {"lodash": "^4.17.0", "my-alias": "npm:lodash@^3.0.0",
+                                           "old": "^1.0.0"}},
+        "node_modules/lodash": {"version": "4.17.21"},
+        "node_modules/my-alias": {"name": "lodash", "version": "3.10.1"},
+        "node_modules/old": {"version": "1.0.0", "dependencies": {"lodash": "^3.0.0"}},
+        "node_modules/old/node_modules/lodash": {"version": "3.10.1"}}}),
+    "yarn.lock": """__metadata:
+  version: 8
+
+"lodash@npm:^3.0.0, my-alias@npm:lodash@^3.0.0":
+  version: 3.10.1
+  resolution: "lodash@npm:3.10.1"
+
+"lodash@npm:^4.17.0":
+  version: 4.17.21
+  resolution: "lodash@npm:4.17.21"
+
+"old@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "old@npm:1.0.0"
+  dependencies:
+    lodash: "npm:^3.0.0"
+
+"t@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "t@workspace:."
+  dependencies:
+    lodash: "npm:^4.17.0"
+    my-alias: "npm:lodash@^3.0.0"
+    old: "npm:^1.0.0"
+""",
+}
+
+
+@pytest.mark.parametrize("lock", sorted(NESTED_LOCKS))
+def test_a_plain_dependency_beside_an_alias_takes_its_own_top_level_version(tmp_path, lock):
+    manifest = json.dumps({"name": "t", "dependencies": {
+        "lodash": "^4.17.0", "my-alias": "npm:lodash@^3.0.0", "old": "^1.0.0"}})
+    deps, _, notes = _resolve(tmp_path, {"package.json": manifest, lock: NESTED_LOCKS[lock]})
+    assert notes == []
+    assert sorted((d.name, d.version or "", d.direct, d.alias or "") for d in deps) == [
+        ("lodash", "3.10.1", True, "my-alias"), ("lodash", "4.17.21", True, ""),
+        ("old", "1.0.0", True, "")]
+
+
+# `"x": "npm:lodash"`: an alias with no range, which yarn keys `x@npm:lodash`.
+NO_RANGE_MANIFEST = json.dumps({"name": "t", "dependencies": {"x": "npm:lodash"}})
+NO_RANGE_LOCKS = {
+    "yarn.lock classic": '''# yarn lockfile v1
+
+"x@npm:lodash":
+  version "4.17.21"
+''',
+    "yarn.lock berry": """__metadata:
+  version: 8
+
+"x@npm:lodash":
+  version: 4.17.21
+  resolution: "lodash@npm:4.17.21"
+
+"t@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "t@workspace:."
+  dependencies:
+    x: "npm:lodash"
+""",
+}
+
+
+@pytest.mark.parametrize("lock", sorted(NO_RANGE_LOCKS))
+def test_a_yarn_alias_with_no_range_resolves_to_the_package_it_names(tmp_path, lock):
+    deps, _, notes = _resolve(tmp_path, {"package.json": NO_RANGE_MANIFEST,
+                                         lock.split()[0]: NO_RANGE_LOCKS[lock]})
+    assert notes == []
+    assert [(d.name, d.version, d.direct, d.alias) for d in deps] == [
+        ("lodash", "4.17.21", True, "x")]
+
+
+def test_a_classic_yarn_key_names_the_package_an_alias_with_no_range_installs():
+    assert lockfiles._spec_name("x@npm:lodash", classic=True) == "lodash"
+    assert lockfiles._spec_name("x@npm:@acme/real", classic=True) == "@acme/real"
+    assert lockfiles._spec_name("x@npm:@acme/real@^1", classic=True) == "@acme/real"
+    assert lockfiles._spec_name("x@npm:", classic=True) == "x"  # names nothing: as written
+    assert lockfiles._spec_name("x@npm:@", classic=True) == "x"
+    # berry writes `npm:` before every range or tag, which is no package name
+    assert lockfiles._spec_name("lodash@npm:4.17.21") == "lodash"
+    assert lockfiles._spec_name("lodash@npm:latest") == "lodash"
+    # the integrity and source readers name the entry the same way
+    entries = provenance._yarn_lock(NO_RANGE_LOCKS["yarn.lock classic"])
+    assert [(e.name, e.version) for e in entries] == [("lodash", "4.17.21")]
+    from unvarnish.phases import inventory
+    assert "npm-alias.2" in inventory.DEPENDENCY_RECORDS  # stored inventories rerun once

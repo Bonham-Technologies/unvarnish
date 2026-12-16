@@ -661,7 +661,8 @@ def _yarn_lock(text: str) -> list[LockEntry]:
         if not e["specs"] or any(p in spec for spec in e["specs"]
                                  for p in ("@file:", "@link:", "@portal:")):
             continue
-        out.append(LockEntry(name=lockfiles._spec_name(e["specs"][0]), version=e["version"],
+        out.append(LockEntry(name=lockfiles._spec_name(e["specs"][0], classic=True),
+                             version=e["version"],
                              line=e["line"],
                              hashed=e["integrity"] or _sha1_fragment(e["resolved"]),
                              source=_npm_source(e["resolved"])))
