@@ -2301,6 +2301,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `jobs:`, so one whose script writes a manifest stays a workflow. *Cost if wrong:* a
   workflow written as one flow mapping (`{on: push, jobs: {...}}`) that also holds
   `apiVersion:` and `kind:` text is read as a manifest, finds nothing and is counted as one.
+  UNVAR-168 widened this to a file lacking `on:` or `jobs:`, and to manifests named
+  `*.gitlab-ci.yml` (below).
 - **The pipeline files read are recorded by path (`coverage_files`, additive in the scan
   artifact)** so architecture.md names them, up to ten, or says none were found; the scan
   text version moved to 2026-12-07.4 so earlier scans rerun once. *Cost if wrong:* a tool
@@ -4421,3 +4423,45 @@ buried.
   `init` writes every key, so the appended `backends:` had become a duplicate-key error and
   the ordinary smoke stopped at its first `add`. A test loads both blocks. *Cost if wrong:*
   none; the files hold only the keys they set, and the rest take their defaults.
+
+## Pipeline file families and URL passwords with spaces (UNVAR-168)
+
+- **Family order, by name then content.** A file's name is tested in this order: Compose,
+  Dockerfile, `*.gitlab-ci.yml`, `.github/workflows/*.yml`, `*.tf`, other YAML (a
+  Kubernetes candidate). Then content moves a pipeline-named file to the Kubernetes
+  candidates when it is a manifest: under `.github/workflows/` when it names `apiVersion`
+  and `kind` and lacks a top-level `on:` or `jobs:` (GitHub runs a workflow only with
+  both), and under a `*.gitlab-ci.yml` name when `apiVersion:` and `kind:` are top-level
+  keys (GitLab reads each top-level key as a job or keyword, and `apiVersion: v1` is
+  neither, so such a file never runs as a pipeline). A manifest keeps its Kubernetes
+  findings whatever its name, and turning the pipeline family off does not hide it.
+  *Cost if wrong:* a broken workflow with no `on:` whose script writes a manifest is read
+  as a manifest and its workflow findings are missed, but GitHub never runs that file; a
+  GitLab file with `apiVersion:` and `kind:` written as top-level keys is read as a
+  manifest, though GitLab would reject it.
+- **A file under `.github/workflows/` with a top-level `jobs:` but no `on:`** is a
+  Kubernetes manifest when it names `apiVersion` and `kind`, otherwise a workflow, as
+  before. *Cost if wrong:* as above.
+- **Only a space, tab or line break splits a URL's shell word; a host is shown only when no
+  `@` follows on the line.** A no-break space or other Unicode space is part of the word, as
+  in the shell, and ends the authority without showing a host, so a password holding one
+  (`https://u:12\u00a034@host`) keeps its `@` in the word and shows as `https://…`. An
+  unquoted space in a password (`https://u:12 34@host`) does split the word, and so does a
+  space or quote after a `/`, `?` or `#` in one (`https://u:12/x 34@host`, where `u:12`
+  would pass for a host and port before the path), so any `@` later on the line hides the
+  host, path or not. A YAML file's top-level keys may follow a byte order mark. No secrets
+  rule or masking changes, so `SECRETS_MASKED` stays; `SCANNER_TEXT_VERSION` is
+  2026-12-15.4, so cached scans rerun once. *Cost if wrong:* a plain host followed by an
+  email address or another `@` later on the line (`curl https://host | sh -s --
+  me@example.com`, `curl https://host/i -o- 'u@x' | sh`) shows as `https://…`.
+- **A script line is judged on its source line only when that line is what the shell runs.**
+  A literal block (`|`) or a plain or single-quoted scalar on one line is read line by line,
+  so the excerpt is the line judged. Any other scalar (folded `>`, a plain or quoted scalar
+  over several lines, a double-quoted one with its escapes) is judged on its parsed value,
+  at its first line: a folded line break can be the space in a password, and `\x40` the `@`
+  the source line hides, so the source line would show `https://admin:12` as a host.
+  A URL whose shell word reaches the end of its line inside a quote shows no host: the
+  word, and a password with a line break in it, runs on to the next line.
+  *Cost if wrong:* a folded or double-quoted script that pipes two downloads to a shell
+  reports one hit, at its first line, where a literal block would report each.
+

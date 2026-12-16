@@ -247,10 +247,11 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   show only what matched (`curl https://host/… | sh`, `${{ github.event.issue.title }}`,
   `npm publish`, `gh pr checkout …`), so the reader opens the file for the rest of the line;
   a download URL's host is hidden (`https://…`) whenever its word holds an `@` or its host
-  ends in anything but `/`, `?`, `#`, whitespace or its closing quote, so
-  `sh -c "$(curl https://host)"` shows no host. A file named `*.gitlab-ci.yml` (but not a
-  Compose or Dockerfile name) is read as GitLab CI even when it holds a Kubernetes manifest,
-  which was read as one before.
+  ends in anything but `/`, `?`, `#`, a space or tab, or its closing quote, or whenever an
+  `@` follows anywhere on the line (UNVAR-168), so `sh -c "$(curl https://host)"` and
+  `curl https://host/i | sh -s -- me@example.com` show no host. A URL whose quote is still open at the end of its line (`sh -c "$(curl https://host` with `)"` on the next line) shows no host either. An `@` that only a variable supplies (`curl https://u:12 $REST | sh`) is not seen, so `u:12` shows as a host and port. A file named `*.gitlab-ci.yml` is read as a Kubernetes manifest only when
+  `apiVersion:` and `kind:` are top-level YAML keys (UNVAR-168): a JSON manifest under that
+  name, or one indented as a whole, is still read as GitLab CI.
 
 
 - [UNVAR-109] Prompts mask what the secrets scanner finds, nothing else: a credential no
