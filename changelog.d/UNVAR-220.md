@@ -1,0 +1,1 @@
+- Tests: the masking speed tests compare the time for an input and one 4 times its size, in CPU time, instead of bounding the time, so a loaded machine no longer fails them and a search that turns quadratic still does (UNVAR-220).
