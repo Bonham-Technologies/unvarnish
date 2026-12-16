@@ -18,6 +18,8 @@ class SensitiveField(BaseModel):
     persistent: bool  # a table or an ORM model, not an in-memory type
     path: str
     line: int
+    # In a macro workbook (UNVAR-181): the VBA module, with `line` then a line within it.
+    vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
     matched: str  # the pattern that matched, e.g. "date of birth"
 
 

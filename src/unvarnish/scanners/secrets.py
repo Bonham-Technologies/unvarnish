@@ -21,6 +21,7 @@ from unvarnish.analysis.languages import (
     tool_cache_dir,
 )
 from unvarnish.analysis.notebooks import Notebook, holds_one_line, is_notebook, load_notebook
+from unvarnish.analysis.workbooks import is_workbook, read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -641,15 +642,22 @@ STRIPE_TEST_RE = re.compile(r"(sk|rk|cs)_test_")
 STRIPE_CLIENT_SECRET_RE = re.compile(r"pi_[A-Za-z0-9]{1,64}_secret_")
 STRIPE_CLIENT_SECRET_NOTE = ("Stripe PaymentIntent client secret in a test file: read as test "
                              "mode, which reaches test data only")
+# cs_test_ is a Checkout Session secret, not a key: nothing to roll (UNVAR-182).
+STRIPE_CHECKOUT_NOTE = ("Stripe test-mode Checkout Session secret (cs_test_): reaches test data "
+                        "only; live ones start cs_live_")
 
 
 def stripe_test_note(m: SecretMatch) -> str | None:
     """Why a value is a Stripe test-mode credential, or None. A PaymentIntent client secret
-    carries no mode, so it counts as test mode only in a test file."""
+    carries no mode, so it counts as test mode only in a test file, and never when it holds
+    `_live_`, as reads_as_fixture decides (UNVAR-182)."""
     if prefix := STRIPE_TEST_RE.match(m.raw):
+        if prefix.group(1) == "cs":
+            return STRIPE_CHECKOUT_NOTE
         return (f"Stripe test-mode key ({prefix.group(0)}): reaches test data only; live keys "
                 f"start {prefix.group(1)}_live_")
-    if is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw):
+    if (is_test_path(m.path) and STRIPE_CLIENT_SECRET_RE.match(m.raw)
+            and "_live_" not in m.raw.lower()):
         return STRIPE_CLIENT_SECRET_NOTE
     return None
 
@@ -689,10 +697,14 @@ class IgnoreEntry:
     line: int
 
 
+LEADING_DOT_SLASH_RE = re.compile(r"(?:\./)++")
+
+
 def _ignore_path(path: str) -> str:
-    while path.startswith("./"):
-        path = path[2:]
-    return path
+    """The entry's path without its leading `./` pairs, taken off in one slice: one pair per
+    pass copied the line each time, quadratic in a long run (UNVAR-182)."""
+    m = LEADING_DOT_SLASH_RE.match(path)
+    return path[m.end():] if m else path
 
 
 def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
@@ -705,7 +717,7 @@ def read_gitleaksignore(root: Path) -> list[IgnoreEntry]:
         real.relative_to(root.resolve())
         if not real.is_file() or real.stat().st_size > MAX_IGNORE_BYTES:
             return []
-        text = real.read_text(encoding="utf-8", errors="replace")
+        text = read_file_text(real)
     except (OSError, ValueError):
         return []
     entries = []
@@ -1833,7 +1845,7 @@ def json_lines_holding(file: Path, path: str,
     notebook) may hold a second secret only gitleaks found: its result is kept, so the
     finding is reported and the line is masked before any model call."""
     try:
-        text = file.read_text(encoding="utf-8", errors="replace")
+        text = read_file_text(file)
     except OSError:
         return set()
     newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
@@ -1910,6 +1922,19 @@ STRIPE_CLIENT_SECRET = Rating(
     summary=(" It is a Stripe PaymentIntent client secret in a test file, read as test mode, "
              "so it is rated no higher than medium."),
     tags=("stripe-test-mode", "stripe-client-secret"))
+# A Checkout Session secret (cs_test_) is a client secret too: one session, nothing to roll.
+STRIPE_CHECKOUT_SECRET = Rating(
+    impact=("A Stripe test-mode Checkout Session secret lets whoever holds it reach that one "
+            "Checkout Session, nothing else on the account; in test mode it moves no money."),
+    remediation=("Treat it as test data and do not ship it: create the Checkout Session when it "
+                 "is needed instead of hardcoding its secret, and keep the value out of shipped "
+                 "code and logs. A session secret cannot be rolled; if its session is still "
+                 "open, expire that session."),
+    summary=(" It is a Stripe test-mode Checkout Session secret, so it is rated no higher than "
+             "medium."),
+    tags=("stripe-test-mode", "stripe-client-secret"))
+STRIPE_RATINGS = {STRIPE_CLIENT_SECRET_NOTE: STRIPE_CLIENT_SECRET,
+                  STRIPE_CHECKOUT_NOTE: STRIPE_CHECKOUT_SECRET}
 
 
 def _rate(severity: Severity, note: str, test_cred: bool,
@@ -1921,8 +1946,7 @@ def _rate(severity: Severity, note: str, test_cred: bool,
         if SEVERITY_ORDER[severity] < SEVERITY_ORDER[Severity.medium]:
             severity = Severity.medium
         note += f"; {stripe}"
-        rating = (STRIPE_CLIENT_SECRET if stripe == STRIPE_CLIENT_SECRET_NOTE
-                  else STRIPE_TEST_MODE)
+        rating = STRIPE_RATINGS.get(stripe, STRIPE_TEST_MODE)
     if test_cred:
         severity = Severity.low
         note += f"; {TEST_CREDENTIAL_NOTE}"
@@ -1960,8 +1984,7 @@ class SecretsScanner:
                     tree_seen.update(json_lines_holding(ctx.source_root / rec.path, rec.path,
                                                         matches))
             else:
-                text = (ctx.source_root / rec.path).read_text(errors="replace",
-                                                              encoding="utf-8")
+                text = read_file_text(ctx.source_root / rec.path)
                 matches = scan_text(rec.path, text, po_dirs=po_dirs)
                 tree_seen.update((m.path, m.line) for m in matches)
             for m in matches:
@@ -2122,7 +2145,10 @@ class SecretsScanner:
             if not is_evidence_path(path):
                 uncitable.add(path)
                 continue
-            if not in_history and (path in skipped or (path, line) in tree_seen):
+            # a workbook's gitleaks lines are lines of the file, the built-in rules' lines of
+            # its modules (UNVAR-181): equal numbers say nothing, so neither hides the other
+            if not in_history and (path in skipped or ((path, line) in tree_seen
+                                                       and not is_workbook(path))):
                 continue
             if in_history and ((sha, path) in history_seen or (rule, path) in tree_rules):
                 continue
