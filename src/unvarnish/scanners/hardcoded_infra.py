@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -458,8 +459,7 @@ class HardcodedInfraScanner:
                 continue
             try:
                 texts = (_notebook_texts(nb) if nb is not None else
-                         [(None, False, (ctx.source_root / rec.path).read_text(
-                             encoding="utf-8", errors="replace"))])
+                         [(None, False, read_file_text(ctx.source_root / rec.path))])
             except OSError:
                 continue
             for cell, output, text in texts:

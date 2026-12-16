@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis import eol
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -517,8 +518,7 @@ class EndOfLifeScanner:
                     or rec.bytes > MAX_BYTES or not _may_declare(rec.path)):
                 continue
             try:
-                text = (ctx.source_root / rec.path).read_text(encoding="utf-8",
-                                                              errors="replace")
+                text = read_file_text(ctx.source_root / rec.path)
             except OSError:
                 continue
             try:

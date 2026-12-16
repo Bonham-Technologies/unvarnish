@@ -5,6 +5,7 @@ from pathlib import Path
 
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, tree_metrics
+from unvarnish.analysis.workbooks import is_workbook, read_file_bytes
 from unvarnish.schemas.inventory import FileMetrics, HtmlBreakdown
 
 SCRIPT_RE = re.compile(rb"<script\b[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
@@ -126,7 +127,7 @@ def function_lengths(path: Path, relpath: str, language: str | None) -> list[int
                 for n in _function_lengths(cell.source.encode("utf-8"), nb.language)]
     if path.stat().st_size > MAX_PARSE_BYTES:
         return []
-    data = path.read_bytes()
+    data = read_file_bytes(path)  # a macro workbook's modules, never its cells (UNVAR-181)
     if language == "html":
         return [n for m in SCRIPT_RE.finditer(data)
                 for n in _function_lengths(m.group(1), "javascript")]
@@ -137,10 +138,14 @@ def compute_metrics(path: Path, relpath: str, language: str | None) -> FileMetri
     size = path.stat().st_size
     if is_notebook(relpath) and (nb := load_notebook(path)) is not None:
         return notebook_metrics(nb, relpath, size)
+    if is_workbook(relpath):  # its modules' view, by lines: VBA has no grammar (UNVAR-181)
+        data = read_file_bytes(path)
+        return FileMetrics(path=relpath, lines=count_lines(data), bytes=len(data),
+                           metrics_method="lines")
     if size > MAX_PARSE_BYTES:
         return FileMetrics(path=relpath, lines=count_lines_in_file(path), bytes=size,
                            metrics_method="lines")
-    data = path.read_bytes()
+    data = read_file_bytes(path)
     base = {"path": relpath, "lines": count_lines(data), "bytes": len(data)}
 
     if language == "html":
