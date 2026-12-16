@@ -325,9 +325,11 @@ def _tests_fact(i: VerdictInputs) -> str | None:
     """What the tests check (UNVAR-180), when measured: cited evidence, never a reason."""
     if i.test_lines is None:
         return None
-    if not i.test_lines:
+    if not i.test_lines and not i.test_functions:
         return "tests: no test code"
-    if i.source_lines:
+    if not i.test_lines:  # Rust's inline `#[cfg(test)]` modules (UNVAR-227)
+        fact = "tests: in source files only"
+    elif i.source_lines:
         fact = f"tests: {lines_ratio(i.test_lines, i.source_lines)} test lines per source line"
     else:
         fact = f"tests: {i.test_lines:,} test lines and no source lines"

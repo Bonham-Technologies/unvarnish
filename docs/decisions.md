@@ -3718,6 +3718,33 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   2026-12-12.2 and `RISK_ROW_VERSION` 2026-12-12.1, so stored scans and comparisons gain the
   measures once. *Cost if wrong:* one more option name that does not apply to every rule.
 
+## Rust in test quality (UNVAR-227)
+
+- **`#[test]` functions, found by attribute path.** A Rust test is a `function_item` whose
+  outer attribute's path ends in `test` (`#[test]`, `#[tokio::test]`, `#[sqlx::test]`),
+  `rstest`, `test_case` or `wasm_bindgen_test`; `#[ignore]` skips it and `#[should_panic]`
+  makes it assert. Arguments are never read, so `#[cfg(test)]` on a helper or module makes no
+  test and `#[cfg_attr(windows, ignore)]` skips none. *Cost if wrong:* a custom runner
+  attribute is missed, and a conditionally ignored test can be listed as asserting nothing.
+- **Assertions are the `assert*!` macros.** A macro whose name, less `debug_` or `prop_`,
+  matches the shared assertion names (`assert!`, `assert_eq!`, `assert_ne!`, `ensure!`), or
+  a call named like one (`expect_get()`), asserts; a bare `.expect()` does not, because on
+  `Option` and `Result` it unwraps. *Cost if wrong:* a test that checks only that nothing
+  fails (`?`, `.unwrap()`) is listed (known-issues.md).
+- **Inline test modules are read from source files.** Rust keeps unit tests in
+  `#[cfg(test)]` modules of its source files, which the census classes as source. Live Rust
+  source files are read, and parsed only when their bytes hold a test attribute; their test
+  lines still count as source lines. *Cost if wrong:* every Rust source file is read once
+  more during the scan.
+- **`no_tests` depends on the measure, for every language.** hygiene measures the test
+  functions once, first, in its own guard: "No automated tests" fires only with no test file
+  and no measured test function, and documents call tests present on either (in practice only
+  Rust parses files that are not test files). When the measure fails, the file-only rule
+  decides and `test_quality` stays empty, as before. `SCANNER_TEXT_VERSION` is 2026-12-16.2
+  and `RISK_ROW_VERSION` 2026-12-16.2, so stored scans and comparisons pick this up once.
+  *Cost if wrong:* a crate whose only tests are inline loses "No automated tests" and shows 0
+  test lines beside its test functions.
+
 ## TODO evidence and private keys in free text are redacted (UNVAR-198)
 
 - **Hygiene excerpts go through `redact_text`, then are cut to 120 characters.** A TODO line
@@ -4543,6 +4570,28 @@ buried.
   with the UNVAR-160 ruling, so the page keeps its header until the owner decides, and Search
   Console's "Discovered, not indexed" for it becomes "Excluded by noindex". *Cost if wrong:*
   the report stays out of search; undo as UNVAR-160 says.
+
+## Sensitive data in Rust structs and enums (UNVAR-226)
+
+- **Rust is read with the tree-sitter grammar, from the cache only.** The pack's Rust grammar
+  is already in `grammar_languages()`, so `grammars fetch`, CI and the image ship it and no
+  lock changes. A regex reader like the TypeScript one was the alternative; Rust's lifetimes
+  (`'a`), raw strings and nested generics make bracket counting fragile. The pass checks
+  `grammar_cached("rust")` once per run and never downloads, so it stays offline and
+  deterministic: without the grammar, Rust files are counted as not read, as before, and the
+  SQL in their strings is still read. *Cost if wrong:* a machine without fetched grammars
+  reports Rust as not analysed, and a scan made before the grammar arrived reruns only when
+  the inventory does (a recovered grammar makes it stale, UNVAR-45).
+- **What counts as a field.** A struct's named fields, the fields of an enum's struct
+  variants, and the names of its tuple variants (`Ssn(String)` holds an SSN); not unit
+  variants (`Password` holds no value) and not tuple structs (no field names). Every struct
+  and enum is "data in memory or in transit" (not persistent), like a TypeScript interface:
+  derives such as Diesel's `Queryable` or sqlx's `FromRow` are not recognised, and the name
+  in `#[serde(rename = ...)]` is not read. *Cost if wrong:* a Diesel or SeaORM model is listed
+  as not persistent, and a field whose wire name alone is sensitive is missed.
+- **`SCANNER_TEXT_VERSION` is bumped** although no report text changes: the detection rules
+  do, and without the bump a cached scan of an unchanged tool keeps listing Rust as not read.
+  *Cost if wrong:* one deterministic scan rerun per engagement, no model calls.
 
 ## Deployment secret gaps left after UNVAR-171 (UNVAR-215)
 
