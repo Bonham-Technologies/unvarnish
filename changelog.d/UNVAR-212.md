@@ -1,0 +1,1 @@
+- A plain npm dependency declared beside an alias of the same package now resolves to its own top-level lockfile version even when a nested copy shares the alias's version, and a classic yarn.lock alias with no range (`x@npm:lodash`) resolves to the package it names instead of adding a record named after the alias. (UNVAR-212)
