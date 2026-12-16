@@ -1,0 +1,1 @@
+- SARIF export: a run with any dismissed finding now gives every result a `suppressions` array (empty for open ones), as SARIF 2.1.0 §3.27.23 requires.
