@@ -8,10 +8,13 @@ fragments so no tracked file holds a whole one.
 
 from __future__ import annotations
 
+import gc
 import json
+import math
 import re
 import shutil
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import pytest
@@ -246,33 +249,61 @@ def test_an_unmasked_file_is_returned_unchanged():
     assert ToolSecrets().mask_text("a.py", data.decode()) == data.decode()
 
 
-def test_masking_a_long_line_of_many_values_is_fast():
-    import time
+LINEAR_GROWTH = 8  # from n to 4n, linear work grows about 4 times and quadratic about 16
 
+
+def _growth(small: Callable[[], str], large: Callable[[], str], rounds: int = 3
+            ) -> tuple[float, str]:
+    """How many times longer `large()` takes than `small()`, where `large` masks an input 4
+    times `small`'s: about 4 for linear work, 16 for quadratic. Measured in this process's
+    CPU time, the best of `rounds` interleaved tries each, and compared, never bounded: a
+    loaded machine slows both sizes alike (UNVAR-220: a 2 s bound failed under a parallel
+    verify, 2.16 s, while the masking stayed linear). Returns the ratio and what `large()`
+    returned, for the test's own checks."""
+    best, shown = [math.inf, math.inf], ""
+    for _ in range(rounds):
+        for i, run in enumerate((small, large)):
+            gc.collect()
+            start = time.process_time()
+            out = run()
+            best[i] = min(best[i], time.process_time() - start)
+        shown = out
+    ratio = best[1] / max(best[0], 1e-6)
+    print(f"growth n to 4n: {best[0]:.3f}s to {best[1]:.3f}s, {ratio:.1f} times")
+    return ratio, shown
+
+
+def test_masking_a_long_line_of_many_values_is_fast():
+    """A flat alternation tries every value at every position: values times the line."""
     from unvarnish.scanners.secret_mask import ToolSecrets
 
-    values = frozenset(f"value{i:05d}Xq9" for i in range(300))
-    line = " ".join(sorted(values)) * 20
-    start = time.monotonic()
-    shown = ToolSecrets(values=values).mask_text("a.txt", line)
-    assert time.monotonic() - start < 5
+    def masker(count: int) -> tuple[Callable[[], str], str]:
+        values = frozenset(f"value{i:05d}Xq9" for i in range(count))
+        line = " ".join(sorted(values)) * 20
+        return lambda: ToolSecrets(values=values).mask_text("a.txt", line), line
+
+    (small, _), (large, line) = masker(600), masker(2400)
+    growth, shown = _growth(small, large)
     assert "value" not in shown and len(shown) == len(line)
+    assert growth < LINEAR_GROWTH, f"{growth:.1f} times from n to 4n: not linear"
 
 
 def test_masking_many_values_that_share_a_prefix_is_fast():
     """Keys of one kind share a prefix ("sk-proj-"): a flat alternation tries every value at
     every position where the prefix appears, thousands of values times a megabyte."""
-    import time
-
     from unvarnish.scanners.secret_mask import ToolSecrets
 
     prefix = "sk-" + "proj-"
-    values = frozenset(f"{prefix}{i:06d}Xq9Lp3wQ" for i in range(6000))
-    line = (prefix + "0000") * 100_000 + f" {prefix}004321Xq9Lp3wQ"
-    start = time.monotonic()
-    shown = ToolSecrets(values=values).mask_text("bundle.min.js", line)
-    assert time.monotonic() - start < 2
-    assert "004321Xq9" not in shown and len(shown) == len(line)
+
+    def masker(count: int) -> tuple[Callable[[], str], str]:
+        values = frozenset(f"{prefix}{i:06d}Xq9Lp3wQ" for i in range(count))
+        line = (prefix + "0000") * (count * 50 // 3) + f" {prefix}002109Xq9Lp3wQ"
+        return lambda: ToolSecrets(values=values).mask_text("bundle.min.js", line), line
+
+    (small, _), (large, line) = masker(3000), masker(12_000)
+    growth, shown = _growth(small, large)
+    assert "002109Xq9" not in shown and len(shown) == len(line)
+    assert growth < LINEAR_GROWTH, f"{growth:.1f} times from n to 4n: not linear"
 
 
 LONG_PERIOD = "Kq8mN2vX" + "7rTzLp3wQ9yB"  # 20 characters
@@ -282,34 +313,34 @@ def test_masking_a_long_periodic_value_in_its_own_file_is_fast():
     """A quoted value runs to its closing quote, so a rule can find a value of hundreds of
     kilobytes; a search that walks the value at every position where it starts costs the
     source's length times the value's."""
-    import time
-
     from unvarnish.scanners.secret_mask import ToolSecrets
 
-    value = LONG_PERIOD * 25_000  # 500 KB
-    text = f'password = "{value}"\nx = 1\n'
-    start = time.monotonic()
-    shown = ToolSecrets().mask_text("a.py", text)
-    assert time.monotonic() - start < 2
+    def masker(periods: int) -> tuple[Callable[[], str], str]:
+        text = f'password = "{LONG_PERIOD * periods}"\nx = 1\n'
+        return lambda: ToolSecrets().mask_text("a.py", text), text
+
+    (small, _), (large, text) = masker(12_500), masker(50_000)  # 250 KB, 1 MB
+    growth, shown = _growth(small, large)
     _same_shape(text, shown)
     assert LONG_PERIOD[:4] not in shown and "x = 1" in shown
+    assert growth < LINEAR_GROWTH, f"{growth:.1f} times from n to 4n: not linear"
 
 
 def test_masking_a_long_periodic_value_found_in_another_file_is_fast():
-    import time
-
     from unvarnish.scanners.secret_mask import ToolSecrets
 
-    value = LONG_PERIOD * 2_500  # 50 KB, in the tool-wide set
-    line = LONG_PERIOD * 50_000  # 1 MB of the same period
-    text = f"blob = '{line}'\ntail = '{LONG_PERIOD * 3}'\n"
-    start = time.monotonic()
-    shown = ToolSecrets(values=frozenset({value})).mask_text("b.js", text)
-    assert time.monotonic() - start < 2
+    def masker(periods: int) -> tuple[Callable[[], str], str]:
+        value = LONG_PERIOD * periods  # in the tool-wide set
+        text = f"blob = '{LONG_PERIOD * periods * 5}'\ntail = '{LONG_PERIOD * 3}'\n"
+        return lambda: ToolSecrets(values=frozenset({value})).mask_text("b.js", text), text
+
+    (small, _), (large, text) = masker(5_000), masker(20_000)  # 400 KB value, 2 MB line
+    growth, shown = _growth(small, large)
     _same_shape(text, shown)
     lines = shown.split("\n")
-    assert lines[0] == "blob = '" + mask_marker_of(len(line)) + "'"
+    assert lines[0] == "blob = '" + mask_marker_of(len(LONG_PERIOD) * 100_000) + "'"
     assert lines[1] == f"tail = '{LONG_PERIOD * 3}'"  # too short to hold the value
+    assert growth < LINEAR_GROWTH, f"{growth:.1f} times from n to 4n: not linear"
 
 
 def test_masking_many_long_keys_that_share_a_prefix_is_fast(monkeypatch):
@@ -360,35 +391,37 @@ def test_masking_many_long_values_that_share_a_head_line_by_line_is_fast():
     """Fixtures of same-issuer tokens: thousands of lines, each holding its own long value,
     all starting with the same long head. A search per value on every line where the head
     appears costs lines times values (6000 lines took 7 s)."""
-    import time
-
     from unvarnish.scanners.secret_mask import ToolSecrets
 
-    text = "".join(f'password = "{SHARED_HEAD}{i:06d}"\n' for i in range(6000))
-    start = time.monotonic()
-    shown = ToolSecrets().mask_text("fixtures.py", text)
-    assert time.monotonic() - start < 2
+    def masker(count: int) -> tuple[Callable[[], str], str]:
+        text = "".join(f'password = "{SHARED_HEAD}{i:06d}"\n' for i in range(count))
+        return lambda: ToolSecrets().mask_text("fixtures.py", text), text
+
+    (small, _), (large, text) = masker(1000), masker(4000)
+    growth, shown = _growth(small, large)
     _same_shape(text, shown)
-    assert SHARED_HEAD[:8] not in shown and "004321" not in shown
+    assert SHARED_HEAD[:8] not in shown and "003210" not in shown
+    assert growth < LINEAR_GROWTH, f"{growth:.1f} times from n to 4n: not linear"
 
 
 def test_masking_many_long_values_that_share_a_head_found_in_another_file_is_fast():
-    import time
-
     from unvarnish.scanners.secret_mask import ToolSecrets
 
-    values = frozenset(f"{SHARED_HEAD}{i:06d}" for i in range(6000))
-    # Lines of values, of the head alone, and of the head with digits that are no value.
-    text = "".join(f"use('{SHARED_HEAD}{i:06d}')\nnear('{SHARED_HEAD}')\n"
-                   f"other('{SHARED_HEAD}{i + 6000:06d}')\n" for i in range(6000))
-    start = time.monotonic()
-    shown = ToolSecrets(values=values).mask_text("b.py", text)
-    assert time.monotonic() - start < 2
+    def masker(count: int) -> tuple[Callable[[], str], str]:
+        values = frozenset(f"{SHARED_HEAD}{i:06d}" for i in range(count))
+        # Lines of values, of the head alone, and of the head with digits that are no value.
+        text = "".join(f"use('{SHARED_HEAD}{i:06d}')\nnear('{SHARED_HEAD}')\n"
+                       f"other('{SHARED_HEAD}{i + count:06d}')\n" for i in range(count))
+        return lambda: ToolSecrets(values=values).mask_text("b.py", text), text
+
+    (small, _), (large, text) = masker(1000), masker(4000)
+    growth, shown = _growth(small, large)
     _same_shape(text, shown)
     lines, plain = shown.split("\n"), text.split("\n")
-    assert all(SHARED_HEAD[:8] not in ln for ln in lines[0:18000:3])  # the values, hidden
-    assert lines[1:18000:3] == plain[1:18000:3]  # the head alone holds no value
-    assert lines[2:18000:3] == plain[2:18000:3]
+    assert all(SHARED_HEAD[:8] not in ln for ln in lines[0:-1:3])  # the values, hidden
+    assert lines[1::3] == plain[1::3]  # the head alone holds no value
+    assert lines[2::3] == plain[2::3]
+    assert growth < LINEAR_GROWTH, f"{growth:.1f} times from n to 4n: not linear"
 
 
 def test_long_values_are_hidden_wherever_they_occur_overlaps_included():

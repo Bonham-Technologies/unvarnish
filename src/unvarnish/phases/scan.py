@@ -38,7 +38,7 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176,
 # UNVAR-177, UNVAR-178, UNVAR-190, UNVAR-192, UNVAR-198, UNVAR-180, UNVAR-201, UNVAR-195,
 # UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182, UNVAR-168, UNVAR-152,
-# UNVAR-212).
+# UNVAR-226, UNVAR-227, UNVAR-212).
 SCANNER_TEXT_VERSION = "2026-12-16.4"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings

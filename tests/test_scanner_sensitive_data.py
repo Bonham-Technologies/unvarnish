@@ -787,9 +787,9 @@ def test_data_files_are_never_opened(tmp_path, monkeypatch):
     opened: list[str] = []
     real = sensitive_data.SensitiveDataScanner._structures
 
-    def spy(self, root, path, out):
+    def spy(self, root, path, out, *rest):
         opened.append(path)
-        return real(self, root, path, out)
+        return real(self, root, path, out, *rest)
 
     monkeypatch.setattr(sensitive_data.SensitiveDataScanner, "_structures", spy)
     leak = "CREATE TABLE leak (ssn text);"
@@ -939,3 +939,102 @@ def test_a_model_without_capabilities_asks_for_no_requirements_prose(engagement)
     assert "holds only the sensitive data section" in doc
     env = RenderPhase()._env(ctx)
     assert stub.count("prose") == len(prose_block_names(env, "findings.md.j2"))
+
+
+# --- Rust structs and enums (UNVAR-226) -------------------------------------------------------
+
+RUST = """use serde::{Deserialize, Serialize};
+
+/// A customer record.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Customer {
+    pub id: u64,
+    #[serde(rename = "x")]
+    pub(crate) password: Option<String>,
+    email: String,
+    // ssn: String  (a comment, never a field)
+    note: &'static str,
+}
+
+pub enum Credential {
+    Password,
+    Ssn(String),
+    Login { email: String, pin_code: u32 },
+}
+
+pub struct Mailbox<T> where T: Clone {
+    emails: Vec<T>,
+    r#type: String,
+}
+
+struct Email(String);
+
+struct Settings {
+    theme: String,
+    retries: u32,
+}
+
+mod inner {
+    pub struct Patient { diagnosis: String }
+}
+
+fn helper() {
+    let sql = "CREATE TABLE leads (id int, phone text)";
+    struct Local { first_name: String }
+}
+"""
+
+
+def test_rust_structs_and_enums_are_read(tmp_path):
+    sd = _run(tmp_path, {"src/models.rs": RUST})
+    kinds = {(f.store, f.field): (f.data_class, f.store_kind, f.persistent, f.line)
+             for f in sd.fields}
+    assert kinds == {
+        ("Customer", "password"): ("credentials", "Rust struct", False, 8),
+        ("Customer", "email"): ("contact", "Rust struct", False, 9),
+        ("Credential", "Ssn"): ("government_id", "Rust enum", False, 16),
+        ("Credential", "email"): ("contact", "Rust enum", False, 17),
+        ("Credential", "pin_code"): ("credentials", "Rust enum", False, 17),
+        ("Mailbox", "emails"): ("contact", "Rust struct", False, 21),
+        ("Patient", "diagnosis"): ("health", "Rust struct", False, 33),
+        ("Local", "first_name"): ("identity", "Rust struct", False, 38),
+        ("leads", "phone"): ("contact", "SQL table", True, 37),
+    }
+    assert sd.not_read == {}
+    assert sd.files_read == 1
+    # Customer, Credential, Mailbox, Settings, Patient, Local and leads; not the tuple struct
+    assert sd.structures_read == 7
+
+
+def test_rust_unit_variants_and_tuple_structs_are_not_read(tmp_path):
+    sd = _run(tmp_path, {"src/models.rs": RUST})
+    fields = {(f.store, f.field) for f in sd.fields}
+    assert ("Credential", "Password") not in fields  # a unit variant holds no value
+    assert not {f for f in fields if f[0] in {"Email", "Settings"}}
+
+
+def test_rust_attributes_and_generics_do_not_hide_a_field(tmp_path):
+    sd = _run(tmp_path, {
+        "a.rs": '#[derive(Serialize)]\nstruct A {\n    #[serde(rename = "x")]\n'
+                '    #[serde(default)]\n    password: Option<String>,\n}\n',
+        "b.rs": "struct Foo<T> {\n    emails: Vec<T>,\n}\n",
+        "c.rs": "pub struct C<'a, T: Into<String>> {\n"
+                "    pub(super) ssn: Option<Vec<T>>,\n    phone: &'a str,\n}\n",
+    })
+    assert {(f.store, f.field, f.line) for f in sd.fields} == {
+        ("A", "password", 5), ("Foo", "emails", 2), ("C", "ssn", 2), ("C", "phone", 3)}
+
+
+def test_rust_without_its_grammar_is_not_analysed(tmp_path, monkeypatch):
+    """A grammar not on disk is never downloaded: Rust files are reported as not read, and the
+    SQL in their strings is still read."""
+    from unvarnish.scanners import sensitive_data
+
+    def no_download(language):
+        raise AssertionError("the scanner must not load a grammar that is not cached")
+
+    monkeypatch.setattr(sensitive_data, "grammar_cached", lambda language: False)
+    monkeypatch.setattr(sensitive_data, "get_parser", no_download)
+    sd = _run(tmp_path, {"src/models.rs": RUST, "src/other.rs": "struct S { email: String }\n"})
+    assert _triples(sd) == {("contact", "leads", "phone")}
+    assert sd.not_read == {"rust": 2}

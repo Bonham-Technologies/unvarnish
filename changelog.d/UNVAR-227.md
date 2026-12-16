@@ -1,0 +1,1 @@
+- Test quality measures Rust: `#[test]` and `#[tokio::test]` functions, in test files and in `#[cfg(test)]` modules of source files, with the `assert*!` macros and `#[should_panic]` as assertions, so Rust tests are no longer named "not measured" and a crate with only inline tests no longer gets "No automated tests" (UNVAR-227).
