@@ -1,0 +1,1 @@
+- A tool name ending in a newline is now refused when a tool is added, ingested or named in `scanners.external.sarif`, as it already was in `engagement.yaml` (UNVAR-209).

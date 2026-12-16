@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from functools import cache
 from importlib import resources
 
 from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
-from unvarnish.model.structured import strict_schema
+from unvarnish.model.structured import prompt_schema, strict_schema
 from unvarnish.schemas.finding import Finding
 from unvarnish.schemas.verify import Verdict
 
@@ -19,7 +18,7 @@ def build_verify_system() -> str:
     template = (resources.files("unvarnish.model.prompts").joinpath("verify_system.md")
                 .read_text(encoding="utf-8"))
     return (template.replace("{{EFFORT}}", EFFORT_GUIDE)
-            .replace("{{SCHEMA}}", json.dumps(strict_schema(Verdict), indent=1, sort_keys=True)))
+            .replace("{{SCHEMA}}", prompt_schema(strict_schema(Verdict))))
 
 
 def build_verify_request(finding: Finding, excerpts: Sequence[str], effort: str | None,

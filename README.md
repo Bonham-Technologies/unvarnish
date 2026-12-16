@@ -29,8 +29,11 @@ and listed under "Not analysed".
 ## Install
 
 Requires Python 3.13+ and git; document exports also need pandoc 2.19+, Graphviz, and
-weasyprint (or use the Docker image below). SARIF, CSV and CycloneDX exports need nothing more. Linux and
-macOS run it natively; on Windows use the Docker image, since native Windows is unsupported.
+weasyprint (or use the Docker image below). SARIF, CSV and CycloneDX exports need nothing more. A native
+install needs Linux with glibc 2.38+ (Ubuntu 24.04, Debian 13 or newer) or macOS 15+ on Apple
+Silicon, where the tree-sitter grammar pack has builds. Intel Macs and older Linux (for example
+Ubuntu 22.04, Debian 12, RHEL 9) use the Docker image, as does Windows, since native Windows is
+unsupported.
 
     uv tool install git+https://github.com/Bonham-Technologies/unvarnish  # today, from git
     uv tool install unvarnish        # once published to PyPI (not yet)

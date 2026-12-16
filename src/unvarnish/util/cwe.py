@@ -28,6 +28,10 @@ CWE_RULE_IDS: tuple[str, ...] = (
     "CWE-770", "CWE-829", "CWE-942", "CWE-1007", "CWE-1104", "CWE-1392", "CWE-1395",
     "CWE-1426", "CWE-1427",
 )
+# Ids a model proposed on a real run that neither list above has, added by ruling
+# (docs/decisions.md). CWE-346, Origin Validation Error: the usual id for a missing
+# postMessage or CORS origin check (UNVAR-186).
+CWE_MODEL_EXTRA: tuple[str, ...] = ("CWE-346",)
 MAX_SAST_CWE = 5  # an Opengrep rule rarely names more; a long list is noise in a tag set
 
 MAX_CWE_DIGITS = 6  # CWE numbers run to four digits; int() never sees an unbounded run
@@ -76,7 +80,8 @@ def normalise_cwe(value: object) -> list[str]:
     return _sorted(out)
 
 
-CWE_IDS: tuple[str, ...] = tuple(_sorted(set(CWE_TOP25_2024) | set(CWE_RULE_IDS)))
+CWE_IDS: tuple[str, ...] = tuple(_sorted(set(CWE_TOP25_2024) | set(CWE_RULE_IDS)
+                                          | set(CWE_MODEL_EXTRA)))
 _KNOWN = frozenset(CWE_IDS)
 # The closed list as a type: the strict schema offers it to a model as an enum.
 CweId = Literal[CWE_IDS]  # type: ignore[valid-type]

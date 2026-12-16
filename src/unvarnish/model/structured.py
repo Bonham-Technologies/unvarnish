@@ -275,13 +275,29 @@ def complete_structured[T: BaseModel](
         raise
 
 
+def prompt_schema(schema: dict) -> str:
+    """A schema as a system template shows it through `{{SCHEMA}}`. JSON-in-prompt mode looks
+    for exactly this text, so every template must render its schema with this function."""
+    return json.dumps(schema, indent=1, sort_keys=True)
+
+
+def schema_shown(req: CompletionRequest, schema: dict) -> bool:
+    """Whether the request's system prompt already shows `schema` (UNVAR-211): set by the
+    caller, or the template's `{{SCHEMA}}` rendering found in it. Then JSON-in-prompt mode adds
+    only the short instruction instead of the schema a second time (about 1,500 input tokens
+    per rollup request)."""
+    return req.schema_in_system or prompt_schema(schema) in req.system
+
+
 def _base_request(req: CompletionRequest, model_cls: type[BaseModel], schema: dict, *,
                   native: bool) -> CompletionRequest:
+    # Native requests are sent exactly as built, so their response cache keys never move;
+    # only the JSON-in-prompt system text depends on whether the schema is already shown.
     return req.model_copy(update={
         "output_schema": schema if native else None,
         "schema_name": model_cls.__name__,
         "system": (req.system if native
-                   else req.system + JSON_IN_PROMPT_SHORT if req.schema_in_system
+                   else req.system + JSON_IN_PROMPT_SHORT if schema_shown(req, schema)
                    else req.system + JSON_IN_PROMPT_SUFFIX + json.dumps(schema)),
     })
 

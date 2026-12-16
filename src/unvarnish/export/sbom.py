@@ -95,7 +95,8 @@ def _props(**values: str | None) -> list[dict]:
 def _component(eco: str, name: str, version: str | None, manifest: str, *,
                constraint: str | None = None, dev: bool = False, scope: bool = True,
                licences: list[str] | None = None, ref: str, lockfile: str | None = None,
-               dependency: str | None = None, version_source: str | None = None) -> dict:
+               dependency: str | None = None, version_source: str | None = None,
+               alias: str | None = None) -> dict:
     group, short = _group_name(eco, name)
     comp: dict = {"type": "library", "bom-ref": ref}
     if group:
@@ -112,7 +113,7 @@ def _component(eco: str, name: str, version: str | None, manifest: str, *,
         comp["purl"] = url
     comp["properties"] = _props(manifest=manifest, lockfile=lockfile, constraint=constraint,
                                 ecosystem=eco, dependency=dependency,
-                                version_source=version_source)
+                                version_source=version_source, alias=alias)
     return comp
 
 
@@ -165,7 +166,8 @@ def cyclonedx_document(tool: str, deps: Dependencies, *, timestamp: datetime,
         components.append(_component(
             rec.ecosystem, rec.name, version, rec.manifest, constraint=rec.constraint,
             dev=rec.dev, licences=rec.licences, ref=ref, lockfile=rec.lockfile,
-            dependency="direct" if rec.direct else "transitive", version_source=source))
+            dependency="direct" if rec.direct else "transitive", version_source=source,
+            alias=rec.alias))
         by_key.setdefault(key, ref)
         if version:
             by_version.setdefault((*key, version), ref)
