@@ -56,7 +56,7 @@ def ingest_tool(
     kind: OriginKind,
     branch: str | None = None,
 ) -> ToolMeta:
-    if not TOOL_NAME_RE.match(name):
+    if not TOOL_NAME_RE.fullmatch(name):
         raise ValueError(
             f"tool name {name!r} must match {TOOL_NAME_RE.pattern} (lowercase, digits, - and _)"
         )

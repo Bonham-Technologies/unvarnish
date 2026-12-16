@@ -28,6 +28,7 @@ from typing import Any
 import yaml
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -335,25 +336,40 @@ COMPOSE_NAME_RE = re.compile(r"^(?:docker-)?compose(?:[.-][\w.-]+)?\.ya?ml$")
 K8S_HINT_RE = re.compile(r"(?<![\w-])[\"']?apiVersion[\"']?[ \t]*:")
 K8S_KIND_RE = re.compile(r"(?<![\w-])[\"']?kind[\"']?[ \t]*:")
 SKIPPED_CLASSES = {Classification.binary, Classification.vendored, Classification.docs}
-# Every workflow has a top-level `jobs:`; a Kubernetes manifest never does.
-WORKFLOW_JOBS_RE = re.compile(r"(?m)^[\"']?jobs[\"']?[ \t]*:")
+# GitHub runs a workflow file only with a top-level `on:` and `jobs:`; a Kubernetes manifest
+# has neither (UNVAR-168: a manifest may carry a `jobs` field, never an `on` one). Each
+# top-level key may follow a byte order mark, which the file is read with.
+WORKFLOW_JOBS_RE = re.compile(r"(?m)^\ufeff?[\"']?jobs[\"']?[ \t]*:")
+WORKFLOW_ON_RE = re.compile(r"(?m)^\ufeff?[\"']?on[\"']?[ \t]*:")
+# A manifest's own top-level keys. A GitLab CI file never has them: GitLab reads each
+# top-level key as a job or a keyword, and `apiVersion: v1` is neither.
+TOP_API_VERSION_RE = re.compile(r"(?m)^\ufeff?[\"']?apiVersion[\"']?[ \t]*:")
+TOP_KIND_RE = re.compile(r"(?m)^\ufeff?[\"']?kind[\"']?[ \t]*:")
 
 
 def is_manifest_in_workflows(text: str) -> bool:
     """Whether a YAML file in `.github/workflows/` is a Kubernetes manifest rather than a
-    workflow: it names an `apiVersion` and `kind` and has no top-level `jobs`. Such a file
-    was read as a Kubernetes manifest before pipelines were read, and still is; a workflow
-    whose script writes a manifest stays a workflow."""
+    workflow: it names an `apiVersion` and `kind` and lacks a top-level `on:` or `jobs:`,
+    without which GitHub never runs it. Such a file was read as a Kubernetes manifest before
+    pipelines were read, and still is; a workflow whose script writes a manifest stays a
+    workflow, and so does a file with no manifest keys, whatever it lacks."""
     return bool(K8S_HINT_RE.search(text) and K8S_KIND_RE.search(text)
-                and not WORKFLOW_JOBS_RE.search(text))
+                and not (WORKFLOW_ON_RE.search(text) and WORKFLOW_JOBS_RE.search(text)))
+
+
+def is_manifest_in_gitlab_ci(text: str) -> bool:
+    """Whether a file named `*.gitlab-ci.yml` is a Kubernetes manifest rather than a GitLab CI
+    file (UNVAR-168): `apiVersion` and `kind` are top-level keys. A GitLab job whose script
+    writes a manifest has them indented, and stays GitLab CI."""
+    return bool(TOP_API_VERSION_RE.search(text) and TOP_KIND_RE.search(text))
 
 
 def family_of(path: str) -> str | None:
     """The family a file's name puts it in; YAML that is not Compose is a Kubernetes
     candidate, judged by its content. Compose and Dockerfile names are tested before the
     pipeline ones, as before pipelines were read: `docker-compose.gitlab-ci.yml` stays a
-    Compose file. A Kubernetes manifest in `.github/workflows/` is told apart by its content
-    (`DeploymentExposureScanner._sort_workflows`)."""
+    Compose file. A Kubernetes manifest in `.github/workflows/` or named `*.gitlab-ci.yml` is
+    told apart by its content (`DeploymentExposureScanner._sort_pipelines`)."""
     pure = PurePosixPath(path)
     name = pure.name
     low = name.lower()
@@ -809,7 +825,7 @@ class DeploymentExposureScanner:
         enabled = [f for f in FAMILIES if _option(ctx, f)]
         disabled = [f for f in FAMILIES if f not in enabled]
         candidates = deployment_files(ctx.census, ctx.options)
-        texts = self._sort_workflows(ctx, candidates)
+        texts = self._sort_pipelines(ctx, candidates)
         unparsable: list[str] = []
         seen_any = False
         for family in enabled:
@@ -1294,21 +1310,24 @@ class DeploymentExposureScanner:
     # --- CI pipelines (UNVAR-137) ----------------------------------------------------------
 
     @staticmethod
-    def _sort_workflows(ctx: ScanContext, candidates: dict[str, list[str]]) -> dict[str, str]:
-        """Moves each Kubernetes manifest in `.github/workflows/` to the Kubernetes candidates
-        (`is_manifest_in_workflows`); returns the texts read, so no file is read twice."""
+    def _sort_pipelines(ctx: ScanContext, candidates: dict[str, list[str]]) -> dict[str, str]:
+        """Moves each Kubernetes manifest in `.github/workflows/` (`is_manifest_in_workflows`)
+        or named `*.gitlab-ci.yml` (`is_manifest_in_gitlab_ci`, UNVAR-168) to the Kubernetes
+        candidates; returns the texts read, so no file is read twice."""
         texts: dict[str, str] = {}
-        workflows: list[str] = []
-        for path in candidates["github_actions"]:
-            text = _read_source(ctx, path)
-            if text is None:
-                continue
-            texts[path] = text
-            if is_manifest_in_workflows(text):
-                candidates["kubernetes"].append(path)
-            else:
-                workflows.append(path)
-        candidates["github_actions"] = workflows
+        for family, is_manifest in (("github_actions", is_manifest_in_workflows),
+                                    ("gitlab_ci", is_manifest_in_gitlab_ci)):
+            kept: list[str] = []
+            for path in candidates[family]:
+                text = _read_source(ctx, path)
+                if text is None:
+                    continue
+                texts[path] = text
+                if is_manifest(text):
+                    candidates["kubernetes"].append(path)
+                else:
+                    kept.append(path)
+            candidates[family] = kept
         return texts
 
     def _github_actions(self, path: str, text: str, lines: list[str]) -> bool:
@@ -1361,18 +1380,18 @@ class DeploymentExposureScanner:
                         self._hit("gha_untrusted_checkout", path, *_at(key, node),
                                   f"{label}: a {trigger} workflow checks out "
                                   f"{code_span((_read(node) or '').strip())}")
-            for n in self._located(lines, run_node, _is(pr_checkout_fragment)):
+            for n, text in self._located(lines, run_node, _is(pr_checkout_fragment)):
                 self._hit("gha_untrusted_checkout", path, n,
-                          _shown(pr_checkout_fragment, _text(lines, n), run),
+                          _shown(pr_checkout_fragment, text, run),
                           f"{label}: a {trigger} workflow fetches the pull request's code in "
                           "`run`")
         # A script line can hold credentials no secrets rule knows (`curl -u admin:pw`,
         # `Authorization: Bearer ...`, `?sig=`): run-line excerpts are the matched fragment
         # rebuilt by `pipelines`, never the line.
-        for n in self._located(lines, run_node, lambda t: bool(untrusted_contexts(t))):
-            found = untrusted_contexts(_text(lines, n)) or untrusted_contexts(run or "")
+        for n, text in self._located(lines, run_node, lambda t: bool(untrusted_contexts(t))):
+            found = untrusted_contexts(text) or untrusted_contexts(run or "")
             self._hit("gha_script_injection", path, n,
-                      _shown(injection_fragment, _text(lines, n), run),
+                      _shown(injection_fragment, text, run),
                       f"{label}: " + ", ".join(code_span(c) for c in found[:NOTE_EXAMPLES])
                       + " in `run`")
         if not open_token:
@@ -1381,8 +1400,8 @@ class DeploymentExposureScanner:
         if deploy_action(uses):
             self._hit("gha_token_permissions", path, *_at("uses", uses_node),
                       f"{label} deploys or publishes ({code_span(uses)}){why}")
-        for n in self._located(lines, run_node, _is(deploy_command)):
-            what = deploy_command(_text(lines, n)) or deploy_command(run or "")
+        for n, text in self._located(lines, run_node, _is(deploy_command)):
+            what = deploy_command(text) or deploy_command(run or "")
             self._hit("gha_token_permissions", path, n, what or "",
                       f"{label} deploys or publishes ({code_span(what)}){why}")
 
@@ -1441,27 +1460,32 @@ class DeploymentExposureScanner:
                           f"{label} `variables`")
         for key in ("before_script", "script", "after_script"):
             for item in _flatten(get(job, key)):
-                for n in self._located(lines, item, _is(_shell_pipe)):
+                for n, text in self._located(lines, item, _is(_shell_pipe)):
                     self._hit("gitlab_curl_pipe_shell", path, n,
-                              _shown(_shell_pipe, _text(lines, n), _read(item)),
+                              _shown(_shell_pipe, text, _read(item)),
                               f"{label}, `{key}`")
 
     @staticmethod
     def _located(lines: list[str], node: yaml.Node | None,
-                 test: Callable[[str], bool]) -> list[int]:
-        """The lines of a scalar's source where `test` holds, read raw so the excerpt is the
-        line judged; its first line when only the parsed value passes (escapes or folding
-        that split the text differently)."""
+                 test: Callable[[str], bool]) -> list[tuple[int, str]]:
+        """(line, text) where `test` holds in a scalar: each source line, read raw so the
+        excerpt is the line judged, when the source lines are the value's lines (a literal
+        block, or a plain or single-quoted scalar on one line). Otherwise (folding, a plain or
+        quoted scalar over several lines, a double-quoted one's escapes) the source line is
+        not what the shell runs, and an `@` or a space it hides could leave a user or
+        password passing for a host: the parsed value, at its first line (UNVAR-168)."""
         if not isinstance(node, yaml.ScalarNode):
             return []
         first, last = node.start_mark.line, node.end_mark.line
         if node.end_mark.column == 0 and last > first:
             last -= 1  # a block scalar ends at the start of the next line
         _spend(last - first + len(node.value) // SCALAR_CHARS_PER_VISIT)
-        out = [i + 1 for i in range(first, min(last, len(lines) - 1) + 1) if test(lines[i])]
-        if not out and test(node.value):
-            out = [first + 1]
-        return out
+        if node.style == "|" or (node.style in (None, "'") and first == last):
+            out = [(i + 1, lines[i]) for i in range(first, min(last, len(lines) - 1) + 1)
+                   if test(lines[i])]
+            if out:
+                return out
+        return [(first + 1, node.value)] if test(node.value) else []
 
 
 # Top-level `.gitlab-ci.yml` keys that are not jobs.
@@ -1485,7 +1509,7 @@ def _read(node: yaml.Node | None) -> str | None:
 
 def _read_source(ctx: ScanContext, path: str) -> str | None:
     try:
-        return (ctx.source_root / path).read_text(encoding="utf-8", errors="replace")
+        return read_file_text(ctx.source_root / path)
     except OSError:
         return None
 

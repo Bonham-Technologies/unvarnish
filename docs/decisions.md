@@ -602,6 +602,33 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   wrong:* the pack renames that environment variable or the `prefetch` API in a later major,
   and the image falls back to first-use downloads; `grammars status` in the site-kit check
   and the CI fetch step would fail on it.
+  **Superseded 2026-12-15 (UNVAR-203, Dependabot #173): pack 2.x, `>=2.2,<3`.** 2.0 replaced
+  the module functions with a `Pack` handle, as this entry's cost foresaw. Each call builds
+  `Pack.default()`, because 2.x's Python `Pack` is unsendable: one used from another thread
+  raises pyo3's PanicException, a BaseException the loader's `except Exception` misses, so a
+  shared pack would crash parallel inventory (a test loads 8 grammars in 8 threads). Building
+  one costs microseconds; parsers stay cached per thread and are py-tree-sitter `Parser`s
+  built from `Pack.language()`, so the walks are unchanged. `grammars status`, `doctor` and
+  `grammar_cached` (the inventory's freshness check) use `language_cache_only`, so a grammar
+  counts only when it loads past the pack's digest check: they never download, and they remove
+  a grammar file that fails its digest when the cache is writable. That also settles the next
+  entry's "on disk is not loads" cost. `grammars fetch --dir` sets
+  `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` for the fetch and restores it after, rather than using
+  `pack_with_config`: a non-default cache is trusted only through the default root, which runs
+  reach through that variable, so fetch and load agree. The floor is 2.2 because the code needs
+  `Pack` (1.x lacks it) and 2.0 and 2.1 lack the GHSA-2r66-mx56-cpj6 fixes (a repository's
+  `language-pack.toml` could redirect the cache; unanchored digests), which matter for a tool
+  run inside client code; `<3` because the pack breaks its Python API in majors.
+  `DownloadManager.install_from_dir`, suggested for the air-gapped kit, exists only in the Rust
+  crate (not in 2.1.1's or 2.2.0's Python module), so the kit keeps baking grammars into the
+  image; the Dockerfile's bundle clean-up glob already matches `v2.2.0/bundles`. 2.1+ wheels
+  are `manylinux_2_38` and `macosx_15_0_arm64` only, so native installs on Intel Macs and
+  Linux below glibc 2.38 move to the Docker image (README, FAQ). *Cost if wrong:* a user
+  pinned to 2.0 or 2.1 must upgrade; a later 2.x that tightens how the variable's root is
+  trusted breaks `grammars fetch --dir` followed by a move; concurrent first-use downloads
+  from several threads on a native install that never ran `grammars fetch` are untested (each
+  thread builds its own pack and the pack's `.download.lock` is the only guard); rollback is
+  reverting the change, whose old `v1.29.0/` cache is reused untouched.
 - **A missing grammar is a note, not a failure (UNVAR-45).** The run still finishes with line
   counts; the warning is logged once per language per process, the census records
   `grammars_unavailable` and a note per language, and the findings document lists the notes
@@ -2274,6 +2301,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `jobs:`, so one whose script writes a manifest stays a workflow. *Cost if wrong:* a
   workflow written as one flow mapping (`{on: push, jobs: {...}}`) that also holds
   `apiVersion:` and `kind:` text is read as a manifest, finds nothing and is counted as one.
+  UNVAR-168 widened this to a file lacking `on:` or `jobs:`, and to manifests named
+  `*.gitlab-ci.yml` (below).
 - **The pipeline files read are recorded by path (`coverage_files`, additive in the scan
   artifact)** so architecture.md names them, up to ten, or says none were found; the scan
   text version moved to 2026-12-07.4 so earlier scans rerun once. *Cost if wrong:* a tool
@@ -2748,7 +2777,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   root.
 - **SARIF keeps a dismissed finding as a result with a `suppressions` entry** (kind
   `external`, status `accepted`, the reason as justification), so code scanning shows it as
-  dismissed instead of reopening it on the next upload; **CSV lists it last with a `Triage`
+  dismissed instead of reopening it on the next upload; in a run with any dismissed result every
+  other result carries `suppressions: []`, because SARIF 2.1.0 §3.27.23 allows all or none
+  (UNVAR-214), and a run with none omits the property; **CSV lists it last with a `Triage`
   cell saying so**, and `Triage` is the last column so existing column mappings still hold.
   *Cost if wrong:* a CSV import that files every row also files the dismissed ones; the
   operations guide says to filter them.
@@ -3168,10 +3199,18 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `rk_test_` or `cs_test_`, or a PaymentIntent client secret (`pi_..._secret_`) in a test
   file, is capped at medium (low when it is also a test credential), with the reason in the
   note ("Stripe test-mode key (sk_test_): reaches test data only; live keys start sk_live_")
-  and the tag `stripe-test-mode`; `sk_live_` and `rk_live_` keep their severity. A client
+  and the tag `stripe-test-mode`; `sk_live_` and `rk_live_` keep their severity. Any
+  `sk_test_`, `rk_test_` or `cs_test_` value in a test file is low, not medium, because the
+  `test` in its prefix makes it read as a fixture (UNVAR-182). A client secret that holds
+  `_live_` anywhere (`pi_x_secret_sk_live_...`) is not capped, as `reads_as_fixture` already
+  decides (UNVAR-182). A client
   secret is not a key and cannot be rolled, so it gets its own impact and remediation (it
   lets a holder confirm or read that one payment; treat it as test data and do not ship it)
-  and the extra tag `stripe-client-secret`. There is no
+  and the extra tag `stripe-client-secret`. So does a `cs_test_` value, a Checkout Session
+  secret: its note reads "Stripe test-mode Checkout Session secret (cs_test_): reaches test
+  data only; live ones start cs_live_", and its remediation says to create the session when
+  it is needed and expire it if it is still open, never to roll a key (UNVAR-182,
+  `SCANNER_TEXT_VERSION` 2026-12-15.8). There is no
   built-in Stripe rule: the prefix is read on a value found after a secret-named key.
   gitleaks' `stripe-access-token` hits are redacted, so their mode cannot be seen and they
   stay critical or high. *Cost if wrong:* a test-mode key that reaches real customer test
@@ -3212,12 +3251,20 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   Markdown alone never counts) and no build marker: a compiled file (`.class`, `.jar`,
   `.dex`, `.o`, `.so`, `.dll`, `.pyc`, `.wasm`, `.apk`, `.aar`), a generated name
   (`GENERATED_NAME_RE`, such as `.min.js`), a `.map` or `.tsbuildinfo` file, a generated
-  marker in a file's first or last 1 KB, a source-map comment (`//# sourceMappingURL=` or
-  `/*# sourceMappingURL= */`) that ends the file, where bundlers write it, or a
+  marker in the leading comment of a file's first 1 KB (the BOM, shebang, blank lines and
+  `#`, `//`, `--`, `/* */` and `<!-- -->` comments before its first code; UNVAR-182), a
+  source-map comment (`//# sourceMappingURL=` or `/*# sourceMappingURL= */`) with a URL (no
+  quote, space or backslash) that ends the file, where bundlers write it, plain tsc output
+  (`x.d.ts` beside `x.js` with no `x.ts` or `x.tsx`, and the `.d.mts`/`.mjs` and
+  `.d.cts`/`.cjs` pairs; UNVAR-182), or a
   subdirectory named `intermediates`, `generated`, `classes`, `static`, `reports`,
   `outputs` or `tmp` (Gradle commits `build/reports/` and the like). A `sourceMappingURL=`
-  anywhere else, such as a test asserting a bundle has none or a regex that strips it, is
-  ordinary build-tooling source and no marker. An image beside the source is no marker.
+  anywhere else, such as a test asserting a bundle has none, a regex that strips it, or a
+  last line that quotes it (`export const MARK = '//# sourceMappingURL=';`), is ordinary
+  build-tooling source and no marker; so is a generated marker in code, such as the banner
+  string a codegen helper writes (UNVAR-182). The source-map comment is read in a file's last
+  1 KB, or in the whole file when it is at most 8 KB, so an inline `data:` map in such a file
+  is seen (UNVAR-182). An image beside the source is no marker.
   One marker anywhere below condemns the whole directory: a `src/build/dist/x.min.js`
   excludes all of `src/build`, its sources included, the conservative direction. The files
   weighed are those the census's own `gitignore` test leaves in: a tracked file always
@@ -3228,10 +3275,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   below it still count (`src/build/dist/x.js` is `build_output:dist`), so the vendored-code
   finding needs no change. A root `build/`, `dist/`, `out/` and the rest are decided by name
   as before. The dry-run estimate uses the same rule. A tool with such a directory reruns
-  its inventory once (`SOURCE_BUILD_DIRS` in the inputs hash); others keep their hash.
+  its inventory once (`SOURCE_BUILD_DIRS` in the inputs hash, `source-build.2` since
+  UNVAR-182); others keep their hash.
   *Cost if wrong:* real output under `src/build/` with none of these markers is analysed
-  and costs model spend; a tooling source file with "DO NOT EDIT" in its first 1 KB
-  condemns its whole directory; `classes`, `static`, `generated`, `reports`, `outputs` and
+  and costs model spend, including a generated file whose banner is in a Python docstring
+  rather than a comment, and a file over 8 KB whose inline `data:` map starts more than 1 KB
+  before its end; a tooling source file with "DO NOT EDIT" in its leading comment
+  condemns its whole directory, and so do hand-written typings beside hand-written
+  JavaScript (`x.d.ts` and `x.js` with no `x.ts`); `classes`, `static`, `generated`,
+  `reports`, `outputs` and
   `tmp` are also common source folder names, and such a directory stays excluded, as it was
   before.
 - **Ingest still decides by name.** `is_dependency_or_build_dir` is unchanged, so an
@@ -4099,6 +4151,7 @@ buried.
   setting it would save those tokens but change the cache key of every prompt-mode rollup
   request (on-prem servers without `json_schema` included), so it is left for its own change.
   *Cost if wrong:* about 1,500 input tokens per tool rollup, as the fallback already paid.
+  UNVAR-211 made that change: prompt-mode requests now show the schema once (below).
 - **The prose log line counts every call of a block.** After a render batch, the first call
   for a block is answered from the response cache with no tokens; when the reply misstates a
   count, the rewrite (UNVAR-94) is an ordinary call. The DEBUG line printed the first call's
@@ -4176,6 +4229,241 @@ buried.
   `.webmanifest` is checked by curl after the deploy rather than set here. *Cost if wrong:*
   a browser that wants `application/manifest+json` ignores the manifest until a header is
   added.
+
+## VBA macros in workbooks are analysed as code (UNVAR-181)
+
+- **olefile 0.47 is a runtime dependency (`olefile==0.47`), and the MS-OVBA decompressor and
+  `dir` parser are our own (about 400 lines in `analysis/workbooks.py`).** olefile reads the
+  OLE compound file; its licence is BSD-2-Clause, with the permissive PIL licence (HPND) for
+  the code it took from PIL (checked in the installed `olefile-0.47.dist-info/LICENSE.txt`;
+  METADATA says "License: BSD"), and it is pure Python with no dependencies. oletools and pcodedmp, which would have
+  done the VBA part, are not used: pcodedmp is GPL-3.0 and oletools pulls it in, and the
+  image ships to clients. *Cost if wrong:* if olefile's licence were read wrongly, the image
+  would carry a dependency to replace; the reader uses only `OleFileIO`, `exists`,
+  `openstream` and `listdir`, so a minimal CFB reader (the test fixture writer is half of
+  one) would stand in. A decompressor bug shows as a workbook listed under "Not analysed",
+  never as wrong source, since a malformed container is refused.
+- **Fail closed at the one read seam.** `read_source_text` and `read_source_bytes` return a
+  workbook's macro view, or nothing, and never the file's raw bytes, and every scanner,
+  metric, split, verify and `ask` read goes through them; a test fails if new code reads a
+  source file directly. Cell values therefore never reach a scanner's excerpt or a prompt.
+  *Cost if wrong:* a scanner that genuinely needs the raw file (none today) must be
+  allow-listed in the guard test, and its evidence is stripped of lines in workbooks.
+- **Line numbers are the VBA editor's.** `Attribute` lines, which the editor hides, are
+  dropped, so `Module1, line 4` is the fourth line a reader sees in the editor. Scanners run
+  over a concatenated view of the modules, and the scan phase maps each view line back to
+  its module and line; a finding id derived from its first evidence is recomputed from the
+  module location, so ids name the module. Evidence and ids of every other file are
+  byte-identical, since `vba_module` is left out of an artifact when unset. *Cost if wrong:*
+  a reader comparing with an exported `.bas` file (which keeps the `Attribute` lines) sees
+  lines offset by that count.
+- **Four suffixes only, and only files the census called binary or data.** `.xlsm`, `.xlsb`,
+  `.xls`, `.docm` are read; `.xlam`, `.xltm`, `.dotm`, `.pptm`, `.doc` and `.xla` are not, to
+  keep the change to what the owner approved. A workbook under an excluded path stays
+  excluded and binary. Only the canonical VBA part is read (`xl/vbaProject.bin`,
+  `word/vbaProject.bin`, or `_VBA_PROJECT_CUR/VBA` in an `.xls`); a VBA part anywhere else,
+  or declared elsewhere in `[Content_Types].xml`, is refused with a note rather than read,
+  so a crafted file cannot show one project to Excel and another to Unvarnish. *Cost if
+  wrong:* a legitimate add-in or template format is missed until its suffix is added.
+- **Limits:** 64 MB per workbook on disk and per VBA part, 1 MB for `[Content_Types].xml`
+  and the decompressed `dir` stream, 1 MB per module, 5 MB for a project's source (split's
+  own file limit; counted both as decompressed, `Attribute` lines included, and as shown, so
+  modules of nothing but `Attribute` lines cannot add up to unbounded work), 10,000 modules,
+  31-character module names that must be VBA identifiers (letters, digits, `_`, Unicode
+  letters allowed), no two names equal ignoring case, no two modules naming one stream. The
+  compound file is guarded before and while olefile reads it, since olefile only logs these
+  defects and reads on: a header that names more FAT sectors than the file holds is refused
+  before olefile opens it, and any stream (the directory's, the MiniFAT, the mini stream, a
+  module's) declared larger than the file's sectors is refused before it is read, so a
+  looped sector chain cannot be followed past the file's size. The streams one project reads
+  count against its container's own size. Decompression checks every chunk and stops at the
+  limit. So a crafted container costs memory of the order of its own size plus the limits,
+  and work bounded by them. A compound file olefile cannot parse is "corrupt", listed with
+  its reason, like a broken zip. *Cost if wrong:* a real project past a limit is listed
+  under "Not analysed" with the limit named.
+- **No prompt version bump.** A VBA unit's extract prompt names the module and its lines
+  (`module Module1, lines 1-9 of the module`), and the rollup labels the unit with its
+  module; both branches run only for VBA units. A test pins the hash of every system prompt
+  and of the module, directory, tool, verify, plain-file and notebook messages, so cached
+  extracts of every other file stay valid. No `SCANNER_TEXT_VERSION` bump either: scanner
+  text for tools without a workbook is unchanged. *Cost if wrong:* a cached result for a
+  workbook from before this change cannot exist, since workbooks were binary and never
+  extracted.
+
+## A reviewer note without a dismissal or re-rating (UNVAR-187)
+
+- **`status: accepted`, not a bare `note:`.** A triage entry with `status: accepted` and a
+  `reason` (the note) and a reviewer name keeps the finding at its own severity and in every
+  count; `findings.md` shows "Reviewer note: <reason>, by <reviewer>" under the finding (after
+  the title in a compact row), the triage summary line counts it, and the CSV `Triage` column
+  reads `accepted by <reviewer>: <reason>`. A status says what the entry does, as
+  `false_positive` does, so the validator keeps "every entry says what it does" and a
+  missing reason is refused with the id, as for a dismissal; a bare `note:` would be a third
+  shape beside `status` and `severity`. `accepted` with a `severity` is refused (an accepted
+  finding keeps its severity). The word is shared with `baseline.accepted` (risk accepted by
+  the client in a re-audit), which is a different list. *Cost if wrong:* a reviewer who
+  expects to write `note:` gets a validation error naming the fields; adding `note:` later
+  as another spelling is additive.
+- **A severity override to the severity a finding has is refused, at run time.** The
+  configuration cannot know a finding's severity, so the entry is not applied (no "Re-rated.
+  medium → medium", no re-rated count) and `run` and `compare` print a warning naming the id
+  and pointing to `status: accepted`, like the other entries that change nothing. *Cost if
+  wrong:* the check uses the artifacts' severity, so an override that a model rerun makes
+  redundant goes quiet with a warning rather than failing the run; a reviewer who misses the
+  warning loses the reason, which the documents no longer show.
+- **SARIF: a result property, not a suppression.** SARIF 2.1.0 §3.27.23 calls each
+  suppression object "a request to suppress a result (that is, to exclude it from result
+  lists, bug counts, etc.)", and §3.35.3's `underReview` means "the engineering team is
+  discussing the result to decide if they will suppress it": neither is what an accepted
+  finding is (the reviewer has decided it stands), and a consumer may hide or dismiss any
+  result that has suppressions. So an accepted result has no `suppressions` and carries the
+  note in `properties.triage` (`accepted by <reviewer>: <reason>`), like a re-rating's;
+  every viewer shows it as found at its severity. *Cost if wrong:* a consumer that reads only
+  standard fields never sees the note. Note: §3.27.23 also says a run's results' `suppressions`
+  are all null or all non-null, which the dismissals' suppressions (UNVAR-132) already do not
+  meet; this change adds no suppression, so it neither fixes nor worsens that.
+
+## JSON-in-prompt requests show the schema once (UNVAR-211)
+
+- **The system template keeps the schema; the JSON-in-prompt suffix drops it.** Every
+  structured system prompt (extract, the three rollups, verify, the three compare prompts,
+  ask) already shows its schema through `{{SCHEMA}}`, where the instructions around it refer
+  to it. In prompt mode `structured.py` used to append `JSON_IN_PROMPT_SUFFIX` and the schema
+  again (about 1,500 input tokens per rollup request); now, when the system already shows the
+  schema, it appends `JSON_IN_PROMPT_SHORT` ("the schema above"), as ask mode always did.
+  Keeping the template's copy leaves native structured-output requests byte for byte as they
+  were, so their response cache keys (Anthropic's included) do not move; dropping the
+  template's copy instead would have changed every native request. *Cost if wrong:* a model
+  that followed the schema better when it sat at the very end of the prompt validates less
+  often on the first attempt and spends a retry or a repair call; prompt-mode cached replies
+  (extract, rollups, verify, compare; not ask) are asked once more after the upgrade.
+- **"Already shows the schema" is detected, not declared.** `schema_shown` is true when the
+  request sets `schema_in_system` or its system contains `prompt_schema(schema)`, the exact
+  rendering every template uses (`json.dumps(..., indent=1, sort_keys=True)`, now one shared
+  function). Setting `schema_in_system` on the builders instead would have changed the
+  request's fields, and with them every native cache key. A system that shows a different
+  schema, or none (prose), still gets the full suffix. `tests/test_prompt_schema_once.py`
+  checks each builder in both modes. *Cost if wrong:* a template that renders its schema some
+  other way goes back to carrying it twice, which costs tokens, never correctness.
+
+## The extract estimate is a range; CWE-346 joins the closed list (UNVAR-186)
+
+- **The dry run shows extract as a range: the estimate, and up to 1.5 times it.** The
+  ESCAPESUITE case-study run (UNVAR-174; unvarnish 15e0547, extract on Sonnet 5.5) estimated
+  13.4M extract tokens and spent 18.97M (+42%). The estimator has not changed since that run:
+  15e0547's `estimate_extract` prices the same, with the same 2,593-token system prompt (7,780
+  bytes at 3 bytes a token). What it leaves out, read from the code:
+  1. *Output.* A flat 700 tokens a unit. Sonnet 5.5 and Opus 5.5 always think, and thinking
+     is billed as output even at low effort; the JSON also grows with a unit's findings.
+  2. *Tokenizer.* `BYTES_PER_TOKEN` is 3, set against tokenizers near 3.5 bytes a token. The
+     tokenizer Sonnet 5.5 and Opus 5.5 share counts up to 1.35 times as many tokens for the
+     same text as the older ones, and the system prompt is dense JSON schema. This applies to
+     every input token, the system prompt's cache reads included.
+  3. *The unit message.* A flat 300 tokens for the header and neighbourhood; the message can
+     carry eight 200-character neighbour purposes (about 540 tokens), plus scanner notes for
+     route handlers and model calls (about 100 tokens each) that are not priced at all.
+  4. *Retries.* The estimate prices one call a unit. A unit that succeeds after a retry or
+     a repair call (a full re-send plus the bad output) spends more, and that run's ledger
+     counted it. A unit that failed outright was not counted: UNVAR-191, which charges failed
+     calls, landed after 15e0547. So a run of the same shape today records at least what
+     that run did, and more if any unit fails.
+  5. *Cache writes.* Each worker's first call writes the system prompt instead of reading it.
+     A few thousand tokens per worker, well under 1% here.
+
+  Spread over the 1,402 units operations.md records for ESCAPESUITE, the gap is about 4,000
+  tokens a unit: more than the 1,000 a unit the estimate prices beyond the source and system
+  prompt, so no single missing constant explains it, and the run's ledger is kept outside the
+  repo, so its split between input, cache and output could not be read here. Without that
+  split no point estimate within 15% can be justified for a repo of this shape, so the dry run
+  shows the range the ticket allows instead: `≈ <estimate> tokens, up to <1.5 × estimate>`,
+  each with its price. 1.5 covers the recorded 1.42 with about 6% to spare, less whatever
+  failed units that ledger left out (`HIGH_FACTORS` in `model/estimate.py`), scaling every
+  kind of token alike, and `tests/test_extract_estimate_range.py` pins it against a fixture
+  derived from the ticket's figures, not read from the ledger. The other model phases keep
+  one figure. On that run they spent about 1.9M tokens against about 1.0M estimated (the
+  run's 20.85M against the dry run's 14.4M, less extract), part of it in engagement phases
+  the dry run does not price; at about 9% of the run that is small, and the extract top plus
+  their estimates (about 21.1M) still covers the run's total.
+  *Cost if wrong:* a run that thinks or fails more than the case study (a weaker model,
+  higher effort, many findings a unit) can still pass the top, and a `budget.max_tokens` sized
+  to it stops the run partway (exit 3, resumable); a small repo shows a top higher than it
+  will spend. Recalibrate the factor, or split it into input and output factors, from the
+  `unvarnish cost` table of the next large run.
+- **CWE-346 joins the closed list as a ruled extra.** The case-study run's model proposed
+  CWE-346 (Origin Validation Error), the usual id for a missing postMessage or CORS origin
+  check, and the closed list dropped it. It is neither in the 2024 Top 25 nor in the rule
+  table, so `CWE_MODEL_EXTRA` in `util/cwe.py` holds it, and later ids a real run shows to be
+  missing join it by the same kind of ruling. The schema's enum is in the extract, module and
+  tool rollup system prompts, so `PROMPT_VERSION`, `ROLLUP_PROMPT_VERSION` and
+  `TOOL_ROLLUP_PROMPT_VERSION` are 2026-12-15.1, and the next `unvarnish run` on an existing
+  engagement re-extracts every unit and reruns the rollups once, at full model cost.
+  *Cost if wrong:* a finding whose weakness is a neighbouring one (CWE-1385, missing origin
+  validation in WebSockets; CWE-940, an unverified source of a communication channel) is
+  tagged CWE-346, the closest id on the list.
+
+## Live Message Batches smoke (UNVAR-159)
+
+- **Off unless `UNVARNISH_LIVE_BATCH_SMOKE=1` and `ANTHROPIC_API_KEY` are both set; then it
+  prints that it skipped and exits 0.** The key alone does not turn it on, because the
+  ordinary smoke already needs it and a batch run spends more money and minutes.
+  `scripts/smoke.sh --batch-only` runs the check alone, so checking batch mode does not
+  also pay for the full smoke on Opus. *Cost if wrong:* someone wanting both sets the flag.
+- **It runs `claude-sonnet-5-5` at low effort on a one-file fixture with two obvious high
+  flaws** (`tests/data/batch-smoke/`), the model of the first live batch run (UNVAR-199), so
+  that verify has findings to batch and the run costs cents. *Cost if wrong:* if the model
+  reports no high finding, no verify batch runs and the check fails saying so, a false alarm
+  rather than a false pass.
+- **The check reads the cost ledger, not the log.** A batch reply that is errored, expired,
+  refused or does not parse is sent again as an ordinary call, and only ordinary calls are
+  billed as non-batch `verify` or `render` entries (cache hits cost nothing), so any such
+  entry is a fallback; `failures.json` catches a request that failed both ways. Its logic is
+  tested against batched runs on the stub backend. *Cost if wrong:* a fallback that bills no
+  tokens would pass unseen; none does today.
+- **Both engagement files in `smoke.sh` are now written whole after `init`, not appended.**
+  `init` writes every key, so the appended `backends:` had become a duplicate-key error and
+  the ordinary smoke stopped at its first `add`. A test loads both blocks. *Cost if wrong:*
+  none; the files hold only the keys they set, and the rest take their defaults.
+
+## Pipeline file families and URL passwords with spaces (UNVAR-168)
+
+- **Family order, by name then content.** A file's name is tested in this order: Compose,
+  Dockerfile, `*.gitlab-ci.yml`, `.github/workflows/*.yml`, `*.tf`, other YAML (a
+  Kubernetes candidate). Then content moves a pipeline-named file to the Kubernetes
+  candidates when it is a manifest: under `.github/workflows/` when it names `apiVersion`
+  and `kind` and lacks a top-level `on:` or `jobs:` (GitHub runs a workflow only with
+  both), and under a `*.gitlab-ci.yml` name when `apiVersion:` and `kind:` are top-level
+  keys (GitLab reads each top-level key as a job or keyword, and `apiVersion: v1` is
+  neither, so such a file never runs as a pipeline). A manifest keeps its Kubernetes
+  findings whatever its name, and turning the pipeline family off does not hide it.
+  *Cost if wrong:* a broken workflow with no `on:` whose script writes a manifest is read
+  as a manifest and its workflow findings are missed, but GitHub never runs that file; a
+  GitLab file with `apiVersion:` and `kind:` written as top-level keys is read as a
+  manifest, though GitLab would reject it.
+- **A file under `.github/workflows/` with a top-level `jobs:` but no `on:`** is a
+  Kubernetes manifest when it names `apiVersion` and `kind`, otherwise a workflow, as
+  before. *Cost if wrong:* as above.
+- **Only a space, tab or line break splits a URL's shell word; a host is shown only when no
+  `@` follows on the line.** A no-break space or other Unicode space is part of the word, as
+  in the shell, and ends the authority without showing a host, so a password holding one
+  (`https://u:12\u00a034@host`) keeps its `@` in the word and shows as `https://…`. An
+  unquoted space in a password (`https://u:12 34@host`) does split the word, and so does a
+  space or quote after a `/`, `?` or `#` in one (`https://u:12/x 34@host`, where `u:12`
+  would pass for a host and port before the path), so any `@` later on the line hides the
+  host, path or not. A YAML file's top-level keys may follow a byte order mark. No secrets
+  rule or masking changes, so `SECRETS_MASKED` stays; `SCANNER_TEXT_VERSION` is
+  2026-12-15.4, so cached scans rerun once. *Cost if wrong:* a plain host followed by an
+  email address or another `@` later on the line (`curl https://host | sh -s --
+  me@example.com`, `curl https://host/i -o- 'u@x' | sh`) shows as `https://…`.
+- **A script line is judged on its source line only when that line is what the shell runs.**
+  A literal block (`|`) or a plain or single-quoted scalar on one line is read line by line,
+  so the excerpt is the line judged. Any other scalar (folded `>`, a plain or quoted scalar
+  over several lines, a double-quoted one with its escapes) is judged on its parsed value,
+  at its first line: a folded line break can be the space in a password, and `\x40` the `@`
+  the source line hides, so the source line would show `https://admin:12` as a host.
+  A URL whose shell word reaches the end of its line inside a quote shows no host: the
+  word, and a password with a line break in it, runs on to the next line.
+  *Cost if wrong:* a folded or double-quoted script that pipes two downloads to a shell
+  reports one hit, at its first line, where a literal block would report each.
 
 ## UNVAR-152: an npm alias is recorded as the package it names
 

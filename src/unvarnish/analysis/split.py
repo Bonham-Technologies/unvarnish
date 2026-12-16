@@ -13,6 +13,8 @@ from unvarnish.analysis.treesitter import (
     _node_name,
     get_parser,
 )
+from unvarnish.analysis.workbooks import LANGUAGE as VBA
+from unvarnish.analysis.workbooks import Workbook
 from unvarnish.schemas.analysis import Unit, UnitKind
 
 CLASS_NODE_TYPES: dict[str, set[str]] = {
@@ -246,6 +248,38 @@ def notebook_units(nb: Notebook, path: str, unit_tokens: int, *, tool: str,
                 line_end=last, byte_start=start, byte_end=end,
                 token_estimate=estimate_tokens(view[start:end]), split_method=method,
                 generated=generated, cell=cell.number, cell_line=s.line_start,
+            ))
+    return units
+
+
+# --- macro workbooks ---------------------------------------------------------
+
+def vba_units(wb: Workbook, path: str, unit_tokens: int, *, tool: str,
+              generated: bool = False) -> list[Unit]:
+    """Units of a macro workbook's VBA modules (UNVAR-181): each module one unit, or windows
+    of it when it is larger than a unit. Never one that crosses a module. VBA has no
+    grammar, so nothing is split by procedure. Lines and bytes are offsets into the
+    workbook's view; `vba_module` and `cell_line` say where in the workbook the unit sits."""
+    view = wb.view_bytes
+    units: list[Unit] = []
+    for module in wb.code_modules:
+        source = view[module.byte_start:module.byte_end]
+        if estimate_tokens(source) > unit_tokens:
+            spans = window_spans(source, unit_tokens)
+        else:
+            spans = [Span(kind=UnitKind.file, name=None, byte_start=0, byte_end=len(source),
+                          line_start=1, line_end=max(module.lines, 1))]
+        for s in spans:
+            method = "windowed" if s.kind == UnitKind.window else "structural"
+            start, end = module.byte_start + s.byte_start, module.byte_start + s.byte_end
+            first = module.first_line + s.line_start - 1
+            last = module.first_line + s.line_end - 1
+            units.append(Unit(
+                id=unit_id(path, first, last, method, start, end), tool=tool, module_id=path,
+                path=path, language=VBA, kind=s.kind, name=None, line_start=first,
+                line_end=last, byte_start=start, byte_end=end,
+                token_estimate=estimate_tokens(view[start:end]), split_method=method,
+                generated=generated, vba_module=module.name, cell_line=s.line_start,
             ))
     return units
 

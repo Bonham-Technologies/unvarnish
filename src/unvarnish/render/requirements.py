@@ -4,6 +4,8 @@ from unvarnish.phases.base import ToolContext
 from unvarnish.render.findings import analysis_mode, generated_at, model_gaps
 from unvarnish.render.inputs import RenderInputs
 from unvarnish.render.markdown import code_span
+from unvarnish.schemas.ai_usage import row_location
+from unvarnish.schemas.sensitive_data import SensitiveField
 
 FIELDS_SHOWN = 8  # field names per data class row
 STORES_SHOWN = 6  # stores per data class row
@@ -26,6 +28,12 @@ def _code(items: list[str], shown: int) -> str:
     return _and_more([code_span(i) for i in items], shown)
 
 
+def _where_fields(hits: list[SensitiveField]) -> list[str]:
+    """Where fields are declared: `path:12`, or `path, Module1, line 12` in a macro workbook
+    (UNVAR-181), each once, in order."""
+    return list(dict.fromkeys(row_location(f.path, f.line, f.vba_module) for f in hits))
+
+
 def sensitive_context(inp: RenderInputs) -> dict | None:
     """The "Sensitive data" section (UNVAR-100): the classes field names suggest, where they
     are declared, and a join of their stores to the destinations already in the analysis.
@@ -39,7 +47,7 @@ def sensitive_context(inp: RenderInputs) -> dict | None:
         hits = [f for f in sd.fields if f.data_class == key]
         fields = list(dict.fromkeys(f.field for f in hits))
         stores = list(dict.fromkeys(f"{code_span(f.store)} ({f.store_kind})" for f in hits))
-        where = list(dict.fromkeys(f"{f.path}:{f.line}" for f in hits))
+        where = _where_fields(hits)
         rows.append({"label": sd.classes[key], "fields": _code(fields, FIELDS_SHOWN),
                      "stores": _and_more(stores, STORES_SHOWN),
                      "evidence": _code(where, EVIDENCE_SHOWN)})

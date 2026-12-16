@@ -16,7 +16,7 @@ from rich.table import Column, Table
 
 from unvarnish.analysis.context import context_warnings
 from unvarnish.analysis.delta import BaselineError, load_baseline
-from unvarnish.analysis.triage import triage_warnings
+from unvarnish.analysis.triage import same_severity_warnings, triage_warnings
 from unvarnish.artifacts import read_artifact, write_artifact
 from unvarnish.ask.index import load_or_build_index
 from unvarnish.ask.loop import run_question, session_name, write_session
@@ -55,7 +55,7 @@ from unvarnish.model.base import (
 from unvarnish.model.batch import RETENTION_NOTICE, batch_configured
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, load_ledger, record_cost
 from unvarnish.model.cache import CachingBackend, clear_cache
-from unvarnish.model.estimate import estimate_plan
+from unvarnish.model.estimate import estimate_high, estimate_plan
 from unvarnish.model.limit import allow_new_calls, stop_new_calls
 from unvarnish.model.probe import PROBE_CAP_TOKENS, probe_context
 from unvarnish.model.registry import (
@@ -473,10 +473,12 @@ def run(
                                   "run split first for a token estimate")
                     continue
                 usage, note = est
-                table.add_row(name, p_name, "estimate",
-                              f"≈ {usage.total():,} tokens"
-                              f"{_usd(usage, _phase_price(eng, p_name),
-                                      batch=batch_configured(eng.config, p_name))} · {note}")
+                price = _phase_price(eng, p_name)
+                batch = batch_configured(eng.config, p_name)
+                detail = f"≈ {usage.total():,} tokens{_usd(usage, price, batch=batch)}"
+                if (high := estimate_high(p_name, usage)) is not None:  # UNVAR-186
+                    detail += f", up to {high.total():,} tokens{_usd(high, price, batch=batch)}"
+                table.add_row(name, p_name, "estimate", f"{detail} · {note}")
         if table.row_count:
             console.print(table)
         else:  # `phase` passed runner.plan's check, so it is a known name, safe as markup
@@ -665,10 +667,12 @@ def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase:
 
 
 def _warn_triage(eng: Engagement) -> None:
-    """Triage entries that match nothing (UNVAR-132) and business context for a tool the
-    engagement does not have (UNVAR-135): a warning each, never a failure."""
+    """Triage entries that match nothing (UNVAR-132) or re-rate a finding to the severity it
+    has (UNVAR-187), and business context for a tool the engagement does not have
+    (UNVAR-135): a warning each, never a failure."""
     try:
-        warnings = triage_warnings(eng) + context_warnings(eng)
+        warnings = (triage_warnings(eng) + same_severity_warnings(eng)
+                    + context_warnings(eng))
     except Exception:  # noqa: BLE001 - a hint must never fail the command
         warnings = []
     for w in warnings:
@@ -1162,7 +1166,7 @@ def grammars_fetch(
 
 @grammars_app.command("status")
 def grammars_status() -> None:
-    """Show which grammars are on disk, without downloading anything."""
+    """Show which grammars load from the cache, without downloading anything."""
     from unvarnish.analysis import treesitter
 
     where, missing, total = treesitter.grammar_status()

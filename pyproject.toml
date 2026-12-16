@@ -20,11 +20,12 @@ dependencies = [
   "pyyaml>=6.0",
   "pathspec>=0.12",
   "tree-sitter>=0.23,!=0.26.0,<0.28",  # 0.26.0 segfaults freeing large trees; 0.26.1 is fine
-  "tree-sitter-language-pack>=0.4",
+  "tree-sitter-language-pack>=2.2,<3",
   "jinja2>=3.1",
   "anthropic>=1.0",
   "openai>=1.50",
   "regex>=2026.9,<2027",  # calendar versions; has the per-call timeout ask's grep needs
+  "olefile==0.47",
 ]
 
 [project.optional-dependencies]

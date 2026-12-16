@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span, plain_text
 from unvarnish.scanners.secrets import MAX_SCAN_BYTES, redact_text
 from unvarnish.schemas.finding import (
@@ -202,7 +203,7 @@ def validate_sarif_entries(value: Any) -> None:
         if not isinstance(entry, dict) or set(entry) != {"tool", "file"}:
             raise ValueError(f"{where}[{i}] must have exactly the keys tool and file")
         tool, rel = entry["tool"], entry["file"]
-        if not isinstance(tool, str) or not TOOL_NAME_RE.match(tool):
+        if not isinstance(tool, str) or not TOOL_NAME_RE.fullmatch(tool):
             raise ValueError(f"{where}[{i}].tool must be a tool name")
         if not isinstance(rel, str) or not rel.strip() or len(rel) > 1024:
             raise ValueError(f"{where}[{i}].file must be a path relative to the engagement "
@@ -952,8 +953,7 @@ class _Excerpts:
             lines = None
             if self.sizes.get(path, MAX_SCAN_BYTES + 1) <= MAX_SCAN_BYTES:
                 try:
-                    lines = (self.root / path).read_text(encoding="utf-8",
-                                                         errors="replace").split("\n")
+                    lines = read_file_text(self.root / path).split("\n")
                 except OSError:
                     lines = None
             self.cache[path] = lines

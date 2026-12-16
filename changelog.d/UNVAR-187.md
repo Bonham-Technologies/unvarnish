@@ -1,0 +1,1 @@
+- Added `status: accepted` to reviewer triage: a note on a finding that stands as found keeps its severity and counts, shows as "Reviewer note: ..., by ..." in findings.md, reads `accepted` in the CSV Triage column and is a SARIF property, not a suppression; a severity override to the severity a finding already has is now refused with a warning that points to it. (UNVAR-187)

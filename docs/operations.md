@@ -14,6 +14,8 @@ Practical notes for running Unvarnish on an engagement, from the live runs so fa
 3. Run `scripts/smoke.sh` with a real key once per machine and model. It ingests two small tools,
    runs every phase, compares, asks one question, and exports HTML. Two bugs that the offline
    suite could not see were found this way (see `docs/decisions.md`, live smoke test).
+   It ends with the live batch check, which runs only when `UNVARNISH_LIVE_BATCH_SMOKE=1`
+   is set as well (see "Batch mode (Anthropic)" below).
 4. For document exports, `pandoc` 2.19 or later, Graphviz `dot`, and `weasyprint` (PDF only)
    must be on PATH, or use the Docker image (SARIF and CSV exports need none of them).
    `apt install pandoc` on Ubuntu 22.04 or Debian 12 is too old; `unvarnish export` says so
@@ -97,6 +99,14 @@ Prices are per model, so mixed-model runs cost correctly:
 
 Use `unvarnish run --dry-run` for a per-phase token estimate before spending, and set
 `budget.max_tokens` for unattended runs; a capped run exits 3 and resumes on the next `run`.
+How far to trust the estimate: the extract row shows a range, the estimate and up to 1.5
+times it (UNVAR-186). On the ESCAPESUITE case study (a large TypeScript repo, extract on
+Sonnet 5.5 at low effort) extract spent 1.42 times the estimate, so expect a run of that shape
+near the top. The other phases show one figure; on that run they spent more than estimated
+too (about 1.9M tokens against 1.0M), but under a tenth of the run. Size `budget.max_tokens`
+and any quote to the top of the range, not the estimate. A model that thinks more (higher
+effort, a reasoning model) or fails more calls can still go past the top; `unvarnish cost`
+after the run shows what it spent.
 The cap and `unvarnish cost` count failed calls too: retries, repair calls and refusals spend
 tokens whether or not the item succeeds (UNVAR-191).
 The dry run lists each stale phase and every phase downstream of it, so it may list a phase
@@ -157,6 +167,22 @@ retention; `config check` says so for each batch backend. Leave batch mode off f
 with a zero-retention agreement. `batch: true` on an `openai_compatible` backend is a
 configuration error.
 
+To check batch mode against the live Message Batches API (UNVAR-159), run the opt-in batch
+smoke. It spends a few cents (the first live batch run, on a two-file tool, cost at most
+USD 0.12) and usually takes a few minutes, since each batch is checked every 30 seconds:
+
+    UNVARNISH_LIVE_BATCH_SMOKE=1 ANTHROPIC_API_KEY=... scripts/smoke.sh --batch-only
+
+It analyses the one-file tool in `tests/data/batch-smoke/` with `batch: true` on
+`claude-sonnet-5-5` at low effort, then `scripts/check_batch_smoke.py` reads the
+engagement's `cost.json` and `failures.json`: it passes only when verify and render each
+billed a message batch, neither billed an ordinary call (an errored, expired, refused or
+unparseable batch reply goes again as one), and `failures.json` holds nothing for either.
+Otherwise it names each problem and the script exits 1. Without both variables the check
+prints that it skipped and exits 0; plain `scripts/smoke.sh` ends with it, so it skips there
+too unless turned on. The key stays in the environment: the engagement names only the
+variable. CI never runs it.
+
 ## Docker
 
 - Native Windows is unsupported: the engagement lock needs `fcntl`, so the CLI stops at
@@ -178,14 +204,23 @@ configuration error.
 - Function lengths, nesting, the "Very large function" finding and structural units come from
   tree-sitter. The language pack ships no grammars: it downloads them from GitHub releases
   (`github.com/xberg-io/tree-sitter-language-pack`) the first time a language is parsed, into
-  `~/.cache/tree-sitter-language-pack/<version>/libs`, or under
-  `$TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` when that is set.
+  `~/.cache/tree-sitter-language-pack/v<version>/libs`, or under
+  `$TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` when that is set. Since pack 2.x (UNVAR-203) each
+  grammar has a `.sha256` digest beside it and the version folder keeps a `ledger/` and a
+  `manifest.json`: the pack loads a grammar only when it matches its digest, so copy the whole
+  base folder, never just the `.so` files.
+- The pack has native builds only for Linux with glibc 2.38+ (Ubuntu 24.04, Debian 13 or
+  newer) and macOS 15+ on Apple Silicon. Intel Macs and older Linux (for example Ubuntu 22.04,
+  Debian 12, RHEL 9) run the Docker image instead.
 - On a laptop install (`uv tool install`, `uv sync`), run `unvarnish grammars fetch` once while
   online. It downloads every grammar Unvarnish can use, in up to four attempts;
-  `--dir <path>` puts them elsewhere (then export `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=<path>`
-  for runs). Rerun it after upgrading Unvarnish, since a new pack version has its own cache.
-- `unvarnish grammars status` lists what is on disk without touching the network and exits 1
-  when any grammar is missing.
+  `--dir <path>` puts them elsewhere (it sets `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` to `<path>`
+  for the fetch; export the same variable for runs). A cache moved to another folder or machine
+  loads only when that variable names it. Rerun the fetch after upgrading Unvarnish, since a
+  new pack version has its own cache.
+- `unvarnish grammars status` (and `doctor`) count a grammar only when it loads from the
+  cache past its digest check, and exit 1 when any is missing. They never download; they
+  remove a grammar file that fails its digest, so `grammars fetch` downloads it again.
 - The Docker image fetches them at build time into `/opt/tree-sitter`, so `--network none`
   and the site kit need nothing more; `scripts/site-kit.sh` checks them in its image check.
 - CI caches `~/.cache/tree-sitter-language-pack` and runs `unvarnish grammars fetch` before the
@@ -751,6 +786,34 @@ configuration error.
   listed under "Not analysed" with the reason; convert it with `jupyter nbconvert --to
   notebook` to have it read cell by cell.
 
+## Macro workbooks
+
+- A `.xlsm`, `.xlsb`, `.xls` or `.docm` file is opened and its VBA project read (UNVAR-181):
+  each standard, class or document module (`ThisWorkbook`, `Sheet1`, a form's code) is a unit
+  in the language `vba`, and evidence reads `book.xlsm, Module1, line 4`. Line numbers count
+  the module's code as the VBA editor shows it: the hidden `Attribute` lines are left out, so
+  line 1 is the first line you see. A module of only `Attribute` lines (an empty sheet
+  module) is left out. A long module is split into windows like any long file.
+- Only the macro source goes to the scanners and the models. Cell values, formulas, sheet
+  names, the document's text, defined names and embedded objects are never read, so nothing
+  in a cell reaches a prompt, an artifact, a document or `ask`. The census counts a
+  workbook's bytes and lines from its macro source, and `run --dry-run` prices it the same
+  way. A workbook under a vendored or generated folder stays excluded and binary.
+- A workbook with no VBA project (a plain `.xls`, or a `.xlsm` saved without macros) is
+  read as nothing and listed nowhere. One whose project cannot be read (encrypted with a
+  password to open, corrupt, a VBA part at a non-standard place, over 64 MB on disk or
+  5 MB of macro source) stays binary, and the document lists it under "Not analysed" with
+  the reason, for example `book.xlsm: VBA macros not read (encrypted), so its modules were
+  not analysed.` Save an unencrypted, macro-enabled copy (File > Save As) to have it read.
+- The built-in scanners read the macro source and cite module lines. gitleaks, opengrep,
+  external SARIF reports and git history read the file itself, so their findings in a
+  workbook name the file only, with no line and no excerpt. The AI usage and sensitive-data
+  inventories cite module lines too (`book.xlsm, Module1, line 4`). In the findings CSV the
+  Lines column reads `Module1, line 4`; in SARIF the location carries `vbaModule`,
+  `moduleLineStart` and `moduleLineEnd` properties instead of a region.
+- Inventories written before this change are rerun once, since the census hash names the
+  reader whenever a tool holds a workbook; tools without one keep their fresh artifacts.
+
 ## Private repositories over SSH
 
 - git never prompts during a run. Unvarnish appends `-o BatchMode=yes` to your
@@ -1032,8 +1095,9 @@ rewrites:
 
 1. Read the ids in `findings.md` (each detailed finding's header, and the compact tables'
    JSON files). Dismiss a false positive with `status: false_positive` and a `reason`; change
-   a severity with `severity:` and a `reason`; add what an interview or walkthrough showed
-   under `triage.added`.
+   a severity with `severity:` and a `reason`; note a finding that stands as found (accepted
+   by design, say) with `status: accepted` and the note as its `reason`, which keeps its
+   severity and counts; add what an interview or walkthrough showed under `triage.added`.
 2. `unvarnish run` and `unvarnish compare`. Only `render`, `compare`, `render_comparison` and
    `render_brief` rerun; extract and verify do not. The prose blocks are rewritten from the
    new counts (one prose call per changed document; unchanged ones come from the cache).
@@ -1041,7 +1105,8 @@ rewrites:
    own effort counts, so it stays as it was, while the risk table and verdicts count the
    triage.
 3. Read the warnings: an id no tool has means the finding moved (its id holds its first line)
-   or was fixed; update the entry or delete it.
+   or was fixed; update the entry or delete it. A severity override to the severity the
+   finding already has is refused and changes nothing: make it `status: accepted`.
    Findings that share one root cause are one finding with an "Also seen at" list
    (UNVAR-185): triage its own id, which acts on the whole group. An entry on an id listed
    under "Also seen at" changes nothing, and the warning names the id to move it to; a
@@ -1375,7 +1440,8 @@ Unvarnish's severity, category, source, verification and confidence, and `basis:
 documentation` for a model finding that rests on documentation alone (UNVAR-184). A finding the reviewer
 dismissed (`triage` in `engagement.yaml`) is still a result, with a `suppressions` entry
 (kind `external`, status `accepted`, the reason as `justification`, the reviewer under
-`properties`), which code scanning shows as a dismissed alert; a re-rated one carries its
+`properties`), which code scanning shows as a dismissed alert (the run's other results then carry
+an empty `suppressions` array, as SARIF requires all or none; a run with no dismissals has none); a re-rated one carries its
 new level and `originalSeverity`.
 
 **Jira.** The CSV has the columns `Summary`, `Description` (summary, impact and remediation,

@@ -29,8 +29,11 @@ and listed under "Not analysed".
 ## Install
 
 Requires Python 3.13+ and git; document exports also need pandoc 2.19+, Graphviz, and
-weasyprint (or use the Docker image below). SARIF, CSV and CycloneDX exports need nothing more. Linux and
-macOS run it natively; on Windows use the Docker image, since native Windows is unsupported.
+weasyprint (or use the Docker image below). SARIF, CSV and CycloneDX exports need nothing more. A native
+install needs Linux with glibc 2.38+ (Ubuntu 24.04, Debian 13 or newer) or macOS 15+ on Apple
+Silicon, where the tree-sitter grammar pack has builds. Intel Macs and older Linux (for example
+Ubuntu 22.04, Debian 12, RHEL 9) use the Docker image, as does Windows, since native Windows is
+unsupported.
 
     uv tool install git+https://github.com/Bonham-Technologies/unvarnish  # today, from git
     uv tool install unvarnish        # once published to PyPI (not yet)
@@ -262,8 +265,8 @@ baseline:
 
 ## Reviewer triage
 
-Dismiss a false positive, change a severity, or add a finding from an interview in
-`engagement.yaml`; every run and export applies it, with no model call, so it survives `run
+Dismiss a false positive, change a severity, note a finding that stands as found, or add a
+finding from an interview in `engagement.yaml`; every run and export applies it, with no model call, so it survives `run
 --force`:
 
 ```yaml
@@ -277,6 +280,9 @@ triage:
       severity: low                  # critical, high, medium, low or info
       reason: The endpoint is reachable from the office network only.
       by: B. Lead                    # this entry's reviewer
+    0f1e2d3c4b5a6978:
+      status: accepted               # stands as found, at its own severity, with a note
+      reason: Accepted by design; the client signed off on 2026-12-01.
   added:
     - tool: expense-bot
       title: Shared administrator password
@@ -289,15 +295,21 @@ triage:
 
 A dismissed finding leaves the severity counts, the comparison's risk table and candidate
 verdicts and the brief, and is listed with its reason and reviewer under "Dismissed by the
-reviewer" in `findings.md`. A re-rated finding moves to its new severity and shows both. An
+reviewer" in `findings.md`. A re-rated finding moves to its new severity and shows both; an
+override to the severity a finding already has is refused with a warning from `run` and
+`compare`, and changes nothing: use `status: accepted` for that. An accepted finding keeps its
+severity and its place in every count, and shows "Reviewer note: <reason>, by <reviewer>"
+under it in `findings.md` (in a compact row, after its title). An
 added finding has source "reviewer" (impact, remediation and effort are optional). Every
 dismissal and override needs a `reason`, and a name must resolve (`by`, `triage.reviewer` or
 `consultant`): otherwise the configuration is refused, naming the id. An id no tool has, or
 an added finding for a tool the engagement lacks, is a warning from `run` and `compare`: an
 id changes when its finding moves, so recheck the ids after a code change. SARIF marks a
 dismissed finding with a `suppressions` entry (kind `external`, status `accepted`, the reason
-as justification); CSV lists it last, and its `Triage` column says what the reviewer did to
-each finding. With `--baseline`, a finding dismissed now is neither resolved nor new. Model
+as justification); an accepted finding has no suppression, so code-scanning tools still show
+it, and its `triage` property holds the note. CSV lists a dismissed finding last, and its
+`Triage` column says what the reviewer did to each finding (`accepted by <reviewer>:
+<reason>` for a note). With `--baseline`, a finding dismissed now is neither resolved nor new. Model
 findings that share one root cause (one design choice seen in the code, its tests and the
 docs) are one finding with an "Also seen at" list; its own id triages the whole group, and an
 entry on a listed member's id changes nothing and is a warning naming the id to use.

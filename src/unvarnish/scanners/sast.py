@@ -13,6 +13,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.opengrep import rules_digest, run_opengrep
@@ -157,8 +158,7 @@ class SastScanner:
                     or PurePosixPath(rec.path).name in IGNORE_FILES):
                 continue
             try:
-                text = (ctx.source_root / rec.path).read_text(encoding="utf-8",
-                                                               errors="replace")
+                text = read_file_text(ctx.source_root / rec.path)
             except OSError:
                 continue
             lowered = text.lower()
