@@ -2748,7 +2748,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   root.
 - **SARIF keeps a dismissed finding as a result with a `suppressions` entry** (kind
   `external`, status `accepted`, the reason as justification), so code scanning shows it as
-  dismissed instead of reopening it on the next upload; **CSV lists it last with a `Triage`
+  dismissed instead of reopening it on the next upload; in a run with any dismissed result every
+  other result carries `suppressions: []`, because SARIF 2.1.0 §3.27.23 allows all or none
+  (UNVAR-214), and a run with none omits the property; **CSV lists it last with a `Triage`
   cell saying so**, and `Triage` is the last column so existing column mappings still hold.
   *Cost if wrong:* a CSV import that files every row also files the dismissed ones; the
   operations guide says to filter them.
@@ -4120,6 +4122,7 @@ buried.
   setting it would save those tokens but change the cache key of every prompt-mode rollup
   request (on-prem servers without `json_schema` included), so it is left for its own change.
   *Cost if wrong:* about 1,500 input tokens per tool rollup, as the fallback already paid.
+  UNVAR-211 made that change: prompt-mode requests now show the schema once (below).
 - **The prose log line counts every call of a block.** After a render batch, the first call
   for a block is answered from the response cache with no tokens; when the reply misstates a
   count, the rewrite (UNVAR-94) is an ordinary call. The DEBUG line printed the first call's
@@ -4290,6 +4293,29 @@ buried.
   standard fields never sees the note. Note: §3.27.23 also says a run's results' `suppressions`
   are all null or all non-null, which the dismissals' suppressions (UNVAR-132) already do not
   meet; this change adds no suppression, so it neither fixes nor worsens that.
+
+## JSON-in-prompt requests show the schema once (UNVAR-211)
+
+- **The system template keeps the schema; the JSON-in-prompt suffix drops it.** Every
+  structured system prompt (extract, the three rollups, verify, the three compare prompts,
+  ask) already shows its schema through `{{SCHEMA}}`, where the instructions around it refer
+  to it. In prompt mode `structured.py` used to append `JSON_IN_PROMPT_SUFFIX` and the schema
+  again (about 1,500 input tokens per rollup request); now, when the system already shows the
+  schema, it appends `JSON_IN_PROMPT_SHORT` ("the schema above"), as ask mode always did.
+  Keeping the template's copy leaves native structured-output requests byte for byte as they
+  were, so their response cache keys (Anthropic's included) do not move; dropping the
+  template's copy instead would have changed every native request. *Cost if wrong:* a model
+  that followed the schema better when it sat at the very end of the prompt validates less
+  often on the first attempt and spends a retry or a repair call; prompt-mode cached replies
+  (extract, rollups, verify, compare; not ask) are asked once more after the upgrade.
+- **"Already shows the schema" is detected, not declared.** `schema_shown` is true when the
+  request sets `schema_in_system` or its system contains `prompt_schema(schema)`, the exact
+  rendering every template uses (`json.dumps(..., indent=1, sort_keys=True)`, now one shared
+  function). Setting `schema_in_system` on the builders instead would have changed the
+  request's fields, and with them every native cache key. A system that shows a different
+  schema, or none (prose), still gets the full suffix. `tests/test_prompt_schema_once.py`
+  checks each builder in both modes. *Cost if wrong:* a template that renders its schema some
+  other way goes back to carrying it twice, which costs tokens, never correctness.
 
 ## The extract estimate is a range; CWE-346 joins the closed list (UNVAR-186)
 
