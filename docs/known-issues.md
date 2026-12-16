@@ -73,7 +73,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-227] Rust test quality: a test whose only check is `?`, `.unwrap()` or a bare
   `.expect("...")` is listed as asserting nothing (those unwrap a value; only the `assert*!`
   macros, `#[should_panic]`, same-file helpers and calls named like an assertion, such as
-  mockall's `expect_get()`, count). Tests written inside a macro (`proptest! { ... }`,
+  mockall's `expect_get()`, count). In a source file, any function holding an `assert*!` or `debug_assert!`
+  macro is a helper by its bare name, so a test that only calls `Vec::new()` beside a `fn new`
+  that asserts counts as asserting. Tests written inside a macro (`proptest! { ... }`,
   `quickcheck!`) and assertion macros nested in another macro's arguments
   (`println!("{}", assert!(x))`) are not seen, because tree-sitter reads a macro's arguments
   as tokens. A crate whose only tests are `#[cfg(test)]` modules in its source files shows 0
