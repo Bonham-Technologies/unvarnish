@@ -67,7 +67,35 @@ def _data(path: Path) -> dict:
 
 
 # --- acceptance 1: no synchronous call, identical artifacts -----------------------------
-def test_batched_verify_and_prose_send_no_sync_call_and_match_a_sync_run(ingested, tmp_path):
+class _Clock:
+    """Stands in for `datetime` in `unvarnish.render.findings`, so a test, not the wall clock,
+    decides what the documents' "Generated" stamp reads (UNVAR-208)."""
+
+    at = datetime(2026, 12, 16, 22, 14, 59, tzinfo=UTC)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.at
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    monkeypatch.setattr("unvarnish.render.findings.datetime", _Clock)
+    monkeypatch.setattr(_Clock, "at", _Clock.at)  # restored after the test
+    return _Clock
+
+
+class _ReversedBatchStub(BatchStubBackend):
+    """Hands a batch's results back in the reverse of the order they were sent."""
+
+    def batch_results(self, batch_id):
+        return reversed(list(super().batch_results(batch_id)))
+
+
+def _sync_then_batched(ingested, tmp_path, *, batched=None, between=None, stamp=None):
+    """Runs verify and render synchronously, then batched, and checks that the batched run
+    made no synchronous call and wrote the same artifacts and documents. `between` runs
+    between the two; `stamp` is an (old, new) "Generated" stamp the documents may differ by."""
     eng, tool = ingested
     ctx = _upstream(eng, tool)
 
@@ -78,8 +106,10 @@ def test_batched_verify_and_prose_send_no_sync_call_and_match_a_sync_run(ingeste
     assert sync.count("Verdict") and sync.count("prose")
     expected = {p: _data(p) for p in (ctx.paths.model_findings, ctx.paths.failures)}
     docs = {p: p.read_text(encoding="utf-8") for p in ctx.paths.docs.glob("*.md")}
+    if between is not None:
+        between()
 
-    batched = BatchStubBackend(REPLIES)
+    batched = batched or BatchStubBackend(REPLIES)
     for phase in (VerifyPhase(backend=_cached(batched, tmp_path, "batch")),
                   RenderPhase(backend=_cached(batched, tmp_path, "batch"))):
         assert phase.run(ctx).status == PhaseStatus.ok
@@ -90,8 +120,33 @@ def test_batched_verify_and_prose_send_no_sync_call_and_match_a_sync_run(ingeste
     for path, data in expected.items():
         assert _data(path) == data, path.name
     for path, text in docs.items():
+        if stamp is not None:
+            assert stamp[0] in text, path.name
+            text = text.replace(stamp[0], stamp[1])
         assert path.read_text(encoding="utf-8") == text, path.name
     assert not list(ctx.paths.analysis.glob("batches/*.json"))  # the state is gone once used
+
+
+def test_batched_verify_and_prose_send_no_sync_call_and_match_a_sync_run(ingested, tmp_path,
+                                                                         clock):
+    _sync_then_batched(ingested, tmp_path)
+
+
+def test_a_minute_between_the_two_runs_changes_only_the_generated_stamp(ingested, tmp_path,
+                                                                        clock):
+    """UNVAR-208: the flake. The stamp has minute precision, so the comparison failed whenever
+    the sync and batched renders fell either side of a minute; nothing else in the documents
+    depends on the time, which this pins down."""
+    def next_minute():
+        clock.at = datetime(2026, 12, 16, 22, 15, 0, tzinfo=UTC)
+    _sync_then_batched(ingested, tmp_path, between=next_minute,
+                       stamp=("2026-12-16 22:14 UTC", "2026-12-16 22:15 UTC"))
+
+
+def test_batch_results_in_any_order_give_the_same_documents(ingested, tmp_path, clock):
+    """UNVAR-208: results are matched by custom id, so the order a batch returns them in
+    (which the API does not promise) changes nothing."""
+    _sync_then_batched(ingested, tmp_path, batched=_ReversedBatchStub(REPLIES))
 
 
 def test_batch_usage_is_recorded_at_the_batch_rate(ingested, tmp_path):
