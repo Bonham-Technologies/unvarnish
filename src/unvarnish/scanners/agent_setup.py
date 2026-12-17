@@ -121,6 +121,12 @@ RISKY_COMMANDS = {
     "powershell", "cmd", "python", "python3", "node", "deno", "bun", "perl", "ruby", "php",
     "npx", "bunx", "pnpx", "uvx", "pipx", "docker", "kubectl",
 }
+# Programs a command may be named by; any other bare word is shown as "a command".
+KNOWN_PROGRAMS = RISKY_COMMANDS | {
+    "npm", "pnpm", "yarn", "git", "make", "uv", "go", "cargo", "jq", "prettier", "eslint",
+    "ruff", "black", "terraform", "gh", "aws", "gcloud", "az", "java", "dotnet", "osascript",
+    "notify-send", "say", "true", "echo", "cat", "tee", "date", "afplay", "pre-commit",
+}
 CLAUDE_MODES = {"default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"}
 CODEX_APPROVALS = {"untrusted", "on-failure", "on-request", "never"}
 CODEX_SANDBOXES = {"read-only", "workspace-write", "danger-full-access"}
@@ -137,7 +143,13 @@ ENDPOINT_ENV_RE = re.compile(
     r"|^(?:NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|SSL_CERT_FILE|SSL_CERT_DIR"
     r"|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE)$")
 RULE_RE = re.compile(r"^\s*([A-Za-z_][\w-]{0,63})\s*(?:\((.*)\))?\s*$", re.S)
-WORD_RE = re.compile(r"[\w.+-]*(?::\*|\*)?", re.A)
+# A shell rule shows its program and then only short lowercase subcommands (`git log:*`):
+# a flag, a digit, a dot or anything after them may be a password or a host (UNVAR-230).
+PROGRAM_WORD_RE = re.compile(r"(?=.)(?:[A-Za-z_][\w+-]{0,39})?(?::\*|\*)?", re.A)
+SUBCOMMAND_RE = re.compile(r"(?:[a-z]{1,20}(?:-[a-z]{1,20}){0,2}(?::\*|\*)?|:?\*)", re.A)
+# A name that holds a URL, credentials (`user:pw@`), an address (`@host.example`) or a
+# host and port (`api.example.com:8443`) is not shown.
+URLISH_RE = re.compile(r"//|:/|:[^@\s]*@|@[\w-]+\.[\w-]|\.[\w-]+:\d", re.A)
 PATH_SPEC_RE = re.compile(r"[\w./*~@-]{1,80}", re.A)
 PROGRAM_RE = re.compile(r"[\w.+-]{1,40}", re.A)
 NAME_RE = re.compile(r"[\w .@:/+-]{1,64}", re.A)
@@ -189,14 +201,15 @@ def _kind_label(kind: str, path: str) -> str:
 
 def _name(value: Any, fallback: str = "(name not shown)") -> str:
     """A server, skill, event or provider name as written when it is plain, else a fallback;
-    a name that is a URL (`//`) is not plain."""
+    a name that holds a URL, credentials or a host and port is not plain."""
     text = value.strip() if isinstance(value, str) else ""
-    return text if NAME_RE.fullmatch(text) and "//" not in text else fallback
+    return text if NAME_RE.fullmatch(text) and not URLISH_RE.search(text) else fallback
 
 
 def tool_label(entry: str) -> str:
-    """A permission rule as a document shows it: the tool, and for a shell rule its first plain
-    words (`Bash(git log:*)`); a URL, path, quote or anything else is cut to `…`."""
+    """A permission rule as a document shows it: the tool, and for a shell rule its program
+    and up to two short lowercase subcommands (`Bash(git log:*)`); a flag, a word with a digit
+    or a dot, a URL, path, quote and anything after them is cut to `…`."""
     m = RULE_RE.match(entry)
     if not m:
         return "(rule not shown)"
@@ -207,8 +220,8 @@ def tool_label(entry: str) -> str:
     if tool in SHELL_TOOLS:
         words = spec.split()
         kept: list[str] = []
-        for w in words[:3]:
-            if not WORD_RE.fullmatch(w):
+        for i, w in enumerate(words[:3]):
+            if not (PROGRAM_WORD_RE if i == 0 else SUBCOMMAND_RE).fullmatch(w):
                 break
             kept.append(w)
         shown = " ".join(kept)
@@ -238,14 +251,22 @@ def risky_shell(entry: str) -> bool:
 
 def program(command: Any) -> str:
     """The program a command runs, by its file name alone (`bash`, `audit.sh`), as a code
-    span; "a command" when it is not a plain name. Arguments are never shown."""
+    span: a known program, a file with a script extension, or one given by its path. Anything
+    else ("a command") may be a literal such as a key or a host. Arguments are never shown."""
     first = ""
     if isinstance(command, list):
         first = command[0] if command and isinstance(command[0], str) else ""
     elif isinstance(command, str) and command.strip():
         first = command.strip().split(maxsplit=1)[0].strip("'\"")
-    name = PurePosixPath(first.replace("\\", "/")).name
-    return code_span(name) if PROGRAM_RE.fullmatch(name) else "a command"
+    path = first.replace("\\", "/")
+    name = PurePosixPath(path).name
+    if "://" in path or not PROGRAM_RE.fullmatch(name):
+        return "a command"
+    base = name.lower().removesuffix(".exe")
+    script = PurePosixPath(name).suffix.lower() in SCRIPT_EXTS | {".exe", ".cmd", ".bat"}
+    if base in KNOWN_PROGRAMS or script or ("/" in path and "." not in base):
+        return code_span(name)
+    return "a command"
 
 
 def split_tools(value: Any) -> list[str]:

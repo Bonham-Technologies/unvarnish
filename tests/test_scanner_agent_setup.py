@@ -461,3 +461,69 @@ def test_one_file_that_breaks_its_parser_keeps_the_others(tmp_path: Path):
     assert {s.path for s in setup.skills} == {".claude/skills/dated/SKILL.md"}
     files = {f.path: f.permits for f in setup.files}
     assert files[".cursor/hooks.json"] == ["could not be read"]
+
+
+# --- QC fixes: shell rule words, helper values and names -----------------------------------------
+
+PASSWORD, SSH_PASSWORD, HOST, EVIL_HOST = (
+    "S3cretPassw0rd", "hunter2", "internal.corp.example.com", "www.evil.com")
+SHELL_SECRETS = (PASSWORD, SSH_PASSWORD, HOST, EVIL_HOST)
+SHELL_RULES = [f"Bash(mysql -uroot -p{PASSWORD})", f"Bash(sshpass -p {SSH_PASSWORD} ssh)",
+               f"Bash(curl {HOST})", f"Bash(curl {EVIL_HOST}:*)", "Bash(git log:*)",
+               "Bash(sudo apt-get install:*)"]
+
+
+def test_shell_rules_show_the_program_and_plain_subcommands_only():
+    from unvarnish.scanners.agent_setup import tool_label
+
+    assert [tool_label(r) for r in SHELL_RULES] == [
+        "Bash(mysql …)", "Bash(sshpass …)", "Bash(curl …)", "Bash(curl …)",
+        "Bash(git log:*)", "Bash(sudo apt-get install:*)"]
+    assert tool_label("Bash(npm run test:*)") == "Bash(npm run test:*)"
+    assert tool_label("Bash(rm:*)") == "Bash(rm:*)" and tool_label("Bash(*)") == "Bash(*)"
+    assert tool_label("Bash(git -C repo log)") == "Bash(git …)"  # nothing after a flag
+    assert tool_label("Bash(python3 x.py)") == "Bash(python3 …)"
+    assert tool_label(f"Bash({HOST})") == "Bash(…)"
+
+
+def test_no_shell_rule_value_reaches_the_artifact_or_documents(engagement):
+    from unvarnish.phases.render import RenderPhase
+
+    settings = json.dumps({"permissions": {"allow": SHELL_RULES}}, indent=2)
+    skill = (f"---\nname: db\nallowed-tools: Bash(mysql -uroot -p{PASSWORD}), "
+             f"Bash(curl {HOST})\n---\n")
+    ctx = _engagement_run(engagement, "shellwords", {
+        ".claude/settings.json": settings, ".claude/skills/db/SKILL.md": skill,
+        "app.py": "print(1)\n"}, _scan_phases())
+    _write_tool_model(ctx)
+    assert PhaseRunner([RenderPhase()]).run(ctx)[0].status == PhaseStatus.ok
+    for path in (ctx.paths.scanner_findings, ctx.paths.findings_doc,
+                 ctx.paths.architecture_doc):
+        text = path.read_text(encoding="utf-8")
+        assert not [s for s in SHELL_SECRETS if s in text], path.name
+    scan = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+    assert scan.agent_setup is not None and scan.agent_setup.skills  # the inventory was written
+
+
+def test_a_helper_value_that_is_not_a_command_is_not_named():
+    from unvarnish.scanners.agent_setup import program
+
+    assert program(SSH_PASSWORD) == "a command"
+    assert program(HOST) == "a command"
+    assert program(f"https://{HOST}/get.sh") == "a command"
+    assert program("node status.js") == "`node`"
+    assert program("/bin/sh ./get-key.sh") == "`sh`"
+    assert program("./hooks/audit.sh x") == "`audit.sh`"
+    assert program("format.py") == "`format.py`"
+    assert program(["python3", "notify.py"]) == "`python3`"
+
+
+def test_names_with_credentials_or_host_and_port_are_not_shown():
+    from unvarnish.scanners.agent_setup import _name
+
+    assert _name("user:pw@host.example.com") == "(name not shown)"
+    assert _name("api.corp.example.com:8443/v1") == "(name not shown)"
+    assert _name("team@relay.example.com") == "(name not shown)"
+    assert _name("formatter@acme") == "formatter@acme"  # a plugin and its marketplace
+    assert _name("owner/repo") == "owner/repo"
+    assert _name("db") == "db"

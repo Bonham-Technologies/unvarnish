@@ -4696,16 +4696,22 @@ buried.
   same documents as before (a test renders with and without the pass and compares). *Cost if
   wrong:* the comparison or `ask` cannot read the inventory without loading the scan; a
   later ticket can move it.
-- **Names, never values.** Findings and the inventory show permission rules as the tool and
-  up to three plain words (`Bash(git log:*)`; a URL, path or quote becomes `…`), commands by
-  their program's file name, environment variables by name, and servers, skills, events and
-  providers by name only when it is plain text (`[\w .@:/+-]`, 64 characters). Excerpts are
-  built from those labels, never copied from the line, and still pass `redact_text`, as do
-  the inventory's phrases and each skill's name and declared tools; a name with `//` (a URL)
-  is not shown. A file whose parser fails (deep nesting, a YAML date like `2020-13-45`) is
-  listed as unreadable and the other files still count.
+- **Names, never values.** Findings and the inventory show a shell permission rule as the
+  tool, its program and up to two short lowercase subcommands (`Bash(git log:*)`,
+  `Bash(sudo apt-get install:*)`); after the program, a flag, a word with a digit or a dot,
+  and everything after one becomes `…` (`Bash(mysql …)`), because a password or host there has no format
+  `redact_text` knows. A command is named by its program's file name only when that is a
+  known program, a file with a script extension or a path (`curl`, `audit.sh`, `/bin/sh`);
+  a bare word such as a literal key or a host is "a command". Environment variables are
+  shown by name, and servers, skills, events and providers by name only when it is plain
+  text (`[\w .@:/+-]`, 64 characters) holding no URL, credentials (`user:pw@`), address
+  (`@host.example`) or host and port. Excerpts are built from those labels, never copied
+  from the line, and still pass `redact_text`, as do the inventory's phrases and each
+  skill's name and declared tools. A file whose parser fails (deep nesting, a YAML date like
+  `2020-13-45`) is listed as unreadable and the other files still count.
   *Cost if wrong:* the reader opens the file for the exact command or URL; a rule whose first
-  word is a path (`Bash(./scripts/x.sh)`) shows as `Bash(…)`.
+  word is a path or has a dot (`Bash(./scripts/x.sh)`) shows as `Bash(…)`, `Bash(python3
+  -m pytest)` as `Bash(python3 …)`, and an unlisted program run as a bare word as "a command".
 - **What a risky allow rule is.** A Claude Code `Bash` or Cursor `Shell` allow rule with no
   command, a wildcard command, or a first program in a fixed list of ones that delete,
   escalate, reach the network or run code (`rm`, `sudo`, `curl`, `ssh`, `sh`, `python`,

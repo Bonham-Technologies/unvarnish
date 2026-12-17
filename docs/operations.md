@@ -609,7 +609,9 @@ variable. CI never runs it.
 - The agent setup rules (`hidden_text`'s `permissions_allow`, `permissions_bypass`,
   `hook_command`, `endpoint_override`, `mcp_auto_approve`) name tools, events, servers and
   variables, never values: a hook or helper command is shown by its program's name (`curl`,
-  `audit.sh`), a shell allow rule by its first plain words (`Bash(curl …)`), and an endpoint
+  `audit.sh`; a bare word that is no known program is "a command"), a shell allow rule by its
+  program and plain lowercase subcommands, cut at the first flag, digit or dot
+  (`Bash(git log:*)`, `Bash(mysql …)`), and an endpoint
   override by its variable alone. Open the cited `file:line` to read the full command or URL
   before you discuss it with the client.
 - The findings are facts about the files, not a judgement of intent: a hook that formats code
