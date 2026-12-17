@@ -128,6 +128,13 @@ def test_every_literal_under_a_secret_name_is_masked(tmp_path):
     ("={{ $json.a", True),  # unclosed: cannot be classified
     ('={{ "unterminated }}', True),
     ("=plain", True),
+    ("={{ $json.a?.[0] }}", False),
+    ("={{ $json.list[0][1].b }}", False),
+    ("={{ $items()[1].json.t }}", False),
+    ("={{ [999912345678] }}", True),  # an array literal, not an index
+    ("={{ $json.a || [42] }}", True),
+    ("={{ $json.a /* old-token */ }}", True),  # a comment or regex: cannot be classified
+    ("={{ /abc123/.source }}", True),
 ])
 def test_expression_literals(expr, literal):
     assert expression_literals(expr)[0] is literal
@@ -156,6 +163,18 @@ def test_a_webhook_id_never_enters_the_view_even_as_a_path(tmp_path):
      {"url": "https://a.example.com/x", "jsonBody": '{"password": "%s", "a": 1}'}),
     ("n8n-nodes-base.executeCommand",
      {"command": "curl -H 'Authorization: Bearer %s' https://a.example.com/x"}),
+    ("n8n-nodes-base.httpRequest",  # a JavaScript object: a bare key
+     {"url": "https://a.example.com/x", "jsonHeaders": "={{ { Authorization: 'Bearer %s' } }}"}),
+    ("n8n-nodes-base.httpRequest",  # single quotes around key and value
+     {"url": "https://a.example.com/x", "jsonHeaders": "={{ {'Authorization': 'Bearer %s'} }}"}),
+    ("n8n-nodes-base.httpRequest",  # a template literal
+     {"url": "https://a.example.com/x", "jsonHeaders": "={{ { Authorization: `Bearer %s` } }}"}),
+    ("n8n-nodes-base.httpRequest",
+     {"url": "https://a.example.com/x", "jsonHeaders": "={{ { \"x-api-key\": '%s' } }}"}),
+    ("n8n-nodes-base.httpRequest",
+     {"url": "https://a.example.com/x", "jsonBody": "={{ { password: '%s', a: 1 } }}"}),
+    ("n8n-nodes-base.httpRequest",  # a form body: the name opens the string
+     {"url": "https://a.example.com/x", "body": "client_secret=%s&grant_type=x"}),
 ])
 def test_a_secret_header_or_key_inside_a_string_is_masked(tmp_path, node_type, parameters):
     token = "".join(("hz", "Q81v", "Lw3p", "Rt6m"))
@@ -164,6 +183,43 @@ def test_a_secret_header_or_key_inside_a_string_is_masked(tmp_path, node_type, p
     wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(nodes, {})))
     assert wf is not None and token not in wf.view
     assert any(s.plausible and any(token in v for v in s.values) for s in wf.secrets)
+
+
+@pytest.mark.parametrize("parameters", [
+    {"options": {"headers": {"Authorization": "Bearer %s"}}},
+    {"headers": {"authorization": "%s"}},
+    {"headers": {"X-API-Key": "%s"}},
+    {"headers": {"Cookie": "sid=%s"}},
+    {"headers": {"Proxy-Authorization": "Basic %s"}},
+])
+def test_an_auth_header_as_a_key_is_masked(tmp_path, parameters):
+    token = "".join(("hz", "Q81v", "Lw3p", "Rt6m"))
+    params = json.loads(json.dumps(parameters).replace("%s", token))
+    wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(
+        [node("N", "n8n-nodes-base.httpRequest", {"url": "https://a.example.com/x", **params})],
+        {})))
+    assert wf is not None and token not in wf.view
+    (secret,) = [s for s in wf.secrets if any(token in v for v in s.values)]
+    assert secret.plausible and secret.header is not None
+    assert secret.header.lower() in workflows.SECRET_HEADERS
+
+
+@pytest.mark.parametrize("name", ["=Authorization", " Authorization ", "= api_key"])
+def test_a_pair_name_is_read_as_n8n_sends_it(tmp_path, name):
+    token = "".join(("hz", "Q81v", "Lw3p", "Rt6m"))
+    params = {"headerParameters": {"parameters": [{"name": name, "value": f"Bearer {token}"}]}}
+    wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(
+        [node("N", "n8n-nodes-base.httpRequest", params)], {})))
+    assert wf is not None and token not in wf.view
+
+
+def test_an_auth_header_as_a_key_with_a_pure_reference_stays(tmp_path):
+    params = {"headers": {"Authorization": "={{ $json.auth }}"}}
+    wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(
+        [node("N", "n8n-nodes-base.httpRequest", params)], {})))
+    shown = json.loads(wf.node("N").source)["parameters"]
+    assert shown["headers"]["Authorization"] == "={{ $json.auth }}"
+    assert not wf.secrets
 
 
 @pytest.mark.parametrize("prefix", ["", "https://", "="])
@@ -337,6 +393,27 @@ def test_the_inventory_hash_changes_only_for_tools_with_a_candidate(engagement, 
     assert hashes["plain"] == hashes["plain-changed"]
     assert hashes["deps"] == hashes["deps-changed"]
     assert hashes["flows"] != hashes["flows-changed"]
+
+
+def test_the_inventory_is_fresh_for_a_candidate_that_is_no_workflow(engagement, tmp_path):
+    # the markers but not an export's shape: a candidate before it is read and after
+    root = tmp_path / "t"
+    root.mkdir()
+    (root / "graph.json").write_text(json.dumps(
+        {"nodes": [{"type": "custom.thing", "name": "a"}], "connections": {},
+         "note": "n8n-nodes-base.x"}), encoding="utf-8")
+    (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+    ingest_tool(engagement, "t", str(root), "files")
+    statuses = []
+    for _ in range(3):
+        workflows._cache.clear()  # a new process
+        workflows._not_candidates.clear()
+        (result,) = PhaseRunner([InventoryPhase()]).run(build_context(engagement, "t"))
+        statuses.append(result.status.value)
+    assert statuses == ["ok", "skipped", "skipped"]
+    ctx = build_context(engagement, "t")
+    assert load_workflow(ctx.source_root / "graph.json") is None
+    assert is_workflow_candidate(ctx.source_root / "graph.json")  # read, still a candidate
 
 
 def test_each_node_is_a_unit(wf_tool):

@@ -15,12 +15,12 @@ numbers are offsets into the view, and a place in the view maps to a node and a 
 which evidence records (`Evidence.workflow_node`).
 
 Redaction is fail-closed. Under a secret-named parameter (its own key matches the secrets
-scanner's secret names, or it is the `value` of a `{name, value}` pair whose name does or is
-an auth header) every non-empty literal is masked: a plain string whole, and an `=`
+scanner's secret names or is an auth header, or it is the `value` of a `{name, value}` pair
+whose name does) every non-empty literal is masked: a plain string whole, and an `=`
 expression whole unless it is a pure reference (`={{ $json.token }}`). In any other string,
-what the built-in secret rules match, secret-named URL query values, and values under a
-secret-named key or auth header inside it (a JSON pair, a header line) are masked; so is
-every node's webhook id, wherever it appears. A Code
+what the built-in secret rules match, secret-named query values, and values under a
+secret-named key or auth header inside it (a JSON pair, a JavaScript object's pair, a header
+line) are masked; so is every node's webhook id, wherever it appears. A Code
 node's code is not redacted: it is source, which the secrets scanner reads and the prompts
 mask like any other file's.
 
@@ -72,15 +72,22 @@ CODE_NODES = {
 SECRET_HEADERS = {"authorization", "proxy-authorization", "x-api-key", "cookie"}
 # A scheme word before a token, which the rest of the value still counts as a literal.
 AUTH_PREFIX_RE = re.compile(r"^\s*(?:Bearer|Basic|Token)\s+", re.IGNORECASE)
-QUERY_RE = re.compile(r"([?&])([^=&#\s\"'?]{1,128})=([^&#\s\"']+)")
+QUERY_RE = re.compile(r"(^|[?&])([^=&#\s\"'?]{1,128})=([^&#\s\"']+)")
 # Inside any string: a JSON pair (`"Authorization": "Bearer ..."`, as `jsonHeaders` and
 # `jsonBody` hold), whose value is masked when its key is secret-named or an auth header, and
 # an auth header written as a header line (`-H 'Authorization: Bearer ...'` in a command).
 JSON_PAIR_RE = re.compile(r'"([^"\\\n]{1,128})"[ \t\r\n]*:[ \t\r\n]*"((?:[^"\\\n]|\\.)*)"')
+# An unquoted header line's value: a quoted one is a JavaScript pair's, below.
 HEADER_LINE_RE = re.compile(
-    r"(?i)(?<![\w-])(?:(cookie)[ \t]*:[ \t]*([^\r\n\"'\\]+)"
+    r"(?i)(?<![\w-])(?:(cookie)[ \t]*:[ \t]*([^\r\n\"'`\\]+)"
     r"|(authorization|proxy-authorization|x-api-key)[ \t]*:[ \t]*"
-    r"((?:(?:bearer|basic|token|digest)[ \t]+)?[^\s\"'\\]+))")
+    r"((?:(?:bearer|basic|token|digest)[ \t]+)?[^\s\"'`\\]+))")
+# A JavaScript object's pair inside an expression (`{ Authorization: 'Bearer ...' }`): the key
+# bare or in any quote, the value in any quote, up to its closing quote or, when it never
+# closes, the end of the string.
+JS_PAIR_RE = re.compile(
+    r"(?<![\w$-])([\"'`]?)([A-Za-z_$][\w$-]{0,127})\1[ \t\r\n]*:[ \t\r\n]*"
+    r"([\"'`])((?:\\.|(?!\3)[^\\])*)(?:\3|\Z)", re.DOTALL)
 # Characters a node name may not hold: controls, format (bidi, zero width), separators,
 # private use and unassigned.
 BAD_NAME_CATEGORIES = {"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn"}
@@ -184,6 +191,12 @@ class Workflow:
                         **fields)  # type: ignore[arg-type]
 
 
+def header_name(name: str) -> str:
+    """A header's name as compared with SECRET_HEADERS: n8n trims it, and a name written as
+    an expression (`=Authorization`) is sent as its text."""
+    return name.strip().removeprefix("=").strip().lower()
+
+
 def is_workflow_name(path: str | PurePosixPath | Path) -> bool:
     """Whether a path could hold an n8n export: a `.json` file, in any case, that is no
     manifest or lockfile."""
@@ -213,6 +226,8 @@ def _scan_inside(s: str, i: int, literals: list[tuple[str, bool]]) -> int | None
             literals.append((s[i + 1:j], ref))
             i = j + 1
             continue
+        if c == "/":
+            return None  # a comment or a regex literal cannot be read here: masked
         if c.isalpha() or c in "_$":
             j = i + 1
             while j < n and (s[j].isalnum() or s[j] in "_$"):
@@ -225,7 +240,11 @@ def _scan_inside(s: str, i: int, literals: list[tuple[str, bool]]) -> int | None
                 j += 1
             before = s[:i].rstrip()
             after = s[j:].lstrip()
-            if not (before.endswith("[") and after.startswith("]")):
+            # an index follows a name, a call, another index or `?.`; `[42]` alone is an array
+            prev = before[:-1].rstrip()[-1:]
+            index = (before.endswith("[") and after.startswith("]")
+                     and (prev.isalnum() or (prev != "" and prev in "_$.])")))
+            if not index:
                 literals.append((s[i:j], False))
             i = j
             continue
@@ -272,6 +291,12 @@ class _Redactor:
     def secret_name(self, key: str) -> bool:
         return bool(self.tools.SECRET_NAME_RE.fullmatch(key))
 
+    def secret_key(self, key: str) -> bool:
+        """Whether a key or a pair's name is secret-named or an auth header, read as n8n
+        sends it: surrounding spaces and an expression's `=` left out."""
+        bare = key.strip().removeprefix("=").strip()
+        return self.secret_name(bare) or header_name(bare) in SECRET_HEADERS
+
     def mask(self, value: str) -> str:
         return self.tools.mask_marker(len(value))
 
@@ -306,21 +331,24 @@ class _Redactor:
         masked whole unless a pure reference, as a parameter's would be; each not already
         inside a rule's match is recorded as a literal secret."""
         spans: list[tuple[int, int]] = []
-        found: list[tuple[str, str, int, int]] = []
+        found: dict[tuple[int, int], tuple[str, str]] = {}  # one record per value
         for m in JSON_PAIR_RE.finditer(value):
-            if self.secret_name(m.group(1)) or m.group(1).lower() in SECRET_HEADERS:
-                found.append((m.group(1), m.group(2), m.start(2), m.end(2)))
+            if self.secret_key(m.group(1)):
+                found[m.start(2), m.end(2)] = (m.group(1), m.group(2))
+        for m in JS_PAIR_RE.finditer(value):
+            if self.secret_key(m.group(2)):
+                found.setdefault((m.start(4), m.end(4)), (m.group(2), m.group(4)))
         for m in HEADER_LINE_RE.finditer(value):
             g = 2 if m.group(1) else 4
             v = m.group(g).rstrip()
-            found.append((m.group(g - 1), v, m.start(g), m.start(g) + len(v)))
-        for key, v, s, e in found:
+            found.setdefault((m.start(g), m.start(g) + len(v)), (m.group(g - 1), v))
+        for (s, e), (key, v) in sorted(found.items()):
             has, values, plausible = self._literals(f"={v}" if "{{" in v else v)
             if not has:
                 continue
             spans.append((s, e))
             if not any(rs < e and s < re_ for rs, re_ in ruled):
-                header = key if key.lower() in SECRET_HEADERS else None
+                header = key if header_name(key) in SECRET_HEADERS else None
                 self.secrets.append(WorkflowSecret(
                     node=self.node, parameter=path, header=header, values=tuple(values),
                     plausible=plausible))
@@ -378,14 +406,17 @@ class _Redactor:
     def walk(self, value: Any, path: str, secret: bool, header: str | None = None) -> Any:
         if isinstance(value, dict):
             name = value.get("name")
-            pair = (isinstance(name, str) and "value" in value
-                    and (self.secret_name(name) or name.lower() in SECRET_HEADERS))
+            pair = isinstance(name, str) and "value" in value and self.secret_key(name)
             out = {}
             for k, v in value.items():
                 child = f"{path}.{k}" if path else str(k)
-                inner = secret or self.secret_name(str(k)) or (pair and k == "value")
+                # an auth header as a key (`headers: {Authorization: ...}`) names its value
+                as_header = header_name(str(k)) in SECRET_HEADERS
+                inner = (secret or self.secret_name(str(k)) or as_header
+                         or (pair and k == "value"))
                 out[k] = self.walk(v, child, inner,
-                                   name if pair and k == "value" else header)
+                                   name if pair and k == "value"
+                                   else str(k) if as_header else header)
             return out
         if isinstance(value, list):
             return [self.walk(v, f"{path}[{i}]", secret, header) for i, v in enumerate(value)]
@@ -669,7 +700,7 @@ def is_workflow_candidate(path: Path) -> bool:
         if key in _not_candidates:
             return False
         if key in _cache:
-            return _cache[key] is not None
+            return True  # only candidates are parsed and cached, a None result included
     try:
         candidate = _read(path, -1)[0]  # the markers only: no bytes are kept
     except OSError:

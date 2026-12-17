@@ -813,7 +813,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   every line of that node's code in the prompts, not only the flagged one; a gitleaks line
   elsewhere in an export masks each view line holding one of its values. An expression
   holding any literal under a secret name, a node reference `$('Name')` included, is masked
-  whole.
+  whole, and so is one with a `/` inside `{{ }}` (a division as much as a comment). Values
+  under names neither the secret names nor the four auth headers match (`key`, `passphrase`,
+  `X-Auth`), and a secret written into plain text (`password: ...` in a note,
+  `export API_KEY=...` in a command) where no secrets rule recognises it, stay visible.
 - [UNVAR-181] Macro workbooks are read for their VBA source only. Not analysed: Excel 4.0
   (XLM) macro sheets, formulas and cell contents (so a secret typed into a cell is not
   reported by the built-in scanners), p-code of a project whose source was removed or

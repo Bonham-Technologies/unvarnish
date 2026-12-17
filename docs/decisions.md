@@ -4701,22 +4701,29 @@ buried.
   finding about run data stored in an export (pinned rows) is not raised; the data is never
   sent to a model either.
 - **Redaction is fail-closed.** Under a secret-like name (the secrets scanner's
-  `SECRET_NAME_RE`), or as the `value` of a `{name, value}` pair named like a secret or
-  `Authorization`, `Proxy-Authorization`, `X-API-Key` or `Cookie`, every non-empty literal
-  is masked whole. An `=` expression stays visible only when it is a pure reference: no
-  quoted string, template literal or number outside a bracket index (`$json.items[0].token`
-  is a reference), and anything the expression scanner cannot classify counts as a literal.
-  Elsewhere, what the secrets rules recognise and secret-named URL query values are masked,
-  and so is, by the same rule, a value under a secret-like key or one of those headers inside
-  a string: a JSON pair (`jsonHeaders`, `jsonBody`) or a header line (`-H 'Authorization:
-  Bearer ...'` in a command). Every node's `webhookId` is masked wherever it appears in the
+  `SECRET_NAME_RE`), under a key that is one of the headers `Authorization`,
+  `Proxy-Authorization`, `X-API-Key` or `Cookie` (`options.headers.Authorization`), or as
+  the `value` of a `{name, value}` pair named like a secret or one of those headers (a
+  header's name compared as n8n sends it: case, surrounding spaces and an expression's `=`
+  ignored), every non-empty literal is masked whole. An `=` expression stays visible only
+  when it is a pure reference: no quoted string, template literal or number other than a
+  bracket index (`$json.items[0].token` is a reference; `[42]` is an array, so a literal),
+  and anything the expression scanner cannot classify counts as a literal, a `/` inside
+  `{{ }}` included (a comment, a regex or a division). Elsewhere, what the secrets rules
+  recognise and secret-named query values (after `?` or `&`, or opening the string, as a
+  form body does) are masked, and so is, by the same rule, a value under a secret-like key
+  or one of those headers inside a string: a JSON pair (`jsonHeaders`, `jsonBody`), a
+  JavaScript object's pair in an expression (`{ Authorization: 'Bearer ...' }`, the key bare
+  or quoted, the value in any quote up to its closing quote, or to the end of the string
+  when it never closes) or an unquoted header line (`-H 'Authorization: Bearer ...'` in a
+  command). Every node's `webhookId` is masked wherever it appears in the
   view (a Webhook node's path is its id by default, and the URL is all an unauthenticated
   webhook asks for); it is not a literal secret, so it raises no finding.
   Whether a value is plausible (not a placeholder) decides only whether a finding is raised,
   never whether it is masked. Code-node code is source, masked by the secrets scanner like
   any file. *Cost if wrong:* a harmless expression with a literal under a secret name
   (`={{ $('Auth').item.json.token }}` names a node in quotes) is masked whole, so the model
-  sees less of that parameter.
+  sees less of that parameter, and a division under a secret name is masked whole too.
 - **Units.** One unit per node except sticky notes (which stay in the view for the
   scanners), never crossing a node; Code nodes split by their grammar, other nodes whole or
   windowed. Evidence and units carry `workflow_node`, which joins a finding's id only when
