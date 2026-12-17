@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v94. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v95. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: the Confluence record (steward and scout)
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -72,4 +72,4 @@ belong to local sessions. Never rewrite the human-written pages, such as Archite
 Charter & Scope and their children. If one looks stale against what merged, file a P3
 `ap-auto` ticket "Refresh <page title> for <changes>" that names each stale statement
 and what replaced it, after searching Jira for an open one. Never edit a page labelled
-`duet`: Claude Duet owns those notes (bonham-ops `docs/ops/duet.md`); read and link them only.
+`duet` or a ChatGPT page (labelled `chatgpt` or with a label starting `gpt`, or opening "Draft: proposal for the owner"): Claude Duet and ChatGPT own those notes (bonham-ops `docs/ops/duet.md`, `docs/ops/chatgpt.md`); read and link them only, except the curator's sourced fact fixes (`curator.md`, **Agent pages**).
