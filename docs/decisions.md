@@ -4739,3 +4739,41 @@ buried.
 - **`SCANNER_TEXT_VERSION` is `2026-12-17.1`** so a cached scan reruns once to gain the new
   rules. *Cost if wrong:* one deterministic scan rerun per tool, no model calls.
 
+## Unattended one-repo review: JSON estimate and usage, overrides, run outcome (UNVAR-228)
+
+- **One row shape for the quote and the bill, versioned.** `run --dry-run --json` and
+  `cost --json` print Pydantic models (`schemas/usage_report.py`) with `schema_version` 1, so a
+  script can set each phase's estimate beside its spend. Fields are only added within a
+  version. The table forms are built from the same figures and are unchanged (golden tests).
+  *Cost if wrong:* a consumer that needs another grouping (per model across phases) sums rows
+  itself.
+- **The model and cap come from the environment for every command, from flags for `run`
+  only.** `UNVARNISH_MODEL` and `UNVARNISH_MAX_TOKENS` are applied when the configuration
+  loads, over `engagement.yaml` and the user config, so the dry run, the run, `cost` and a
+  rerun all see one model and cap: the model is in each model phase's inputs hash, and a flag
+  given to one step but not the next would make the rerun redo work. `run --model` and
+  `--max-tokens` override them for one command. An override is never saved; `save_config`
+  keeps the files' model and cap (`add` saves). A bad override makes every command exit 2.
+  *Cost if wrong:* a stray `UNVARNISH_MODEL` in a shell profile silently changes every
+  engagement's model; `config check` and the dry run show it.
+- **`[PHASE=]BACKEND:MODEL[@EFFORT]`.** The backend ends at the first colon so that local
+  model tags (`name:14b`) and routed ids with slashes need no quoting; an `@` suffix is an
+  effort only when it is one of the five effort words. A spec without a phase sets
+  `models.default`, and a phase's own entry in the files still wins over it, as
+  `models.default` never overrides a phase entry. *Cost if wrong:* a model id ending in
+  `@low` (or another effort word) cannot be named here; it can in `engagement.yaml`.
+- **The run's outcome is its exit code.** `.unvarnish/last-run.json` records `exit_code`,
+  and `stopped_at_cap` is exactly exit 3 (`interrupted` exit 130), not
+  `BudgetTracker.exceeded`: the cap is checked before each call, so a run whose last call
+  crosses it finishes every phase and exits 0, and a Ctrl-C after the cap is an interrupt.
+  A run deletes the file as it starts (never a dry run) and writes it in a `finally`, so an
+  early exit 2 leaves no stale outcome; a write that fails is a warning, and the run's own
+  exit code stands. *Cost if wrong:* `last_run` is the latest run only; earlier outcomes are
+  in the run logs.
+- **`cost --json` exits 1 on an unreadable ledger; plain `cost` keeps exit 0.** A script must
+  not read "nothing spent" from an empty stdout. *Cost if wrong:* none known.
+- **The example writes `engagement.yaml` whole.** `init` writes `models.default`,
+  `budget.max_tokens` and `budget.prices` as null, and those nulls shadow the same keys in
+  the user config, so a runner cannot put them there; the script writes the backend and one
+  price after `init`, as `scripts/smoke.sh` does. *Cost if wrong:* none for the script; the
+  shadowing itself is a known issue.

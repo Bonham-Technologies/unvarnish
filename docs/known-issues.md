@@ -17,6 +17,20 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   after its section, so a value repeated in one file cites its first occurrence. Codex MCP
   servers are not checked for unpinned packages (`hidden_text` reads JSON configs only), and
   the Codex config is read whether or not Codex would trust the project.
+- [UNVAR-228] `init` writes `models.default`, `budget.max_tokens` and `budget.prices` as
+  null in `engagement.yaml`, and a null there shadows the same key in the user config
+  (`UNVARNISH_CONFIG_DIR`), so a model, cap or price set only in the user config is ignored
+  for an engagement made by `init`. Set them in `engagement.yaml`, or the model and cap with
+  `UNVARNISH_MODEL` and `UNVARNISH_MAX_TOKENS` (docs/operations.md).
+
+- [UNVAR-228] `.unvarnish/last-run.json` records only `run`: a `compare` or `ask` stopped at
+  the cap exits 3 but leaves no outcome, so `cost --json` cannot say so. The one-repo
+  sequence runs no `compare`.
+
+- [UNVAR-228] A `run` refused because another `run` holds the engagement lock still deletes
+  `last-run.json` as it starts; the holder writes its own when it ends, and until then
+  `cost --json` shows `last_run: null`.
+
 - [UNVAR-182] A `build/` folder under a source root is not condemned by a file over 8 KB
   whose last line is an inline `data:` source map that starts more than 1 KB before the
   file's end: the census reads only a file's last 1 KB, or the whole file when it is at most

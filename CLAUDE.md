@@ -35,7 +35,8 @@ Markdown to DOCX, HTML, and PDF.
   `build-reference-docx.py` (Word export style), `build_site_docs.py` (generates
   `site/docs/` from the user docs and `site/sitemap.xml`; rerun it after editing a published
   section or a page's `<main>`).
-- `branding/bonham/`: editable export style. `examples/`: on-prem engagement config.
+- `branding/bonham/`: editable export style. `examples/`: on-prem engagement config,
+  `one-repo.sh` (unattended one-folder review).
 - `site/`: unvarnish.tech (unvarnish.com redirects to it), static HTML deployed by its own Vercel project; see `site/README.md`.
 - `Dockerfile`: the distributable image (scanners, pandoc, fonts, optional offline advisories);
   `docker/weasyprint.txt` pins its PDF engine with hashes.
