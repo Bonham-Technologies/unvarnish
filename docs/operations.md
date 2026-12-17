@@ -721,6 +721,24 @@ cannot be read.
 - The MCP finding is a review item: pin `npx`/`uvx` servers to an exact version
   (`pkg@1.2.3`, `pkg==1.2.3`); a server given by `url` is not reported.
 
+## Agent setup files
+
+- The agent setup rules (`hidden_text`'s `permissions_allow`, `permissions_bypass`,
+  `hook_command`, `endpoint_override`, `mcp_auto_approve`) name tools, events, servers and
+  variables, never values: a hook or helper command is shown by its program's name (`curl`,
+  `audit.sh`; a bare word that is no known program is "a command"), a shell allow rule by its
+  program and plain lowercase subcommands, cut at the first flag, digit or dot
+  (`Bash(git log:*)`, `Bash(mysql …)`), and an endpoint
+  override by its variable alone. Open the cited `file:line` to read the full command or URL
+  before you discuss it with the client.
+- The findings are facts about the files, not a judgement of intent: a hook that formats code
+  and one that downloads a script are the same rule. Ask who added each setting
+  (`git log -p -- .claude/settings.json`) and whether every person who opens the repository
+  should get it.
+- architecture.md's "AI agent setup files" section appears only when a tool has such files;
+  a tool without them renders as before. The inventory is kept in `inventory/scanner-findings.json`
+  under `agent_setup`.
+
 ## AI usage
 
 - `ai_usage` lists the AI services in architecture.md ("AI services used") and

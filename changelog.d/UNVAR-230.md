@@ -1,0 +1,1 @@
+- Agent setup files: `hidden_text` now lists Claude Code settings, skills, MCP configs, Cursor CLI permissions and hooks, and Codex config in architecture.md with what each permits, and reports risky allow rules, bypass modes, hook and helper commands, endpoint overrides and MCP auto-approval with values redacted; `unvarnish scanners list` shows each rule's CWE (UNVAR-230).

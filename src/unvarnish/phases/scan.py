@@ -27,7 +27,7 @@ from unvarnish.schemas.finding import (
 )
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
-from unvarnish.schemas.scan import ScannerFindings, SkippedScanner, SuiteQuality
+from unvarnish.schemas.scan import AgentSetup, ScannerFindings, SkippedScanner, SuiteQuality
 from unvarnish.schemas.sensitive_data import SensitiveData
 from unvarnish.util.plural import is_are, plural
 
@@ -38,8 +38,8 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176,
 # UNVAR-177, UNVAR-178, UNVAR-190, UNVAR-192, UNVAR-198, UNVAR-180, UNVAR-201, UNVAR-195,
 # UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182, UNVAR-168, UNVAR-152,
-# UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215).
-SCANNER_TEXT_VERSION = "2026-12-16.5"
+# UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215, UNVAR-230).
+SCANNER_TEXT_VERSION = "2026-12-17.1"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -228,6 +228,7 @@ class ScanPhase:
         coverage_files: dict[str, dict[str, list[str]]] = {}
         oversized_functions: dict[str, int] = {}
         test_quality: SuiteQuality | None = None
+        agent_setup: AgentSetup | None = None
         run_names: list[str] = []
         inventories: dict[str, object] = {}
         if any(s.name == EXTERNAL for s in self._all_scanners()):
@@ -253,6 +254,8 @@ class ScanPhase:
                     oversized_functions = dict(counts)  # oversized_files (UNVAR-177)
                 if (quality := getattr(scanner, "test_quality", None)) is not None:
                     test_quality = quality  # hygiene (UNVAR-180)
+                if (setup := getattr(scanner, "agent_setup", None)) is not None:
+                    agent_setup = setup  # hidden_text's agent setup pass (UNVAR-230)
             except Exception as exc:  # a broken scanner is recorded, never fatal
                 skipped.append(SkippedScanner(name=scanner.name, error=repr(exc)))
             notes.extend(getattr(scanner, "notes", None) or [])
@@ -290,7 +293,7 @@ class ScanPhase:
                               scanners_run=run_names, notes=notes, coverage=coverage,
                               coverage_files=coverage_files,
                               oversized_functions=oversized_functions, imports=imports,
-                              test_quality=test_quality)
+                              test_quality=test_quality, agent_setup=agent_setup)
         write_artifact(ctx.paths.scanner_findings, out, produced_by=self.name,
                        inputs_hash=self.inputs_hash(ctx))
         return PhaseResult(

@@ -90,6 +90,7 @@ from unvarnish.phases.compare import (
 from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta
 from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
+from unvarnish.scanners.cwe import NO_CWE, rule_cwe
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.schemas.analysis import ExtractState, UnitExtraction
 from unvarnish.schemas.cost import (
@@ -1241,11 +1242,15 @@ def scanners_list(engagement: Path | None = EngagementOption) -> None:
         bands = EFFORT_RULES.get(s.name, {})
         rule_table = Table(title=f"{s.name} rules")
         rule_table.add_column("rule id", no_wrap=True)
-        for header in ("rule family", "severity level", "effort band"):
+        for header in ("rule family", "severity level", "effort band", "CWE"):
             rule_table.add_column(header)
         for rule in rules.values():
             band = overrides.get(rule.id) or (bands[rule.id][0] if rule.id in bands else "—")
-            rule_table.add_row(rule.id, rule.family, str(rule.severity), str(band))
+            # The rule's CWE ids, or the recorded reason it has none (UNVAR-230).
+            cwe = (", ".join(rule_cwe(s.name, rule.id)) or NO_CWE.get((s.name, rule.id))
+                   or "—")
+            rule_table.add_row(rule.id, rule.family, str(rule.severity), str(band),
+                               escape(cwe))
         console.print(rule_table)
     patterns = cfg.scanners.get("sensitive_data", {}).get("patterns")
     if "sensitive_data" in names and isinstance(patterns, dict):

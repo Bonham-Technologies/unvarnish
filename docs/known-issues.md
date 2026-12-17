@@ -4,6 +4,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
+  Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
+  MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex
+  `.codex/config.toml`. Not read:
+  Claude Code subagents (`.claude/agents/*.md` `tools:`) and slash commands
+  (`.claude/commands/*.md` `allowed-tools`), plugin manifests and their hooks
+  (`.claude-plugin/`, `hooks/hooks.json`; plugins and marketplaces a settings file enables are
+  listed by name only), Cursor background-agent `environment.json`, and user-level files
+  outside the repository. A skill's scripts are the files with a script extension or under a
+  `scripts/` folder beside its `SKILL.md`. Line numbers are the first matching key or value
+  after its section, so a value repeated in one file cites its first occurrence. Codex MCP
+  servers are not checked for unpinned packages (`hidden_text` reads JSON configs only), and
+  the Codex config is read whether or not Codex would trust the project.
 - [UNVAR-228] `init` writes `models.default`, `budget.max_tokens` and `budget.prices` as
   null in `engagement.yaml`, and a null there shadows the same key in the user config
   (`UNVARNISH_CONFIG_DIR`), so a model, cap or price set only in the user config is ignored

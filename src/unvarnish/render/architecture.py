@@ -112,6 +112,8 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "diagrams": {"context": ctx_diagram, "modules": mod_diagram},
         "coverage": coverage, "ai_indicators": indicators, "hardcoded": hardcoded,
         "ai_services": ai_services, "deployment_exposure": deployment_exposure(inp),
+        # The agent setup files and skills (UNVAR-230); None, and no section, without any.
+        "agent_setup": inp.scan.agent_setup,
         "analysis_mode": analysis_mode(inp), "prose_facts": prose_facts,
     }
 
