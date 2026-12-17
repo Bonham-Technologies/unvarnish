@@ -10,6 +10,7 @@ holds whether the node runs or not. Offline and deterministic."""
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -35,6 +36,7 @@ HTTP_NODES = {"n8n-nodes-base.httpRequest", "@n8n/n8n-nodes-langchain.toolHttpRe
 AGENT = "@n8n/n8n-nodes-langchain.agent"
 AI_TOOL = "ai_tool"
 INDEX_RE = re.compile(r"\[\d+\]")
+NO_SCHEME = "scheme://"  # put before a URL without one, so its host and path are read
 
 
 def _key_line(n: Node, key: str, after: str | None = None) -> int | None:
@@ -80,6 +82,17 @@ def _internal(host: str) -> bool:
     except ValueError:
         return False
     return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def _shown_parameter(n: Node, key: str) -> object:
+    """A top-level parameter of a node as its view block shows it, redacted."""
+    if n.is_code:
+        return None
+    try:
+        params = json.loads(n.source).get("parameters")
+    except ValueError:
+        return None
+    return params.get(key) if isinstance(params, dict) else None
 
 
 def _authenticated(n: Node) -> bool:
@@ -158,7 +171,7 @@ class N8nScanner:
             [_evidence(path, n, "command")])
 
     def _http(self, ctx: ScanContext, path: str, n: Node) -> Finding | None:
-        url = n.parameters.get("url")
+        url = _shown_parameter(n, "url")  # as the view shows it: what it masks stays masked
         if not isinstance(url, str) or not url.strip():
             return None
         if url.startswith("=") and "{{" in url:
@@ -170,9 +183,14 @@ class N8nScanner:
                 where = f"{code_span(safe_url(static))}, completed at run time"
         else:
             target = url.removeprefix("=").strip()
-            if _internal(_host(target)):
-                return None
-            where = code_span(safe_url(target))
+            if "://" not in target:  # no scheme: read and shown as if it had one
+                if _internal(_host(f"{NO_SCHEME}{target}")):
+                    return None
+                where = code_span(safe_url(f"{NO_SCHEME}{target}").removeprefix(NO_SCHEME))
+            else:
+                if _internal(_host(target)):
+                    return None
+                where = code_span(safe_url(target))
         creds = (f" It uses {plural(len(n.credentials), 'credential')}: "
                  + ", ".join(code_span(c) for c in n.credentials) + "."
                  if n.credentials else "")

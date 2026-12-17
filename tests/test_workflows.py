@@ -166,6 +166,22 @@ def test_a_secret_header_or_key_inside_a_string_is_masked(tmp_path, node_type, p
     assert any(s.plausible and any(token in v for v in s.values) for s in wf.secrets)
 
 
+@pytest.mark.parametrize("prefix", ["", "https://", "="])
+def test_an_external_http_finding_shows_no_more_of_the_url_than_the_view(tmp_path, prefix):
+    from types import SimpleNamespace
+
+    from unvarnish.scanners.n8n import N8nScanner
+
+    token = "".join(("gh", "p_", "aB3dE5fG7hJ9", "kL1mN3pQ5rS7", "tU9vW1xY3zA5"))
+    nodes = [node("H", "n8n-nodes-base.httpRequest",
+                  {"url": f"{prefix}api.example.com/{token}/x"})]
+    wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(nodes, {})))
+    assert wf is not None and token not in wf.view
+    f = N8nScanner()._http(SimpleNamespace(options={}, tool="t"), FLOW, wf.nodes[0])
+    assert f is not None and token not in f.summary and "://`" not in f.summary
+    assert "api.example.com/" in f.summary
+
+
 def test_a_pure_reference_inside_a_json_string_stays(tmp_path):
     nodes = [node("N", "n8n-nodes-base.httpRequest",
                   {"url": "https://a.example.com/x",
