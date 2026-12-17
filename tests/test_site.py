@@ -240,19 +240,14 @@ def test_demo_report_shows_the_shipped_fixes():
         assert any(re.search(marker, o) for o in objects), marker
 
 
-# Scanners whose row and count on the site wait for a separate site/ change, which the
-# owner's scope for their ticket left out; remove each entry with that change.
-SITE_PENDING = {"n8n": "UNVAR-232"}
-
-
 def test_scanner_table_lists_every_registered_scanner():
     # UNVAR-55: the site said "Eight scanners" after client_exposure and end_of_life shipped.
     from unvarnish.scanners import load_scanners
 
     index = (SITE / "index.html").read_text(encoding="utf-8")
     section = re.search(r'<section id="finds".*?</section>', index, re.S)[0]
-    listed = re.findall(r"<tr><td><code>([a-z_]+)</code></td>", section)
-    registered = [s.name for s in load_scanners() if s.name not in SITE_PENDING]
+    listed = re.findall(r"<tr><td><code>([a-z][a-z0-9_]*)</code></td>", section)
+    registered = [s.name for s in load_scanners()]
     assert len(listed) == len(set(listed)), f"a scanner is listed twice: {listed}"
     assert sorted(listed) == sorted(registered)
     words = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
