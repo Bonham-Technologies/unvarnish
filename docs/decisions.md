@@ -4700,7 +4700,10 @@ buried.
   up to three plain words (`Bash(git log:*)`; a URL, path or quote becomes `…`), commands by
   their program's file name, environment variables by name, and servers, skills, events and
   providers by name only when it is plain text (`[\w .@:/+-]`, 64 characters). Excerpts are
-  built from those labels, never copied from the line, and still pass `redact_text`.
+  built from those labels, never copied from the line, and still pass `redact_text`, as do
+  the inventory's phrases and each skill's name and declared tools; a name with `//` (a URL)
+  is not shown. A file whose parser fails (deep nesting, a YAML date like `2020-13-45`) is
+  listed as unreadable and the other files still count.
   *Cost if wrong:* the reader opens the file for the exact command or URL; a rule whose first
   word is a path (`Bash(./scripts/x.sh)`) shows as `Bash(…)`.
 - **What a risky allow rule is.** A Claude Code `Bash` or Cursor `Shell` allow rule with no

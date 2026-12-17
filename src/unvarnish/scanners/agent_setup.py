@@ -188,9 +188,10 @@ def _kind_label(kind: str, path: str) -> str:
 # --- labels: what a document may show of a value ------------------------------------------------
 
 def _name(value: Any, fallback: str = "(name not shown)") -> str:
-    """A server, skill, event or provider name as written when it is plain, else a fallback."""
+    """A server, skill, event or provider name as written when it is plain, else a fallback;
+    a name that is a URL (`//`) is not plain."""
     text = value.strip() if isinstance(value, str) else ""
-    return text if NAME_RE.fullmatch(text) else fallback
+    return text if NAME_RE.fullmatch(text) and "//" not in text else fallback
 
 
 def tool_label(entry: str) -> str:
@@ -343,12 +344,22 @@ class AgentSetupPass:
                 text = read_file_text(ctx.source_root / rec.path)
             except OSError:
                 continue
+            # A file its parser cannot take (a RecursionError from deep nesting) is listed as
+            # unreadable; its hits are kept only when it was read whole, and the other files
+            # still count.
+            found: list[_Hit] = []
             if kind == "skill":
-                skills.append(self._skill(rec.path, text, present, hits))
+                skills.append(self._skill(rec.path, text, present, found))
+                hits += found
                 continue
             reader = {"claude": self._claude, "mcp": self._mcp, "cursor_cli": self._cursor_cli,
                       "cursor_hooks": self._cursor_hooks, "codex": self._codex}[kind]
-            permits = [redact_text(p) for p in reader(rec.path, text, hits)]
+            try:
+                permits = [redact_text(p) for p in reader(rec.path, text, found)]
+            except (RecursionError, ValueError, TypeError):
+                permits = ["could not be read"]
+            else:
+                hits += found
             files.append(AgentSetupFile(path=rec.path, kind=_kind_label(kind, rec.path),
                                         permits=permits))
         setup = (AgentSetup(files=sorted(files, key=lambda f: f.path),
@@ -710,8 +721,9 @@ class AgentSetupPass:
             rel = p.relative_to(folder)
             if p.suffix.lower() in SCRIPT_EXTS or "scripts" in rel.parts[:-1]:
                 scripts.append(rel.as_posix())
-        return AgentSkill(path=path, name=name,
-                          allowed_tools=[tool_label(e) for e in entries[:MAX_TOOLS]],
+        # Redacted as the settings files' phrases are: they reach the same artifact.
+        return AgentSkill(path=path, name=redact_text(name),
+                          allowed_tools=[redact_text(tool_label(e)) for e in entries[:MAX_TOOLS]],
                           scripts=sorted(scripts)[:MAX_SCRIPTS])
 
 
@@ -725,6 +737,6 @@ def _front_matter(text: str) -> dict:
         return {}
     try:
         data = yaml.safe_load("\n".join(lines[1:end]))
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError, RecursionError):  # ValueError: a date like 2020-13-45
         return {}
     return data if isinstance(data, dict) else {}

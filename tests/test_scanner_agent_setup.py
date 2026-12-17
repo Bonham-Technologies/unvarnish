@@ -424,3 +424,40 @@ def test_a_failing_pass_keeps_the_character_findings(tmp_path: Path, monkeypatch
     assert [_rule(f) for f in findings] == ["invisible"]
     assert scanner.agent_setup is None
     assert scanner.notes == ["hidden_text: agent setup files not read (RuntimeError)"]
+
+
+# --- review fixes ------------------------------------------------------------------------------
+
+TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"  # GitHub token shape, not a real one
+
+
+def test_skill_tools_and_name_are_redacted_like_the_settings(tmp_path: Path):
+    # A skill's declared tools reach scanner-findings.json and architecture.md as the
+    # settings files' phrases do, so a secret written in them is masked the same way.
+    _, setup = _run(tmp_path, {".claude/skills/deploy/SKILL.md": (
+        f"---\nname: {TOKEN}\nallowed-tools: Read, Bash(deploy {TOKEN})\n---\n")})
+    blob = setup.model_dump_json()
+    assert TOKEN not in blob
+    [skill] = setup.skills
+    assert skill.allowed_tools[0] == "Read"
+
+
+def test_a_url_is_not_shown_as_a_name(tmp_path: Path):
+    mcp = json.dumps({"mcpServers": {f"https://x.example.net/{MCP_MARK}": {"command": "node"}}})
+    _, setup = _run(tmp_path, {".mcp.json": mcp})
+    assert not _leaks(setup.model_dump_json())
+    assert "(name not shown)" in setup.files[0].permits[0]
+
+
+def test_one_file_that_breaks_its_parser_keeps_the_others(tmp_path: Path):
+    # An invalid date in YAML front matter raises ValueError, and deeply nested JSON raises
+    # RecursionError: that file is listed as unreadable and the other files still count.
+    findings, setup = _run(tmp_path, {
+        ".claude/skills/dated/SKILL.md": "---\nname: dated\ndate: 2020-13-45\n---\n",
+        ".cursor/hooks.json": "[" * 100000 + "]" * 100000,
+        ".claude/settings.json": json.dumps({"permissions": {"allow": ["Bash(rm:*)"]}}),
+    })
+    assert [_rule(f) for f in findings] == ["permissions_allow"]
+    assert {s.path for s in setup.skills} == {".claude/skills/dated/SKILL.md"}
+    files = {f.path: f.permits for f in setup.files}
+    assert files[".cursor/hooks.json"] == ["could not be read"]
