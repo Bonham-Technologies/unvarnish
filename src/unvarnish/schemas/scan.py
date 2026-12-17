@@ -48,6 +48,31 @@ class SuiteQuality(BaseModel):
     runners: list[str] = Field(default_factory=list)  # CI files and scripts that run the suite
 
 
+class AgentSetupFile(BaseModel):
+    """One agent setup file hidden_text's agent setup pass read (UNVAR-230): what it lets an
+    assistant do on the machine of whoever opens the repository. Each phrase names tools,
+    events, servers and variables only, charset-limited; no value, URL or command line."""
+
+    path: str
+    kind: str  # "Claude Code settings", "MCP servers (Cursor)", "Codex config", ...
+    permits: list[str] = Field(default_factory=list)
+
+
+class AgentSkill(BaseModel):
+    """One agent skill (a `SKILL.md` in a `skills/` folder) with its declared tools and the
+    scripts bundled beside it (UNVAR-230)."""
+
+    path: str  # the skill's SKILL.md
+    name: str
+    allowed_tools: list[str] = Field(default_factory=list)  # as labels, values cut
+    scripts: list[str] = Field(default_factory=list)  # relative to the skill's folder
+
+
+class AgentSetup(BaseModel):
+    files: list[AgentSetupFile] = Field(default_factory=list)
+    skills: list[AgentSkill] = Field(default_factory=list)
+
+
 class ScannerFindings(BaseModel):
     tool: str
     findings: list[Finding] = Field(default_factory=list)
@@ -70,3 +95,7 @@ class ScannerFindings(BaseModel):
     # What the tests check (UNVAR-180); None, and left out of the artifact, when the hygiene
     # scanner did not run or its test-quality step failed: "not checked".
     test_quality: SuiteQuality | None = Field(default=None, exclude_if=lambda v: v is None)
+    # The agent setup files and skills found (UNVAR-230); None, and left out of the
+    # artifact, when hidden_text did not run or found none, so a tool without
+    # them renders exactly as before.
+    agent_setup: AgentSetup | None = Field(default=None, exclude_if=lambda v: v is None)

@@ -4,6 +4,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
+  Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
+  MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex
+  `.codex/config.toml`. Not read:
+  Claude Code subagents (`.claude/agents/*.md` `tools:`) and slash commands
+  (`.claude/commands/*.md` `allowed-tools`), plugin manifests and their hooks
+  (`.claude-plugin/`, `hooks/hooks.json`; plugins and marketplaces a settings file enables are
+  listed by name only), Cursor background-agent `environment.json`, and user-level files
+  outside the repository. A skill's scripts are the files with a script extension or under a
+  `scripts/` folder beside its `SKILL.md`. Line numbers are the first matching key or value
+  after its section, so a value repeated in one file cites its first occurrence. Codex MCP
+  servers are not checked for unpinned packages (`hidden_text` reads JSON configs only), and
+  the Codex config is read whether or not Codex would trust the project.
 - [UNVAR-182] A `build/` folder under a source root is not condemned by a file over 8 KB
   whose last line is an inline `data:` source map that starts more than 1 KB before the
   file's end: the census reads only a file's last 1 KB, or the whole file when it is at most

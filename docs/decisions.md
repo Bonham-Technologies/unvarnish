@@ -4676,3 +4676,57 @@ buried.
   a public name holding a secret-scope token is the mistake the exception exists to catch,
   and a false report costs the reader one look where a miss costs a leak. *Cost if wrong:* a
   value under a public name that starts `sk.` and is not a secret is reported as one.
+
+## Agent setup files: a pass of `hidden_text` (UNVAR-230)
+
+- **A pass of `hidden_text`, not a scanner of its own.** `hidden_text` already reads AI rule
+  files and MCP configs (for invisible characters and unpinned launches), so permission
+  rules, hooks, endpoint overrides and skills extend it: the logic lives in
+  `scanners/agent_setup.py`, which `HiddenTextScanner.run` calls, and its five rules are
+  `hidden_text` rules with `hidden_text`'s `max_evidence` and `include_tests`. A separate
+  scanner was the cleaner split, but every registered scanner must be listed on unvarnish.tech
+  (`test_scanner_table_lists_every_registered_scanner`), and a `site/` change waits for the
+  owner; this keeps the ticket within `ap-auto`. `hidden_text` gains a `rules` table, so
+  `scanners list` shows all its rules. *Cost if wrong:* findings say "scanner (hidden_text)"
+  for settings that hide nothing, and turning the scanner off turns both checks off; a later
+  ticket can split it out together with the site row.
+- **The inventory lives in `scanner-findings.json`, not a new inventory file.**
+  `ScannerFindings` gains `agent_setup`, left out of the artifact when there is none, as
+  `test_quality` is; render needs no new input, and a tool without these files writes the
+  same documents as before (a test renders with and without the pass and compares). *Cost if
+  wrong:* the comparison or `ask` cannot read the inventory without loading the scan; a
+  later ticket can move it.
+- **Names, never values.** Findings and the inventory show permission rules as the tool and
+  up to three plain words (`Bash(git log:*)`; a URL, path or quote becomes `…`), commands by
+  their program's file name, environment variables by name, and servers, skills, events and
+  providers by name only when it is plain text (`[\w .@:/+-]`, 64 characters). Excerpts are
+  built from those labels, never copied from the line, and still pass `redact_text`.
+  *Cost if wrong:* the reader opens the file for the exact command or URL; a rule whose first
+  word is a path (`Bash(./scripts/x.sh)`) shows as `Bash(…)`.
+- **What a risky allow rule is.** A Claude Code `Bash` or Cursor `Shell` allow rule with no
+  command, a wildcard command, or a first program in a fixed list of ones that delete,
+  escalate, reach the network or run code (`rm`, `sudo`, `curl`, `ssh`, `sh`, `python`,
+  `npx`, `docker` and others, `RISKY_COMMANDS`). Other tools (`Read`, `WebFetch`, `mcp__*`)
+  are listed, not reported. *Cost if wrong:* `Bash(git push:*)` or `Bash(make:*)` pass
+  unreported, and `Bash(python -m pytest)` is reported.
+- **Severities.** High for `bypassPermissions` or Codex `danger-full-access` (every check off)
+  and for endpoint, proxy and TLS overrides (prompts, code and the user's API key go where the
+  repository says); medium for risky allow rules, hook and helper commands, and MCP
+  auto-approval. Every hook command is reported, whatever it runs: the pass reads no
+  intent. *Cost if wrong:* a team's own LLM gateway in `ANTHROPIC_BASE_URL` is a high finding
+  the consultant downgrades with triage.
+- **`scanners list` shows a CWE column** for every scanner with a rule table: the ids, or
+  the recorded reason in `NO_CWE`. *Cost if wrong:* a wider table.
+- **CWE ids from the existing table.** CWE-250 for the permission rules, CWE-829 for hooks and
+  MCP auto-approval, CWE-668 for endpoint overrides. CWE-923 fits the endpoint rule more
+  closely but is not on the closed list the model is offered; adding it would change the
+  extract schema and rerun model phases. *Cost if wrong:* a CWE filter for CWE-923 misses the
+  endpoint findings.
+- **Instruction files are not listed.** `CLAUDE.md`, `AGENTS.md`, `.cursorrules` and
+  `.cursor/rules/` steer an assistant but grant no permission and start nothing; `hidden_text`
+  already reads them. Listing them would also change architecture.md for most AI-built
+  repositories without telling the reader what runs. *Cost if wrong:* the architecture does
+  not say which assistants a repository is set up for when only instruction files exist.
+- **`SCANNER_TEXT_VERSION` is `2026-12-17.1`** so a cached scan reruns once to gain the new
+  rules. *Cost if wrong:* one deterministic scan rerun per tool, no model calls.
+

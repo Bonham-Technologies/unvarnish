@@ -85,6 +85,30 @@ Not checked: the ai_usage scanner did not run for this tool.
 Tools and agents handed to a model: {{ ai_services.tools | join(", ") }}{% if ai_services.more_tools %}, and {{ ai_services.more_tools }} more{% endif %}.
 {% endif %}
 {% endif %}
+{% if agent_setup %}
+
+**AI agent setup files (scanner)**
+
+What each file lets an AI assistant do on the machine of whoever opens the repository, read from the file alone; values, URLs and command lines are not shown.
+
+{% if agent_setup.files %}
+| File | Kind | What it permits |
+|---|---|---|
+{% for f in agent_setup.files %}
+| {{ f.path | code_span | cell }} | {{ f.kind }} | {{ f.permits | join("; ") | cell }} |
+{% endfor %}
+{% endif %}
+{% if agent_setup.skills %}
+{% if agent_setup.files %}
+
+{% endif %}
+| Skill | Location | Declared tools | Bundled scripts |
+|---|---|---|---|
+{% for s in agent_setup.skills %}
+| {{ s.name | code_span | cell }} | {{ s.path | code_span | cell }} | {% for t in s.allowed_tools %}{{ t | code_span | cell }}{{ ", " if not loop.last }}{% else %}none declared{% endfor %} | {% for p in s.scripts %}{{ p | code_span | cell }}{{ ", " if not loop.last }}{% else %}none{% endfor %} |
+{% endfor %}
+{% endif %}
+{% endif %}
 
 ## 3. Internal stack
 
