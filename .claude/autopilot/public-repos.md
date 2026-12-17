@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v94. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v95. Edit there and re-run bin/vendor-claude-setup. -->
 # Public repositories
 
 Every role reads this file before it acts on a public repo (policy, **Always**).
