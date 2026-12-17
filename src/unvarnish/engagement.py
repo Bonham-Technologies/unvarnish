@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from unvarnish.config import EngagementConfig, load_config
+from unvarnish.config import EngagementConfig, has_overrides, load_config
 
 TOOL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 CONFIG_NAME = "engagement.yaml"
@@ -73,9 +73,13 @@ class ToolPaths:
 
 
 class Engagement:
-    def __init__(self, root: Path, config: EngagementConfig) -> None:
+    def __init__(self, root: Path, config: EngagementConfig,
+                 file_config: EngagementConfig | None = None) -> None:
         self.root = root.resolve()
         self.config = config
+        # The configuration as the files hold it, when overrides from the environment or a
+        # flag changed `config` (UNVAR-228): what `save_config` keeps for the model and cap.
+        self.file_config = file_config
 
     # --- construction -----------------------------------------------------
     @classmethod
@@ -99,7 +103,9 @@ class Engagement:
         cfg_file = root / CONFIG_NAME
         if not cfg_file.exists():
             raise NotAnEngagement(f"{root} has no {CONFIG_NAME}")
-        return cls(root, load_config(cfg_file))
+        config = load_config(cfg_file)
+        file_config = load_config(cfg_file, overrides=False) if has_overrides() else None
+        return cls(root, config, file_config)
 
     @classmethod
     def find(cls, start: Path) -> Engagement:
@@ -141,6 +147,11 @@ class Engagement:
     def model_selftest_file(self) -> Path:
         """The latest `unvarnish model selftest` result (UNVAR-103)."""
         return self.root / "model-selftest.json"
+
+    @property
+    def last_run_file(self) -> Path:
+        """How the latest `run` ended (UNVAR-228); see schemas.cost.RunOutcome."""
+        return self.root / ".unvarnish" / "last-run.json"
 
     @property
     def lock_file(self) -> Path:
@@ -207,4 +218,8 @@ class Engagement:
     # --- persistence ------------------------------------------------------
     def save_config(self) -> None:
         data = self.config.model_dump(mode="json")
+        if self.file_config is not None:  # an override is for this process, never saved
+            saved = self.file_config.model_dump(mode="json")
+            data["models"] = saved["models"]
+            data["budget"]["max_tokens"] = saved["budget"]["max_tokens"]
         self.config_file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")

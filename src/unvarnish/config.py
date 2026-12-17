@@ -55,6 +55,7 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
         "auth_window": 15, "cors_window": 10, "max_evidence": 25, "include_tests": False,
     },
     "end_of_life": {"warn_months": 6, "max_data_age_days": 90},
+    # Also the agent setup files: settings, skills, MCP, Cursor and Codex (UNVAR-230).
     "hidden_text": {"long_run": 32, "max_evidence": 25, "include_tests": False},
     # Opengrep with a local rules directory only (UNVAR-89); empty: not checked.
     "sast": {"rules": "", "max_evidence": 25},
@@ -627,13 +628,108 @@ def has_key(data: Any, dotted: str) -> bool:
     return True
 
 
-def load_config(engagement_file: Path) -> EngagementConfig:
-    """The engagement's configuration: the user config with engagement.yaml over it. A file
-    that cannot be parsed or a value that does not validate raises ConfigError."""
+# Overrides for unattended runs (UNVAR-228): the model and the token cap from the environment,
+# over both files, for every command; `run --model` and `--max-tokens` over the environment.
+MODEL_ENV = "UNVARNISH_MODEL"
+MAX_TOKENS_ENV = "UNVARNISH_MAX_TOKENS"
+# The phases that take a model: the tool pipeline's, the engagement's, and `ask`.
+MODEL_PHASE_NAMES = ("extract", "rollup_modules", "rollup_tool", "verify", "render",
+                     "compare", "render_comparison", "render_brief", "ask")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_SPEC_SHAPE = "[PHASE=]BACKEND:MODEL[@EFFORT]"
+
+
+def parse_model_spec(spec: str, source: str) -> tuple[str | None, str, str, str | None]:
+    """`[PHASE=]BACKEND:MODEL[@EFFORT]` as (phase, backend, model, effort). The backend ends
+    at the first colon, so a model id may hold colons (a local model's tag) and slashes; an
+    `@` suffix is an effort only when it is one of the effort words."""
+    def bad(why: str) -> ConfigError:
+        return ConfigError([f"{source}: {spec!r} {why}; expected {_SPEC_SHAPE}"])
+
+    phase, sep, rest = spec.partition("=")
+    if not sep:
+        phase, rest = None, spec
+    elif phase not in MODEL_PHASE_NAMES:
+        raise ConfigError([f"{source}: {spec!r} names phase {phase or '(none)'!r}; phases "
+                           f"that take a model: {', '.join(MODEL_PHASE_NAMES)}"])
+    backend, colon, model = rest.partition(":")
+    if not colon or not backend or not model:
+        raise bad("needs a backend and a model")
+    effort = None
+    head, at, tail = model.rpartition("@")
+    if at and head and tail in EFFORTS:
+        model, effort = head, tail
+    return phase, backend, model, effort
+
+
+def parse_max_tokens(value: str | int, source: str) -> int:
+    try:
+        n = value if isinstance(value, int) else int(str(value).strip().replace(",", ""))
+    except ValueError:
+        n = None
+    if n is None or isinstance(n, bool) or n <= 0:
+        raise ConfigError([f"{source}: {value!r} is not a whole number of tokens above 0"])
+    return n
+
+
+def apply_overrides(data: dict, *, models: list[str], max_tokens: str | int | None,
+                    model_source: str, max_tokens_source: str) -> dict:
+    """`data` (a merged configuration mapping) with the overrides applied: each model spec
+    sets that phase's model, or `models.default` when it names no phase; a phase's own entry
+    in the files wins over a spec without a phase. A spec naming a backend the configuration
+    does not define is refused here, so every command stops on it the same way (exit 2)."""
+    if not models and max_tokens is None:
+        return data
+    out = copy.deepcopy(data)
+    if max_tokens is not None:
+        budget = out.get("budget") if isinstance(out.get("budget"), dict) else {}
+        out["budget"] = {**budget, "max_tokens": parse_max_tokens(max_tokens,
+                                                                   max_tokens_source)}
+    if models:
+        backends = out.get("backends") if isinstance(out.get("backends"), dict) else {}
+        section = dict(out.get("models")) if isinstance(out.get("models"), dict) else {}
+        phases = dict(section.get("phases") or {})
+        for spec in models:
+            phase, backend, model, effort = parse_model_spec(spec, model_source)
+            if backend not in backends:
+                known = ", ".join(backends) or "none"
+                raise ConfigError([f"{model_source}: {spec!r} names backend {backend!r}, "
+                                   f"which the configuration does not define; known: {known}"])
+            ref = {"backend": backend, "model": model, "effort": effort}
+            if phase is None:
+                section["default"] = ref
+            else:
+                phases[phase] = ref
+        section["phases"] = phases
+        out["models"] = section
+    return out
+
+
+def has_overrides() -> bool:
+    """Whether the environment sets a model or a cap override."""
+    return bool(os.environ.get(MODEL_ENV, "").strip()
+                or os.environ.get(MAX_TOKENS_ENV, "").strip())
+
+
+def env_overrides(data: dict) -> dict:
+    """`data` with UNVARNISH_MODEL (specs separated by spaces) and UNVARNISH_MAX_TOKENS
+    applied; an empty variable counts as unset."""
+    models = os.environ.get(MODEL_ENV, "").split()
+    max_tokens = os.environ.get(MAX_TOKENS_ENV, "").strip() or None
+    return apply_overrides(data, models=models, max_tokens=max_tokens,
+                           model_source=MODEL_ENV, max_tokens_source=MAX_TOKENS_ENV)
+
+
+def load_config(engagement_file: Path, *, overrides: bool = True) -> EngagementConfig:
+    """The engagement's configuration: the user config with engagement.yaml over it, and the
+    environment's model and cap overrides over both. A file that cannot be parsed, a value
+    that does not validate or a bad override raises ConfigError."""
     user_file = user_config_path()
     user = _load_yaml(user_file, str(user_file))
     own = _load_yaml(engagement_file, engagement_file.name)
     merged = deep_merge(user, own)
+    if overrides:
+        merged = env_overrides(merged)
     raw = merged.get("schema_version", 1)
     try:  # compare as a number whatever YAML type it arrived as ("2", 2.0, 2)
         version = float(raw)

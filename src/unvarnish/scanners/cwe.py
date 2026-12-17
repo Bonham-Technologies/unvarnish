@@ -71,6 +71,10 @@ CWE_RULES: dict[str, dict[str, tuple[str, ...]]] = {
         "tag": C506, "invisible": C506, "rule_file": C506, "encoded_run": C506,
         "path_zero_width": ("CWE-1007",),
         "mcp_unpinned": C829,
+        # Agent setup files (UNVAR-230).
+        "permissions_allow": C250, "permissions_bypass": C250,
+        "hook_command": C829, "mcp_auto_approve": C829,
+        "endpoint_override": C668,
     },
 }
 

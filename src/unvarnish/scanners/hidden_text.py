@@ -6,7 +6,8 @@ AI-built repositories carry rule files (`.cursorrules`, `CLAUDE.md`, `AGENTS.md`
 MCP configs that start servers with the assistant's access. Characters nobody sees in review
 can hide instructions there ("Rules File Backdoor"), reorder code on screen (Trojan Source)
 or carry an encoded payload (GlassWorm). Every excerpt shows them as `[U+XXXX]` escapes,
-never raw. Offline and deterministic."""
+never raw. Its agent setup pass (`agent_setup.py`, UNVAR-230) reads what the same kind of
+files let an assistant do. Offline and deterministic."""
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from unvarnish.scanners.client_exposure import is_agent_config
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.secrets import redact_text, tree_skip_reason
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
+from unvarnish.schemas.scan import AgentSetup
 from unvarnish.util.hidden_text import (
     BIDI,
     BIDI_MARK,
@@ -100,6 +102,30 @@ IMPACT = {
     "invisible": "Identifiers and strings that look identical compare unequal, and hidden "
                  "text can ride along with copied code; rarely malicious, but unreviewable.",
 }
+
+
+@dataclass(frozen=True)
+class RuleInfo:
+    """A rule as `scanners list` shows it (UNVAR-230): id, family and severity."""
+    id: str
+    family: str
+    severity: Severity
+
+
+def rule_table() -> dict[str, Any]:
+    """Every rule the scanner reports, its agent setup pass's included (UNVAR-230)."""
+    from unvarnish.scanners.agent_setup import RULES as AGENT_RULES
+
+    families = {"bidi": "source", "tag": "source", "encoded_run": "source",
+                "invisible": "source", "path_bidi": "file names", "path_zero_width": "file names"}
+    table: dict[str, Any] = {r: RuleInfo(r, families[r], sev) for r, (sev, _) in RULES.items()}
+    table["rule_file"] = RuleInfo("rule_file", "rule files", Severity.high)
+    table["mcp_unpinned"] = RuleInfo("mcp_unpinned", "agent setup", Severity.medium)
+    for rule in AGENT_RULES.values():
+        table[rule.id] = RuleInfo(rule.id, f"agent setup: {rule.family}", rule.severity)
+    return table
+
+
 REMEDIATION = ("Remove the characters (each excerpt shows them as [U+XXXX] escapes), find "
                "the commit that added them, and add a check to CI that rejects them.")
 
@@ -166,8 +192,22 @@ class HiddenTextScanner:
     name = NAME
     category = Category.security
 
+    def __init__(self) -> None:
+        # The agent setup files and skills found (UNVAR-230), which the scan phase keeps in
+        # scanner-findings.json; None when there are none.
+        self.agent_setup: AgentSetup | None = None
+        self.notes: list[str] = []
+
+    @property
+    def rules(self) -> dict[str, Any]:
+        return rule_table()
+
     def run(self, ctx: ScanContext) -> list[Finding]:
+        from unvarnish.scanners.agent_setup import AgentSetupPass
+
         self._ctx = ctx
+        self.agent_setup = None
+        self.notes = []
         self._max = int(_option(ctx, "max_evidence"))
         long_run = int(_option(ctx, "long_run"))
         classes = {Classification.source, Classification.config}
@@ -201,6 +241,14 @@ class HiddenTextScanner:
             if located:
                 out.append(self._grouped(rule, located))
         out.extend(self._paths(ctx))
+        # What agent setup files let an assistant do (UNVAR-230). A failure there is noted
+        # and keeps the character findings above.
+        try:
+            agent_findings, self.agent_setup = AgentSetupPass().run(ctx)
+        except Exception as exc:
+            self.notes.append(f"{NAME}: agent setup files not read ({type(exc).__name__})")
+        else:
+            out.extend(agent_findings)
         return out
 
     def _paths(self, ctx: ScanContext) -> list[Finding]:
@@ -332,13 +380,8 @@ class HiddenTextScanner:
 
     # MCP configs that start a server from code fetched at launch
     def _mcp(self, path: str, text: str) -> Finding | None:
-        data = _load_jsonc(text)
-        if not isinstance(data, dict):
-            return None
-        servers = data.get("mcpServers") or data.get("servers")
-        if not isinstance(servers, dict) and isinstance(data.get("mcp"), dict):
-            servers = data["mcp"].get("servers")
-        if not isinstance(servers, dict):
+        servers = mcp_servers(load_jsonc(text))
+        if servers is None:
             return None
         lines = text.split("\n")
         located: list[_Hit] = []
@@ -368,7 +411,18 @@ class HiddenTextScanner:
             located, [TAG_MCP, "review"])
 
 
-def _load_jsonc(text: str) -> Any:
+def mcp_servers(data: Any) -> dict | None:
+    """The server table of a parsed MCP config: `mcpServers` (Claude, Cursor), `servers`
+    (VS Code) or `mcp.servers` (VS Code settings); None when it has none."""
+    if not isinstance(data, dict):
+        return None
+    servers = data.get("mcpServers") or data.get("servers")
+    if not isinstance(servers, dict) and isinstance(data.get("mcp"), dict):
+        servers = data["mcp"].get("servers")
+    return servers if isinstance(servers, dict) else None
+
+
+def load_jsonc(text: str) -> Any:
     """JSON, or JSON with comments and trailing commas (VS Code's mcp.json); None if neither."""
     for candidate in (text, _strip_jsonc(text)):
         try:

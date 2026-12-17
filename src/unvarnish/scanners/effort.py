@@ -126,6 +126,12 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "path_bidi": (S, "rename the files and add a CI check"),
         "path_zero_width": (S, "rename the files"),
         "mcp_unpinned": (S, "pin each server to an exact version"),
+        # Agent setup files (UNVAR-230).
+        "permissions_allow": (S, "narrow each allow rule to the exact commands needed"),
+        "permissions_bypass": (S, "remove the mode from the shared settings"),
+        "hook_command": (S, "review each command and keep only reviewed scripts"),
+        "endpoint_override": (S, "remove the override or document the company endpoint"),
+        "mcp_auto_approve": (S, "remove the approval so each server is approved by hand"),
     },
     "sast": {
         "rule": (M, "fix each flagged place and add a test that exercises it"),
