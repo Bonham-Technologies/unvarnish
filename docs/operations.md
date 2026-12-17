@@ -290,10 +290,10 @@ Usage only:
   and writes it as it ends, so `last_run: null` also means the last `run` did not start: it
   was refused before any work (an unknown or missing tool, a bad baseline, a bad `--model` or
   `--max-tokens`, the engagement lock held). A command line that cannot be parsed at all
-  exits 2 before the command starts and leaves the file as it was; so does a configuration
-  that does not load (`engagement.yaml`, or a bad `UNVARNISH_MODEL` or
-  `UNVARNISH_MAX_TOKENS`). A dry run never touches the file. A `compare` stopped at the cap is
-  not recorded there (`docs/known-issues.md`).
+  exits 2 before the command starts and leaves the file as it was; so do `run --json`
+  without `--dry-run` and a configuration that does not load (`engagement.yaml`, or a bad
+  `UNVARNISH_MODEL` or `UNVARNISH_MAX_TOKENS`). A dry run never touches the file. A
+  `compare` stopped at the cap is not recorded there (`docs/known-issues.md`).
 
 Check the exit code before trusting `totals`. A dry run with a tool whose `tool.yaml` is
 missing prints the other tools' rows and exits 2; the missing tool's rows are absent, so the

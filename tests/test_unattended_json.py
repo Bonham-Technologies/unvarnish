@@ -315,8 +315,11 @@ def test_add_under_an_override_never_saves_it(tmp_path):
 
 def test_json_without_dry_run_is_a_usage_error(tmp_path):
     eng = _engagement(tmp_path)
+    _outcome(eng, exit_code=3, stopped_at_cap=True)
+    before = _last_run(eng).read_bytes()
     r = _invoke(eng, "run", "--json")
     assert r.exit_code == 2 and "--dry-run" in r.stderr and r.stdout == ""
+    assert _last_run(eng).read_bytes() == before  # a misused flag is no run: the outcome stays
 
 
 @pytest.mark.parametrize(("env", "word"), [

@@ -465,12 +465,12 @@ def run(
 ) -> None:
     """Run outstanding phases for one or more tools."""
     eng = _load_engagement(engagement)
-    if not dry_run:  # an outcome left from an earlier run must not pass for this one's
-        _forget_last_run(eng)
-    if as_json and not dry_run:
+    if as_json and not dry_run:  # a misused flag, not a run: the last outcome stays
         err_console.print("[red]error:[/red] --json goes with --dry-run; for what a run spent, "
                           "use [cyan]unvarnish cost --json[/cyan]", soft_wrap=True)
         raise typer.Exit(code=2)
+    if not dry_run:  # an outcome left from an earlier run must not pass for this one's
+        _forget_last_run(eng)
     _apply_flag_overrides(eng, model or [], max_tokens)
     names = _select_tools(eng, tools)
     missing = _report_missing_tools(eng, names)
