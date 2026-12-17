@@ -1,0 +1,11 @@
+                                           cost ledger                                           
+┏━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┓
+┃ tool ┃ phase          ┃ backend/model ┃ input ┃ cache read ┃ cache write ┃ output ┃ reasoning ┃
+┡━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━┩
+│ t    │ extract        │ llm/model-a   │ 1,000 │          0 │           0 │    100 │         0 │
+│ t    │ verify (batch) │ llm/model-b   │ 2,000 │          0 │           0 │     10 │         5 │
+│ t    │ extract        │ llm/model-z   │     7 │          0 │           0 │      0 │         0 │
+└──────┴────────────────┴───────────────┴───────┴────────────┴─────────────┴────────┴───────────┘
+Total: 3,117 tokens (5 of the output reasoning)
+No price configured for: model-z
+Budget cap: 5,000 tokens per run

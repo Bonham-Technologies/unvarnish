@@ -94,3 +94,18 @@ class CostLedger(BaseModel):
         if prices is None or self.unpriced(prices):
             return None
         return sum(e.usd(priced(prices, e.model)) for e in self.entries)  # type: ignore[arg-type]
+
+
+class RunOutcome(BaseModel):
+    """How the latest `unvarnish run` ended (UNVAR-228), in `.unvarnish/last-run.json`.
+    A run deletes the file as it starts and writes it as it ends, so a run refused before
+    it started (exit 2) leaves none. `stopped_at_cap` is exit 3 and `interrupted` exit 130:
+    never both. `counted_tokens` is what the cap counted (cache reads at a tenth)."""
+
+    started_at: datetime
+    finished_at: datetime
+    exit_code: int | None  # None: the run ended on an unexpected error (a traceback)
+    stopped_at_cap: bool
+    interrupted: bool
+    max_tokens: int | None
+    counted_tokens: int
