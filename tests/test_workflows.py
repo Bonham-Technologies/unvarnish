@@ -235,7 +235,8 @@ def test_an_external_http_finding_shows_no_more_of_the_url_than_the_view(tmp_pat
     assert wf is not None and token not in wf.view
     f = N8nScanner()._http(SimpleNamespace(options={}, tool="t"), FLOW, wf.nodes[0])
     assert f is not None and token not in f.summary and "://`" not in f.summary
-    assert "api.example.com/" in f.summary
+    # The host and the start of the path stay readable (a regex, not a substring test).
+    assert re.search(r"(?<![\w.])api\.example\.com/", f.summary)
 
 
 def test_a_pure_reference_inside_a_json_string_stays(tmp_path):
