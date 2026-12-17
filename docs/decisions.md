@@ -4676,3 +4676,69 @@ buried.
   a public name holding a secret-scope token is the mistake the exception exists to catch,
   and a false report costs the reader one look where a miss costs a leak. *Cost if wrong:* a
   value under a public name that starts `sk.` and is not a secret is reported as one.
+
+## n8n workflows node by node (UNVAR-232)
+
+- **What an export is.** A `.json` file (any case, not a manifest or lockfile) whose bytes
+  hold `"nodes"`, `"connections"` and `n8n-nodes-` is a candidate; only a candidate is
+  parsed. It is read when it is one JSON object whose `nodes` list holds at least one type
+  starting `n8n-nodes-` or `@n8n/`, every node has a type and a unique name of 1-128
+  characters without control characters, parameters are an object and credentials map a
+  type to a name. A candidate without that shape (a list of nodes as a string, a graph of
+  another tool) is read as on main. One that has it but breaks a rule (not valid JSON, a list
+  of workflows from `export:workflow --all`, duplicate names, over 64 MB, 10,000 nodes, a
+  1 MB node or 64 levels of nesting) stays JSON configuration and is listed under "Not
+  analysed" with the reason. Only n8n: Node-RED, Power Automate and Logic Apps are out of
+  scope. *Cost if wrong:* an export of a future n8n version with another node-type prefix is
+  read as plain JSON, as before, without a note.
+- **The view.** Scanners, metrics, split, extract, verify and `ask` read a view through the
+  read seam (UNVAR-181): one block per node, in export order. A Code node (`code`,
+  `function`, `functionItem`, langchain `code` and `toolCode`) is its code verbatim, so
+  line numbers match n8n's editor; any other node is indented JSON of its type, version,
+  `disabled`, credential names, redacted parameters and outgoing connections. Ids, positions,
+  `pinData`, `staticData` and `meta` are never read into it. The census counts the view's
+  bytes and lines and calls the file source in the language `n8n`. *Cost if wrong:* a
+  finding about run data stored in an export (pinned rows) is not raised; the data is never
+  sent to a model either.
+- **Redaction is fail-closed.** Under a secret-like name (the secrets scanner's
+  `SECRET_NAME_RE`), or as the `value` of a `{name, value}` pair named like a secret or
+  `Authorization`, `Proxy-Authorization`, `X-API-Key` or `Cookie`, every non-empty literal
+  is masked whole. An `=` expression stays visible only when it is a pure reference: no
+  quoted string, template literal or number outside a bracket index (`$json.items[0].token`
+  is a reference), and anything the expression scanner cannot classify counts as a literal.
+  Elsewhere, what the secrets rules recognise and secret-named URL query values are masked.
+  Whether a value is plausible (not a placeholder) decides only whether a finding is raised,
+  never whether it is masked. Code-node code is source, masked by the secrets scanner like
+  any file. *Cost if wrong:* a harmless expression with a literal under a secret name
+  (`={{ $('Auth').item.json.token }}` names a node in quotes) is masked whole, so the model
+  sees less of that parameter.
+- **Units.** One unit per node except sticky notes (which stay in the view for the
+  scanners), never crossing a node; Code nodes split by their grammar, other nodes whole or
+  windowed. Evidence and units carry `workflow_node`, which joins a finding's id only when
+  set, and locations read `flow.json, node "Fetch orders", line 3`. Evidence another tool
+  read in the file itself (gitleaks, Opengrep, SARIF, history) keeps its JSON line but loses
+  its excerpt, since the JSON holds what the view masks. Non-Code blocks are generated JSON:
+  they are left out of duplication segments and function metrics. *Cost if wrong:* a
+  gitleaks or Opengrep line in an export points into the JSON, not at a node.
+- **Five rules in a new `n8n` scanner, each citing the file and the node.** `webhook_no_auth`
+  (high, CWE-306): a Webhook node with no authentication. `command_execution` (CWE-78):
+  Execute Command and SSH nodes, high when the command is an `=` expression with `{{`, medium
+  when fixed. `literal_secret` (critical, CWE-798): one finding per plausible literal, naming
+  the node, parameter path and header, never the value. `external_http` (low, data
+  handling, no CWE: it lists where data goes and is not a weakness by itself): HTTP Request
+  nodes whose host is not a private, loopback or link-local address, `localhost` or an
+  internal top-level domain; a URL built at run time says so. `agent_tools` (medium,
+  CWE-250, as `ai_usage.agent_tools`): a langchain agent with `ai_tool` connections in, its
+  evidence the agent and each tool. Disabled nodes are skipped, except for literal secrets,
+  which the export holds whether the node runs or not. *Cost if wrong:* a disabled webhook
+  or command node someone re-enables is not reported until the next run.
+- **Architecture.** architecture.md's module map always lists an export: a row the tool
+  rollup gave it has its role prefixed "n8n workflow", one is added when the rollup left it
+  out, and a "Nodes of" line under the table lists its nodes in order. Other tools' output
+  is unchanged. *Cost if wrong:* a model-written role is longer by the prefix.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-17.2, so stored scans rerun once (`scanners_run`
+  gains `n8n`). The inventory hash takes `WORKFLOW_READER` (`n8n-nodes.1`) only for a tool
+  with a candidate outside its dependency and build directories; the check reuses the
+  read cache keyed by path, size and modification time. Tools with exports pay for their new
+  node units, one module rollup, the tool rollup and verify of new high findings. *Cost if
+  wrong:* a tool whose only export sits in `node_modules` keeps its stored inventory.

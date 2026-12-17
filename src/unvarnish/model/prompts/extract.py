@@ -8,7 +8,7 @@ from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
 from unvarnish.model.structured import prompt_schema, strict_schema
 from unvarnish.schemas.analysis import Unit, UnitExtraction
-from unvarnish.schemas.finding import Category, Severity
+from unvarnish.schemas.finding import Category, Severity, node_label
 
 PROMPT_VERSION = "2026-12-15.1"  # bump whenever the system prompt or unit message changes
 NEIGHBOURHOOD_MAX = 8
@@ -53,6 +53,9 @@ def build_unit_message(unit: Unit, source: str, *, frameworks: Sequence[str],
     elif unit.vba_module is not None:  # a macro workbook's VBA module (UNVAR-181)
         first, last = unit.cell_lines()
         where = f"module {unit.vba_module}, lines {first}-{last} of the module"
+    elif unit.workflow_node is not None:  # an n8n workflow's node (UNVAR-232)
+        first, last = unit.cell_lines()
+        where = f"node {node_label(unit.workflow_node)}, lines {first}-{last} of the node"
     else:
         where = f"lines {unit.line_start}-{unit.line_end}"
     parts = [

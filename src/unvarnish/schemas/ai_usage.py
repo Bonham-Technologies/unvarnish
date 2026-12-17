@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from unvarnish.schemas.finding import node_label
+
 Hosting = Literal["hosted", "local", "unknown"]
 
 
@@ -19,6 +21,8 @@ class AIService(BaseModel):
     line: int
     # In a macro workbook (UNVAR-181): the VBA module, with `line` then a line within it.
     vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # In an n8n export (UNVAR-232): the node, with `line` then a line within its block.
+    workflow_node: str | None = Field(default=None, exclude_if=lambda v: v is None)
     # How the code reaches it when that differs from the provider: "OpenAI SDK" for a local
     # server called through the OpenAI client, "LangChain" for a framework adapter.
     via: str | None = None
@@ -32,6 +36,8 @@ class AICall(BaseModel):
     line: int
     # In a macro workbook (UNVAR-181): the VBA module, with `line` then a line within it.
     vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # In an n8n export (UNVAR-232): the node, with `line` then a line within its block.
+    workflow_node: str | None = Field(default=None, exclude_if=lambda v: v is None)
     provider: str | None = None
     bounded: bool = True  # a token cap or a timeout was found for it
 
@@ -43,12 +49,18 @@ class AIToolDefinition(BaseModel):
     line: int
     # In a macro workbook (UNVAR-181): the VBA module, with `line` then a line within it.
     vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # In an n8n export (UNVAR-232): the node, with `line` then a line within its block.
+    workflow_node: str | None = Field(default=None, exclude_if=lambda v: v is None)
     kind: Literal["tool", "agent"]
     name: str | None = None
 
 
-def row_location(path: str, line: int, vba_module: str | None = None) -> str:
-    """`path:12`, or `path, Module1, line 12` in a macro workbook (UNVAR-181)."""
+def row_location(path: str, line: int, vba_module: str | None = None,
+                 workflow_node: str | None = None) -> str:
+    """`path:12`, or `path, Module1, line 12` in a macro workbook (UNVAR-181), or
+    `path, node "Fetch orders", line 12` in an n8n export (UNVAR-232)."""
+    if workflow_node:
+        return f"{path}, node {node_label(workflow_node)}, line {line}"
     return f"{path}, {vba_module}, line {line}" if vba_module else f"{path}:{line}"
 
 

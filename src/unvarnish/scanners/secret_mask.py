@@ -25,6 +25,7 @@ for the run only and are never written anywhere.
 from __future__ import annotations
 
 import bisect
+import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
@@ -35,6 +36,7 @@ from pathlib import Path
 # as an elision does.
 from unvarnish.analysis.notebooks import Notebook, is_notebook, json_line_texts, load_notebook
 from unvarnish.analysis.workbooks import read_file_text
+from unvarnish.analysis.workflows import Workflow, is_workflow_name, load_workflow, raw_text
 from unvarnish.scanners.secrets import MASK_MARKER_RE, scan_text, tree_skip_reason
 
 __all__ = ["MASK_MARKER_RE", "SECRET_NOTE", "SECRETS_MASKED", "VERIFY_NOTE", "ToolSecrets",
@@ -475,33 +477,52 @@ def gitleaks_lines(scanner_findings: Path) -> dict[str, list[tuple[int, int]]]:
     return {p: sorted(v) for p, v in sorted(out.items())}
 
 
-def view_lines_flagged(raw: str, nb: Notebook, flagged: list[tuple[int, int]]
-                       ) -> list[tuple[int, int]]:
-    """The view lines a notebook's gitleaks lines stand for (UNVAR-133). gitleaks reads the
-    JSON, where a cell's source is JSON strings (one per line, or the whole source in one),
-    so every string on a flagged JSON line is decoded and each view line equal to one of its
-    lines is hidden. A flagged line in a stored output matches no view line: outputs' text is
-    not part of the view."""
+def view_lines_flagged(raw: str, view: str, flagged: list[tuple[int, int]],
+                       code_lines: set[int] | None = None) -> list[tuple[int, int]]:
+    """The view lines a notebook's or an n8n export's gitleaks lines stand for (UNVAR-133,
+    UNVAR-232). gitleaks reads the JSON, where a cell's source or a Code node's code is JSON
+    strings (one per line, or the whole source in one), so every string on a flagged JSON
+    line is decoded and each view line equal to one of its lines is hidden. In a workflow
+    (`code_lines`, the view lines of its Code nodes) that holds for Code-node lines only;
+    its other nodes are JSON in the view, so a line of theirs is hidden when it holds one of
+    the flagged line's values as JSON writes it. A flagged line in a stored output matches
+    no view line: outputs' text is not part of the view."""
     raw_lines = raw.split("\n")
     wanted: set[str] = set()
+    encoded: set[str] = set()
     for lo, hi in flagged:
         for i in range(max(lo, 1) - 1, min(hi, len(raw_lines))):
             for decoded in json_line_texts(raw_lines[i]):
                 wanted.update(part.strip() for part in decoded.split("\n") if part.strip())
-    if not wanted:
+            if code_lines is not None:
+                encoded.update(json.dumps(v, ensure_ascii=False)
+                               for v in json_line_texts(raw_lines[i], keys=False) if v.strip())
+    if not wanted and not encoded:
         return []
-    return [(n, n) for n, line in enumerate(nb.view.split("\n"), start=1)
-            if line.strip() in wanted]
+    if code_lines is None:
+        return [(n, n) for n, line in enumerate(view.split("\n"), start=1)
+                if line.strip() in wanted]
+    return [(n, n) for n, line in enumerate(view.split("\n"), start=1)
+            if (line.strip() in wanted if n in code_lines
+                else any(e in line for e in encoded))]
 
 
 def load_tool_secrets(source_root: Path, census, scanner_findings: Path) -> ToolSecrets:
     """The values the built-in rules find in the files the secrets scanner reads, and the
     lines gitleaks reported. `census` may be None (no inventory): then only the per-file
     rules and gitleaks lines apply. A notebook read cell by cell is read as the scanner reads
-    it: its view and its stored outputs' text (UNVAR-133)."""
+    it: its view and its stored outputs' text (UNVAR-133). An n8n export's view has its
+    literal values masked already; they are hidden wherever else they appear in the tool,
+    even when the scanner skips the export itself (UNVAR-232)."""
     values: set[str] = set()
     notebooks: dict[str, Notebook] = {}
+    flows: dict[str, Workflow] = {}
     for rec in (census.files if census is not None else []):
+        wf = load_workflow(source_root / rec.path) if is_workflow_name(rec.path) else None
+        if wf is not None:
+            flows[rec.path] = wf
+            values.update(v for sec in wf.secrets if sec.plausible for v in sec.values
+                          if len(v) >= MIN_SHARED_VALUE)
         reason = tree_skip_reason(rec)
         nb = (load_notebook(source_root / rec.path)
               if reason in (None, "over 5 MB") and is_notebook(rec.path) else None)
@@ -521,6 +542,17 @@ def load_tool_secrets(source_root: Path, census, scanner_findings: Path) -> Tool
     flagged = gitleaks_lines(scanner_findings)
     view_flagged: dict[str, tuple[str, list[tuple[int, int]]]] = {}
     for path, ranges in flagged.items():
+        wf = flows.get(path)
+        if wf is None and is_workflow_name(path):
+            wf = load_workflow(source_root / path)
+        if wf is not None:  # gitleaks read the export's JSON; the view is its nodes
+            try:
+                raw = raw_text(source_root / path)
+            except OSError:
+                continue
+            code = {n.first_line + i for n in wf.code_nodes for i in range(n.lines)}
+            view_flagged[path] = (wf.view, view_lines_flagged(raw, wf.view, ranges, code))
+            continue
         nb = notebooks.get(path)
         if nb is None and is_notebook(path):
             nb = load_notebook(source_root / path)
@@ -530,5 +562,5 @@ def load_tool_secrets(source_root: Path, census, scanner_findings: Path) -> Tool
             raw = read_file_text(source_root / path)
         except OSError:
             continue
-        view_flagged[path] = (nb.view, view_lines_flagged(raw, nb, ranges))
+        view_flagged[path] = (nb.view, view_lines_flagged(raw, nb.view, ranges))
     return ToolSecrets(values=frozenset(values), flagged=flagged, view_flagged=view_flagged)

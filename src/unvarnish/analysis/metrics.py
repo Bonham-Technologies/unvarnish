@@ -6,6 +6,7 @@ from pathlib import Path
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, tree_metrics
 from unvarnish.analysis.workbooks import is_workbook, read_file_bytes
+from unvarnish.analysis.workflows import Workflow, is_workflow_name, load_workflow
 from unvarnish.schemas.inventory import FileMetrics, HtmlBreakdown
 
 SCRIPT_RE = re.compile(rb"<script\b[^>]*>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
@@ -109,6 +110,18 @@ def notebook_metrics(nb: Notebook, relpath: str, size: int) -> FileMetrics:
                        metrics_method="treesitter" if merged else "lines", **merged)
 
 
+def workflow_metrics(wf: Workflow, relpath: str) -> FileMetrics:
+    """Metrics of an n8n export (UNVAR-232): its Code nodes parsed on their own in their
+    language, merged, the longest function's lines being view lines; every other node is
+    generated JSON, counted as lines only and never parsed. Lines and bytes are the view's."""
+    blocks = [ts for n in wf.code_nodes
+              if (ts := _treesitter_metrics(n.source.encode("utf-8"), n.language or "",
+                                            line_offset=n.first_line - 1))]
+    merged = _merge_block_metrics(blocks)
+    return FileMetrics(path=relpath, lines=count_lines(wf.view_bytes), bytes=len(wf.view_bytes),
+                       metrics_method="treesitter" if merged else "lines", **merged)
+
+
 def _function_lengths(source: bytes, language: str) -> list[int]:
     parser = get_parser(language)
     if parser is None or len(source) > MAX_PARSE_BYTES:
@@ -125,6 +138,9 @@ def function_lengths(path: Path, relpath: str, language: str | None) -> list[int
     if is_notebook(relpath) and (nb := load_notebook(path)) is not None:
         return [n for cell in nb.code_cells
                 for n in _function_lengths(cell.source.encode("utf-8"), nb.language)]
+    if is_workflow_name(relpath) and (wf := load_workflow(path)) is not None:
+        return [n for node in wf.code_nodes
+                for n in _function_lengths(node.source.encode("utf-8"), node.language or "")]
     if path.stat().st_size > MAX_PARSE_BYTES:
         return []
     data = read_file_bytes(path)  # a macro workbook's modules, never its cells (UNVAR-181)
@@ -138,6 +154,8 @@ def compute_metrics(path: Path, relpath: str, language: str | None) -> FileMetri
     size = path.stat().st_size
     if is_notebook(relpath) and (nb := load_notebook(path)) is not None:
         return notebook_metrics(nb, relpath, size)
+    if is_workflow_name(relpath) and (wf := load_workflow(path)) is not None:
+        return workflow_metrics(wf, relpath)  # its Code nodes' grammars (UNVAR-232)
     if is_workbook(relpath):  # its modules' view, by lines: VBA has no grammar (UNVAR-181)
         data = read_file_bytes(path)
         return FileMetrics(path=relpath, lines=count_lines(data), bytes=len(data),

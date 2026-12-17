@@ -10,7 +10,7 @@ from unvarnish.artifacts import hash_files, read_artifact, write_artifact
 from unvarnish.ask.bm25 import BM25, tokenize
 from unvarnish.engagement import Engagement
 from unvarnish.schemas.analysis import Unit, UnitResult
-from unvarnish.schemas.finding import Finding, Verification
+from unvarnish.schemas.finding import Finding, Verification, node_label
 from unvarnish.schemas.rollup import Module
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.toolmodel import RequirementsInventory, ToolModel
@@ -76,6 +76,9 @@ def unit_label(unit: Unit) -> str:
     if unit.vba_module is not None:  # `path, Module1, lines 1-9` (UNVAR-181)
         first, last = unit.cell_lines()
         return f"{unit.path}, {unit.vba_module}, lines {first}-{last}"
+    if unit.workflow_node is not None:  # `path, node "Fetch orders", lines 1-9` (UNVAR-232)
+        first, last = unit.cell_lines()
+        return f"{unit.path}, node {node_label(unit.workflow_node)}, lines {first}-{last}"
     return f"{unit.path}:{unit.line_start}-{unit.line_end}"
 
 

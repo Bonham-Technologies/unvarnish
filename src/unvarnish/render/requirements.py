@@ -31,7 +31,8 @@ def _code(items: list[str], shown: int) -> str:
 def _where_fields(hits: list[SensitiveField]) -> list[str]:
     """Where fields are declared: `path:12`, or `path, Module1, line 12` in a macro workbook
     (UNVAR-181), each once, in order."""
-    return list(dict.fromkeys(row_location(f.path, f.line, f.vba_module) for f in hits))
+    return list(dict.fromkeys(row_location(f.path, f.line, f.vba_module, f.workflow_node)
+                              for f in hits))
 
 
 def sensitive_context(inp: RenderInputs) -> dict | None:

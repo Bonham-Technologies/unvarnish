@@ -18,6 +18,7 @@ from unvarnish.analysis.metrics import SCRIPT_RE
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, grammar_cached
 from unvarnish.analysis.workbooks import is_workbook, read_file_bytes
+from unvarnish.analysis.workflows import is_workflow_name, load_workflow
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -90,6 +91,12 @@ class DuplicationScanner:
         if is_notebook(rel) and (nb := load_notebook(path)) is not None:
             return [self._segment(rel, c.number, nb.language, c.source.encode("utf-8"))
                     for c in nb.code_cells]
+        # An n8n export's Code nodes only (UNVAR-232): its other nodes are JSON the export
+        # generates, which repeats itself by design. Lines are view lines, which the scan
+        # places in their node.
+        if is_workflow_name(rel) and (wf := load_workflow(path)) is not None:
+            return [self._segment(rel, None, n.language, n.source.encode("utf-8"),
+                                  n.first_line - 1) for n in wf.code_nodes]
         try:
             if not is_workbook(rel) and path.stat().st_size > MAX_PARSE_BYTES:
                 return []

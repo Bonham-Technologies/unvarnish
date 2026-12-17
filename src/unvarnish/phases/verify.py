@@ -10,6 +10,7 @@ from unvarnish.analysis.grouping import group_root_causes
 from unvarnish.analysis.languages import is_documentation_path
 from unvarnish.analysis.notebooks import load_notebook, read_source_text
 from unvarnish.analysis.workbooks import load_workbook
+from unvarnish.analysis.workflows import load_workflow
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, CompletionRequest
 from unvarnish.model.batch import find_batcher
@@ -46,6 +47,7 @@ from unvarnish.schemas.finding import (
     Severity,
     Source,
     Verification,
+    node_label,
 )
 from unvarnish.schemas.inventory import Census
 from unvarnish.schemas.rollup import Module, module_file_id
@@ -119,10 +121,11 @@ def _merge(kept: Finding, f: Finding, *, evidence_only: bool = False) -> None:
     more occurrence. `kept` keeps its id, severity and wording. With `evidence_only` (a
     document repeating a code finding's claim, UNVAR-184) the confidence and CWE ids stay
     `kept`'s own, so the document's wording never strengthens what the code shows."""
-    seen = {(e.path, e.cell, e.vba_module, e.line_start, e.line_end) for e in kept.evidence}
+    seen = {(e.path, e.cell, e.vba_module, e.workflow_node, e.line_start, e.line_end)
+            for e in kept.evidence}
     kept.evidence.extend(e for e in f.evidence
-                         if (e.path, e.cell, e.vba_module, e.line_start, e.line_end)
-                         not in seen)
+                         if (e.path, e.cell, e.vba_module, e.workflow_node, e.line_start,
+                             e.line_end) not in seen)
     if not evidence_only:
         known = [c for c in (kept.confidence, f.confidence) if c is not None]
         kept.confidence = max(known) if known else None
@@ -227,6 +230,8 @@ def evidence_excerpt(source_root: Path, ev: Evidence, context: int = CONTEXT_LIN
         where, whole = f"{ev.path}, cell {ev.cell}", "cell"
     elif ev.vba_module is not None:  # a macro workbook's module (UNVAR-181)
         where, whole = f"{ev.path}, {ev.vba_module}", "module"
+    elif ev.workflow_node is not None:  # an n8n node (UNVAR-232)
+        where, whole = f"{ev.path}, node {node_label(ev.workflow_node)}", "node"
     if ev.line_start is None:
         return f"{where}: (whole {whole} cited){recorded}"
     lo = max(1, ev.line_start - context)
@@ -252,6 +257,10 @@ def cited_lines(source_root: Path, ev: Evidence) -> list[str] | None:
             wb = load_workbook(path)
             module = wb.module(ev.vba_module) if wb is not None else None
             return module.source.splitlines() if module is not None else None
+        if ev.workflow_node is not None:  # an n8n node's block of the view (UNVAR-232)
+            wf = load_workflow(path)
+            node = wf.node(ev.workflow_node) if wf is not None else None
+            return node.source.splitlines() if node is not None else None
         return read_source_text(path).splitlines()
     except OSError:
         return None
@@ -265,6 +274,8 @@ def shown_cited_lines(source_root: Path, ev: Evidence,
     try:
         if ev.vba_module is not None:
             return _shown_module_lines(source_root, ev, secrets)
+        if ev.workflow_node is not None:
+            return _shown_node_lines(source_root, ev, secrets)
         if ev.cell is None:
             return shown_lines(source_root, ev.path, secrets)
         nb = load_notebook(source_root / ev.path)
@@ -297,6 +308,20 @@ def _shown_module_lines(source_root: Path, ev: Evidence,
     lo = module.first_line - 1
     shown = "\n".join(view.split("\n")[lo:lo + module.lines]) + "\n"
     return shown.splitlines(), shown != module.source
+
+
+def _shown_node_lines(source_root: Path, ev: Evidence,
+                      secrets: ToolSecrets | None) -> tuple[list[str], bool] | None:
+    """An n8n node's lines as a model is shown them (UNVAR-232): the whole view masked, as
+    the scanners read it, then the node cut from it."""
+    wf = load_workflow(source_root / ev.path)
+    node = wf.node(ev.workflow_node or "") if wf is not None else None
+    if wf is None or node is None:
+        return None
+    view = (secrets or ToolSecrets()).mask_text(ev.path, wf.view)
+    lo = node.first_line - 1
+    shown = "\n".join(view.split("\n")[lo:lo + node.lines]) + "\n"
+    return shown.splitlines(), shown != node.source
 
 
 WINDOW_CONTEXT = 12          # lines either side of a matching line

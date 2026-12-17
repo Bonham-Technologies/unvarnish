@@ -10,6 +10,7 @@ from pathlib import Path
 
 from unvarnish.analysis.notebooks import NotebookError, load_notebook, read_source_bytes
 from unvarnish.analysis.workbooks import WorkbookError, load_workbook
+from unvarnish.analysis.workflows import WorkflowError, load_workflow
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.model.base import Backend, BackendError, BackendUnavailable, ModelRefusal
 from unvarnish.model.budget import BudgetExceeded, BudgetTracker, record_cost
@@ -62,8 +63,10 @@ def to_findings(
     findings: list[Finding] = []
     dropped = 0
     # A notebook unit is shown to the model with its lines within its cell (UNVAR-133), a
-    # macro workbook's with its lines within its VBA module (UNVAR-181).
-    within = unit.cell is not None or unit.vba_module is not None
+    # macro workbook's with its lines within its VBA module (UNVAR-181), an n8n export's
+    # with its lines within its node (UNVAR-232).
+    within = (unit.cell is not None or unit.vba_module is not None
+              or unit.workflow_node is not None)
     lo, hi = unit.cell_lines() if within else (unit.line_start, unit.line_end)
     for c in cands:
         if not (lo <= c.line_start <= c.line_end <= hi):
@@ -73,7 +76,8 @@ def to_findings(
             tool=tool, category=c.category, severity=c.severity, title=c.title,
             summary=c.summary, impact=c.impact, remediation=c.remediation,
             evidence=[Evidence(path=unit.path, cell=unit.cell, vba_module=unit.vba_module,
-                               line_start=c.line_start, line_end=c.line_end,
+                               workflow_node=unit.workflow_node, line_start=c.line_start,
+                               line_end=c.line_end,
                                excerpt=redact_text(c.excerpt or "")[:200] or None)],
             source=Source.model, model=model, confidence=c.confidence,
             effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
@@ -113,8 +117,9 @@ def unit_notes(unit: Unit, hints: dict[str, list[int]],
     """Scanner notes for the lines of this unit: route handlers with no auth nearby, then
     model calls and tool definitions (UNVAR-91). A notebook unit gets none: those scanners
     read a notebook's JSON, so their lines are not the unit's (UNVAR-133). Nor does a VBA
-    module's: its scanner lines are lines of a module, not of the view (UNVAR-181)."""
-    if unit.cell is not None or unit.vba_module is not None:
+    module's: its scanner lines are lines of a module, not of the view (UNVAR-181), nor an
+    n8n node's (UNVAR-232)."""
+    if unit.cell is not None or unit.vba_module is not None or unit.workflow_node is not None:
         return []
     notes = [ROUTE_NOTE.format(line=n) for n in hints.get(unit.path, [])
              if unit.line_start <= n <= unit.line_end]
@@ -205,6 +210,12 @@ class ExtractPhase:
                     # nothing for a workbook that no longer reads: never a slice of it.
                     raise WorkbookError(f"{module_id}: VBA macros no longer read; rerun "
                                         "split")
+                if (any(by_id[u].workflow_node is not None for u in unit_ids)
+                        and load_workflow(ctx.source_root / module_id) is None):
+                    # Its units' offsets are into the redacted view: never a slice of the
+                    # export's own JSON, which holds the values the view masks (UNVAR-232).
+                    raise WorkflowError(f"{module_id}: n8n workflow no longer read node by "
+                                        "node; rerun split")
                 shown_bytes = secrets.mask_bytes(module_id, source_bytes)
                 file_masked = shown_bytes != source_bytes
                 credentials = has_url_credentials(source_bytes)

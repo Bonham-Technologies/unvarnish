@@ -44,13 +44,20 @@ DIGEST_LIST_CAP = 20
 WorkItem = tuple[str, list[UnitResult], list[str]]  # path, unit results, unit artifact hashes
 
 
-def cell_spans(units: Sequence[Unit]) -> list[tuple[int, int, int | str]]:
+Part = int | str | tuple[str, str]
+
+
+def cell_spans(units: Sequence[Unit]) -> list[tuple[int, int, Part]]:
     """(first view line, last view line, cell) of each notebook cell the units cover, in
-    order (UNVAR-133), or of each VBA module, by its name, in a macro workbook (UNVAR-181);
-    empty for any other file."""
-    spans: dict[int | str, tuple[int, int]] = {}
+    order (UNVAR-133), of each VBA module, by its name, in a macro workbook (UNVAR-181), or
+    of each n8n node, as ("node", its name), in a workflow (UNVAR-232); empty for any other
+    file."""
+    spans: dict[Part, tuple[int, int]] = {}
     for u in units:
-        part = u.cell if u.cell is not None else u.vba_module
+        part: Part | None = (u.cell if u.cell is not None else u.vba_module
+                             if u.vba_module is not None
+                             else ("node", u.workflow_node) if u.workflow_node is not None
+                             else None)
         if part is None:
             continue
         first = u.line_start - (u.cell_line or 1) + 1
@@ -59,8 +66,8 @@ def cell_spans(units: Sequence[Unit]) -> list[tuple[int, int, int | str]]:
     return sorted((lo, hi, part) for part, (lo, hi) in spans.items())
 
 
-def _in_cell(spans: list[tuple[int, int, int | str]], start: int,
-             end: int) -> tuple[int | str, int, int] | None:
+def _in_cell(spans: list[tuple[int, int, Part]], start: int,
+             end: int) -> tuple[Part, int, int] | None:
     """(cell, first, last line within it) of view lines in a code cell, cut at its end."""
     for lo, hi, cell in spans:
         if lo <= start <= hi:
@@ -78,21 +85,24 @@ def to_module_findings(cands: list[CandidateFinding], path: str, file_lines: int
         if not (1 <= c.line_start <= c.line_end <= upper):
             dropped += 1
             continue
-        cell, module, start, end = None, None, c.line_start, c.line_end
+        cell, module, node, start, end = None, None, None, c.line_start, c.line_end
         if cells:  # a notebook or workbook: view lines become a cell or module and lines in it
             where = _in_cell(cells, c.line_start, c.line_end)
             if where is None:  # a markdown cell, or between units: not code it can cite
                 dropped += 1
                 continue
             part, start, end = where
-            if isinstance(part, str):
+            if isinstance(part, tuple):
+                node = part[1]
+            elif isinstance(part, str):
                 module = part
             else:
                 cell = part
         findings.append(Finding(
             tool=tool, category=c.category, severity=c.severity, title=c.title,
             summary=c.summary, impact=c.impact, remediation=c.remediation,
-            evidence=[Evidence(path=path, cell=cell, vba_module=module, line_start=start,
+            evidence=[Evidence(path=path, cell=cell, vba_module=module, workflow_node=node,
+                               line_start=start,
                                line_end=end,
                                excerpt=redact_text(c.excerpt or "")[:200] or None)],
             source=Source.model, model=model, confidence=c.confidence,

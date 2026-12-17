@@ -6,6 +6,7 @@ from pathlib import Path
 
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.workbooks import Workbook, is_workbook, load_workbook
+from unvarnish.analysis.workflows import Workflow, is_workflow_name, load_workflow
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.render.markdown import code_span
@@ -38,8 +39,8 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-131, UNVAR-137, UNVAR-142, UNVAR-144, UNVAR-156, UNVAR-157, UNVAR-172, UNVAR-176,
 # UNVAR-177, UNVAR-178, UNVAR-190, UNVAR-192, UNVAR-198, UNVAR-180, UNVAR-201, UNVAR-195,
 # UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182, UNVAR-168, UNVAR-152,
-# UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215).
-SCANNER_TEXT_VERSION = "2026-12-16.5"
+# UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215, UNVAR-232).
+SCANNER_TEXT_VERSION = "2026-12-17.2"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -137,6 +138,62 @@ def place_workbook_rows(usage: AIUsage | SensitiveData, source_root: Path) -> No
         where = wb.locate(row.line) if wb is not None else None
         if where is not None:
             row.vba_module, row.line = where
+
+
+def place_workflow_evidence(findings: list[Finding], source_root: Path) -> None:
+    """Evidence in an n8n export as a node and lines within it (UNVAR-232).
+
+    The built-in scanners read an export's view (its nodes, redacted), so their lines are
+    view lines: each becomes a node and a line in it, and a finding whose id was keyed on a
+    view line is keyed on its node and line instead. Lines another tool read in the file
+    itself (gitleaks, Opengrep, a SARIF import, git history) are lines of the JSON: they
+    stay, but their excerpt goes, since the JSON holds what the view masks. Evidence in an
+    export that does not read is untouched: every reader read it as before."""
+    loaded: dict[str, Workflow | None] = {}
+
+    def flow(path: str) -> Workflow | None:
+        if path not in loaded:
+            loaded[path] = (load_workflow(source_root / path) if is_workflow_name(path)
+                            else None)
+        return loaded[path]
+
+    for f in findings:
+        if not any(e.workflow_node is None and flow(e.path) is not None for e in f.evidence):
+            continue
+        first = f.evidence[0]
+        derived = f.id == compute_finding_id(f.tool, f.category, f.title, first)
+        raw = cites_raw_file(f)
+        for i, e in enumerate(f.evidence):
+            wf = flow(e.path) if e.workflow_node is None else None
+            if wf is None:
+                continue
+            if raw:
+                e.excerpt = None
+                continue
+            placed = (wf.evidence(e.path, e.line_start, e.line_end, excerpt=e.excerpt,
+                                  fingerprint=e.fingerprint, note=e.note)
+                      if e.line_start is not None else None)
+            if placed is not None:
+                f.evidence[i] = placed
+        if derived and f.evidence[0] is not first:
+            f.id = compute_finding_id(f.tool, f.category, f.title, f.evidence[0])
+
+
+def place_workflow_rows(usage: AIUsage | SensitiveData, source_root: Path) -> None:
+    """The AI usage and sensitive-data inventories' rows in an n8n export as a node and a
+    line in it (UNVAR-232). The row keeps its file and view line where none maps."""
+    loaded: dict[str, Workflow | None] = {}
+    rows = (usage.fields if isinstance(usage, SensitiveData)
+            else [*usage.services, *usage.calls, *usage.tool_definitions])
+    for row in rows:
+        if row.workflow_node is not None or not is_workflow_name(row.path):
+            continue
+        if row.path not in loaded:
+            loaded[row.path] = load_workflow(source_root / row.path)
+        wf = loaded[row.path]
+        where = wf.locate(row.line) if wf is not None else None
+        if where is not None:
+            row.workflow_node, row.line = where
 
 
 def without_uncitable_paths(census: Census, metrics: Metrics, deps: Dependencies
@@ -279,6 +336,7 @@ class ScanPhase:
             path = getattr(ctx.paths, attr)
             if isinstance(inventories.get(name), AIUsage | SensitiveData):
                 place_workbook_rows(inventories[name], ctx.source_root)
+                place_workflow_rows(inventories[name], ctx.source_root)
             if name in inventories:
                 write_artifact(path, inventories[name], produced_by=self.name,
                                inputs_hash=self.inputs_hash(ctx))
@@ -286,6 +344,7 @@ class ScanPhase:
                 path.unlink(missing_ok=True)
         hide_notebook_json_excerpts(findings, ctx.source_root)
         place_workbook_evidence(findings, ctx.source_root)
+        place_workflow_evidence(findings, ctx.source_root)
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,
                               scanners_run=run_names, notes=notes, coverage=coverage,
                               coverage_files=coverage_files,

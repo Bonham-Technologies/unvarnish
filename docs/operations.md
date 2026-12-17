@@ -814,6 +814,24 @@ variable. CI never runs it.
 - Inventories written before this change are rerun once, since the census hash names the
   reader whenever a tool holds a workbook; tools without one keep their fresh artifacts.
 
+## n8n workflows
+
+- An n8n export (one workflow per `.json` file, from the editor's download or `n8n
+  export:workflow --separate`) is read node by node (UNVAR-232): each node but a sticky note
+  is a unit, a Code node in its JavaScript or Python, and evidence reads `flow.json, node
+  "Fetch orders", line 3`; lines count within the node, as n8n's code editor numbers a Code
+  node. architecture.md lists each export's nodes under the module map.
+- Credential names are shown. Literal values under secret-like parameter names or in
+  `Authorization`-style headers, and values the `secrets` rules recognise, are masked before
+  anything reads the export; pinned data, static data and node ids are never read. The
+  census counts an export's bytes and lines from its nodes, and `run --dry-run` prices it
+  the same way.
+- The `n8n` scanner reports unauthenticated webhooks, shell commands, literal secrets (by
+  node, parameter and header, never the value), external HTTP requests and AI agents with
+  tools. An export of several workflows, malformed JSON or one past the limits is analysed as
+  plain JSON and listed under "Not analysed" with the reason; re-export each workflow on its
+  own with `--separate`.
+
 ## Private repositories over SSH
 
 - git never prompts during a run. Unvarnish appends `-o BatchMode=yes` to your

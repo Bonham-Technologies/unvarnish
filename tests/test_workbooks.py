@@ -571,6 +571,7 @@ def test_evidence_location(ev, shown):
 RAW_READS_ALLOWED = {
     "analysis/workbooks.py": 4,  # the seam itself; the 8-byte signature; the OLE header
     "analysis/notebooks.py": 1,  # a notebook's JSON, by suffix
+    "analysis/workflows.py": 1,  # an n8n export, read once to build its redacted view
     "analysis/advisories.py": 1, "analysis/delta.py": 1, "analysis/eol.py": 1,
     "analysis/dependencies.py": 1,  # manifests by name
     "analysis/lockfiles.py": 1,  # lockfiles by name
