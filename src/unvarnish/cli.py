@@ -10,6 +10,7 @@ from functools import partial
 from pathlib import Path
 
 import typer
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Column, Table
@@ -26,6 +27,7 @@ from unvarnish.config import (
     EngagementConfig,
     Prices,
     UnsupportedSchemaVersion,
+    apply_overrides,
     has_key,
     read_yaml,
     redact_secrets,
@@ -90,9 +92,17 @@ from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.schemas.analysis import ExtractState, UnitExtraction
-from unvarnish.schemas.cost import BATCH_RATE, CostEntry, Usage, priced, tokens_text
+from unvarnish.schemas.cost import (
+    BATCH_RATE,
+    CostEntry,
+    RunOutcome,
+    Usage,
+    priced,
+    tokens_text,
+)
 from unvarnish.schemas.delta import DELTA_SCHEMA_VERSION, BaselineSnapshot
 from unvarnish.schemas.rollup import ModulesIndex
+from unvarnish.schemas.usage_report import PhaseEstimate, estimate_report, usage_report
 from unvarnish.schemas.verify import ModelFindings
 from unvarnish.util.env import env_flag
 from unvarnish.util.logging import setup_run_logging
@@ -434,6 +444,18 @@ def run(
         help=f"Run only this phase: {', '.join(_phase_names())}."),
     force: bool = typer.Option(False, "--force", help="Rerun phases even if fresh."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would run; change nothing."),
+    as_json: bool = typer.Option(
+        False, "--json",
+        help="With --dry-run: print the estimate as one JSON object (docs/operations.md, "
+             "\"JSON outputs\")."),
+    model: list[str] | None = typer.Option(
+        None, "--model",
+        help="[PHASE=]BACKEND:MODEL[@EFFORT] for this command only, over UNVARNISH_MODEL and "
+             "engagement.yaml; repeat for several phases."),
+    max_tokens: int | None = typer.Option(
+        None, "--max-tokens",
+        help="Token cap for this command only, over UNVARNISH_MAX_TOKENS and "
+             "budget.max_tokens."),
     baseline: Path | None = typer.Option(
         None, "--baseline",
         help="A previous review to compare with: its engagement folder, a tool folder, or a "
@@ -443,6 +465,13 @@ def run(
 ) -> None:
     """Run outstanding phases for one or more tools."""
     eng = _load_engagement(engagement)
+    if not dry_run:  # an outcome left from an earlier run must not pass for this one's
+        _forget_last_run(eng)
+    if as_json and not dry_run:
+        err_console.print("[red]error:[/red] --json goes with --dry-run; for what a run spent, "
+                          "use [cyan]unvarnish cost --json[/cyan]", soft_wrap=True)
+        raise typer.Exit(code=2)
+    _apply_flag_overrides(eng, model or [], max_tokens)
     names = _select_tools(eng, tools)
     missing = _report_missing_tools(eng, names)
     names = [n for n in names if n not in missing]
@@ -456,35 +485,13 @@ def run(
         if problems := keychain_problems(eng.config):
             _print_errors(problems)
             raise typer.Exit(code=2)
-        table = Table("tool", "phase", "status", "detail", title="dry run")
-        tracker = BudgetTracker(eng.config.budget.max_tokens)
-        for name in names:
-            ctx = build_context(eng, name, budget=tracker)
-            try:
-                planned = runner.plan(ctx, force=force, only=phase)
-            except ValueError as exc:  # unknown phase
-                err_console.print(f"[red]error:[/red] {escape(str(exc))}")
-                raise typer.Exit(code=2) from exc
-            for p in planned:
-                table.add_row(name, p.name, "would run", "")
-            for p_name, est in estimate_plan(ctx, [p.name for p in planned]).items():
-                if est is None:
-                    table.add_row(name, p_name, "estimate",
-                                  "run split first for a token estimate")
-                    continue
-                usage, note = est
-                price = _phase_price(eng, p_name)
-                batch = batch_configured(eng.config, p_name)
-                detail = f"≈ {usage.total():,} tokens{_usd(usage, price, batch=batch)}"
-                if (high := estimate_high(p_name, usage)) is not None:  # UNVAR-186
-                    detail += f", up to {high.total():,} tokens{_usd(high, price, batch=batch)}"
-                table.add_row(name, p_name, "estimate", f"{detail} · {note}")
-        if table.row_count:
-            console.print(table)
-        else:  # `phase` passed runner.plan's check, so it is a known name, safe as markup
-            scope = " for the other tools" if missing else ""
-            fresh = f"the {phase} phase is" if phase else "every phase is"
-            console.print(f"Nothing to run{scope}: {fresh} fresh.")
+        would_run, estimates = _dry_run_plan(eng, names, runner, phase=phase, force=force)
+        if as_json:
+            report = estimate_report(estimates, would_run=would_run,
+                                     max_tokens=eng.config.budget.max_tokens)
+            typer.echo(report.model_dump_json(indent=2))
+        else:
+            _print_dry_run(would_run, estimates, phase=phase, missing=missing)
         if missing:
             _report_missing_summary(missing, ran=False)
             raise typer.Exit(code=2)
@@ -494,6 +501,89 @@ def run(
             _write_baselines(eng, snapshots)
         _run_tools(eng, names, runner, phase=phase, force=force, verbose=verbose,
                    missing=missing)
+
+
+def _forget_last_run(eng: Engagement) -> None:
+    """Remove the previous run's outcome as a run starts (never in a dry run), so a run
+    refused before it starts (a held lock, an unknown tool) leaves none behind."""
+    try:
+        eng.last_run_file.unlink(missing_ok=True)
+    except OSError as exc:
+        err_console.print(f"[yellow]warning:[/yellow] cannot remove "
+                          f"{escape(str(eng.last_run_file))}: {escape(str(exc))}",
+                          soft_wrap=True, highlight=False)
+
+
+def _apply_flag_overrides(eng: Engagement, models: list[str], max_tokens: int | None) -> None:
+    """`run --model` and `--max-tokens`, over the environment's overrides and the files, for
+    this command only (UNVAR-228). A bad value exits 2."""
+    if not models and max_tokens is None:
+        return
+    try:
+        data = apply_overrides(eng.config.model_dump(mode="json"), models=models,
+                               max_tokens=max_tokens, model_source="--model",
+                               max_tokens_source="--max-tokens")
+        config = EngagementConfig.model_validate(data)
+    except ConfigError as exc:
+        _print_errors(exc.problems)
+        raise typer.Exit(code=2) from exc
+    except ValidationError as exc:
+        _print_errors([str(exc)])
+        raise typer.Exit(code=2) from exc
+    if eng.file_config is None:
+        eng.file_config = eng.config
+    eng.config = config
+
+
+def _dry_run_plan(eng: Engagement, names: list[str], runner: PhaseRunner, *,
+                  phase: str | None, force: bool) -> tuple[dict[str, list[str]],
+                                                         list[PhaseEstimate]]:
+    """The phases a run would start for each tool, and each model phase's estimate: the
+    figures the dry run's table and its JSON both show."""
+    tracker = BudgetTracker(eng.config.budget.max_tokens)
+    would_run: dict[str, list[str]] = {}
+    estimates: list[PhaseEstimate] = []
+    for name in names:
+        ctx = build_context(eng, name, budget=tracker)
+        try:
+            planned = runner.plan(ctx, force=force, only=phase)
+        except ValueError as exc:  # unknown phase
+            err_console.print(f"[red]error:[/red] {escape(str(exc))}")
+            raise typer.Exit(code=2) from exc
+        would_run[name] = [p.name for p in planned]
+        for p_name, est in estimate_plan(ctx, would_run[name]).items():
+            ref = resolve_model_ref(eng.config, p_name)
+            usage, note = est if est is not None else (None,
+                                                       "run split first for a token estimate")
+            estimates.append(PhaseEstimate(
+                tool=name, phase=p_name, backend=ref.backend if ref else None,
+                model=ref.model if ref else None, batch=batch_configured(eng.config, p_name),
+                price=_phase_price(eng, p_name), usage=usage,
+                high=estimate_high(p_name, usage) if usage is not None else None, note=note))
+    return would_run, estimates
+
+
+def _print_dry_run(would_run: dict[str, list[str]], estimates: list[PhaseEstimate], *,
+                   phase: str | None, missing: list[str]) -> None:
+    table = Table("tool", "phase", "status", "detail", title="dry run")
+    for name, planned in would_run.items():
+        for p_name in planned:
+            table.add_row(name, p_name, "would run", "")
+        for e in (e for e in estimates if e.tool == name):
+            if e.usage is None:
+                table.add_row(name, e.phase, "estimate", e.note)
+                continue
+            detail = f"≈ {e.usage.total():,} tokens{_usd(e.usage, e.price, batch=e.batch)}"
+            if e.high is not None:  # UNVAR-186
+                high = _usd(e.high, e.price, batch=e.batch)
+                detail += f", up to {e.high.total():,} tokens{high}"
+            table.add_row(name, e.phase, "estimate", f"{detail} · {e.note}")
+    if table.row_count:
+        console.print(table)
+    else:  # `phase` passed runner.plan's check, so it is a known name, safe as markup
+        scope = " for the other tools" if missing else ""
+        fresh = f"the {phase} phase is" if phase else "every phase is"
+        console.print(f"Nothing to run{scope}: {fresh} fresh.")
 
 
 def _resolve_baseline(path: Path, names: list[str]) -> dict[str, BaselineSnapshot | None]:
@@ -562,12 +652,44 @@ def _same_snapshot(path: Path, snap: BaselineSnapshot) -> bool:
 def _run_tools(eng: Engagement, names: list[str], runner: PhaseRunner, *, phase: str | None,
                force: bool, verbose: bool, missing: list[str]) -> None:
     """The real run, under the engagement lock. `missing` are the tools refused before the
-    lock (no tool.yaml): reported after the others ran, exit 2."""
+    lock (no tool.yaml): reported after the others ran, exit 2. However it ends, its outcome
+    goes to `.unvarnish/last-run.json` (UNVAR-228)."""
+    started = datetime.now(UTC)
+    tracker = BudgetTracker(eng.config.budget.max_tokens)
+    code: int | None = None
+    try:
+        _run_tools_tracked(eng, names, runner, tracker, phase=phase, force=force,
+                           verbose=verbose, missing=missing)
+        code = 0
+    except typer.Exit as exc:
+        code = exc.exit_code
+        raise
+    finally:
+        _write_last_run(eng, RunOutcome(
+            started_at=started, finished_at=datetime.now(UTC), exit_code=code,
+            stopped_at_cap=code == 3, interrupted=code == 130,
+            max_tokens=tracker.max_tokens, counted_tokens=tracker.used))
+
+
+def _write_last_run(eng: Engagement, outcome: RunOutcome) -> None:
+    """Best effort: a write that fails (a read-only folder, a full disk) is reported and the
+    run's own exit code stands."""
+    try:
+        eng.last_run_file.parent.mkdir(parents=True, exist_ok=True)
+        write_artifact(eng.last_run_file, outcome, produced_by="run", inputs_hash="")
+    except Exception as exc:  # noqa: BLE001 - never hide the run's own result behind this
+        err_console.print(f"[yellow]warning:[/yellow] cannot write "
+                          f"{escape(str(eng.last_run_file))}: {escape(str(exc))}",
+                          soft_wrap=True, highlight=False)
+
+
+def _run_tools_tracked(eng: Engagement, names: list[str], runner: PhaseRunner,
+                       tracker: BudgetTracker, *, phase: str | None, force: bool, verbose: bool,
+                       missing: list[str]) -> None:
     log_path = setup_run_logging(eng, verbose)
     table = Table("tool", "phase", "status", "detail", title="run")
     any_failed = False
     any_stopped = False
-    tracker = BudgetTracker(eng.config.budget.max_tokens)
 
     def run_tool(name: str) -> list:
         ctx = build_context(eng, name, budget=tracker)
@@ -919,7 +1041,13 @@ def _usd(usage: Usage, prices: Prices | None, *, batch: bool = False) -> str:
 
 
 @app.command()
-def cost(engagement: Path | None = EngagementOption) -> None:
+def cost(
+    engagement: Path | None = EngagementOption,
+    as_json: bool = typer.Option(
+        False, "--json",
+        help="Print the spend as one JSON object, with how the last run ended "
+             "(docs/operations.md, \"JSON outputs\")."),
+) -> None:
     """Tokens spent per tool and phase, with an upper-bound cost when prices are configured."""
     eng = _load_engagement(engagement)
     try:
@@ -927,8 +1055,15 @@ def cost(engagement: Path | None = EngagementOption) -> None:
     except Exception as exc:  # a corrupt ledger is reported, never a traceback
         err_console.print(f"[red]cost ledger unreadable:[/red] {escape(str(eng.cost_file))} "
                           f"({type(exc).__name__}); delete it to start a new ledger")
+        if as_json:  # a script must not read "no spend" from it
+            raise typer.Exit(code=1) from exc
         return
     prices = eng.config.budget.prices
+    if as_json:
+        report = usage_report(ledger.entries, prices, max_tokens=eng.config.budget.max_tokens,
+                              last_run=_read_last_run(eng))
+        typer.echo(report.model_dump_json(indent=2))
+        return
     table = Table(title="cost ledger")
     for col in ("tool", "phase", "backend/model"):
         table.add_column(col, no_wrap=True)
@@ -960,6 +1095,18 @@ def cost(engagement: Path | None = EngagementOption) -> None:
         console.print(f"No price configured for: {escape(', '.join(ledger.unpriced(prices)))}")
     if eng.config.budget.max_tokens:
         console.print(f"Budget cap: {eng.config.budget.max_tokens:,} tokens per run")
+
+
+def _read_last_run(eng: Engagement) -> RunOutcome | None:
+    if not eng.last_run_file.exists():
+        return None
+    try:
+        return read_artifact(eng.last_run_file, RunOutcome).data
+    except Exception as exc:  # noqa: BLE001 - reported, and read as no outcome
+        err_console.print(f"[yellow]warning:[/yellow] {escape(str(eng.last_run_file))} is "
+                          f"unreadable ({type(exc).__name__}); last_run is null",
+                          soft_wrap=True, highlight=False)
+        return None
 
 
 @app.command()

@@ -1,0 +1,19 @@
+                                                                   dry run                                                                    
+┏━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ tool ┃ phase          ┃ status    ┃ detail                                                                                                 ┃
+┡━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ t    │ inventory      │ would run │                                                                                                        │
+│ t    │ git            │ would run │                                                                                                        │
+│ t    │ scan           │ would run │                                                                                                        │
+│ t    │ split          │ would run │                                                                                                        │
+│ t    │ extract        │ would run │                                                                                                        │
+│ t    │ rollup_modules │ would run │                                                                                                        │
+│ t    │ rollup_tool    │ would run │                                                                                                        │
+│ t    │ verify         │ would run │                                                                                                        │
+│ t    │ render         │ would run │                                                                                                        │
+│ t    │ extract        │ estimate  │ ≈ 1,370,000 tokens (≈ USD 5.79), up to 2,055,000 tokens (≈ USD 8.69) · 200 of 210 units new or changed │
+│ t    │ rollup_modules │ estimate  │ run split first for a token estimate                                                                   │
+│ t    │ rollup_tool    │ estimate  │ ≈ 46,000 tokens · 12 module digests                                                                    │
+│ t    │ verify         │ estimate  │ ≈ 9,450 tokens (≈ USD 0.03) · 3 high/critical model findings recorded so far                           │
+│ t    │ render         │ estimate  │ ≈ 70,000 tokens (≈ USD 0.06 at the batch rate) · 20 prose blocks                                       │
+└──────┴────────────────┴───────────┴────────────────────────────────────────────────────────────────────────────────────────────────────────┘

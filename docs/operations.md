@@ -99,6 +99,7 @@ Prices are per model, so mixed-model runs cost correctly:
 
 Use `unvarnish run --dry-run` for a per-phase token estimate before spending, and set
 `budget.max_tokens` for unattended runs; a capped run exits 3 and resumes on the next `run`.
+A script reads the estimate and the spend as JSON (`--json`; "JSON outputs (schema v1)").
 How far to trust the estimate: the extract row shows a range, the estimate and up to 1.5
 times it (UNVAR-186). On the ESCAPESUITE case study (a large TypeScript repo, extract on
 Sonnet 5.5 at low effort) extract spent 1.42 times the estimate, so expect a run of that shape
@@ -182,6 +183,122 @@ Otherwise it names each problem and the script exits 1. Without both variables t
 prints that it skipped and exits 0; plain `scripts/smoke.sh` ends with it, so it skips there
 too unless turned on. The key stays in the environment: the engagement names only the
 variable. CI never runs it.
+
+## Unattended one-repo review
+
+A script, a CI job or a hosted runner can review one checked-out folder with no prompts and
+no keychain, quote it before spending, cap it, and bill it after (UNVAR-228).
+`examples/one-repo.sh` is the sequence, ready to adapt:
+
+    export UNVARNISH_MODEL="llm:<model-id>"     # the default model; add PHASE=llm:<id> entries
+    export UNVARNISH_MAX_TOKENS=2000000         # the run's cap
+    export ANTHROPIC_API_KEY=...                # the backend's key, named by api_key_env
+    examples/one-repo.sh /path/to/checkout /path/to/new-engagement
+
+1. `unvarnish init <dir> --client <name>`, then the script writes `engagement.yaml` whole: one
+   backend named `llm` with its `api_key_env` (never a key) and, when given, one price.
+2. `unvarnish add <tool> --link --repo <folder>` (loose files: `--files`).
+3. `unvarnish run --dry-run --json > estimate.json`: the quote.
+4. `unvarnish run`: stops at the cap with exit 3; a rerun resumes.
+5. `unvarnish cost --json > usage.json`: the bill, with whether the run stopped at the cap.
+6. `unvarnish export --format html --format pdf`.
+
+Nothing here prompts: `init`, `add`, `run`, `cost` and `export` read no terminal input, and
+the keychain is read only for a backend with `api_key_keychain` and no `api_key_env`.
+
+**Model and cap overrides.** The model per phase and `budget.max_tokens` can come from the
+environment, over `engagement.yaml` and the user config, without editing either:
+
+- `UNVARNISH_MODEL`: specs separated by spaces, each `[PHASE=]BACKEND:MODEL[@EFFORT]`. A spec
+  without a phase sets `models.default`; `extract=llm:<id>` sets that phase. A phase's own
+  entry in the files wins over a spec without a phase. The backend name ends at the first
+  colon, so a model id may hold colons and slashes; `@low` (`medium`, `high`, `xhigh`, `max`)
+  at the end is the effort, any other `@` is part of the id. The backend must be defined in
+  the configuration. Phases that take a model: `extract`, `rollup_modules`, `rollup_tool`,
+  `verify`, `render`, `compare`, `render_comparison`, `render_brief`, `ask`.
+- `UNVARNISH_MAX_TOKENS`: a whole number above 0.
+
+Export both once for every step, as the script does. The model is part of each model phase's
+inputs hash, so a dry run, a run and its rerun must see the same model, or the rerun redoes
+work and the quote prices a different model. `run --model SPEC` (repeatable) and
+`run --max-tokens N` override the environment for that one command only; `cost` takes no
+flags and reads the environment, so a cap given only as a flag is missing from its `budget`.
+The environment reaches every command that loads the engagement: a bad `UNVARNISH_MODEL` or
+`UNVARNISH_MAX_TOKENS` (an unknown backend or phase, a cap that is not a number) makes each
+of them exit 2, plain `cost`, `status` and `export` included, naming the variable. Unset it,
+or set it empty, to get them back. An override is never written to `engagement.yaml`, not even
+by `add`.
+
+**Exit codes.** Stable for scripts; a new code is added only with a new line here.
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | done with recorded failures (`run`, `compare`, `ask`); a conversion failed (`export`); `cost --json` on an unreadable ledger |
+| 2 | usage or configuration error: a bad flag, `engagement.yaml` or override, an unknown or missing tool, the engagement lock held, a backend misconfigured or unreachable, `run --json` without `--dry-run` |
+| 3 | stopped at the budget cap (`run`, `compare`, `ask`); rerun to resume |
+| 130 | interrupted (Ctrl-C) |
+
+Plain `cost` on an unreadable ledger still prints the error and exits 0, as it always has.
+`examples/one-repo.sh` exits 2 for a usage error at any step, else the run's code when it is
+not 0, else the export's.
+
+## JSON outputs (schema v1)
+
+`unvarnish run --dry-run --json` (the estimate) and `unvarnish cost --json` (the usage) print
+one JSON object on stdout and nothing else; warnings and errors go to stderr. Both carry
+`schema_version` (now 1) and share one row shape. Within a version fields are only added;
+a field removed, renamed or changed in meaning raises the version. Neither ever holds an API
+key, a key's variable name, a base URL or any other configuration value but the backend and
+model names and the cap.
+
+Common to both:
+
+- `schema_version` (1), `kind` (`"estimate"` or `"usage"`), `currency` (`"USD"`).
+- `budget.max_tokens`: the cap in effect for this command (files, then environment, then a
+  `run` flag), or null.
+- `rows`: one per tool and model phase (estimate) or per tool, phase, backend, model and batch
+  (usage, in ledger order). Each has `tool`, `phase`, `backend`, `model`, `batch`,
+  `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens`
+  (the four added) and `usd`: at the configured price for that model, at the batch rate for a
+  batched phase, null when the model has no price.
+- `totals`: the same token fields summed, and `usd`, null when any row's model is unpriced.
+- `unpriced_models`: the models with no price.
+
+Estimate only:
+
+- `would_run`: for each tool, the phases a run would start, in order; `[]` when all are fresh.
+  With everything fresh `rows` is `[]` and the totals are 0.
+- Each row: `estimable` (false while the phase cannot be estimated yet, for example before the
+  first split; then its token fields and `usd` are null), `note`, and `high`: the top of the
+  phase's range (extract's, at 1.5 times; "Cost and time") as the same token fields and `usd`,
+  or null for a phase shown as one figure.
+- `totals.high_total_tokens` and `totals.high_usd`: the totals with each phase at its top;
+  size a quote and the cap to these. `totals.complete` is false when a phase could not be
+  estimated, so the totals leave it out.
+
+Usage only:
+
+- Each row also has `reasoning_tokens` (part of `output_tokens`, not added to it).
+- The ledger counts every run of the engagement, `config check` probes and `ask` included.
+- `last_run`: how the latest `run` ended, from `.unvarnish/last-run.json`, or null. Fields:
+  `started_at`, `finished_at`, `exit_code` (null when the run ended on an unexpected error),
+  `stopped_at_cap` (true exactly when it exited 3), `interrupted` (exit 130; never with
+  `stopped_at_cap`), `max_tokens` (the run's cap) and `counted_tokens` (what the cap counted:
+  cache reads at a tenth). A run that finishes with every phase done exits 0 and is not a stop,
+  even when its last call took the count past the cap. A run deletes the file as it starts
+  and writes it as it ends, so `last_run: null` also means the last `run` did not start: it
+  was refused before any work (an unknown or missing tool, a bad baseline, a bad `--model` or
+  `--max-tokens`, the engagement lock held). A command line that cannot be parsed at all
+  exits 2 before the command starts and leaves the file as it was; so does a configuration
+  that does not load (`engagement.yaml`, or a bad `UNVARNISH_MODEL` or
+  `UNVARNISH_MAX_TOKENS`). A dry run never touches the file. A `compare` stopped at the cap is
+  not recorded there (`docs/known-issues.md`).
+
+Check the exit code before trusting `totals`. A dry run with a tool whose `tool.yaml` is
+missing prints the other tools' rows and exits 2; the missing tool's rows are absent, so the
+totals are low by its share. `cost --json` exits 1, with nothing on stdout, when the ledger
+cannot be read.
 
 ## Docker
 
