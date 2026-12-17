@@ -20,6 +20,8 @@ class SensitiveField(BaseModel):
     line: int
     # In a macro workbook (UNVAR-181): the VBA module, with `line` then a line within it.
     vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # In an n8n export (UNVAR-232): the node, with `line` then a line within its block.
+    workflow_node: str | None = Field(default=None, exclude_if=lambda v: v is None)
     matched: str  # the pattern that matched, e.g. "date of birth"
 
 

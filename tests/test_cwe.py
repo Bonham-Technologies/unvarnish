@@ -58,7 +58,7 @@ def test_every_weakness_rule_has_a_cwe_or_a_reason():
     weakness = {s.name for s in builtin_scanners() if s.category in WEAKNESS_CATEGORIES}
     assert weakness == {"secrets", "dependencies", "client_exposure", "end_of_life",
                         "hidden_text", "sast", "ai_usage", "deployment_exposure",
-                        "sensitive_data"}
+                        "sensitive_data", "n8n"}
     missing = [f"{s}.{r}" for s in sorted(weakness) for r in EFFORT_RULES[s]
                if not CWE_RULES.get(s, {}).get(r) and (s, r) not in NO_CWE]
     assert not missing, f"rules with no CWE and no reason in NO_CWE: {missing}"
@@ -67,7 +67,7 @@ def test_every_weakness_rule_has_a_cwe_or_a_reason():
 def test_no_cwe_is_pinned_with_reasons():
     assert set(NO_CWE) == {("secrets", "suppression"), ("sast", "suppression"),
                            ("sast", "rule"), ("dependencies", "licences"),
-                           ("ai_usage", "unbounded_calls")}
+                           ("ai_usage", "unbounded_calls"), ("n8n", "external_http")}
     assert all(reason.strip() and "\n" not in reason for reason in NO_CWE.values())
     assert NO_CWE["secrets", "suppression"] == "reports a suppression, not a weakness"
     assert NO_CWE["sast", "suppression"] == "reports a suppression, not a weakness"

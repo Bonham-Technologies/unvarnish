@@ -246,7 +246,7 @@ def test_scanner_table_lists_every_registered_scanner():
 
     index = (SITE / "index.html").read_text(encoding="utf-8")
     section = re.search(r'<section id="finds".*?</section>', index, re.S)[0]
-    listed = re.findall(r"<tr><td><code>([a-z_]+)</code></td>", section)
+    listed = re.findall(r"<tr><td><code>([a-z][a-z0-9_]*)</code></td>", section)
     registered = [s.name for s in load_scanners()]
     assert len(listed) == len(set(listed)), f"a scanner is listed twice: {listed}"
     assert sorted(listed) == sorted(registered)

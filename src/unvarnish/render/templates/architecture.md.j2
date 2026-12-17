@@ -141,6 +141,11 @@ No module map was identified, so there is no diagram of how the files depend on 
 {% else %}
 | — | None identified | — | — | — | — |
 {% endfor %}
+{% for w in workflow_nodes %}
+
+**Nodes of {{ w.path | code_span }}:** {% for n in w.nodes %}{{ n | code_span }}{{ ", " if not loop.last }}{% endfor %}
+{{ "" }}
+{% endfor %}
 
 ## 5. Data stores and flows
 

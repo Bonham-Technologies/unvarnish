@@ -801,6 +801,22 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Open Graph image out of scope. At 16 px the two fading bars are soft (each is about two
   pixels tall), and the graphite tile has little contrast on a dark browser tab strip; the
   drawing is the owner's, so neither is changed here.
+- [UNVAR-232] n8n exports: only the five `n8n` rules look at nodes. Form Trigger, Chat
+  Trigger and other public trigger nodes are not reported as unauthenticated endpoints; only
+  Webhook nodes are. Opengrep reads the export's JSON, so its rules never see Code-node code
+  (the model and the other scanners do). A file of several workflows (`n8n
+  export:workflow --all`) is not read node by node: export each workflow on its own with
+  `--separate`. An export that cannot be read node by node is analysed as plain JSON, as on
+  main, so values the secrets rules do not recognise (a weak password, a Bearer token in a
+  header) stay visible in it to `ask`; it is never split into units, so no model reads it.
+  An export stores a Code node's code as one JSON line, so a gitleaks finding there masks
+  every line of that node's code in the prompts, not only the flagged one; a gitleaks line
+  elsewhere in an export masks each view line holding one of its values. An expression
+  holding any literal under a secret name, a node reference `$('Name')` included, is masked
+  whole, and so is one with a `/` inside `{{ }}` (a division as much as a comment). Values
+  under names neither the secret names nor the four auth headers match (`key`, `passphrase`,
+  `X-Auth`), and a secret written into plain text (`password: ...` in a note,
+  `export API_KEY=...` in a command) where no secrets rule recognises it, stay visible.
 - [UNVAR-181] Macro workbooks are read for their VBA source only. Not analysed: Excel 4.0
   (XLM) macro sheets, formulas and cell contents (so a secret typed into a cell is not
   reported by the built-in scanners), p-code of a project whose source was removed or

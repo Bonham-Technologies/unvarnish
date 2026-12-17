@@ -26,6 +26,31 @@ def module_mermaid_or_none(tm, diagram=None) -> str | None:
     return to_mermaid(diagram if diagram is not None else module_diagram(tm))
 
 
+WORKFLOW_ROLE = "n8n workflow"
+
+
+def workflow_node_rows(units: list, module_rows: list[dict], digests: dict) -> list[dict]:
+    """Each n8n export's nodes, in order, from its units (UNVAR-232). A module row the tool
+    rollup gave the export is marked as an n8n workflow, and one is added when the rollup
+    left the export out, so the module map always lists it."""
+    nodes: dict[str, list[str]] = {}
+    for u in units:
+        if u.workflow_node is not None and u.workflow_node not in nodes.setdefault(u.path, []):
+            nodes[u.path].append(u.workflow_node)
+    rows = {r["path"]: r for r in module_rows}
+    for path in nodes:
+        row = rows.get(path)
+        if row is None:
+            d = digests.get(path)
+            module_rows.append({"path": path, "role": WORKFLOW_ROLE, "depends_on": [],
+                                "units": d.units if d else None,
+                                "lines": d.lines if d else None,
+                                "findings": d.findings if d else None})
+        elif WORKFLOW_ROLE not in (row["role"] or ""):
+            row["role"] = f"{WORKFLOW_ROLE}: {row['role']}" if row["role"] else WORKFLOW_ROLE
+    return [{"path": p, "nodes": names} for p, names in nodes.items()]
+
+
 def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     tm = inp.tool_model
     assert tm is not None, "architecture.md needs tool.json"
@@ -36,9 +61,10 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         module_rows.append({"path": m.path, "role": m.role, "depends_on": m.depends_on,
                             "units": d.units if d else None, "lines": d.lines if d else None,
                             "findings": d.findings if d else None})
+    units = inp.units
+    workflow_nodes = workflow_node_rows(units.units if units else [], module_rows, digests)
     ctx_diagram = context_diagram(tm)
     mod_diagram = module_diagram(tm)
-    units = inp.units
     st = inp.extract_state
     coverage = {
         "units_total": len(units.units) if units else 0,
@@ -106,6 +132,7 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "tool": ctx.meta, "client": ctx.config.client, "consultant": ctx.config.consultant,
         "generated_at": generated_at(), "tm": tm, "census": inp.census, "deps": inp.deps,
         "git": git, "languages": languages, "module_rows": module_rows,
+        "workflow_nodes": workflow_nodes,
         "context_mermaid": to_mermaid(ctx_diagram),
         "module_mermaid": module_mermaid_or_none(tm, mod_diagram),
         "module_diagram_note": mod_diagram.note,
@@ -124,10 +151,11 @@ def _ai_services(inp: RenderInputs) -> dict | None:
     if usage is None:
         return None
     rows = [{"provider": s.provider + (f" (via {s.via})" if s.via else ""),
-             "model": s.model, "location": row_location(s.path, s.line, s.vba_module),
+             "model": s.model,
+             "location": row_location(s.path, s.line, s.vba_module, s.workflow_node),
              "hosting": s.hosting}
             for s in sorted(usage.services, key=lambda s: (s.provider, s.path, s.line))]
-    tools = [f"`{row_location(t.path, t.line, t.vba_module)}` "
+    tools = [f"`{row_location(t.path, t.line, t.vba_module, t.workflow_node)}` "
              f"({t.kind}{f' `{t.name}`' if t.name else ''})"
              for t in usage.tool_definitions]
     more = len(rows) - AI_ROWS

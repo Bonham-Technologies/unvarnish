@@ -15,6 +15,8 @@ from unvarnish.analysis.treesitter import (
 )
 from unvarnish.analysis.workbooks import LANGUAGE as VBA
 from unvarnish.analysis.workbooks import Workbook
+from unvarnish.analysis.workflows import LANGUAGE as N8N
+from unvarnish.analysis.workflows import Workflow
 from unvarnish.schemas.analysis import Unit, UnitKind
 
 CLASS_NODE_TYPES: dict[str, set[str]] = {
@@ -280,6 +282,47 @@ def vba_units(wb: Workbook, path: str, unit_tokens: int, *, tool: str,
                 line_end=last, byte_start=start, byte_end=end,
                 token_estimate=estimate_tokens(view[start:end]), split_method=method,
                 generated=generated, vba_module=module.name, cell_line=s.line_start,
+            ))
+    return units
+
+
+# --- n8n workflows -----------------------------------------------------------
+
+def workflow_units(wf: Workflow, path: str, unit_tokens: int, *, tool: str,
+                   generated: bool = False) -> list[Unit]:
+    """Units of an n8n export's nodes (UNVAR-232): one per node but a sticky note, or more
+    when it is larger than a unit. A Code node is split by its language's grammar, as a
+    notebook cell is; any other node's block is JSON, kept whole or windowed. Never one that
+    crosses a node. Lines and bytes are offsets into the workflow's view; `workflow_node` and
+    `cell_line` say where in the workflow the unit sits."""
+    view = wf.view_bytes
+    units: list[Unit] = []
+    for node in wf.unit_nodes:
+        source = view[node.byte_start:node.byte_end]
+        language = node.language or N8N
+        spans = (structural_spans(source, node.language, unit_tokens)
+                 if node.language else None)
+        if spans is None and estimate_tokens(source) > unit_tokens:
+            spans = window_spans(source, unit_tokens)
+        if not spans:
+            spans = [Span(kind=UnitKind.file, name=None, byte_start=0, byte_end=len(source),
+                          line_start=1, line_end=max(node.lines, 1))]
+        if len(spans) == 1 and spans[0].kind != UnitKind.window:
+            only = spans[0]  # the whole node, named when it is one definition
+            spans = [Span(kind=only.kind if only.name else UnitKind.file, name=only.name,
+                          byte_start=0, byte_end=len(source), line_start=1,
+                          line_end=max(node.lines, 1))]
+        for s in spans:
+            method = "windowed" if s.kind == UnitKind.window else "structural"
+            start, end = node.byte_start + s.byte_start, node.byte_start + s.byte_end
+            first = node.first_line + s.line_start - 1
+            last = node.first_line + s.line_end - 1
+            units.append(Unit(
+                id=unit_id(path, first, last, method, start, end), tool=tool, module_id=path,
+                path=path, language=language, kind=s.kind, name=s.name, line_start=first,
+                line_end=last, byte_start=start, byte_end=end,
+                token_estimate=estimate_tokens(view[start:end]), split_method=method,
+                generated=generated, workflow_node=node.name, cell_line=s.line_start,
             ))
     return units
 

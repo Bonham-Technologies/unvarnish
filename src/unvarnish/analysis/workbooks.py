@@ -37,6 +37,7 @@ from pathlib import Path, PurePosixPath
 
 import olefile
 
+from unvarnish.analysis.workflows import is_workflow_name, load_workflow
 from unvarnish.schemas.finding import Evidence
 
 SUFFIXES = (".xlsm", ".xlsb", ".xls", ".docm")
@@ -544,10 +545,13 @@ def workbook_problem(path: Path) -> str | None:
 
 def read_file_bytes(path: Path) -> bytes:
     """What every reader of a census file reads: a macro workbook's view (its VBA modules,
-    never its cells), or nothing when it has none that is read; any other file's bytes."""
+    never its cells), or nothing when it has none that is read; an n8n export's view (its
+    nodes, redacted: UNVAR-232) when it reads; any other file's bytes."""
     if is_workbook(path):
         wb = load_workbook(path)
         return wb.view_bytes if wb is not None else b""
+    if is_workflow_name(path) and (wf := load_workflow(path)) is not None:
+        return wf.view_bytes
     return path.read_bytes()
 
 
@@ -556,4 +560,6 @@ def read_file_text(path: Path) -> str:
     if is_workbook(path):
         wb = load_workbook(path)
         return wb.view if wb is not None else ""
+    if is_workflow_name(path) and (wf := load_workflow(path)) is not None:
+        return wf.view
     return path.read_text(encoding="utf-8", errors="replace")

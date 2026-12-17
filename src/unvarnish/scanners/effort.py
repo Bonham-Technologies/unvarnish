@@ -109,6 +109,14 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "past": (L, "move to a supported release, retest and update every place it is pinned"),
         "near": (L, "plan the move to a supported release before support ends"),
     },
+    # n8n workflow exports, node by node (UNVAR-232).
+    "n8n": {
+        "webhook_no_auth": (S, "set the webhook's authentication to a credential"),
+        "command_execution": (M, "replace the command, or pass only checked arguments"),
+        "literal_secret": (S, "rotate the secret and move it into an n8n credential"),
+        "external_http": (S, "list the service and the data it receives"),
+        "agent_tools": (M, "narrow the agent's tools and confirm destructive actions"),
+    },
     "hidden_text": {
         "rule_file": (S, "remove the characters and review what the file steered"),
         "bidi": (S, "remove the characters and add a CI check"),

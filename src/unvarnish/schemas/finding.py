@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import date
 from enum import StrEnum
 from typing import Literal
@@ -83,6 +84,9 @@ class Evidence(BaseModel):
     # A macro workbook's VBA module (UNVAR-181), by name: then line_start and line_end are
     # lines within that module, as the VBA editor numbers them. Left out when None.
     vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # An n8n workflow's node (UNVAR-232), by name: then line_start and line_end are lines
+    # within that node's block of the workflow's view. Left out when None.
+    workflow_node: str | None = Field(default=None, exclude_if=lambda v: v is None)
     line_start: int | None = None
     line_end: int | None = None
     excerpt: str | None = None
@@ -130,11 +134,12 @@ def evidence_location(e: Evidence, end: bool = True) -> str:
     """Where evidence points, as the documents and exports show it: `path`, `path:12`,
     `path:12-14`; in a notebook cell `path, cell 3`, `path, cell 3, line 2` or
     `path, cell 3, lines 2-4` (UNVAR-133); in a VBA module `path, Module1`,
-    `path, Module1, line 2` or `path, Module1, lines 2-4` (UNVAR-181). With `end` False,
-    only the first line."""
-    if e.cell is not None or e.vba_module is not None:
+    `path, Module1, line 2` or `path, Module1, lines 2-4` (UNVAR-181); in an n8n node
+    `path, node "Fetch orders", line 3` (UNVAR-232). With `end` False, only the first line."""
+    if e.cell is not None or e.vba_module is not None or e.workflow_node is not None:
         where = (f"{e.path}, cell {e.cell}" if e.cell is not None
-                 else f"{e.path}, {e.vba_module}")
+                 else f"{e.path}, {e.vba_module}" if e.vba_module is not None
+                 else f"{e.path}, node {node_label(e.workflow_node or '')}")
         if e.line_start is None:
             return where
         if end and e.line_end is not None and e.line_end > e.line_start:
@@ -145,6 +150,11 @@ def evidence_location(e: Evidence, end: bool = True) -> str:
     if end and e.line_end is not None and e.line_end > e.line_start:
         return f"{e.path}:{e.line_start}-{e.line_end}"
     return f"{e.path}:{e.line_start}"
+
+
+def node_label(name: str) -> str:
+    """An n8n node's name as locations show it (UNVAR-232): in double quotes, JSON-escaped."""
+    return json.dumps(name, ensure_ascii=False)
 
 
 class AlsoSeen(BaseModel):
@@ -158,6 +168,7 @@ class AlsoSeen(BaseModel):
     path: str
     cell: int | None = Field(default=None, exclude_if=lambda v: v is None)
     vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    workflow_node: str | None = Field(default=None, exclude_if=lambda v: v is None)
     line_start: int | None = None
     line_end: int | None = None
     cwe: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
@@ -169,7 +180,8 @@ class AlsoSeen(BaseModel):
 
     def evidence(self) -> Evidence:
         return Evidence(path=self.path, cell=self.cell, vba_module=self.vba_module,
-                        line_start=self.line_start, line_end=self.line_end)
+                        workflow_node=self.workflow_node, line_start=self.line_start,
+                        line_end=self.line_end)
 
     def location(self) -> str:
         return evidence_location(self.evidence())
@@ -180,6 +192,8 @@ def compute_finding_id(tool: str, category: Category, title: str, evidence: Evid
     cell = f"|cell {evidence.cell}" if evidence.cell is not None else ""
     if evidence.vba_module is not None:
         cell += f"|module {evidence.vba_module}"
+    if evidence.workflow_node is not None:  # an n8n node (UNVAR-232)
+        cell += f"|node {evidence.workflow_node}"
     key = (f"{tool}|{category}|{title}|{evidence.path}|{evidence.line_start}"
            f"|{evidence.fingerprint or ''}{cell}")
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]

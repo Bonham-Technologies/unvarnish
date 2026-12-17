@@ -11,7 +11,7 @@ from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
 from unvarnish.model.structured import prompt_schema, strict_schema
 from unvarnish.schemas.analysis import UnitResult
-from unvarnish.schemas.finding import Category, Finding, Severity
+from unvarnish.schemas.finding import Category, Finding, Severity, node_label
 from unvarnish.schemas.rollup import ModuleDigest, ModuleRollup
 from unvarnish.schemas.toolmodel import DirectoryRollup, ToolRollup
 
@@ -57,7 +57,8 @@ def _view_lines(r: UnitResult, f: Finding) -> str:
     within its cell, moved back to the view (UNVAR-133)."""
     e, u = f.evidence[0], r.unit
     within = (e.cell is not None and u.cell is not None) or (
-        e.vba_module is not None and u.vba_module is not None)  # a VBA module (UNVAR-181)
+        e.vba_module is not None and u.vba_module is not None) or (  # a VBA module (UNVAR-181)
+        e.workflow_node is not None and u.workflow_node is not None)  # an n8n node (UNVAR-232)
     if not within or e.line_start is None:
         return f"{e.line_start}-{e.line_end}"
     shift = u.line_start - (u.cell_line or 1)
@@ -73,6 +74,8 @@ def unit_text(r: UnitResult) -> str:
     cell = f" (cell {u.cell})" if u.cell is not None else ""
     if u.vba_module is not None:  # and a VBA module by its name (UNVAR-181)
         cell = f" (module {u.vba_module})"
+    if u.workflow_node is not None:  # and an n8n node by its name (UNVAR-232)
+        cell = f" (node {node_label(u.workflow_node)})"
     lines = [f"### {label}, lines {u.line_start}-{u.line_end}{cell}{window}", e.purpose]
     if e.interface:
         lines.append("interface: " + _join(e.interface))

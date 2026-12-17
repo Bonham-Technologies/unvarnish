@@ -6,8 +6,9 @@ from pathlib import Path
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
-from unvarnish.analysis.split import notebook_units, split_file, vba_units
+from unvarnish.analysis.split import notebook_units, split_file, vba_units, workflow_units
 from unvarnish.analysis.workbooks import is_workbook, load_workbook, read_file_bytes
+from unvarnish.analysis.workflows import is_workflow_name, load_workflow, workflow_problem
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
 from unvarnish.config import EngagementConfig
 from unvarnish.model.registry import resolve_model_ref
@@ -67,8 +68,18 @@ def split_records(ctx: ToolContext, records: list[FileRecord]) -> tuple[UnitsInd
         wb = load_workbook(ctx.source_root / rec.path) if is_workbook(rec.path) else None
         if is_workbook(rec.path) and wb is None:
             continue
+        # An n8n export is split from its nodes (UNVAR-232); one that cannot be read is not
+        # split at all, so no model sees its raw parameters.
+        wf = (load_workflow(ctx.source_root / rec.path) if is_workflow_name(rec.path)
+              else None)
+        if wf is None and is_workflow_name(rec.path) and (
+                problem := workflow_problem(ctx.source_root / rec.path)):
+            skipped.append(SkippedFile(path=rec.path,
+                                       reason=f"n8n workflow not read node by node ({problem})"))
+            continue
         size = (len(nb.view_bytes) if nb is not None
-                else len(wb.view_bytes) if wb is not None else rec.bytes)
+                else len(wb.view_bytes) if wb is not None
+                else len(wf.view_bytes) if wf is not None else rec.bytes)
         if size > MAX_SPLIT_BYTES:
             skipped.append(SkippedFile(path=rec.path,
                                        reason=f"larger than {MAX_SPLIT_BYTES:,} bytes"))
@@ -80,6 +91,9 @@ def split_records(ctx: ToolContext, records: list[FileRecord]) -> tuple[UnitsInd
             elif wb is not None:
                 file_units = vba_units(wb, rec.path, unit_tokens, tool=ctx.tool,
                                        generated=generated)
+            elif wf is not None:
+                file_units = workflow_units(wf, rec.path, unit_tokens, tool=ctx.tool,
+                                            generated=generated)
             else:
                 source = read_file_bytes(ctx.source_root / rec.path)
                 file_units = split_file(source, rec.path, rec.language, unit_tokens,

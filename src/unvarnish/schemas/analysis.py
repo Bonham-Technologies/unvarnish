@@ -48,13 +48,18 @@ class Unit(BaseModel):
     # within the module where the unit starts. Lines and bytes are offsets into the
     # workbook's view (analysis/workbooks.py), never into the file. Left out when None.
     vba_module: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # An n8n workflow's node (UNVAR-232): its name, with `cell_line` then the line within
+    # the node's block where the unit starts. Lines and bytes are offsets into the
+    # workflow's view (analysis/workflows.py), never into the file. Left out when None.
+    workflow_node: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def cell_line_of(self, line: int) -> int:
-        """The line within the unit's cell (or VBA module) of one of its lines (a view line)."""
+        """The line within the unit's cell (VBA module or n8n node) of one of its lines (a
+        view line)."""
         return line - self.line_start + (self.cell_line or 1)
 
     def cell_lines(self) -> tuple[int, int]:
-        """The unit's first and last line within its cell (or VBA module)."""
+        """The unit's first and last line within its cell (VBA module or n8n node)."""
         return self.cell_line_of(self.line_start), self.cell_line_of(self.line_end)
 
 

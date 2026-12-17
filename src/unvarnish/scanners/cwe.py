@@ -62,6 +62,10 @@ CWE_RULES: dict[str, dict[str, tuple[str, ...]]] = {
         "tf_public_storage": ("CWE-732",),
         "dockerfile_secret_build_arg": ("CWE-538",),
     },
+    "n8n": {  # UNVAR-232
+        "webhook_no_auth": ("CWE-306",), "command_execution": ("CWE-78",),
+        "literal_secret": C798, "agent_tools": C250,
+    },
     "hidden_text": {
         "bidi": ("CWE-94",), "path_bidi": ("CWE-94",),
         "tag": C506, "invisible": C506, "rule_file": C506, "encoded_run": C506,
@@ -82,6 +86,7 @@ NO_CWE: dict[tuple[str, str], str] = {
     ("dependencies", "licences"): "a licence obligation is a legal matter, not a weakness",
     ("ai_usage", "unbounded_calls"): "a missing cost and time limit on a model call; no CWE "
                                      "names it without overstating it",
+    ("n8n", "external_http"): "lists where data goes; not a weakness by itself",
 }
 
 

@@ -15,6 +15,7 @@ from unvarnish.analysis.languages import (
     detect_language,
     has_source_build_dir,
     is_binary,
+    is_dependency_or_build_dir,
 )
 from unvarnish.analysis.licences import attach_licences
 from unvarnish.analysis.lockfiles import apply_lockfiles
@@ -22,6 +23,13 @@ from unvarnish.analysis.metrics import compute_metrics, count_lines, count_lines
 from unvarnish.analysis.notebooks import is_notebook, load_notebook, notebook_problem
 from unvarnish.analysis.workbooks import LANGUAGE as VBA
 from unvarnish.analysis.workbooks import is_workbook, load_workbook, workbook_problem
+from unvarnish.analysis.workflows import LANGUAGE as N8N
+from unvarnish.analysis.workflows import (
+    is_workflow_candidate,
+    is_workflow_name,
+    load_workflow,
+    workflow_problem,
+)
 from unvarnish.artifacts import (
     digest_file,
     hash_inputs,
@@ -69,6 +77,11 @@ WORKBOOK_READER = "vba-modules.1"
 # The classes a workbook with a readable VBA project may be promoted from: what `classify`
 # makes of a binary file or a spreadsheet. Vendored, generated, test and docs rules still win.
 WORKBOOK_PROMOTED_FROM = {Classification.binary, Classification.data}
+# Mixed into the inputs hash of a tool that holds a candidate n8n export outside its
+# dependency and build directories; bump when how they are read changes (UNVAR-232).
+WORKFLOW_READER = "n8n-nodes.1"
+# The class an n8n export that reads may be promoted from: what `classify` makes of JSON.
+WORKFLOW_PROMOTED_FROM = {Classification.config}
 # Mixed into the inputs hash of a tool with a `build` directory under a source root
 # (src/build, lib/build, apps/x/src/build), whose own code is now analysed (UNVAR-173); bump
 # when how such a directory is judged changes (UNVAR-182: quoted markers, leading-comment
@@ -120,6 +133,14 @@ def file_record(path: Path, rel_str: str, excluder: Excluder) -> tuple[FileRecor
         classification = classify(rel, VBA, b"")
         if classification == Classification.data:  # a spreadsheet's suffix; its code is source
             classification = Classification.source
+    # An n8n export that reads is source in n8n (UNVAR-232): its census lines and bytes are
+    # its nodes' view, never its run data. Any other JSON stays what it was.
+    elif (reason is None and classification in WORKFLOW_PROMOTED_FROM and is_workflow_name(rel)
+            and (wf := load_workflow(path)) is not None):
+        language = N8N
+        size = len(wf.view_bytes)
+        lines = count_lines(wf.view_bytes)
+        classification = classify(rel, N8N, b"")
     return FileRecord(
         path=rel.as_posix(), bytes=size, lines=lines, language=language,
         classification=classification, excluded=reason is not None,
@@ -209,6 +230,12 @@ class InventoryPhase:
         # (UNVAR-181).
         if any(is_workbook(rel) for rel in rels):
             parts.append(WORKBOOK_READER)
+        # Likewise a tool with a candidate n8n export (UNVAR-232), outside the directories
+        # the census excludes as dependencies or build output; the read is cached by
+        # (path, size, mtime), so the check reads no file twice in one process.
+        if any(is_workflow_name(rel) and not _under_dependency_or_build(rel)
+               and is_workflow_candidate(ctx.source_root / rel) for rel in rels):
+            parts.append(WORKFLOW_READER)
         if has_source_build_dir(rels):
             parts.append(SOURCE_BUILD_DIRS)
         return hash_inputs(parts)
@@ -281,6 +308,14 @@ class InventoryPhase:
             for rec in records
             if is_workbook(rec.path) and not rec.excluded
             and (problem := workbook_problem(root / rec.path))]
+        # An n8n export that cannot be read stays JSON configuration; the findings document
+        # lists it under "Not analysed" with the reason (UNVAR-232).
+        workflow_notes = [
+            f"{rec.path}: n8n workflow not read node by node ({problem}), so its nodes were "
+            f"not analysed."
+            for rec in records
+            if is_workflow_name(rec.path) and not rec.excluded
+            and (problem := workflow_problem(root / rec.path))]
         deps, _, manifest_failures = parse_manifests(root, records)
         failures.extend(manifest_failures)
         deps, lockfiles, lock_notes = apply_lockfiles(root, records, deps)
@@ -289,7 +324,7 @@ class InventoryPhase:
                         frameworks=frameworks_of(deps), failures=failures,
                         tracked_despite_gitignore=tracked_ignored, grammars_unavailable=gaps,
                         notes=([grammar_note(g, measured[g]) for g in gaps] + lock_notes
-                               + notebook_notes + workbook_notes),
+                               + notebook_notes + workbook_notes + workflow_notes),
                         content_digest=digest.hexdigest())
         eol_date = eol.bundle_date()
         h = self._hash(ctx, gaps, eol_date, vulndata.bundle_date())
@@ -327,6 +362,13 @@ class InventoryPhase:
             message += f"; no tree-sitter grammar for {', '.join(gaps)}"
         return PhaseResult(phase=self.name, status=PhaseStatus.ok, failures=failures,
                            message=message)
+
+
+def _under_dependency_or_build(rel: str) -> bool:
+    """Whether a file sits under a directory the census excludes by name alone."""
+    parts = PurePosixPath(rel).parts[:-1]
+    return any(is_dependency_or_build_dir(PurePosixPath(*parts[:i + 1]))
+               for i in range(len(parts)))
 
 
 def grammar_note(language: str, files: int) -> str:
