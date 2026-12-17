@@ -4706,7 +4706,12 @@ buried.
   is masked whole. An `=` expression stays visible only when it is a pure reference: no
   quoted string, template literal or number outside a bracket index (`$json.items[0].token`
   is a reference), and anything the expression scanner cannot classify counts as a literal.
-  Elsewhere, what the secrets rules recognise and secret-named URL query values are masked.
+  Elsewhere, what the secrets rules recognise and secret-named URL query values are masked,
+  and so is, by the same rule, a value under a secret-like key or one of those headers inside
+  a string: a JSON pair (`jsonHeaders`, `jsonBody`) or a header line (`-H 'Authorization:
+  Bearer ...'` in a command). Every node's `webhookId` is masked wherever it appears in the
+  view (a Webhook node's path is its id by default, and the URL is all an unauthenticated
+  webhook asks for); it is not a literal secret, so it raises no finding.
   Whether a value is plausible (not a placeholder) decides only whether a finding is raised,
   never whether it is masked. Code-node code is source, masked by the secrets scanner like
   any file. *Cost if wrong:* a harmless expression with a literal under a secret name

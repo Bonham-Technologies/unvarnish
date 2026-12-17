@@ -133,6 +133,49 @@ def test_expression_literals(expr, literal):
     assert expression_literals(expr)[0] is literal
 
 
+def test_a_webhook_id_never_enters_the_view_even_as_a_path(tmp_path):
+    # n8n's default webhook path is the node's webhookId: the URL anyone may call
+    hook = "-".join(("3f2a9c1e", "7b4d", "4e8a", "9c2f", "1a2b3c4d5e6f"))
+    nodes = [node("Hook", "n8n-nodes-base.webhook", {"path": hook, "httpMethod": "POST"},
+                  webhookId=hook),
+             node("Call self", "n8n-nodes-base.httpRequest",
+                  {"url": f"https://n8n.example.com/webhook/{hook}"})]
+    wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(nodes, {})))
+    assert wf is not None and hook not in wf.view
+    assert json.loads(wf.node("Hook").source)["parameters"]["httpMethod"] == "POST"
+    assert not wf.secrets  # hidden, but no literal secret
+
+
+@pytest.mark.parametrize(("node_type", "parameters"), [
+    ("n8n-nodes-base.httpRequest",
+     {"url": "https://a.example.com/x", "specifyHeaders": "json",
+      "jsonHeaders": '={\n  "Authorization": "Bearer %s"\n}'}),
+    ("n8n-nodes-base.httpRequest",
+     {"url": "https://a.example.com/x", "jsonHeaders": '{"Cookie": "session=%s"}'}),
+    ("n8n-nodes-base.httpRequest",
+     {"url": "https://a.example.com/x", "jsonBody": '{"password": "%s", "a": 1}'}),
+    ("n8n-nodes-base.executeCommand",
+     {"command": "curl -H 'Authorization: Bearer %s' https://a.example.com/x"}),
+])
+def test_a_secret_header_or_key_inside_a_string_is_masked(tmp_path, node_type, parameters):
+    token = "".join(("hz", "Q81v", "Lw3p", "Rt6m"))
+    params = {k: (v % token if "%s" in v else v) for k, v in parameters.items()}
+    nodes = [node("N", node_type, params)]
+    wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(nodes, {})))
+    assert wf is not None and token not in wf.view
+    assert any(s.plausible and any(token in v for v in s.values) for s in wf.secrets)
+
+
+def test_a_pure_reference_inside_a_json_string_stays(tmp_path):
+    nodes = [node("N", "n8n-nodes-base.httpRequest",
+                  {"url": "https://a.example.com/x",
+                   "jsonHeaders": '={"Authorization": "{{ $json.auth }}", "X-Trace": "on"}'})]
+    wf = load_workflow(write_flow(tmp_path / FLOW, flow_document(nodes, {})))
+    shown = json.loads(wf.node("N").source)["parameters"]["jsonHeaders"]
+    assert shown == '={"Authorization": "{{ $json.auth }}", "X-Trace": "on"}'
+    assert not wf.secrets
+
+
 # --- what is and is not a workflow ------------------------------------------------------------
 
 def test_other_json_is_never_parsed(tmp_path):

@@ -18,7 +18,9 @@ Redaction is fail-closed. Under a secret-named parameter (its own key matches th
 scanner's secret names, or it is the `value` of a `{name, value}` pair whose name does or is
 an auth header) every non-empty literal is masked: a plain string whole, and an `=`
 expression whole unless it is a pure reference (`={{ $json.token }}`). In any other string,
-what the built-in secret rules match and secret-named URL query values are masked. A Code
+what the built-in secret rules match, secret-named URL query values, and values under a
+secret-named key or auth header inside it (a JSON pair, a header line) are masked; so is
+every node's webhook id, wherever it appears. A Code
 node's code is not redacted: it is source, which the secrets scanner reads and the prompts
 mask like any other file's.
 
@@ -50,6 +52,7 @@ MAX_NODES = 10_000
 MAX_NODE_BYTES = 1_000_000  # one node's JSON, as exported
 MAX_DEPTH = 64  # nesting of one node's parameters
 MAX_NAME_CHARS = 128
+MIN_HIDDEN_CHARS = 6  # a webhook id shorter than this is not hidden: it would mask words
 NODE_TYPE_PREFIXES = ("n8n-nodes-", "@n8n/")
 CANDIDATE_MARKERS = (b'"nodes"', b'"connections"', b"n8n-nodes-")
 READ_CHUNK = 1 << 20
@@ -70,6 +73,14 @@ SECRET_HEADERS = {"authorization", "proxy-authorization", "x-api-key", "cookie"}
 # A scheme word before a token, which the rest of the value still counts as a literal.
 AUTH_PREFIX_RE = re.compile(r"^\s*(?:Bearer|Basic|Token)\s+", re.IGNORECASE)
 QUERY_RE = re.compile(r"([?&])([^=&#\s\"'?]{1,128})=([^&#\s\"']+)")
+# Inside any string: a JSON pair (`"Authorization": "Bearer ..."`, as `jsonHeaders` and
+# `jsonBody` hold), whose value is masked when its key is secret-named or an auth header, and
+# an auth header written as a header line (`-H 'Authorization: Bearer ...'` in a command).
+JSON_PAIR_RE = re.compile(r'"([^"\\\n]{1,128})"[ \t\r\n]*:[ \t\r\n]*"((?:[^"\\\n]|\\.)*)"')
+HEADER_LINE_RE = re.compile(
+    r"(?i)(?<![\w-])(?:(cookie)[ \t]*:[ \t]*([^\r\n\"'\\]+)"
+    r"|(authorization|proxy-authorization|x-api-key)[ \t]*:[ \t]*"
+    r"((?:(?:bearer|basic|token|digest)[ \t]+)?[^\s\"'\\]+))")
 # Characters a node name may not hold: controls, format (bidi, zero width), separators,
 # private use and unassigned.
 BAD_NAME_CATEGORIES = {"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn"}
@@ -256,6 +267,7 @@ class _Redactor:
     node: str
     secrets: list[WorkflowSecret]
     tools: Any  # the lazily imported secret helpers
+    hidden: tuple[str, ...] = ()  # the workflow's webhook ids: masked, never a secret
 
     def secret_name(self, key: str) -> bool:
         return bool(self.tools.SECRET_NAME_RE.fullmatch(key))
@@ -263,11 +275,10 @@ class _Redactor:
     def mask(self, value: str) -> str:
         return self.tools.mask_marker(len(value))
 
-    def literal(self, value: str, path: str, header: str | None) -> str:
-        """A string under a secret name: masked whole unless empty or a pure reference."""
+    def _literals(self, value: str) -> tuple[bool, list[str], bool]:
+        """Whether a value under a secret name holds a literal, its literals (an auth scheme
+        word left out too) and whether one is plausible."""
         has, found = expression_literals(value)
-        if not has:
-            return value
         values: list[str] = []
         plausible = False
         for text, ref in found:
@@ -278,13 +289,56 @@ class _Redactor:
             core = AUTH_PREFIX_RE.sub("", text).strip()
             if core and not ref and self.tools.plausible(core):
                 plausible = True
+        return has, values, plausible
+
+    def literal(self, value: str, path: str, header: str | None) -> str:
+        """A string under a secret name: masked whole unless empty or a pure reference."""
+        has, values, plausible = self._literals(value)
+        if not has:
+            return value
         self.secrets.append(WorkflowSecret(node=self.node, parameter=path, header=header,
                                            values=tuple(values), plausible=plausible))
         return self.mask(value)
 
+    def _inner(self, value: str, path: str, ruled: list[tuple[int, int]]
+               ) -> list[tuple[int, int]]:
+        """Spans of values under a secret-named key or an auth header inside a string, each
+        masked whole unless a pure reference, as a parameter's would be; each not already
+        inside a rule's match is recorded as a literal secret."""
+        spans: list[tuple[int, int]] = []
+        found: list[tuple[str, str, int, int]] = []
+        for m in JSON_PAIR_RE.finditer(value):
+            if self.secret_name(m.group(1)) or m.group(1).lower() in SECRET_HEADERS:
+                found.append((m.group(1), m.group(2), m.start(2), m.end(2)))
+        for m in HEADER_LINE_RE.finditer(value):
+            g = 2 if m.group(1) else 4
+            v = m.group(g).rstrip()
+            found.append((m.group(g - 1), v, m.start(g), m.start(g) + len(v)))
+        for key, v, s, e in found:
+            has, values, plausible = self._literals(f"={v}" if "{{" in v else v)
+            if not has:
+                continue
+            spans.append((s, e))
+            if not any(rs < e and s < re_ for rs, re_ in ruled):
+                header = key if key.lower() in SECRET_HEADERS else None
+                self.secrets.append(WorkflowSecret(
+                    node=self.node, parameter=path, header=header, values=tuple(values),
+                    plausible=plausible))
+        return spans
+
+    def _hidden(self, value: str) -> list[tuple[int, int]]:
+        spans: list[tuple[int, int]] = []
+        for h in self.hidden:
+            start = value.find(h)
+            while start >= 0:
+                spans.append((start, start + len(h)))
+                start = value.find(h, start + 1)
+        return spans
+
     def text(self, value: str, path: str = "") -> str:
-        """Any other string: each built-in rule match and secret-named query value masked,
-        and recorded as a literal secret (the secrets scanner reads the masked view)."""
+        """Any other string: each built-in rule match, secret-named query value and value
+        under a secret-named key or auth header masked, and recorded as a literal secret (the
+        secrets scanner reads the masked view); a webhook id masked."""
         spans: list[tuple[int, int]] = []
         found: list[str] = []
         for m in QUERY_RE.finditer(value):
@@ -302,12 +356,14 @@ class _Redactor:
             while start >= 0 and m.raw:
                 spans.append((start, start + len(m.raw)))
                 start = value.find(m.raw, start + 1)
+        if spans:
+            values = tuple(dict.fromkeys(v for v in found if v))
+            self.secrets.append(WorkflowSecret(
+                node=self.node, parameter=path, header=None, values=values,
+                plausible=any(self.tools.plausible(v) for v in values)))
+        spans += self._inner(value, path, spans) + self._hidden(value)
         if not spans:
             return value
-        values = tuple(dict.fromkeys(v for v in found if v))
-        self.secrets.append(WorkflowSecret(
-            node=self.node, parameter=path, header=None, values=values,
-            plausible=any(self.tools.plausible(v) for v in values)))
         out, pos = [], 0
         for s, e in sorted(spans):
             if e <= pos:
@@ -450,6 +506,11 @@ def _parse(data: bytes) -> Workflow | None:
         raise WorkflowError(f"more than {MAX_NODES:,} nodes")
     connections = _connections(raw_conns)
     tools = _SecretTools()
+    # Webhook ids are the URL a webhook answers on (its path by default): never shown.
+    hidden = tuple(sorted({n["webhookId"] for n in raw_nodes
+                           if isinstance(n, dict) and isinstance(n.get("webhookId"), str)
+                           and len(n["webhookId"].strip()) >= MIN_HIDDEN_CHARS},
+                          key=len, reverse=True))
     secrets: list[WorkflowSecret] = []
     nodes: list[Node] = []
     seen: set[str] = set()
@@ -477,7 +538,7 @@ def _parse(data: bytes) -> Workflow | None:
         type_ = raw["type"]
         disabled = raw.get("disabled") is True
         links = connections.get(name, ())
-        redactor = _Redactor(node=name, secrets=secrets, tools=tools)
+        redactor = _Redactor(node=name, secrets=secrets, tools=tools, hidden=hidden)
         # The credentials' names as the view shows them: masked where a secret rule matches.
         shown = {str(k): redactor.text(v["name"], f"credentials.{k}") for k, v in creds.items()}
         code = _code(type_, params)
