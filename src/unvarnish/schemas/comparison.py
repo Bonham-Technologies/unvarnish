@@ -113,6 +113,10 @@ class RiskRow(BaseModel):
     test_functions: int | None = None
     assertion_free_tests: int | None = None
     skipped_tests: int | None = None
+    # Scanner findings per severity after the reviewer's triage, model and business-context
+    # findings left out: the "review first" order (UNVAR-233). None in a comparison written
+    # before it.
+    scanner_findings_by_severity: dict[str, int] | None = None
 
 
 class AbstractRequirement(BaseModel):

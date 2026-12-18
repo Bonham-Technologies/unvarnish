@@ -4873,3 +4873,49 @@ buried.
   the user config, so a runner cannot put them there; the script writes the backend and one
   price after `init`, as `scripts/smoke.sh` does. *Cost if wrong:* none for the script; the
   shadowing itself is a known issue.
+
+## A portfolio of tools: `add --from-dir`, `run --no-model`, review first (UNVAR-233)
+
+- **What counts as a repo.** A child of the folder whose `.git` exists, a directory or a file
+  (a linked worktree or a submodule checkout), is added as `add --repo` adds a local repo, with
+  its git directory made real in the copy; any other folder is added as `--files`. This is the
+  check `add --repo` already makes. *Cost if wrong:* a bare repository, or a folder whose
+  `.git` is further up, is added as loose files; remove it and add it with `--repo`.
+- **A folder's tool name.** Accents folded to ASCII, lower case, every run of other characters
+  one `-`, no leading or trailing `-` or `_`, cut to 64 characters: the existing tool-name
+  rule. A name left empty (`!!!`, a name in a non-Latin script) is skipped and reported.
+  *Cost if wrong:* such a folder is added by hand under a name the consultant picks.
+- **A name already registered is skipped, a clash in the same folder is renamed.** Folders
+  are taken in name order; one whose tool name is already in `engagement.yaml` is skipped,
+  so rerunning `add --from-dir` after the client hands over one more repo adds only that one.
+  Two folders that come to the same name in one command: the later gets `-2`, `-3` and the
+  line says it was renamed to avoid a clash. *Cost if wrong:* a different folder whose name
+  maps to an existing tool's is skipped rather than added; the skip line names it.
+- **What is skipped.** Hidden entries (a leading `.`), symlinks (a link in the client's
+  folder could otherwise copy any folder on the consultant's machine, `~/.ssh` or another
+  client's checkout, into the engagement and on to a model), plain files, a folder that is
+  or holds the engagement (copying it would copy the copy), and the cases above. Pointing
+  `--from-dir` at the engagement folder itself, or inside its `tools/`, exits 2. A folder
+  that cannot be added (a repo with no commits, a file it cannot read) is reported, the
+  others are added, and the command exits 1.
+  *Cost if wrong:* a tool kept in a hidden or symlinked folder is added by hand.
+- **`--no-model` reuses the path of an engagement with no model.** It clears the model for
+  every phase for that one command (never saved, like `--model`), so `extract`,
+  `rollup_modules`, `rollup_tool` and `verify` skip as they do when none is configured, and
+  `render` writes the documents without model-written prose. `compare --no-model` does the
+  same for `compare`, `render_comparison` and `render_brief`, since their prose calls a model
+  and the review-first order is read in `comparison.md`. `run --no-model --dry-run` shows no
+  estimate rows, and `--no-model` with `--model` exits 2. *Cost if wrong:* on a tool that
+  already had its model review, `run --no-model` re-renders its documents without the prose
+  (its model findings stay) until a plain `run` re-renders them, from the response cache.
+- **The review-first order counts scanner findings only.** Each tool's scanner findings after
+  the reviewer's triage (dismissals and severity overrides apply), model findings and the
+  business-context findings left out, so a tool keeps its place once its model review runs.
+  Tools are sorted by critical, then high, medium and low counts, compared in that order;
+  info is not counted; ties go by tool name. *Cost if wrong:* one critical outranks any number
+  of highs; the table shows every count, so the consultant can pick another order.
+- **The counts stay out of the prose request.** `RiskRow` gains
+  `scanner_findings_by_severity` (`RISK_ROW_VERSION` bumped, so the next `compare` recomputes
+  the risk table), but the "Tools reviewed" prose facts leave it out, so that request is the
+  one it was and the response cache answers it. A comparison written before the field says
+  to run `compare` again in place of the table. *Cost if wrong:* none known.

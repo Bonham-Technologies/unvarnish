@@ -103,6 +103,27 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
     return [{"label": label, "cells": values} for label, values in measures]
 
 
+REVIEW_FIRST_SEVERITIES = ("critical", "high", "medium", "low")
+
+
+def review_first_rows(cmp: Comparison) -> list[dict] | None:
+    """The review-first order (UNVAR-233): the tools by their scanner findings, most critical
+    first, then high, medium and low, ties by tool name; info findings and model findings do
+    not count. None for a comparison written before the counts existed."""
+    if any(r.scanner_findings_by_severity is None for r in cmp.risk_table):
+        return None
+
+    def counts(r: RiskRow) -> list[int]:
+        by_sev = r.scanner_findings_by_severity or {}
+        return [by_sev.get(sev, 0) for sev in REVIEW_FIRST_SEVERITIES]
+
+    ranked = sorted(cmp.risk_table, key=lambda r: ([-n for n in counts(r)], r.tool))
+    return [{"order": n, "tool": r.tool,
+             **dict(zip(REVIEW_FIRST_SEVERITIES, counts(r), strict=True)),
+             "model_analysed": r.model_analysed}
+            for n, r in enumerate(ranked, start=1)]
+
+
 def shared_code_rows(cmp: Comparison) -> list[dict]:
     """The shared-code table (UNVAR-136), the pairs sharing the most first; pairs scanned
     with different thresholds last."""
@@ -154,7 +175,10 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
     tools_reviewed: dict = {
         "client": eng.config.client,
         "tools": [s.model_dump() for s in cmp.summaries],
-        "risk": [r.model_dump() for r in cmp.risk_table],
+        # The review-first counts stay out, so the prose request is the one it was before
+        # them and the response cache still answers it (UNVAR-233).
+        "risk": [r.model_dump(exclude={"scanner_findings_by_severity"})
+                 for r in cmp.risk_table],
     }
     if contexts:  # facts only, and only when recorded: the payload is otherwise as before
         tools_reviewed["business_context"] = {
@@ -181,6 +205,7 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
         "analysis_mode": analysis_mode, "prose_facts": prose_facts,
         "trends": tool_trends(eng, cmp.tools),
         "shared_code_rows": shared_code_rows(cmp),
+        "review_first": review_first_rows(cmp),
         # The business context (UNVAR-135), from comparison.json: Owner, Users and
         # Criticality columns when any tool has one, and the status and notes below them.
         "context_columns": any(c.owner or c.team or c.users is not None or c.criticality
