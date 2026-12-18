@@ -4875,10 +4875,11 @@ buried.
   maps to an existing tool's is skipped rather than added; the skip line names it.
 - **What is skipped.** Hidden entries (a leading `.`), symlinks (a link in the client's
   folder could otherwise copy any folder on the consultant's machine, `~/.ssh` or another
-  client's checkout, into the engagement and on to a model), plain files, a folder that is or holds
-  the engagement (copying it would copy the copy), and the cases above. Pointing `--from-dir`
-  at the engagement folder itself, or inside its `tools/`, exits 2. A folder that cannot be
-  added (a repo with no commits) is reported, the others are added, and the command exits 1.
+  client's checkout, into the engagement and on to a model), plain files, a folder that is
+  or holds the engagement (copying it would copy the copy), and the cases above. Pointing
+  `--from-dir` at the engagement folder itself, or inside its `tools/`, exits 2. A folder
+  that cannot be added (a repo with no commits, a file it cannot read) is reported, the
+  others are added, and the command exits 1.
   *Cost if wrong:* a tool kept in a hidden or symlinked folder is added by hand.
 - **`--no-model` reuses the path of an engagement with no model.** It clears the model for
   every phase for that one command (never saved, like `--model`), so `extract`,

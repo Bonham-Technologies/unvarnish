@@ -216,6 +216,34 @@ def test_from_dir_reports_a_folder_that_cannot_be_added_and_adds_the_rest(tmp_pa
     assert not (eng / "tools" / ".staging-unborn").exists()
 
 
+def test_from_dir_reports_a_folder_that_cannot_be_read_and_adds_the_rest(tmp_path, monkeypatch):
+    """A copy that fails on the file system (an unreadable file, a socket in the folder) costs
+    that folder, not the folders after it: reported, the rest added, exit 1."""
+    import shutil
+
+    from unvarnish.phases import ingest
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    for name in ("a-tool", "b-tool", "c-tool"):
+        (portfolio / name).mkdir(parents=True)
+        (portfolio / name / "x.py").write_text("x = 1\n", encoding="utf-8")
+    real = shutil.copytree
+
+    def copytree(src, dst, *args, **kwargs):
+        if Path(src).name == "b-tool":
+            raise shutil.Error([(str(src), str(dst), "Permission denied")])
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(ingest.shutil, "copytree", copytree)
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                      env={"COLUMNS": "200"})
+    assert r.exit_code == 1, r.output
+    assert Engagement.load(eng).tool_names() == ["a-tool", "c-tool"]
+    assert re.search(r"b-tool.*Permission denied", r.output)
+    assert re.search(r"Added 2 tools, .*1 failed", r.output)
+    assert not (eng / "tools" / ".staging-b-tool").exists()
+
+
 @pytest.mark.parametrize("args", [
     ["x", "--from-dir", "{p}"],
     ["--from-dir", "{p}", "--repo", "{p}"],

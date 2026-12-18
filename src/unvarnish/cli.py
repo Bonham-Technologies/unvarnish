@@ -314,7 +314,8 @@ def _add_from_dir(eng: Engagement, src: Path, *, link: bool) -> None:
         assert plan.name is not None and plan.kind is not None
         try:
             meta = ingest_tool(eng, plan.name, str(plan.folder), plan.kind)
-        except (IngestError, ValueError) as exc:
+        # OSError: a copy the file system refused (an unreadable file) costs this folder only
+        except (IngestError, ValueError, OSError) as exc:
             failed += 1
             err_console.print(f"[red]error:[/red] {folder}: {escape(str(exc))}", soft_wrap=True,
                               highlight=False)
