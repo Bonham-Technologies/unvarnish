@@ -797,6 +797,30 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
   SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
   `a \[b\](c)`. The documents render it as written.
+- [UNVAR-236] Imported SARIF text still shows these values. In messages, rule descriptions
+  and names, and suppression justifications, a value is masked only when a secret rule
+  recognises it, it follows "bearer" (and is at least 8 of the characters `A-Za-z0-9._~+/=-`,
+  not a letters-only word under 20 characters), or it follows a secret-named key (one
+  ending in `api_key`, `secret`, `password`, `passwd`, `pwd`, `auth_token`, `access_token`,
+  `token`, `access_key` or `secret_key`) and `=`, `:`, `=>`, `==` or `:=`, or, for an
+  upper-case key or a `--flag`, a space. So a value after another name
+  (`credential=`, `pass=`, `private_key=`, `Authorization: Basic ...`), a short or
+  letters-only bearer token (`Bearer abc123`, `Bearer abcdefghij`), after a lower-case key
+  and a space (`password hunter2`), or past the first word of an unquoted value with spaces
+  (`password=two words` keeps `words`) still shows. So does a quoted value with an
+  apostrophe and a space in it (`'it's me'` keeps `me'`), a key wrapped in Markdown
+  (`` `password`: value ``, `**password**: value`), `bearer:` or a quoted bearer token, the
+  part of a bearer token after a character outside its set, and a key with a hidden
+  character before its separator (hidden characters are escaped first). The other way, prose
+  is sometimes masked: after an upper-case secret word and a space the rest of the line goes
+  (`The SECRET_KEY setting must not be hardcoded` keeps `The SECRET_KEY`), after a
+  secret word and a colon one word goes (`JWT token: missing expiry check`), and
+  `PWD=/home/user/app` is masked. The rule id, file, line and excerpt still say what the
+  finding is. Rule ids, tool names and versions are
+  redacted only by the secret rules before they are cut to their character sets, so a rule id
+  `password:hunter2` shows whole and `password=hunter2` shows as `password_hunter2`. The
+  source line beside an imported result is read from the tool's own copy and redacted as
+  `sast` excerpts are (UNVAR-198, above).
 - [UNVAR-178] The scan's inputs hash reads at most 256 MiB of SARIF per tool; past that, a
   file counts by its name, size and modification time, so an edit that keeps both is missed
   until `run --phase scan --force`. The config mirror itself always compares the bytes.

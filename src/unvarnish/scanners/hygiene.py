@@ -74,10 +74,16 @@ def _mask_bearer(m: re.Match[str]) -> str:
     return m.group(1) + BEARER_MASK
 
 
+def mask_bearer_tokens(text: str) -> str:
+    """`text` with each bearer token shown as `…[redacted]`, prose after "bearer" kept
+    (UNVAR-202); also used for imported SARIF text (UNVAR-236)."""
+    return BEARER_RE.sub(_mask_bearer, text)
+
+
 def _excerpt(text: str) -> str:
     """A stored excerpt: redacted as a scanner excerpt is, bearer tokens masked, then cut
     (UNVAR-198, UNVAR-202). A TODO line can hold the credential it asks to rotate."""
-    return BEARER_RE.sub(_mask_bearer, redact_text(text.strip()))[:EXCERPT_CHARS]
+    return mask_bearer_tokens(redact_text(text.strip()))[:EXCERPT_CHARS]
 
 
 def todo_lines(text: str) -> list[tuple[int, str]]:
