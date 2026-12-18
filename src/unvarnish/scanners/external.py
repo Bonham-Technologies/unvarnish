@@ -33,7 +33,8 @@ from urllib.parse import unquote
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span, plain_text
-from unvarnish.scanners.secrets import MAX_SCAN_BYTES, redact_text
+from unvarnish.scanners.hygiene import mask_bearer_tokens
+from unvarnish.scanners.secrets import MAX_SCAN_BYTES, mask_named_values, redact_text
 from unvarnish.schemas.finding import (
     SEVERITY_ORDER,
     Category,
@@ -114,13 +115,16 @@ def _head(value: str) -> str:
 def clean(value: object, cap: int) -> str:
     """An untrusted string as one line of plain text: surrogates replaced, whitespace
     collapsed, hidden and control characters shown as [U+XXXX], secrets redacted, capped.
-    Anything but a string is empty."""
+    Anything but a string is empty. A scanner's message often quotes the value it flags
+    (`password=...`, Bandit's `Possible hardcoded password: '...'`) where no rule fires, so
+    bearer tokens and every secret-named value are masked too, on every line (UNVAR-236);
+    bearer first, so `token: Bearer x` loses the token, not only the word "Bearer"."""
     if not isinstance(value, str):
         return ""
     text = SURROGATE_RE.sub("\ufffd", _head(value))
     text = escape_hidden(" ".join(text.split()), at_start=False)
     text = CONTROL_RE.sub(lambda m: f"[U+{ord(m.group()):04X}]", text)
-    return redact_text(text)[:cap]
+    return mask_named_values(mask_bearer_tokens(redact_text(text)))[:cap]
 
 
 def span(value: object, cap: int) -> str:
