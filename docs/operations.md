@@ -234,7 +234,7 @@ by `add`.
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | done with recorded failures (`run`, `compare`, `ask`); a conversion failed (`export`); `cost --json` on an unreadable ledger |
+| 1 | done with recorded failures (`run`, `compare`, `ask`); a conversion failed (`export`); `cost --json` on an unreadable ledger; a folder `add --from-dir` could not add (the others are added) |
 | 2 | usage or configuration error: a bad flag, `engagement.yaml` or override, an unknown or missing tool, the engagement lock held, a backend misconfigured or unreachable, `run --json` without `--dry-run` |
 | 3 | stopped at the budget cap (`run`, `compare`, `ask`); rerun to resume |
 | 130 | interrupted (Ctrl-C) |
@@ -242,6 +242,45 @@ by `add`.
 Plain `cost` on an unreadable ledger still prints the error and exits 0, as it always has.
 `examples/one-repo.sh` exits 2 for a usage error at any step, else the run's code when it is
 not 0, else the export's.
+
+## Portfolio triage (review first)
+
+A consultant who arrives to dozens of internally built tools can add them all, scan them all
+without a model call, and spend the model review on the tools the scanners rank first
+(UNVAR-233). `add --from-dir` reads local folders only; `run --no-model` sends nothing to a
+model, and reaches the network only where a plain run would (grammars, advisories).
+
+1. `unvarnish add --from-dir DIR` registers every entry of `DIR` in name order:
+   - a git repo, one whose `.git` is a directory or a file (a linked worktree or a submodule
+     checkout), is added like `add NAME --repo PATH`, with its own copy of the git directory;
+   - any other folder is added like `add NAME --files DIR`;
+   - with `--link`, each is recorded in place instead of copied. `--branch` does not apply.
+
+   The tool name is the folder's name made to fit the rule (lowercase letters, digits, `-`
+   and `_`, up to 64 characters): accents folded, other characters to `-`, `Expense Bot`
+   becomes `expense-bot`. Each line says what happened: `Added expense-bot (repo) ...,
+   renamed from 'Expense Bot' to fit the tool-name rule`; `renamed ... to avoid a clash with
+   another folder` when two folders come to one name (the later gets `-2`); `Skipped NAME:
+   hidden`, `not a folder`, `already registered`, `no usable tool name` or `holds this
+   engagement`. A rerun adds only the folders not yet registered. A folder that cannot be added
+   (a repo with no commits) is an error line; the rest are added and the command exits 1.
+   `DIR` may not be the engagement folder or inside its `tools/` (exit 2).
+2. `unvarnish run --no-model` runs `inventory`, `git`, `scan`, `split` and `render` for every
+   tool, even when a model is configured: `extract`, `rollup_modules`, `rollup_tool` and
+   `verify` are skipped as with no model, and `findings.md` holds the scanner findings with no
+   model-written text. The configured model is never changed on disk. `--dry-run` shows what
+   would run, with no estimate rows; `--model` with `--no-model` exits 2.
+3. `unvarnish compare --no-model` writes `comparison/comparison.md` and `brief.md` without a
+   model call. Under "4. Risk comparison", **Review first (scanner findings only)** lists the
+   tools in order: most critical scanner findings first, then high, medium and low compared in
+   turn, ties by tool name. Model findings, info findings and business-context findings do not
+   count, and the reviewer's triage (dismissals, severity overrides) applies.
+4. Review the top of the order with the model: `unvarnish run --dry-run --json TOOL...` for
+   the quote, then `unvarnish run TOOL...`, then `unvarnish compare` for the full comparison.
+
+`run --no-model` on a tool that already had its model review re-renders its documents without
+the prose (its model findings stay) until a plain `run` re-renders them from the response
+cache, so run it on the new tools only.
 
 ## JSON outputs (schema v1)
 

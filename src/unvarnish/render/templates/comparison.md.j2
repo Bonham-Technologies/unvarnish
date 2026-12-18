@@ -83,6 +83,20 @@ No capability matrix{% if cmp.skipped_reason %} ({{ cmp.skipped_reason }}){% end
 | {{ m.label }} | {% for v in m.cells %}{{ v }} | {% endfor %}{{ "" }}
 {% endfor %}
 
+### Review first (scanner findings only)
+
+{% if review_first is none %}
+Not in this comparison: run `unvarnish compare` again to add it.
+{% else %}
+The order in which to spend the model review, from scanner findings only: the most critical findings first, then high, medium and low; ties go by tool name. Model findings and info findings do not count, so a tool keeps its place when its model review runs. Review the top tools with `unvarnish run <tool>`.
+
+| Order | Tool | Critical | High | Medium | Low | Model analysis |
+|---:|---|---:|---:|---:|---:|---|
+{% for r in review_first %}
+| {{ r.order }} | {{ r.tool | code_span | cell }} | {{ r.critical }} | {{ r.high }} | {{ r.medium }} | {{ r.low }} | {{ "yes" if r.model_analysed else "**no**" }} |
+{% endfor %}
+{% endif %}
+
 ### Shared code
 
 {% if cmp.shared_code is none %}

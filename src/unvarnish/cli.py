@@ -87,7 +87,7 @@ from unvarnish.phases.compare import (
     stale_comparison_docs,
     stale_comparison_warning,
 )
-from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta
+from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta, plan_from_dir
 from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.cwe import NO_CWE, rule_cwe
@@ -225,23 +225,29 @@ EngagementOption = typer.Option(
 @app.command(context_settings={"allow_extra_args": True})
 def add(
     ctx: typer.Context,
-    name: str = typer.Argument(..., help="Tool name: lowercase, digits, - and _."),
+    name: str | None = typer.Argument(None, help="Tool name: lowercase, digits, - and _."),
     repo: str | None = typer.Option(None, "--repo", help="Git URL or local repo path."),
     files: Path | None = typer.Option(None, "--files", help="Directory of loose files."),
+    from_dir: Path | None = typer.Option(
+        None, "--from-dir",
+        help="Add every git repo and folder in this directory, each under a tool name made "
+             "from its folder name; no NAME. Offline."),
     branch: str | None = typer.Option(None, "--branch", help="Branch to check out."),
     link: bool = typer.Option(
         False, "--link",
-        help="Record the local path instead of copying it; use with --repo or --files.",
+        help="Record the local path instead of copying it; use with --repo or --files, or "
+             "with --from-dir for each folder.",
     ),
     engagement: Path | None = EngagementOption,
 ) -> None:
-    """Register a tool and ingest its source."""
+    """Register a tool and ingest its source, or every tool in a folder (--from-dir)."""
     if ctx.args:  # `add z --link PATH`: --link is a flag, so PATH lands here (UNVAR-86)
         extra = " ".join(ctx.args)
         if link and repo is None and files is None:
             err_console.print(
                 f"[red]error:[/red] --link takes no path; name the source with --repo or "
-                f"--files: unvarnish add {escape(name)} --link --repo PATH (or --files DIR)",
+                f"--files: unvarnish add {escape(name or 'NAME')} --link --repo PATH "
+                "(or --files DIR)",
                 soft_wrap=True, highlight=False)
         else:
             err_console.print(
@@ -249,6 +255,19 @@ def add(
                 f"{escape(extra)}" + ("" if repo is not None or files is not None else
                                       "; name the source with --repo URL|PATH or --files DIR"),
                 soft_wrap=True, highlight=False)
+        raise typer.Exit(code=2)
+    if from_dir is not None:
+        if name is not None or repo is not None or files is not None or branch is not None:
+            err_console.print("[red]error:[/red] --from-dir takes no NAME, --repo, --files or "
+                              "--branch: each folder's name becomes its tool's name",
+                              soft_wrap=True, highlight=False)
+            raise typer.Exit(code=2)
+        _add_from_dir(_load_engagement(engagement), from_dir, link=link)
+        return
+    if name is None:
+        err_console.print("[red]error:[/red] name the tool: unvarnish add NAME --repo URL|PATH "
+                          "(or --files DIR), or add a folder of tools with --from-dir DIR",
+                          soft_wrap=True, highlight=False)
         raise typer.Exit(code=2)
     if (repo is None) == (files is None):
         err_console.print("[red]error:[/red] pass exactly one of --repo or --files")
@@ -266,6 +285,60 @@ def add(
     console.print(f"Added [bold]{escape(name)}[/bold] ({kind}) at {escape(str(where))}")
     if meta.commit:
         console.print(f"  commit {meta.commit[:12]} on {meta.branch}")
+
+
+def _add_from_dir(eng: Engagement, src: Path, *, link: bool) -> None:
+    """`add --from-dir` (UNVAR-233): every repo and folder in `src`, one line each for what was
+    added, renamed, skipped or could not be added, then a total. Exit 1 when a folder could not
+    be added (the others are), 2 when `src` is not a folder or is the engagement's own."""
+    if not src.is_dir():
+        err_console.print(f"[red]error:[/red] {escape(str(src.resolve()))} "
+                          f"{'is not a folder' if src.exists() else 'does not exist'}",
+                          soft_wrap=True, highlight=False)
+        raise typer.Exit(code=2)
+    resolved = src.resolve()
+    if resolved == eng.root.resolve() or resolved.is_relative_to(eng.tools_dir.resolve()):
+        err_console.print(f"[red]error:[/red] {escape(str(resolved))} is this engagement's own "
+                          "folder; name the folder that holds the client's tools",
+                          soft_wrap=True, highlight=False)
+        raise typer.Exit(code=2)
+    plans = plan_from_dir(src, eng.tool_names(), eng.root, link=link)
+    added = renamed = skipped = failed = 0
+    for plan in plans:
+        folder = escape(plan.folder.name)
+        if plan.skip is not None:
+            skipped += 1
+            console.print(f"Skipped {folder}: {escape(plan.skip)}", soft_wrap=True,
+                          highlight=False)
+            continue
+        assert plan.name is not None and plan.kind is not None
+        try:
+            meta = ingest_tool(eng, plan.name, str(plan.folder), plan.kind)
+        except (IngestError, ValueError) as exc:
+            failed += 1
+            err_console.print(f"[red]error:[/red] {folder}: {escape(str(exc))}", soft_wrap=True,
+                              highlight=False)
+            continue
+        added += 1
+        where = meta.source_path if plan.kind == "link" else f"tools/{plan.name}/source"
+        line = f"Added {escape(plan.name)} ({plan.kind}) at {escape(str(where))}"
+        if plan.renamed:
+            renamed += 1
+            line += f", renamed from '{folder}' {plan.renamed}"
+        console.print(line, soft_wrap=True, highlight=False)
+    total = f"Added {plural(added, 'tool')}"
+    if renamed:
+        total += f" ({renamed} renamed)"
+    total += f", skipped {skipped}"
+    if failed:
+        total += f", {failed} failed"
+    console.print(total + ".", highlight=False)
+    if added:
+        console.print("Next: [cyan]unvarnish run --no-model[/cyan] for the scanners on every "
+                      "tool, then [cyan]unvarnish compare --no-model[/cyan] for the review-first "
+                      "order in comparison/comparison.md.", soft_wrap=True)
+    if failed:
+        raise typer.Exit(code=1)
 
 
 def _shown(text: str) -> str:
@@ -437,6 +510,12 @@ def _lower(value: str | list[str] | None) -> str | list[str] | None:
     return [v.lower() for v in value]
 
 
+NoModelOption = typer.Option(
+    False, "--no-model",
+    help="Deterministic phases only: no model is called, even with one configured. Model "
+         "phases are skipped and documents carry no model-written text.")
+
+
 @app.command()
 def run(
     tools: list[str] | None = typer.Argument(None, help="Tools to run (default: all)."),
@@ -461,6 +540,7 @@ def run(
         None, "--baseline",
         help="A previous review to compare with: its engagement folder, a tool folder, or a "
              "findings artifact. findings.md gains a 'Since the previous review' section."),
+    no_model: bool = NoModelOption,
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Debug detail on the console."),
     engagement: Path | None = EngagementOption,
 ) -> None:
@@ -470,9 +550,15 @@ def run(
         err_console.print("[red]error:[/red] --json goes with --dry-run; for what a run spent, "
                           "use [cyan]unvarnish cost --json[/cyan]", soft_wrap=True)
         raise typer.Exit(code=2)
+    if no_model and model:
+        err_console.print("[red]error:[/red] --no-model and --model contradict each other; "
+                          "pass one", soft_wrap=True)
+        raise typer.Exit(code=2)
     if not dry_run:  # an outcome left from an earlier run must not pass for this one's
         _forget_last_run(eng)
     _apply_flag_overrides(eng, model or [], max_tokens)
+    if no_model:
+        _drop_models(eng)
     names = _select_tools(eng, tools)
     missing = _report_missing_tools(eng, names)
     names = [n for n in names if n not in missing]
@@ -486,7 +572,8 @@ def run(
         if problems := keychain_problems(eng.config):
             _print_errors(problems)
             raise typer.Exit(code=2)
-        would_run, estimates = _dry_run_plan(eng, names, runner, phase=phase, force=force)
+        would_run, estimates = _dry_run_plan(eng, names, runner, phase=phase, force=force,
+                                             estimate=not no_model)
         if as_json:
             report = estimate_report(estimates, would_run=would_run,
                                      max_tokens=eng.config.budget.max_tokens)
@@ -536,11 +623,25 @@ def _apply_flag_overrides(eng: Engagement, models: list[str], max_tokens: int | 
     eng.config = config
 
 
+def _drop_models(eng: Engagement) -> None:
+    """`--no-model` (UNVAR-233): no model for any phase, for this command only, so every
+    model phase takes the path it takes when none is configured (skipped, no call) and the
+    rest run as usual. Never saved, like `--model`."""
+    data = eng.config.model_dump(mode="json")
+    data["models"].update(default=None, phases={}, refusal_fallback=None)
+    if eng.file_config is None:
+        eng.file_config = eng.config
+    eng.config = EngagementConfig.model_validate(data)
+    err_console.print("--no-model: deterministic phases only; no model is called.",
+                      highlight=False)
+
+
 def _dry_run_plan(eng: Engagement, names: list[str], runner: PhaseRunner, *,
-                  phase: str | None, force: bool) -> tuple[dict[str, list[str]],
-                                                         list[PhaseEstimate]]:
+                  phase: str | None, force: bool, estimate: bool = True
+                  ) -> tuple[dict[str, list[str]], list[PhaseEstimate]]:
     """The phases a run would start for each tool, and each model phase's estimate: the
-    figures the dry run's table and its JSON both show."""
+    figures the dry run's table and its JSON both show. `estimate` False (`--no-model`): no
+    estimate, since no model phase will call one."""
     tracker = BudgetTracker(eng.config.budget.max_tokens)
     would_run: dict[str, list[str]] = {}
     estimates: list[PhaseEstimate] = []
@@ -552,6 +653,8 @@ def _dry_run_plan(eng: Engagement, names: list[str], runner: PhaseRunner, *,
             err_console.print(f"[red]error:[/red] {escape(str(exc))}")
             raise typer.Exit(code=2) from exc
         would_run[name] = [p.name for p in planned]
+        if not estimate:
+            continue
         for p_name, est in estimate_plan(ctx, would_run[name]).items():
             ref = resolve_model_ref(eng.config, p_name)
             usage, note = est if est is not None else (None,
@@ -812,12 +915,15 @@ def _report_missing_summary(missing: list[str], *, ran: bool) -> None:
 @app.command()
 def compare(
     force: bool = typer.Option(False, "--force", help="Rerun even if fresh."),
+    no_model: bool = NoModelOption,
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Debug detail on the console."),
     engagement: Path | None = EngagementOption,
 ) -> None:
     """Compare every analysed tool: capability matrix, integration map, risk table, proposal."""
     eng = _load_engagement(engagement)
     _select_tools(eng, None)  # exits 2 when the engagement has no tools
+    if no_model:
+        _drop_models(eng)
     with _engagement_lock(eng, "compare"):
         _compare(eng, force=force, verbose=verbose)
 

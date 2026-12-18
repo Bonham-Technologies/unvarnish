@@ -83,6 +83,27 @@ phase. On a follow-up engagement, `unvarnish run --baseline ../acme-2026-04` com
 previous review (see [Follow-up reviews](#follow-up-reviews)). `unvarnish scanners list` shows scanners and their thresholds, which you can change under
 `scanners:` in `engagement.yaml`.
 
+## Many tools at once
+
+When the client hands over dozens of internally built tools, triage them with the scanners
+before spending on the model review:
+
+    unvarnish add --from-dir ~/client/tools    # every git repo and folder in it, offline
+    unvarnish run --no-model                    # scanners only, even with a model configured
+    unvarnish compare --no-model                # comparison/comparison.md, no model call
+    unvarnish run billing-sync expense-bot      # the model review, on the top of the order
+    unvarnish compare
+
+`add --from-dir` adds each git repo (a worktree or submodule checkout too) like `--repo` and
+each other folder like `--files`, under a tool name made from the folder's name, and prints
+what it renamed (to fit the tool-name rule or to avoid a clash) and what it skipped (hidden
+folders, plain files, names already registered). Rerun it to add folders that arrived later;
+`--link` records the paths instead of copying. `--no-model` runs the deterministic phases only:
+model phases are skipped and the documents carry no model-written text. In
+`comparison/comparison.md`, "Review first (scanner findings only)" under the risk comparison
+orders the tools by their scanner findings, most critical first, then high, medium and low.
+See `docs/operations.md`, "Portfolio triage".
+
 ## Scanners
 
 Deterministic, no model needed; options live under `scanners:` in `engagement.yaml`
@@ -368,7 +389,7 @@ Writes `comparison/comparison.json` and `comparison/comparison.md`: one paragrap
 capability matrix (one model call groups every tool's capabilities into cross-tool rows;
 anything it cannot group stays as its own row), an integration and data map (pure join of the
 tools' stores and external systems), a risk comparison table (pure join of the per-tool
-numbers), a shared-code table (lines each pair of tools has in common and their share of the
+numbers) with a review-first order of the tools by their scanner findings, a shared-code table (lines each pair of tools has in common and their share of the
 smaller tool, a pure join of the `duplication` scanner's hash sets), and, for two or more
 model-analysed tools, a consolidation proposal (one model call).
 Tools that were run without a model appear in the risk table and are flagged. With one tool the

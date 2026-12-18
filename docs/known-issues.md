@@ -4,6 +4,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-233] `run --no-model` on a tool that already had its model review re-renders its
+  documents without model-written prose (its model findings stay); a plain `run` afterwards
+  re-renders them with the prose from the response cache.
 - [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
   Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
   MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex

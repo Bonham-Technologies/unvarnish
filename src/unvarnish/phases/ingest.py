@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
@@ -12,7 +13,7 @@ from pydantic import ValidationError
 
 from unvarnish.analysis.languages import is_dependency_or_build_dir
 from unvarnish.config import ConfigError, read_yaml, validation_problems
-from unvarnish.engagement import TOOL_NAME_RE, Engagement, ToolPaths
+from unvarnish.engagement import TOOL_NAME_MAX, TOOL_NAME_RE, Engagement, ToolPaths, tool_name_from
 from unvarnish.schemas.tool import OriginKind, ToolMeta
 from unvarnish.util.gitcmd import GitError, UntrustedRepoError, git, is_git_repo
 
@@ -47,6 +48,70 @@ def _scrub(text: str, origin: str, display: str) -> str:
         if parts.username:
             text = text.replace(f"{parts.username}:", "***:")
     return text
+
+
+@dataclass(frozen=True)
+class FolderPlan:
+    """What `add --from-dir` does with one entry of the folder (UNVAR-233): add it as `name`
+    with `kind`, or skip it for `skip`. `renamed` says why the name is not the folder's."""
+
+    folder: Path
+    name: str | None = None
+    kind: OriginKind | None = None
+    skip: str | None = None
+    renamed: str | None = None
+
+
+def _free_name(base: str, taken: set[str]) -> str:
+    """`base-2`, `base-3` ... the first not in `taken`, still within the tool-name length."""
+    n = 2
+    while True:
+        suffix = f"-{n}"
+        name = f"{base[:TOOL_NAME_MAX - len(suffix)].rstrip('-_')}{suffix}"
+        if name not in taken:
+            return name
+        n += 1
+
+
+def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *,
+                  link: bool = False) -> list[FolderPlan]:
+    """One plan per entry of `src`, in name order. A folder whose `.git` exists (a directory,
+    or a file: a linked worktree or a submodule) is added like `--repo`, any other folder like
+    `--files`, and every one like `--link` when `link` is set. Skipped: hidden entries, plain
+    files, a folder that is or holds the engagement, one whose name leaves no tool name, and
+    one whose tool name is already registered (so a rerun adds only what is new). Two folders
+    that come to the same name: the later one gets `-2`, `-3` ..."""
+    registered = set(registered)
+    taken: set[str] = set()
+    eng_root = engagement_root.resolve()
+    plans: list[FolderPlan] = []
+    for child in sorted(src.iterdir(), key=lambda p: p.name):
+        if child.name.startswith("."):
+            plans.append(FolderPlan(child, skip="hidden"))
+            continue
+        if not child.is_dir():
+            plans.append(FolderPlan(child, skip="not a folder"))
+            continue
+        resolved = child.resolve()
+        if resolved == eng_root or eng_root.is_relative_to(resolved):
+            plans.append(FolderPlan(child, skip="holds this engagement"))
+            continue
+        name = tool_name_from(child.name)
+        if name is None:
+            plans.append(FolderPlan(child, skip="no usable tool name"))
+            continue
+        if name in registered:
+            note = "" if name == child.name else f" as {name}"
+            plans.append(FolderPlan(child, skip=f"already registered{note}"))
+            continue
+        renamed = None if name == child.name else "to fit the tool-name rule"
+        if name in taken:
+            name = _free_name(name, taken | registered)
+            renamed = "to avoid a clash with another folder"
+        taken.add(name)
+        kind: OriginKind = "link" if link else ("repo" if is_git_repo(child) else "files")
+        plans.append(FolderPlan(child, name=name, kind=kind, renamed=renamed))
+    return plans
 
 
 def ingest_tool(

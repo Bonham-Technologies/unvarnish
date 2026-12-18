@@ -68,6 +68,15 @@ flowchart LR
 | AI tooling indicators | 2 | 2 | 
 | Dependency vulnerabilities | not checked | not checked | 
 
+### Review first (scanner findings only)
+
+The order in which to spend the model review, from scanner findings only: the most critical findings first, then high, medium and low; ties go by tool name. Model findings and info findings do not count, so a tool keeps its place when its model review runs. Review the top tools with `unvarnish run <tool>`.
+
+| Order | Tool | Critical | High | Medium | Low | Model analysis |
+|---:|---|---:|---:|---:|---:|---|
+| 1 | `alpha` | 0 | 5 | 5 | 3 | yes |
+| 2 | `beta` | 0 | 5 | 5 | 3 | yes |
+
 ### Shared code
 
 Lines of code each pair of tools has in common, counted in the smaller tool (fewer lines of code compared): a join of the `duplication` scanner's hashes of runs of identical tokens (normalised lines where a language has no grammar), comments and whitespace ignored. No model is involved, and shared code changes no verdict.

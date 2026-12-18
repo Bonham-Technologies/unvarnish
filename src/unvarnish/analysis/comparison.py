@@ -140,8 +140,8 @@ def integration_map(models: dict[str, ToolModel],
 # Bump whenever risk_row counts something differently, so a stored comparison.json's risk
 # table is recomputed (UNVAR-188: credential-like values count credential matches only;
 # UNVAR-180: test lines and test functions; UNVAR-227: Rust's inline test functions make tests
-# present).
-RISK_ROW_VERSION = "2026-12-16.2"
+# present; UNVAR-233: scanner findings per severity for the review-first order).
+RISK_ROW_VERSION = "2026-12-18.1"
 
 
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
@@ -153,8 +153,7 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
     live = [f for f in census.files if not f.excluded]
     findings = live_findings(tool, scan.findings,
                              model_findings.findings if model_findings else [], triage, extra)
-    by_sev = {sev.value: n for sev in Severity
-              if (n := sum(1 for f in findings if f.severity == sev))}
+    by_sev = _by_severity(findings)
     scan_live = without_dismissed(scan.findings, triage)  # the reviewer's dismissals (UNVAR-132)
     # credential matches only, not the suppression-file finding (UNVAR-188)
     secrets_current, secrets_history = credential_counts(scan_live)
@@ -183,7 +182,14 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         test_functions=quality.functions if quality else None,
         assertion_free_tests=quality.assertion_free if quality else None,
         skipped_tests=quality.skipped if quality else None,
+        scanner_findings_by_severity=_by_severity(live_findings(tool, scan.findings, [],
+                                                                triage)),
     )
+
+
+def _by_severity(findings: Sequence[Finding]) -> dict[str, int]:
+    return {sev.value: n for sev in Severity
+            if (n := sum(1 for f in findings if f.severity == sev))}
 
 
 def hotspot_count(git: GitStats, scan: ScannerFindings, scan_live: Sequence[Finding]
