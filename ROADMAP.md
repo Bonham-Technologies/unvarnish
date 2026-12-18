@@ -5,46 +5,56 @@ hand from our tracker each week; dates are not promises.
 
 ## Now
 
-- unvarnish.tech moves onto the shared Bonham Technologies design system, and the site
-  names unvarnish.tech as its canonical address everywhere (links, previews, sitemap).
-- The leadership brief never carries a table a model wrote into its summary.
-- Candidate verdicts never propose merging into a tool whose analysis is incomplete, and
-  say when a merge candidate is missing.
-- Dependency inventory fixes: packages whose names start with "http" (httpx, httplib2)
-  are no longer dropped, and pinned requirements with an environment marker or `--hash`
-  keep their version in the SBOM.
+- Data and model files committed with the code (database files, CSV exports, pickles)
+  are reported by their headers and schema names only, never their contents.
 
 ## Next
 
-- CWE identifiers on findings, carried into the documents, CSV and SARIF.
-- Sturdier documents: file names with a backtick or pipe stay in their table cells, the
-  brief's tables get row headers for screen readers, and the low-findings note points to
-  the right file.
-- Hidden-text detection also checks file names for bidirectional overrides and tag
-  characters.
+- One command adds every repository in a folder to an engagement, and a scanners-only
+  pass ranks which tools deserve the model review first.
+- The report says how much of each tool's code a second person reviewed, from the git
+  history alone.
+- A model bake-off: seeded fixture tools with an answer key score any model's findings,
+  with the cost per reviewed tool.
+- Scanner results imported from SARIF that cite a line past the end of the file get a
+  note instead of a silent excerpt.
+- Fewer duplication false alarms: data literals are no longer counted as copied code.
+- unvarnish.tech moves onto the shared Bonham Technologies design system.
 
 ## Recently shipped
 
-- Version 0.1.1, with a release workflow that publishes SHA256SUMS, build attestations
-  and an SBOM.
-- `unvarnish doctor`: before an air-gapped trip, see which offline data is present, how
-  old it is, and what the report won't be able to check. The image and site kit now carry
-  the exploit data.
-- Deployment exposure: each tool's Compose, Dockerfile, Kubernetes and Terraform files are
-  read for how it would really be reachable once deployed.
-- A sensitive-data section in each requirements document: the personal or regulated data
-  a tool's field names suggest it holds, and where that data leaves the tool.
-- A rule-based verdict for each tool in the comparison (keep, fix, replace, retire or
-  merge), with the facts that drove it.
-- `unvarnish model selftest`: find out in minutes whether an on-prem model is good enough
-  for the analysis, before a billed run.
-- Exact resolved versions in the SBOM and dependency inventory, read offline from
-  lockfiles.
-- Credentials in URLs are masked in dependency files, the SBOM, model text and excerpts.
-- `export` warns when the comparison or leadership brief is older than the per-tool
-  results; a damaged exploit-data file costs a note, not the run.
-- A two-page leadership brief across every tool: the portfolio, its top risks and a
-  three-bucket action plan.
-- Optional Opengrep scanning with your own rules, offline; a record of where each tool
-  calls AI services, with four OWASP LLM checks; hidden-text detection for invisible
-  Unicode and bidirectional controls.
+- Each tool's report says what its AI agent setup files let an agent do: permissions,
+  hooks, skills and the commands that start MCP servers.
+- Workflow automations exported from n8n are analysed as tools, node by node.
+- Version 0.2.0.
+- Excel and Word macro files are analysed as tools, from their VBA code.
+- Rust: the sensitive-data scan reads Rust structs and enums, and test quality measures
+  Rust tests.
+- Import results from scanners a client already runs (Trivy, Checkov, CodeQL, Bandit)
+  from SARIF files into the same findings, offline.
+- Test quality: the report says how much each tool's tests really check, not only whether
+  test files exist.
+- One root cause is reported as one finding with its locations, and findings that rest on
+  documentation alone are capped.
+- A reviewer can note a finding as found and accepted without dismissing or re-rating it,
+  and is warned when added evidence cites a missing file or line.
+- Unattended one-repo reviews write a machine-readable estimate and usage record, and the
+  dry run shows the extraction estimate as a range.
+- Secrets are handled more carefully: every secret-named value on a reported line is
+  redacted, private keys in any form are masked, placeholder URL credentials are no longer
+  reported as critical, and repository text is written into reports as code, never as live
+  links.
+- Failed model calls are charged to the budget and the cost ledger.
+- Keys kept in the system keychain work on an install made from the lockfile.
+- Dependency records: npm and yarn alias dependencies are recorded under the real package
+  name, and pnpm and multi-spec values are read correctly.
+- Interpreter caches are reported apart from vendored code.
+- Tool names in engagement.yaml are checked against the tool-name rule when it loads.
+- The comparison leaves out the integration diagram when there is nothing to draw, and
+  small wording slips in the generated documents are fixed.
+- unvarnish.tech: a case study from running Unvarnish on its own code, install and how-to
+  docs built from the repository, its own mark and icons, a branded 404 page, clearer
+  titles and descriptions, and links to the other Bonham Technologies products.
+- Churn hotspots, known-malware dependencies as critical findings, CWE identifiers, CI/CD
+  pipeline checks, dependency trust, copy-paste measurement, Jupyter notebooks and
+  reviewer triage (all in early December).
