@@ -1962,6 +1962,11 @@ def test_each_credential_assignment_shape_is_one_redacted_finding(path, line, ru
     ("settings.py", 'api_key: str = "${API_KEY}"'),
     ("settings.py", 'password: str = "user_password"'),
     ("config.php", "    'password' => 'required|string|min:8|confirmed',"),
+    # Laravel's password strength rules: a regex argument and `required_with`-style names
+    ("Request.php", "'password' => 'required|string|min:8|regex:/[a-z]/|regex:/[0-9]/',"),
+    ("Request.php", "'password' => 'required|min:8|regex:/^(?=.*[A-Z])/',"),
+    ("Request.php",
+     "'password' => 'required_with:password_confirmation|same:password_confirmation|min:6',"),
     ("config.php", "    'api_key' => 'services.stripe.key',"),
     ("config.php", "    'password' => env('DB_PASSWORD', ''),"),
     ("main.go", 'password := os.Getenv("DB_PASSWORD")'),

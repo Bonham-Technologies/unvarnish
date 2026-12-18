@@ -183,11 +183,14 @@ def _plausible_generic_value(raw: str) -> bool:
 
 PERCENT_ESCAPE_RE = re.compile(r"%[0-9A-Fa-f]{2}")
 # A name, not a credential: letters with `_`, `.`, `:` or `-` and no digit (`user_password`,
-# `services.stripe.key`), or a Laravel validation rule list (`required|string|min:8`).
+# `services.stripe.key`), or a Laravel validation rule list (`required|string|min:8`): a
+# known rule first (`required_with:...` too), then rules whose argument runs to the next `|`,
+# so a password strength `regex:/[A-Z]/` is one.
 NAME_VALUE_RE = re.compile(r"[A-Za-z_][A-Za-z_.:-]*+")
 VALIDATION_RULE_RE = re.compile(
-    r"(?i)(?:bail|required|nullable|sometimes|string|confirmed|min|max|between|size|regex"
-    r"|current_password|password|filled|present)(?::[^|]*+)?+(?:\|[\w:,.\-]*+)*+")
+    r"(?i)(?:bail|required(?:_\w++)?+|nullable|sometimes|string|confirmed|min|max|between"
+    r"|size|regex|not_regex|same|different|alpha(?:_\w++)?+|numeric|digits(?:_\w++)?+"
+    r"|current_password|password|filled|present)(?::[^|]*+)?+(?:\|[A-Za-z_]++(?::[^|]*+)?+)*+")
 
 
 def _plausible_typed_value(raw: str) -> bool:
