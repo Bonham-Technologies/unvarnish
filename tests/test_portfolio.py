@@ -177,6 +177,29 @@ def test_from_dir_skips_a_folder_holding_the_engagement(tmp_path):
     assert re.search(r"Skipped eng: holds this engagement", same.output)
 
 
+@pytest.mark.parametrize("link", [False, True])
+def test_from_dir_skips_a_symlinked_entry_and_reads_nothing_it_points_at(tmp_path, link):
+    """A symlink in the handed-over folder can point anywhere on the consultant's machine
+    (their ~/.ssh, another client's checkout, /): it is skipped and reported, never copied
+    or recorded, so the client's folder cannot pull the consultant's own files into the
+    engagement and on to a model. A folder the consultant means is added by name."""
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    _repo(portfolio / "tool-a")
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "id_ed25519").write_text("not a real key\n", encoding="utf-8")
+    (portfolio / "keys").symlink_to(private, target_is_directory=True)
+    (portfolio / "root").symlink_to("/", target_is_directory=True)
+    argv = ["add", "--from-dir", str(portfolio), "-e", str(eng)] + (["--link"] if link else [])
+    r = runner.invoke(app, argv, env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["tool-a"]
+    assert re.search(r"Skipped keys: a symlink", r.output)
+    assert re.search(r"Skipped root: a symlink", r.output)
+    assert not list((eng / "tools").rglob("id_ed25519"))
+
+
 def test_from_dir_reports_a_folder_that_cannot_be_added_and_adds_the_rest(tmp_path):
     eng = _init(tmp_path)
     portfolio = tmp_path / "portfolio"

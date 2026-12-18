@@ -261,7 +261,7 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    becomes `expense-bot`. Each line says what happened: `Added expense-bot (repo) ...,
    renamed from 'Expense Bot' to fit the tool-name rule`; `renamed ... to avoid a clash with
    another folder` when two folders come to one name (the later gets `-2`); `Skipped NAME:
-   hidden`, `not a folder`, `already registered`, `no usable tool name` or `holds this
+   hidden`, `a symlink`, `not a folder`, `already registered`, `no usable tool name` or `holds this
    engagement`. A rerun adds only the folders not yet registered. A folder that cannot be added
    (a repo with no commits) is an error line; the rest are added and the command exits 1.
    `DIR` may not be the engagement folder or inside its `tools/` (exit 2).

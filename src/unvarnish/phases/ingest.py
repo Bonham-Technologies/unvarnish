@@ -77,10 +77,10 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
                   link: bool = False) -> list[FolderPlan]:
     """One plan per entry of `src`, in name order. A folder whose `.git` exists (a directory,
     or a file: a linked worktree or a submodule) is added like `--repo`, any other folder like
-    `--files`, and every one like `--link` when `link` is set. Skipped: hidden entries, plain
-    files, a folder that is or holds the engagement, one whose name leaves no tool name, and
-    one whose tool name is already registered (so a rerun adds only what is new). Two folders
-    that come to the same name: the later one gets `-2`, `-3` ..."""
+    `--files`, and every one like `--link` when `link` is set. Skipped: hidden entries,
+    symlinks, plain files, a folder that is or holds the engagement, one whose name leaves no
+    tool name, and one whose tool name is already registered (so a rerun adds only what is
+    new). Two folders that come to the same name: the later one gets `-2`, `-3` ..."""
     registered = set(registered)
     taken: set[str] = set()
     eng_root = engagement_root.resolve()
@@ -88,6 +88,11 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
     for child in sorted(src.iterdir(), key=lambda p: p.name):
         if child.name.startswith("."):
             plans.append(FolderPlan(child, skip="hidden"))
+            continue
+        # A symlink can lead anywhere on this machine (~/.ssh, another client's checkout, /):
+        # the client's folder must not choose what is copied, so only real folders are added.
+        if child.is_symlink():
+            plans.append(FolderPlan(child, skip="a symlink; add its target by name if meant"))
             continue
         if not child.is_dir():
             plans.append(FolderPlan(child, skip="not a folder"))

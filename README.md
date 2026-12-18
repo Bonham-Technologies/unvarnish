@@ -97,7 +97,7 @@ before spending on the model review:
 `add --from-dir` adds each git repo (a worktree or submodule checkout too) like `--repo` and
 each other folder like `--files`, under a tool name made from the folder's name, and prints
 what it renamed (to fit the tool-name rule or to avoid a clash) and what it skipped (hidden
-folders, plain files, names already registered). Rerun it to add folders that arrived later;
+folders, symlinks, plain files, names already registered). Rerun it to add folders that arrived later;
 `--link` records the paths instead of copying. `--no-model` runs the deterministic phases only:
 model phases are skipped and the documents carry no model-written text. In
 `comparison/comparison.md`, "Review first (scanner findings only)" under the risk comparison
