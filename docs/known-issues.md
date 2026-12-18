@@ -791,7 +791,16 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   (`credential=`, `pass=`, `private_key=`, `Authorization: Basic ...`), a short or
   letters-only bearer token (`Bearer abc123`, `Bearer abcdefghij`), after a lower-case key
   and a space (`password hunter2`), or past the first word of an unquoted value with spaces
-  (`password=two words` keeps `words`) still shows. Rule ids, tool names and versions are
+  (`password=two words` keeps `words`) still shows. So does a quoted value with an
+  apostrophe and a space in it (`'it's me'` keeps `me'`), a key wrapped in Markdown
+  (`` `password`: value ``, `**password**: value`), `bearer:` or a quoted bearer token, the
+  part of a bearer token after a character outside its set, and a key with a hidden
+  character before its separator (hidden characters are escaped first). The other way, prose
+  is sometimes masked: after an upper-case secret word and a space the rest of the line goes
+  (`The SECRET_KEY setting must not be hardcoded` keeps `The SECRET_KEY`), after a
+  secret word and a colon one word goes (`JWT token: missing expiry check`), and
+  `PWD=/home/user/app` is masked. The rule id, file, line and excerpt still say what the
+  finding is. Rule ids, tool names and versions are
   redacted only by the secret rules before they are cut to their character sets, so a rule id
   `password:hunter2` shows whole and `password=hunter2` shows as `password_hunter2`. The
   source line beside an imported result is read from the tool's own copy and redacted as
