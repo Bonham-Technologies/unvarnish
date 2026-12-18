@@ -584,6 +584,8 @@ def run(
             _report_missing_summary(missing, ran=False)
             raise typer.Exit(code=2)
         return
+    if no_model:
+        _warn_reviewed_lose_prose(eng, names)
     with _engagement_lock(eng, "run"):
         if snapshots is not None:
             _write_baselines(eng, snapshots)
@@ -634,6 +636,19 @@ def _drop_models(eng: Engagement) -> None:
     eng.config = EngagementConfig.model_validate(data)
     err_console.print("--no-model: deterministic phases only; no model is called.",
                       highlight=False)
+
+
+def _warn_reviewed_lose_prose(eng: Engagement, names: list[str]) -> None:
+    """`run --no-model` re-renders a model-reviewed tool's documents without the model's
+    prose (UNVAR-233, a known issue): name those tools, so prose-less documents are not
+    found only at export."""
+    reviewed = [n for n in names if eng.tool_paths(n).tool_model.exists()]
+    if reviewed:
+        err_console.print(
+            f"[yellow]warning:[/yellow] {escape(', '.join(reviewed))} had a model review; "
+            "--no-model re-renders their documents without the model's prose. A plain "
+            "[cyan]unvarnish run[/cyan] re-renders them from the response cache.",
+            soft_wrap=True, highlight=False)
 
 
 def _dry_run_plan(eng: Engagement, names: list[str], runner: PhaseRunner, *,

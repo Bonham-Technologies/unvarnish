@@ -280,7 +280,7 @@ model, and reaches the network only where a plain run would (grammars, advisorie
 
 `run --no-model` on a tool that already had its model review re-renders its documents without
 the prose (its model findings stay) until a plain `run` re-renders them from the response
-cache, so run it on the new tools only.
+cache, so run it on the new tools only; a warning names each such tool before the run.
 
 ## JSON outputs (schema v1)
 

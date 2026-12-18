@@ -99,7 +99,8 @@ each other folder like `--files`, under a tool name made from the folder's name,
 what it renamed (to fit the tool-name rule or to avoid a clash) and what it skipped (hidden
 folders, symlinks, plain files, names already registered). Rerun it to add folders that arrived later;
 `--link` records the paths instead of copying. `--no-model` runs the deterministic phases only:
-model phases are skipped and the documents carry no model-written text. In
+model phases are skipped and the documents carry no model-written text (a warning names any
+tool that already had its model review, whose documents lose the prose until a plain `run`). In
 `comparison/comparison.md`, "Review first (scanner findings only)" under the risk comparison
 orders the tools by their scanner findings, most critical first, then high, medium and low.
 See `docs/operations.md`, "Portfolio triage".

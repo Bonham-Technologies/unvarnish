@@ -329,6 +329,28 @@ def test_run_and_compare_no_model_make_no_model_call_with_a_backend_configured(t
     assert _calls(stub) > 0
 
 
+def test_no_model_names_the_reviewed_tools_whose_documents_lose_their_prose(tmp_path, stub):
+    """`run --no-model` over a tool that already had its model review re-renders its documents
+    without the model's prose (a known issue); the run says so and which tools, rather than
+    leaving the consultant to find prose-less documents at export."""
+    eng = _init(tmp_path)
+    _with_backend(eng)
+    assert runner.invoke(app, ["add", "--from-dir", str(_portfolio(tmp_path)),
+                               "-e", str(eng)]).exit_code == 0
+    first = runner.invoke(app, ["run", "leaky", "-e", str(eng)])
+    assert first.exit_code in (0, 1), first.output
+    assert (eng / "tools" / "leaky" / "analysis" / "tool.json").is_file()
+    r = runner.invoke(app, ["run", "--no-model", "-e", str(eng)], env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    warning = re.search(r"warning:.*?prose[^.]*\.", " ".join(r.output.split()))
+    assert warning, r.output
+    assert "leaky" in warning[0] and "quiet" not in warning[0]
+    assert "had a model review" in warning[0]
+    c = runner.invoke(app, ["run", "--no-model", "quiet", "-e", str(eng)])
+    assert c.exit_code == 0, c.output
+    assert "model review" not in c.output
+
+
 def test_no_model_refuses_model_and_dry_run_shows_no_estimate(tmp_path, stub):
     eng = _init(tmp_path)
     _with_backend(eng)
