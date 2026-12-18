@@ -4855,3 +4855,44 @@ buried.
   the user config, so a runner cannot put them there; the script writes the backend and one
   price after `init`, as `scripts/smoke.sh` does. *Cost if wrong:* none for the script; the
   shadowing itself is a known issue.
+
+## Typed, `:=`, `=>` and env-fallback credential assignments (UNVAR-235)
+
+- **Two built-in rules beside `generic_assignment`, one title.** `typed_assignment` reads a
+  secret-named key followed by a type annotation (`password: Optional[str] = "..."`,
+  `apiKey: string`, `API_KEY: &'static str`, `String`), Go's `:=` and `name string =`,
+  `=>` after a quoted key (`'password' => '...'`) and VBA's `Const KEY As String =`.
+  `env_fallback` reads a literal default of `getenv`, `environ.get`, `env.get`,
+  `ENV.fetch` or `env(...)` (Django-environ's `default=` too), the right of `||`, `??`, `?:`
+  or `or` after `process.env.X`, `ENV["X"]` or one of those calls, and Rust's
+  `env::var("X").unwrap_or(`, when the variable's name or the target it is assigned to is
+  secret-named. Both report "Hardcoded credential assignment" and take the generic rule's
+  quoted value unchanged (`_QUOTED_VALUE`, shared, so the generic pattern is the same text);
+  the generic rule itself is unchanged. Their key words are the config rule's
+  (`_CONFIG_KEYS`, so `SECRET_KEY` counts), and every finding carries its rule as a tag.
+  Masking before prompts needs no change: `secret_mask` hides every `scan_text` match.
+  *Cost if wrong:* a reader filtering by the `generic_assignment` tag misses these; the title
+  is the same.
+- **`=>` only after a quoted key.** After a bare name it is a JavaScript arrow function
+  (`token => "Bearer ..."`), so Perl's fat comma and a Ruby `:symbol =>` are not read.
+  *Cost if wrong:* `password => 'x'` in Perl, or `:password => "x"` in Ruby, is missed.
+- **The type is one bounded run with no comma, quote or `=`.** Up to 64 word characters,
+  brackets, `&`, `'`, `?`, `|` and blanks, possessive, starting with a word character or
+  `&`, then `=` that is not `==`, `=>` or `=~`. A comma ends it, so `{ password: 'a', b =
+  "..." }` never reports `b`'s value under `password`, and a type with a comma
+  (`Dict[str, str]`) is not read, which never holds a string literal anyway.
+  *Cost if wrong:* a 65-character type, or one with a comma, before a literal is missed.
+- **A bare name or a validation rule list is not a value in these shapes.** Beside the
+  generic rule's checks (placeholders, entropy, test fixtures), a value of letters with `_`,
+  `.`, `:` or `-` and no digit (`user_password`, `services.stripe.key`) is a column or config
+  key a PHP array maps a field to, and `required|string|min:8` is a Laravel validation rule.
+  The generic rule keeps reporting both after `=` or `:`. *Cost if wrong:* an all-letters
+  password written in one of the new shapes (`password: str = "CorrectHorseBattery"`) is
+  missed.
+- **Linear.** The key words, the type and the env name are bounded, the receiver before an
+  env call (`os.`, `std::`) is at most three bounded parts, and the value is the generic
+  rule's possessive tail, so each start fails within a bounded run; tests measure growth
+  from n to 4n on 100 KB lines, not a wall-clock bound.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-18.1, so stored scans rerun once
+  (deterministic, no model calls); a tool with such an assignment gains a finding, and the
+  extract prompts for its file change, as the value is now masked.

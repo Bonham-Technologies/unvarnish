@@ -182,6 +182,20 @@ def _plausible_generic_value(raw: str) -> bool:
 
 
 PERCENT_ESCAPE_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+# A name, not a credential: letters with `_`, `.`, `:` or `-` and no digit (`user_password`,
+# `services.stripe.key`), or a Laravel validation rule list (`required|string|min:8`).
+NAME_VALUE_RE = re.compile(r"[A-Za-z_][A-Za-z_.:-]*+")
+VALIDATION_RULE_RE = re.compile(
+    r"(?i)(?:bail|required|nullable|sometimes|string|confirmed|min|max|between|size|regex"
+    r"|current_password|password|filled|present)(?::[^|]*+)?+(?:\|[\w:,.\-]*+)*+")
+
+
+def _plausible_typed_value(raw: str) -> bool:
+    """A value after a typed key, `:=`, `=>` or an env read (UNVAR-235): as the generic rule
+    reads it, but not a bare name (a column or config key a PHP array maps a field to) or a
+    validation rule list."""
+    return (_plausible_generic_value(raw) and NAME_VALUE_RE.fullmatch(raw) is None
+            and VALIDATION_RULE_RE.fullmatch(raw) is None)
 
 
 def _plausible_url_password(raw: str) -> bool:
@@ -821,6 +835,51 @@ _SQ_UNIT = r"[^'\s\\]|\\(?:(?='[ \t\r]*+$)|\S)|''(?=[^\s'])"
 # (a final CR is left out); a doubled quote stays inside, as in the units above.
 _DQ_REST = r'(?:[^"\\\r]|\\[^\r]?|""|\r(?!$))*+'
 _SQ_REST = r"(?:[^'\\\r]|\\[^\r]?|''|\r(?!$))*+"
+# A quoted value after a key and its separator: group 1 is the opening double quote, if it
+# is one, and group 2 the value (UNVAR-155, below).
+_QUOTED_VALUE = (
+    r"(?:(\")|')"
+    rf"((?=[^'\"\s]{{8}}|(?(1)(?:{_DQ_UNIT})|(?:{_SQ_UNIT})){{8}})"
+    rf"(?(1)(?:{_DQ_UNIT})*+(?=\"(?!\"))|(?:{_SQ_UNIT})*+(?='(?!')))"
+    rf"|(?=[^'\"\s]{{8,}}+['\"])(?(1){_DQ_REST}|{_SQ_REST}))"
+)
+# A type between a key's ":" and its "=" (UNVAR-235): it starts with a word character or "&"
+# (`&str`, `&'static str`), then runs through words, brackets, `?`, `|` and blanks, possessive
+# and bounded, so no comma, quote or "=" is ever inside it.
+_TYPE = r"(?=[\w&])[\w.\[\]<>?|&' \t]{1,64}+"
+_ASSIGN_EQ = r"=(?![=>~])"
+# The separators the generic rule does not read: `=>` after a quoted key (PHP's and Ruby's
+# `'password' =>`; after a bare name it is a JavaScript arrow function), `:=`, `: TYPE =`,
+# and, after a blank, Go's `string =` and VBA's `As String =`.
+_TYPED_SEP = (rf"(?:['\"][ \t]*+=>|['\"]?+[ \t]*+(?::=|:[ \t]*+{_TYPE}{_ASSIGN_EQ}"
+              rf"|(?<=[ \t])(?:string|as[ \t]++string)[ \t]*+{_ASSIGN_EQ}))[ \t]*+")
+# Any assignment of a secret-named target: those, and a plain `=` or `:`.
+_ANY_SEP = (rf"(?:['\"][ \t]*+=>|['\"]?+[ \t]*+(?::=|{_ASSIGN_EQ}"
+            rf"|:(?![:=])(?:[ \t]*+{_TYPE}{_ASSIGN_EQ})?"
+            rf"|(?<=[ \t])(?:string|as[ \t]++string)[ \t]*+{_ASSIGN_EQ}))[ \t]*+")
+# An environment variable's name, quoted or as a `process.env` property: any name, or one
+# that ends in a secret word.
+_ANY_NAME = r"['\"][\w.-]{1,128}+['\"]"
+_SECRET_NAME = rf"['\"][\w.-]{{0,64}}(?:{_CONFIG_KEYS})['\"]"
+_ANY_PROP = r"[\w$]{1,128}+"
+_SECRET_PROP = rf"[\w$]{{0,64}}(?:{_CONFIG_KEYS})(?![\w$])"
+# What an env read hangs off after an assignment (`os.`, `System.`, `std::`): at most three
+# bounded parts, each ending at its own "." or "::".
+_RECEIVER = r"(?:[\w$]{1,32}(?:\.|::)){0,3}"
+_FALLBACK_OP = r"[ \t]*+(?:\|\||\?\?|\?:|or\b)[ \t]*+"
+
+
+def _env_read(name: str, prop: str) -> str:
+    """A read of the environment variable `name` (`prop` as a `process.env` property) and the
+    operator or argument before its literal fallback (UNVAR-235)."""
+    call = r"(?:\bget_?env|\benviron\.get|\benv\.(?:get|fetch)|\benv)\([ \t]*+"
+    return (rf"(?:{call}{name}(?:[ \t]*+,[ \t]*+(?:default[ \t]*+=[ \t]*+)?"
+            rf"|[ \t]*+\){_FALLBACK_OP})"
+            rf"|\bprocess\.env(?:\.{prop}|\[[ \t]*+{name}[ \t]*+\]){_FALLBACK_OP}"
+            rf"|\benv\[[ \t]*+{name}[ \t]*+\]{_FALLBACK_OP}"
+            rf"|\benv::var\([ \t]*+{name}[ \t]*+\)[ \t]*+\.unwrap_or\([ \t]*+)")
+
+
 # Config formats whose values need no quotes (UNVAR-142): an unquoted value after a
 # secret-named key is a literal there. In code it is a call, a name or a type, so the
 # unquoted rule never reads source files.
@@ -880,14 +939,34 @@ RULES: list[SecretRule] = [
     # possessive, so each character is read a bounded number of times.
     SecretRule(
         "generic_assignment",
-        re.compile(
-            rf"(?i)(?:{_GENERIC_KEYS})\b['\"]?+\s*+[:=]\s*+(?:(\")|')"
-            rf"((?=[^'\"\s]{{8}}|(?(1)(?:{_DQ_UNIT})|(?:{_SQ_UNIT})){{8}})"
-            rf"(?(1)(?:{_DQ_UNIT})*+(?=\"(?!\"))|(?:{_SQ_UNIT})*+(?='(?!')))"
-            rf"|(?=[^'\"\s]{{8,}}+['\"])(?(1){_DQ_REST}|{_SQ_REST}))"
-        ),
+        re.compile(rf"(?i)(?:{_GENERIC_KEYS})\b['\"]?+\s*+[:=]\s*+{_QUOTED_VALUE}"),
         Severity.critical, "Hardcoded credential assignment", value_group=2,
         validate=_plausible_generic_value,
+    ),
+    # The same quoted value after a secret-named key written another way (UNVAR-235): a type
+    # annotation (`password: Optional[str] = "..."`, `apiKey: string`, `API_KEY: &'static
+    # str`, `String`), Go's `:=` and `name string =`, PHP's and Ruby's `=>`, and VBA's
+    # `Const KEY As String =`. The type is one bounded possessive run with no comma, quote
+    # or `=`, so it never reaches into the next key's value; `==` and `=>` after it are not
+    # an assignment.
+    SecretRule(
+        "typed_assignment",
+        re.compile(rf"(?i)(?:{_CONFIG_KEYS})\b{_TYPED_SEP}{_QUOTED_VALUE}"),
+        Severity.critical, "Hardcoded credential assignment", value_group=2,
+        validate=_plausible_typed_value,
+    ),
+    # A literal fallback for a credential read from the environment (UNVAR-235): the default
+    # of `getenv`, `environ.get`, `env.get`, `ENV.fetch` or `env(...)` (Django-environ's
+    # `default=` too), or the right of `||`, `??`, `?:` or `or` after `process.env.X`,
+    # `ENV["X"]` or one of those calls, or Rust's `env::var("X").unwrap_or(`. Either the
+    # variable's name or the target it is assigned to is secret-named.
+    SecretRule(
+        "env_fallback",
+        re.compile(rf"(?i)(?:(?:{_CONFIG_KEYS})\b{_ANY_SEP}{_RECEIVER}"
+                   rf"{_env_read(_ANY_NAME, _ANY_PROP)}"
+                   rf"|{_env_read(_SECRET_NAME, _SECRET_PROP)}){_QUOTED_VALUE}"),
+        Severity.critical, "Hardcoded credential assignment", value_group=2,
+        validate=_plausible_typed_value,
     ),
     # Any other scheme with a "user:password@" authority (UNVAR-142); database schemes keep
     # the rule above. The password runs to the last "@" before the path, as USERINFO_RE
@@ -1288,6 +1367,8 @@ RULE_HINTS: dict[str, tuple[str, ...]] = {
     "github_token": ("gh",), "slack_token": ("xox",), "private_key": ("private key",),
     "connection_string": ("://",),
     "generic_assignment": ("key", "secret", "password", "passwd", "pwd", "token"),
+    "typed_assignment": ("key", "secret", "password", "passwd", "pwd", "token"),
+    "env_fallback": ("key", "secret", "password", "passwd", "pwd", "token"),
     "url_password": ("://",),
     "config_assignment": ("key", "secret", "password", "passwd", "pwd", "token"),
     "kubernetes_env": ("value",),

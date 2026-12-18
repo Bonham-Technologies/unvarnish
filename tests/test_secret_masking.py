@@ -44,6 +44,19 @@ APP = (
     "def login():\n"
     f'    return connect("admin", "{PASSWORD}")\n'
 )
+# Shapes the generic `key = "value"` rule never read (UNVAR-235): a typed annotation and an
+# env fallback, each with a value no other rule finds.
+TYPED_PW = "Vq7" + "Lm2xR9tK4pWz8Nb3H"
+FALLBACK_KEY = "Hy3" + "Zr8Lq2Wn5Tk9Xm4Pb7Dc1F"
+SETTINGS = (
+    "import os\n"
+    "from typing import Optional\n"
+    "\n"
+    "\n"
+    "class Settings:\n"
+    f'    db_password: Optional[str] = "{TYPED_PW}"\n'
+    f'    auth_token: str = os.getenv("AUTH_TOKEN", "{FALLBACK_KEY}")\n'
+)
 TITLE = "Hardcoded OpenAI API key"
 UNIT_RE = re.compile(r"^Unit: .*, lines (\d+)-(\d+)$", re.MULTILINE)
 
@@ -86,6 +99,7 @@ def masked_run(tmp_path: Path, fake_llm: FakeLLM) -> tuple[Engagement, str]:
     pile = tmp_path / "pile"
     pile.mkdir()
     (pile / "app.py").write_text(APP, encoding="utf-8")
+    (pile / "settings.py").write_text(SETTINGS, encoding="utf-8")
     eng = Engagement.create(tmp_path / "acme", client="Acme")
     eng.config = EngagementConfig.model_validate({**eng.config.model_dump(),
                                                   **model_config(fake_llm)})
@@ -106,6 +120,18 @@ def test_no_recorded_request_holds_a_value_the_scanner_found(masked_run, fake_ll
     assert PASSWORD not in sent
     extract = [q for q in fake_llm.requests if "File: app.py" in _user_text(q)]
     assert extract and "[masked" in _user_text(extract[0])
+
+
+def test_typed_and_fallback_values_never_reach_a_prompt(masked_run, fake_llm: FakeLLM):
+    """UNVAR-235: values the typed and env-fallback rules find are masked like every other
+    built-in hit, in the extract request for their file and in every other request."""
+    sent = json.dumps(fake_llm.requests)
+    assert TYPED_PW not in sent and FALLBACK_KEY not in sent
+    assert TYPED_PW[:6] not in sent and FALLBACK_KEY[-6:] not in sent
+    extract = [_user_text(q) for q in fake_llm.requests if "File: settings.py" in _user_text(q)]
+    assert extract
+    assert re.search(r'db_password: Optional\[str\] = "\[masked\**\]"', extract[0])
+    assert re.search(r'os\.getenv\("AUTH_TOKEN", "\[masked\**\]"\)', extract[0])
 
 
 def test_the_hardcoded_credential_finding_still_verifies(masked_run, fake_llm: FakeLLM):

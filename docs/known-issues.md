@@ -4,6 +4,21 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-235] The typed and env-fallback credential rules read one line and these shapes
+  only: a type annotation, `:=`, Go's `name string =`, `=>` after a quoted key, VBA's
+  `As String =`, and literal fallbacks of `getenv`, `environ.get`, `env.get`, `ENV.fetch`,
+  `env(...)`, `process.env.X`, `ENV["X"]` and Rust's `unwrap_or(`. Not read: `=>` after a
+  bare name (Perl, a Ruby `:symbol`; in JavaScript it is an arrow function), a type longer
+  than 64 characters or holding a comma, a wrapped value (`SecretStr("...")`,
+  `[]byte("...")`), `unwrap_or_else(|_| "...")`, a Ruby `ENV.fetch("X") { "..." }` block,
+  Java's `getOrDefault`, a shell `${X:-...}` default outside the deployment files
+  `deployment_exposure` reads, and an all-letters value with no digit, which these rules
+  read as a name. The plain `SECRET_KEY = "..."` (Django) is still not read by the generic
+  rule, whose key words leave out `secret_key`; `SECRET_KEY: str = "..."` is.
+  On a reported line, the type after a secret-named key is masked as a value
+  (`password: …[redacted] = "…[redacted 19 chars]"`), since the excerpt masker reads the
+  first word after `key:` as its value.
+
 - [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
   Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
   MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex
