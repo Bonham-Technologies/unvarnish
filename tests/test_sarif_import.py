@@ -480,8 +480,9 @@ def _named_value_engagement(tmp_path: Path) -> tuple[Path, list[str]]:
         results.append(_result(rule, line=line, message=shape.format(value)))
         values.append(value)
     # the same shapes in a rule's description and name, which stand in for an empty message
-    rules.append({"id": "desc", "shortDescription": {"text": "Bearer QmVhcmVyVG9rZW4x leaked"},
-                  "fullDescription": {"text": "api_key=Lw3dKe8Zq hardcoded"}})
+    # (the importer reads shortDescription; fullDescription is never imported)
+    rules.append({"id": "desc", "shortDescription": {
+        "text": "Bearer QmVhcmVyVG9rZW4x leaked, api_key=Lw3dKe8Zq hardcoded"}})
     results.append(_result("desc", line=6, message=""))
     rules.append({"id": "named", "name": "token: Nb5vCx1Mz"})
     results.append(_result("named", line=7, message=""))

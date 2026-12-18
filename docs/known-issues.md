@@ -783,11 +783,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `a \[b\](c)`. The documents render it as written.
 - [UNVAR-236] Imported SARIF text still shows these values. In messages, rule descriptions
   and names, and suppression justifications, a value is masked only when a secret rule
-  recognises it, it follows "bearer" (and is not a letters-only word under 20 characters), or
-  it follows a secret-named key (one ending in `api_key`, `secret`, `password`, `passwd`,
-  `pwd`, `auth_token`, `access_token`, `token`, `access_key` or `secret_key`) and `=`, `:`,
-  `=>`, `==` or `:=`, or, for an upper-case key, a space. So a value after another name
-  (`credential=`, `pass=`, `private_key=`, `Authorization: Basic ...`), after a lower-case key
+  recognises it, it follows "bearer" (and is at least 8 of the characters `A-Za-z0-9._~+/=-`,
+  not a letters-only word under 20 characters), or it follows a secret-named key (one
+  ending in `api_key`, `secret`, `password`, `passwd`, `pwd`, `auth_token`, `access_token`,
+  `token`, `access_key` or `secret_key`) and `=`, `:`, `=>`, `==` or `:=`, or, for an
+  upper-case key or a `--flag`, a space. So a value after another name
+  (`credential=`, `pass=`, `private_key=`, `Authorization: Basic ...`), a short or
+  letters-only bearer token (`Bearer abc123`, `Bearer abcdefghij`), after a lower-case key
   and a space (`password hunter2`), or past the first word of an unquoted value with spaces
   (`password=two words` keeps `words`) still shows. Rule ids, tool names and versions are
   redacted only by the secret rules before they are cut to their character sets, so a rule id
