@@ -68,7 +68,8 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     function names (UNVAR-192), the findings grouped by root cause (UNVAR-185: the
     "Hardcoded credential" in CLAUDE.md is listed under the code finding's "Also seen at"),
     and README.md's model finding folded into a code finding (UNVAR-184: documentation
-    evidence, so no longer verified and rejected on its own).
+    evidence, so no longer verified and rejected on its own), and comparison.md's "Review
+    first (scanner findings only)" table (UNVAR-233).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()

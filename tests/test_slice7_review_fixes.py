@@ -403,7 +403,8 @@ def test_comparison_risk_table_has_one_row_per_line(engagement, synthetic_repo):
     _two_tools(engagement, synthetic_repo, stub)
     run_comparison(engagement, backend=stub)
     doc = engagement.comparison_doc.read_text()
-    table = doc.split("## 4. Risk comparison", 1)[1].split("## 5.", 1)[0]
+    # the measures table only: the section's "### " subsections hold tables of their own
+    table = doc.split("## 4. Risk comparison", 1)[1].split("\n### ", 1)[0]
     rows = [ln for ln in table.splitlines() if ln.startswith("|")]
     assert rows[0] == "| Measure | alpha | beta | "
     assert rows[1] == "|---|---:|---:|"

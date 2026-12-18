@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 import yaml
@@ -9,6 +10,17 @@ from unvarnish.config import EngagementConfig, has_overrides, load_config
 
 TOOL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 CONFIG_NAME = "engagement.yaml"
+TOOL_NAME_MAX = 64
+
+
+def tool_name_from(folder: str) -> str | None:
+    """A tool name under TOOL_NAME_RE derived from a folder name (`add --from-dir`, UNVAR-233):
+    accents folded to ASCII, lower case, every run of other characters one `-`, no leading or
+    trailing `-` or `_`, at most 64 characters. None when nothing usable is left."""
+    ascii_ = unicodedata.normalize("NFKD", folder).encode("ascii", "ignore").decode("ascii")
+    name = re.sub(r"[^a-z0-9_-]+", "-", ascii_.lower())
+    name = re.sub(r"-{2,}", "-", name).strip("-_")[:TOOL_NAME_MAX].rstrip("-_")
+    return name if name and TOOL_NAME_RE.fullmatch(name) else None
 
 
 class EngagementError(Exception):
