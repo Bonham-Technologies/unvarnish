@@ -7,6 +7,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-233] `run --no-model` on a tool that already had its model review re-renders its
   documents without model-written prose (its model findings stay); a plain `run` afterwards
   re-renders them with the prose from the response cache. The run warns, naming those tools.
+- [UNVAR-233] `compare --no-model` over a comparison a model already wrote rewrites
+  `comparison.json` without the capability grouping and consolidation proposal, and
+  `comparison.md` and `brief.md` without prose, and says nothing about it; a plain `compare`
+  restores them from the response cache.
+- [UNVAR-233] `add --from-dir` adds a child folder whose `.git` is a file or a link as a repo,
+  as `--repo` does, so the git directory it points to is copied even when it lies outside the
+  folder given (a linked worktree's main repository, or any git directory the file names).
+  Hooks and filter drivers are disarmed, so nothing runs, but another repository's history
+  can enter the engagement. Check such children before adding a folder you did not build.
+- [UNVAR-233] Two folders whose names fold to the same tool name (`A` and `a`) where the first
+  one failed to copy: the second is added as `a-2`, and a rerun adds the first as `a` and the
+  second again as `a-3`, since a rerun matches folders by the tool name they derive. Remove
+  the duplicate's entry from `engagement.yaml` and its folder under `tools/` by hand.
 - [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
   Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
   MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex
