@@ -4,6 +4,27 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-235] The typed and env-fallback credential rules read one line and these shapes
+  only: a type annotation, `:=`, Go's `name string =`, `=>` after a quoted key, VBA's
+  `As String =`, and literal fallbacks of `getenv`, `environ.get`, `env.get`, `ENV.fetch`,
+  `env(...)`, `process.env.X`, `ENV["X"]` and Rust's `unwrap_or(`. Not read: `=>` after a
+  bare name (Perl, a Ruby `:symbol`; in JavaScript it is an arrow function), a type longer
+  than 64 characters or holding a comma, a wrapped value (`SecretStr("...")`,
+  `[]byte("...")`), `unwrap_or_else(|_| "...")`, a Ruby `ENV.fetch("X") { "..." }` block,
+  Java's `getOrDefault`, a shell `${X:-...}` default outside the deployment files
+  `deployment_exposure` reads, an all-letters value with no digit in any script, which
+  these rules read as a name, a value with a `|` or `:` made of lower-case rule names and
+  their arguments, read as a Laravel validation list (`admin:Xy9...` included), a value
+  holding a Thai, kana, CJK, Hangul or fullwidth character, read as a translated message,
+  and an env default that starts with `/` or holds `://`, read as a path or URL. A rule list
+  with a capitalised rule name (`Required|String|Min:8`) and a short label ending in
+  punctuation (`'password' => 'Incorrect!'`) are still reported. The generic rule still
+  reports a translated message after `=` or `:` (`"password": "パスワード…"` in a JSON lang
+  file outside a locale folder). The plain `SECRET_KEY = "..."` (Django) is still not read by
+  the generic rule, whose key words leave out `secret_key`; `SECRET_KEY: str = "..."` is.
+  On a reported line, the type after a secret-named key is masked as a value
+  (`password: …[redacted] = "…[redacted 19 chars]"`), since the excerpt masker reads the
+  first word after `key:` as its value.
 - [UNVAR-233] `run --no-model` on a tool that already had its model review re-renders its
   documents without model-written prose (its model findings stay); a plain `run` afterwards
   re-renders them with the prose from the response cache. The run warns, naming those tools.

@@ -674,6 +674,29 @@ def test_a_gitleaks_hit_in_a_workbook_is_kept_whatever_its_raw_line(engagement, 
     assert [(e.path, e.line_start, e.excerpt) for e in gl] == [(BOOK, None, None)]
 
 
+def test_a_vba_const_credential_in_a_workbook_is_reported_and_redacted(engagement, tmp_path):
+    """UNVAR-235: `Private Const API_KEY As String = "..."` in a macro module is a hardcoded
+    credential assignment, cited by module and line, its value never in the artifact."""
+    from unvarnish.scanners.secrets import SecretsScanner
+
+    key = "sk_" + "live_" + "51HxQ2vKq8ZrT9mPw3Lb"
+    module = ('Attribute VB_Name = "Module1"\n'
+              "Option Explicit\n"
+              f'Private Const API_KEY As String = "{key}"\n'
+              "Public Const DB_HOST As String = \"db1.corp.local\"\n")
+    write_package(tmp_path / "src" / BOOK, modules=[("Module1", "std", module)])
+    ingest_tool(engagement, "t", str(tmp_path / "src"), "files")
+    ctx = build_context(engagement, "t")
+    ctx.config.scanners.setdefault("secrets", {})["use_gitleaks"] = False
+    PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(scanners=[SecretsScanner()])]).run(ctx)
+    findings = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data.findings
+    found = [f for f in findings if f.scanner == "secrets"]
+    assert [(f.title, f.evidence[0].vba_module, f.evidence[0].line_start) for f in found] \
+        == [("Hardcoded credential assignment", "Module1", 2)]
+    assert "typed_assignment" in found[0].tags
+    assert key not in ctx.paths.scanner_findings.read_text(encoding="utf-8")
+
+
 def test_sensitive_fields_in_a_workbook_name_their_module(tmp_path):
     """The sensitive-data inventory's rows in a workbook cite a module and a line in it, as
     findings and the AI usage rows do; the requirements document shows them so."""

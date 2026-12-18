@@ -4874,6 +4874,61 @@ buried.
   price after `init`, as `scripts/smoke.sh` does. *Cost if wrong:* none for the script; the
   shadowing itself is a known issue.
 
+## Typed, `:=`, `=>` and env-fallback credential assignments (UNVAR-235)
+
+- **Two built-in rules beside `generic_assignment`, one title.** `typed_assignment` reads a
+  secret-named key followed by a type annotation (`password: Optional[str] = "..."`,
+  `apiKey: string`, `API_KEY: &'static str`, `String`), Go's `:=` and `name string =`,
+  `=>` after a quoted key (`'password' => '...'`) and VBA's `Const KEY As String =`.
+  `env_fallback` reads a literal default of `getenv`, `environ.get`, `env.get`,
+  `ENV.fetch` or `env(...)` (Django-environ's `default=` too), the right of `||`, `??`, `?:`
+  or `or` after `process.env.X`, `ENV["X"]` or one of those calls, and Rust's
+  `env::var("X").unwrap_or(`, when the variable's name or the target it is assigned to is
+  secret-named. Both report "Hardcoded credential assignment" and take the generic rule's
+  quoted value unchanged (`_QUOTED_VALUE`, shared, so the generic pattern is the same text);
+  the generic rule itself is unchanged. Their key words are the config rule's
+  (`_CONFIG_KEYS`, so `SECRET_KEY` counts), and every finding carries its rule as a tag.
+  Masking before prompts needs no change: `secret_mask` hides every `scan_text` match.
+  *Cost if wrong:* a reader filtering by the `generic_assignment` tag misses these; the title
+  is the same.
+- **`=>` only after a quoted key.** After a bare name it is a JavaScript arrow function
+  (`token => "Bearer ..."`), so Perl's fat comma and a Ruby `:symbol =>` are not read.
+  *Cost if wrong:* `password => 'x'` in Perl, or `:password => "x"` in Ruby, is missed.
+- **The type is one bounded run with no comma, quote or `=`.** Up to 64 word characters,
+  brackets, `&`, `'`, `?`, `|` and blanks, possessive, starting with a word character or
+  `&`, then `=` that is not `==`, `=>` or `=~`. A comma ends it, so `{ password: 'a', b =
+  "..." }` never reports `b`'s value under `password`, and a type with a comma
+  (`Dict[str, str]`) is not read, which never holds a string literal anyway.
+  *Cost if wrong:* a 65-character type, or one with a comma, before a literal is missed.
+- **A bare name or a validation rule list is not a value in these shapes.** Beside the
+  generic rule's checks (placeholders, entropy, test fixtures), a value of letters in any
+  script with `_`, `.`, `:` or `-` and no digit (`user_password`, `services.stripe.key`, a
+  translated attribute name such as `contraseña` in `lang/es/validation.php`) is a column,
+  config key or label a PHP array maps a field to. A value with a `|` or a `:` that is wholly
+  lower-case rule names, each with an argument running to the next `|`, is a Laravel
+  validation rule list (`required|string|min:8`, `unique:users,password`,
+  `exclude_if:sso,true|required`, `regex:/[A-Z]/`): any rule name counts, not a fixed list,
+  since Laravel has dozens and adds more. A value holding a character of a script written
+  without spaces (Thai, kana, CJK ideographs and punctuation, Hangul, fullwidth forms) is a
+  translated message from a stock lang file (`lang/ja/auth.php`), which the space check
+  that silences European sentences cannot catch. The generic rule keeps reporting all three
+  after `=` or `:`. *Cost if wrong:* an all-letters password written in one of the new shapes
+  (`password: str = "CorrectHorseBattery"`, `'password' => 'Contraseña'`) is missed, and so
+  is one that starts with lower-case letters and a `:` or `|` (`admin:Xy9...`,
+  `min:Xy9...`) and one with a CJK, Thai or fullwidth character in it.
+- **An env default that is a path or a URL is not the secret.** `env_fallback` skips a value
+  that starts with `/` or holds `://` (`os.getenv("TOKEN_FILE", "/var/run/secrets/.../token")`,
+  a vault or token-service URL): it names where the secret is read from. A URL with a
+  password in it is still reported by the URL rules. *Cost if wrong:* a credential that
+  starts with `/` or holds `://`, written as an env default, is missed.
+- **Linear.** The key words, the type and the env name are bounded, the receiver before an
+  env call (`os.`, `std::`) is at most three bounded parts, and the value is the generic
+  rule's possessive tail, so each start fails within a bounded run; tests measure growth
+  from n to 4n on 100 KB lines, not a wall-clock bound.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-18.3, so stored scans rerun once
+  (deterministic, no model calls); a tool with such an assignment gains a finding, and the
+  extract prompts for its file change, as the value is now masked.
+
 ## A portfolio of tools: `add --from-dir`, `run --no-model`, review first (UNVAR-233)
 
 - **What counts as a repo.** A child of the folder whose `.git` exists, a directory or a file

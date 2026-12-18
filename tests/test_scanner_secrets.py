@@ -757,6 +757,12 @@ def _adversarial_lines() -> dict[str, str]:
         "slack prefixes": rep("xoxb-a") + "\u00e9",
         "kubernetes flow env": rep('{name: x_token, value: "\\a', " x"),
         "unicode words": rep("\u00e9-", "token=x"),
+        # UNVAR-235's prefixes: a typed, `:=`, `=>` or `As String` key, an env fallback
+        "typed colon equals": rep('password:="', " x"),
+        "typed annotation": rep("password: Optional[str] = '", " x"),
+        "hash rocket": rep("'password'=>'", " x"),
+        "env fallback": rep('getenv("DB_PASSWORD",', " x"),
+        "process env or": rep('process.env.TOKEN||"', " x"),
     }
 
 
@@ -1880,3 +1886,182 @@ def test_a_docs_url_password_on_localhost_is_not_a_documentation_example(
     assert by_path["docs/clone.sh"].severity == Severity.low
     # a localhost URL in a comment or a prose file is still a placeholder example (UNVAR-194)
     assert secrets_mod.is_placeholder_host(host.split(":")[0])
+
+
+# --- UNVAR-235: typed, `:=`, `=>`, `As String` and env-fallback credential assignments ----
+# Values built from fragments, as every credential-shaped fixture is: a 19-character password
+# and a 24-character random key.
+TYPED_PW = "Tr0ub4dor" + "&3xQz9pLm7"
+TYPED_KEY = "q7Xm2Lp9" + "Vr4tW8yZ" + "3bN6cK1d"
+assert (len(TYPED_PW), len(TYPED_KEY)) == (19, 24)
+
+# (path, line with {} for the value, the rule that reports it)
+TYPED_SHAPES = [
+    ("settings.py", 'password: str = "{}"', "typed_assignment"),
+    ("settings.py", 'password: Optional[str] = "{}"', "typed_assignment"),
+    ("settings.py", "    db_password: str | None = '{}'", "typed_assignment"),
+    ("config.ts", 'const apiKey: string = "{}";', "typed_assignment"),
+    ("client.ts", '  private apiKey: string = "{}";', "typed_assignment"),
+    ("main.rs", 'let api_key: &str = "{}";', "typed_assignment"),
+    ("main.rs", 'const API_KEY: &str = "{}";', "typed_assignment"),
+    ("main.rs", "static API_TOKEN: &'static str = \"{}\";", "typed_assignment"),
+    ("App.kt", 'val apiKey: String = "{}"', "typed_assignment"),
+    ("App.swift", 'let apiKey: String = "{}"', "typed_assignment"),
+    ("main.go", 'password := "{}"', "typed_assignment"),
+    ("main.go", 'const dbPassword string = "{}"', "typed_assignment"),
+    ("main.go", '\tvar apiToken string = "{}"', "typed_assignment"),
+    ("config.php", "    'password' => '{}',", "typed_assignment"),
+    ("config.rb", '  "api_key" => nil, "password" => "{}"', "typed_assignment"),
+    ("Module1.bas", 'Public Const DB_PASSWORD As String = "{}"', "typed_assignment"),
+    ("Module1.vb", 'Private Const API_KEY As String = "{}"', "typed_assignment"),
+    ("settings.py", 'DB = os.getenv("DB_PASSWORD", "{}")', "env_fallback"),
+    ("settings.py", 'password = os.getenv("DB_PASS", "{}")', "env_fallback"),
+    ("settings.py", "token = os.environ.get('GH_TOKEN', '{}')", "env_fallback"),
+    ("settings.py", 'secret = os.environ.get("APP_SIGNING") or "{}"', "env_fallback"),
+    ("settings.py", 'SECRET_KEY = env("DJANGO_SECRET_KEY", default="{}")', "env_fallback"),
+    ("db.js", 'const password = process.env.PW || "{}";', "env_fallback"),
+    ("db.js", 'connect(process.env.API_KEY ?? "{}")', "env_fallback"),
+    ("db.js", "connect(process.env['DB_PASSWORD'] || '{}')", "env_fallback"),
+    ("db.ts", 'const apiKey: string = process.env.KEY ?? "{}";', "env_fallback"),
+    ("db.rb", 'ENV.fetch("SECRET_TOKEN", "{}")', "env_fallback"),
+    ("db.rb", 'ENV["DB_PASSWORD"] || "{}"', "env_fallback"),
+    ("db.php", "$pw = getenv('DB_PASSWORD') ?: '{}';", "env_fallback"),
+    ("db.kt", 'val token = System.getenv("TOKEN") ?: "{}"', "env_fallback"),
+    ("main.rs", 'let key = env::var("API_KEY").unwrap_or("{}".into());', "env_fallback"),
+    ("deno.ts", 'const k = Deno.env.get("API_TOKEN") ?? "{}";', "env_fallback"),
+    # controls the generic rule already read
+    ("settings.py", 'password = "{}"', "generic_assignment"),
+    ("App.cs", 'string apiKey = "{}";', "generic_assignment"),
+    ("db.py", 'connect(password="{}")', "generic_assignment"),
+]
+
+
+@pytest.mark.parametrize("value", [TYPED_PW, TYPED_KEY])
+@pytest.mark.parametrize("path, line, rule", TYPED_SHAPES)
+def test_each_credential_assignment_shape_is_one_redacted_finding(path, line, rule, value):
+    text = line.format(value)
+    found = scan_text(path, text + "\n")
+    assert [(m.rule, m.raw) for m in found] == [(rule, value)], text
+    assert secrets_mod._rule(rule).title == "Hardcoded credential assignment"
+    excerpt = redact_line(text, found)
+    assert value not in excerpt and value[:6] not in excerpt and "…[redacted" in excerpt
+
+
+@pytest.mark.parametrize("path, line", [
+    ("settings.py", 'password: str = ""'),
+    ("settings.py", "password: str = Field(...)"),
+    ("settings.py", 'password: str = Field(default="")'),
+    ("config.ts", "token: string = process.env.X"),
+    ("config.ts", "const token: string = process.env.API_TOKEN ?? '';"),
+    ("settings.py", "max_tokens: int = 4096"),
+    ("settings.py", 'max_tokens: str = "4096abcdef"'),
+    ("settings.py", 'token_type: str = "bearer-token-x9"'),
+    ("settings.py", 'api_key_header: str = "X-Api-Key-v2"'),
+    ("settings.py", 'password: str = "changeme"'),
+    ("settings.py", 'api_key: str = "<your-api-key>"'),
+    ("settings.py", 'api_key: str = "${API_KEY}"'),
+    ("settings.py", 'password: str = "user_password"'),
+    ("config.php", "    'password' => 'required|string|min:8|confirmed',"),
+    # Laravel's password strength rules: a regex argument and `required_with`-style names
+    ("Request.php", "'password' => 'required|string|min:8|regex:/[a-z]/|regex:/[0-9]/',"),
+    ("Request.php", "'password' => 'required|min:8|regex:/^(?=.*[A-Z])/',"),
+    ("Request.php",
+     "'password' => 'required_with:password_confirmation|same:password_confirmation|min:6',"),
+    # translated attribute names (resources/lang/es/validation.php): a word, not a value
+    ("resources/lang/es/validation.php", "        'password' => 'contraseña',"),
+    ("lang/es/validation.php", "        'password' => 'Contraseña',"),
+    ("config.php", "'password' => 'Contraseña',"),
+    ("config.php", "'api_token' => 'jeton_d_accès',"),
+    # translated messages in languages written without spaces (stock Laravel lang files)
+    ("lang/ja/auth.php", "    'password' => 'パスワードが正しくありません。',"),
+    ("lang/ja/passwords.php",
+     "    'token' => 'このパスワード再設定トークンは無効です。',"),
+    ("lang/ja/validation.php",
+     "    'password' => 'パスワードは8文字以上で入力してください。',"),
+    ("lang/ja/validation.php", "    'password' => 'パスワード（確認）',"),
+    ("lang/zh_CN/passwords.php", "    'token' => '密码重置令牌无效。',"),
+    ("lang/zh_CN/auth.php", "    'password' => '密码错误，请重新输入。',"),
+    ("lang/th/auth.php", "    'password' => 'รหัสผ่านไม่ถูกต้อง',"),
+    ("lang/ko/auth.php", "    'password' => '비밀번호가 올바르지 않습니다.',"),
+    # validation lists that start with any rule name, not only a listed one
+    ("Request.php", "'password' => 'unique:users,password',"),
+    ("Request.php", "'api_token' => 'exists:users,api_token',"),
+    ("Request.php", "'token' => 'in:access_token,refresh_token',"),
+    ("Request.php", "'api_key' => 'uuid|required',"),
+    ("Request.php", "'password' => 'exclude_if:sso,true|required',"),
+    ("Request.php", "'password' => 'prohibited_unless:type,local',"),
+    # an env default that is a path or a URL names where the secret is, not the secret
+    ("settings.py",
+     'token = os.getenv("TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token")'),
+    ("settings.py", 'api_key = os.getenv("KEY_URL", "https://vault.internal:8200/v1/kv")'),
+    ("db.js", 'const token = process.env.TOKEN_SERVICE || "http://auth.svc:8080/token";'),
+    ("config.php", "    'api_key' => 'services.stripe.key',"),
+    ("config.php", "    'password' => env('DB_PASSWORD', ''),"),
+    ("main.go", 'password := os.Getenv("DB_PASSWORD")'),
+    ("main.go", "if password == \"abcdefgh1\" {"),
+    ("settings.py", 'level = os.getenv("LOG_LEVEL", "debug12345x")'),
+    ("db.js", 'const host = process.env.DB_HOST || "db1.internal"'),
+    ("db.js", "items.map(token => 'Bearer ' + token)"),
+    ("db.js", 'const getToken = token => "abcdefgh123"'),
+    ("Module1.bas", 'Public Const DB_HOST As String = "db1.corp.local"'),
+    ("Module1.bas", "Dim password As String"),
+])
+def test_typed_and_fallback_near_misses_stay_silent(path: str, line: str):
+    assert scan_text(path, line + "\n") == [], line
+
+
+def test_a_typed_fixture_value_in_a_test_file_is_still_a_test_credential():
+    line = 'password: str = "s3cret-fixture-123"\n'
+    found = scan_text("tests/test_login.py", line)
+    assert [m.rule for m in found] == ["typed_assignment"]
+    assert secrets_mod.is_test_credential(found[0])
+    found = scan_text("tests/test_login.py", 'os.getenv("API_TOKEN", "ci-mock-token-123")\n')
+    assert [m.rule for m in found] == ["env_fallback"]
+    assert secrets_mod.is_test_credential(found[0])
+
+
+def test_a_typed_assignment_is_reported_as_a_critical_redacted_finding(
+        engagement: Engagement, tmp_path: Path):
+    out = _scan_pile(engagement, tmp_path, {
+        "settings.py": f'class S:\n    db_password: str = "{TYPED_PW}"\n',
+        "db.js": f'const pw = process.env.DB_PASSWORD || "{TYPED_KEY}";\n',
+    })
+    found = [f for f in out.findings if f.title == "Hardcoded credential assignment"]
+    assert sorted(f.evidence[0].path for f in found) == ["db.js", "settings.py"]
+    assert all(f.severity == Severity.critical for f in found)
+    dumped = out.model_dump_json()
+    assert TYPED_PW not in dumped and TYPED_KEY not in dumped
+
+
+# The new prefixes, repeated so that each start fails late (UNVAR-155's shapes for them).
+TYPED_ADVERSARIAL_UNITS = [
+    "password:=", 'password:="', "password: str =", 'password: str = "a', "'password'=>'",
+    "password: " + "a " * 40, "token:&'a str='", "password As String=",
+    'getenv("DB_PASSWORD",', 'getenv("' + "a" * 60, 'process.env.TOKEN||"',
+    'process.env["', 'password=os.getenv("x",', 'env::var("API_KEY").unwrap_or("',
+    'password: str = "abcdefgh\\"x ', "password:='abcdefgh\"token:=\"abcdefgh'",
+    "password=a.", "token = os.environ.", "password=a::b::c::d::",
+]
+
+
+@pytest.mark.parametrize("unit", TYPED_ADVERSARIAL_UNITS)
+def test_typed_and_fallback_rules_grow_linearly(unit: str):
+    """Measured as growth from n to 4n, never a wall-clock bound (UNVAR-220)."""
+    from tests.test_secret_masking import LINEAR_GROWTH, _growth
+
+    rules = [r for r in secrets_mod.RULES if r.name in ("typed_assignment", "env_fallback")]
+    assert len(rules) == 2
+
+    def runner(count: int):
+        line = unit * count + " x"
+
+        def run() -> str:
+            for r in rules:
+                for _ in r.pattern.finditer(line):
+                    pass
+            return line
+        return run
+
+    count = 100_000 // len(unit) + 1  # about 100 KB, then 400 KB
+    growth, _ = _growth(runner(count), runner(4 * count))
+    assert growth < LINEAR_GROWTH, f"{unit!r}: {growth:.1f} times from n to 4n: not linear"
