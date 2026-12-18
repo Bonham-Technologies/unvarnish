@@ -1967,6 +1967,23 @@ def test_each_credential_assignment_shape_is_one_redacted_finding(path, line, ru
     ("Request.php", "'password' => 'required|min:8|regex:/^(?=.*[A-Z])/',"),
     ("Request.php",
      "'password' => 'required_with:password_confirmation|same:password_confirmation|min:6',"),
+    # translated attribute names (resources/lang/es/validation.php): a word, not a value
+    ("resources/lang/es/validation.php", "        'password' => 'contraseña',"),
+    ("lang/es/validation.php", "        'password' => 'Contraseña',"),
+    ("config.php", "'password' => 'Contraseña',"),
+    ("config.php", "'api_token' => 'jeton_d_accès',"),
+    # validation lists that start with any rule name, not only a listed one
+    ("Request.php", "'password' => 'unique:users,password',"),
+    ("Request.php", "'api_token' => 'exists:users,api_token',"),
+    ("Request.php", "'token' => 'in:access_token,refresh_token',"),
+    ("Request.php", "'api_key' => 'uuid|required',"),
+    ("Request.php", "'password' => 'exclude_if:sso,true|required',"),
+    ("Request.php", "'password' => 'prohibited_unless:type,local',"),
+    # an env default that is a path or a URL names where the secret is, not the secret
+    ("settings.py",
+     'token = os.getenv("TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token")'),
+    ("settings.py", 'api_key = os.getenv("KEY_URL", "https://vault.internal:8200/v1/kv")'),
+    ("db.js", 'const token = process.env.TOKEN_SERVICE || "http://auth.svc:8080/token";'),
     ("config.php", "    'api_key' => 'services.stripe.key',"),
     ("config.php", "    'password' => env('DB_PASSWORD', ''),"),
     ("main.go", 'password := os.Getenv("DB_PASSWORD")'),

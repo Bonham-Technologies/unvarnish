@@ -182,23 +182,30 @@ def _plausible_generic_value(raw: str) -> bool:
 
 
 PERCENT_ESCAPE_RE = re.compile(r"%[0-9A-Fa-f]{2}")
-# A name, not a credential: letters with `_`, `.`, `:` or `-` and no digit (`user_password`,
-# `services.stripe.key`), or a Laravel validation rule list (`required|string|min:8`): a
-# known rule first (`required_with:...` too), then rules whose argument runs to the next `|`,
-# so a password strength `regex:/[A-Z]/` is one.
-NAME_VALUE_RE = re.compile(r"[A-Za-z_][A-Za-z_.:-]*+")
-VALIDATION_RULE_RE = re.compile(
-    r"(?i)(?:bail|required(?:_\w++)?+|nullable|sometimes|string|confirmed|min|max|between"
-    r"|size|regex|not_regex|same|different|alpha(?:_\w++)?+|numeric|digits(?:_\w++)?+"
-    r"|current_password|password|filled|present)(?::[^|]*+)?+(?:\|[A-Za-z_]++(?::[^|]*+)?+)*+")
+# A name, not a credential: letters in any script with `_`, `.`, `:` or `-` and no digit
+# (`user_password`, `services.stripe.key`, a translated attribute name such as `contraseña`).
+NAME_VALUE_RE = re.compile(r"[^\W\d](?:[^\W\d]|[.:-])*+")
+# A Laravel validation rule list (`required|string|min:8`, `unique:users,password`,
+# `exclude_if:sso,true|required`): lower-case rule names, each with an argument that runs to
+# the next `|`, so a strength check such as `regex:/[A-Z]/` is part of it. Any rule name
+# counts, not a fixed list; the value must hold a `|` or a `:`.
+VALIDATION_RULE_RE = re.compile(r"[a-z_]++(?::[^|]*+)?+(?:\|[a-z_]++(?::[^|]*+)?+)*+")
 
 
 def _plausible_typed_value(raw: str) -> bool:
     """A value after a typed key, `:=`, `=>` or an env read (UNVAR-235): as the generic rule
-    reads it, but not a bare name (a column or config key a PHP array maps a field to) or a
-    validation rule list."""
-    return (_plausible_generic_value(raw) and NAME_VALUE_RE.fullmatch(raw) is None
-            and VALIDATION_RULE_RE.fullmatch(raw) is None)
+    reads it, but not a bare name (a column, config key or translated label a PHP array maps
+    a field to) or a validation rule list."""
+    if not _plausible_generic_value(raw) or NAME_VALUE_RE.fullmatch(raw) is not None:
+        return False
+    return not (("|" in raw or ":" in raw) and VALIDATION_RULE_RE.fullmatch(raw) is not None)
+
+
+def _plausible_env_default(raw: str) -> bool:
+    """An env fallback (UNVAR-235), as a typed value, that is not a path or a URL: a default
+    such as `/var/run/secrets/.../token` names where the secret is read from. A URL with a
+    password in it is the URL rules' finding."""
+    return not raw.startswith("/") and "://" not in raw and _plausible_typed_value(raw)
 
 
 def _plausible_url_password(raw: str) -> bool:
@@ -969,7 +976,7 @@ RULES: list[SecretRule] = [
                    rf"{_env_read(_ANY_NAME, _ANY_PROP)}"
                    rf"|{_env_read(_SECRET_NAME, _SECRET_PROP)}){_QUOTED_VALUE}"),
         Severity.critical, "Hardcoded credential assignment", value_group=2,
-        validate=_plausible_typed_value,
+        validate=_plausible_env_default,
     ),
     # Any other scheme with a "user:password@" authority (UNVAR-142); database schemes keep
     # the rule above. The password runs to the last "@" before the path, as USERINFO_RE

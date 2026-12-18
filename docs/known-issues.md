@@ -12,8 +12,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   than 64 characters or holding a comma, a wrapped value (`SecretStr("...")`,
   `[]byte("...")`), `unwrap_or_else(|_| "...")`, a Ruby `ENV.fetch("X") { "..." }` block,
   Java's `getOrDefault`, a shell `${X:-...}` default outside the deployment files
-  `deployment_exposure` reads, and an all-letters value with no digit, which these rules
-  read as a name. The plain `SECRET_KEY = "..."` (Django) is still not read by the generic
+  `deployment_exposure` reads, an all-letters value with no digit in any script, which
+  these rules read as a name, a value with a `|` or `:` made of lower-case rule names and
+  their arguments, read as a Laravel validation list (`admin:Xy9...` included), and an env
+  default that starts with `/` or holds `://`, read as a path or URL. The plain `SECRET_KEY = "..."` (Django) is still not read by the generic
   rule, whose key words leave out `secret_key`; `SECRET_KEY: str = "..."` is.
   On a reported line, the type after a secret-named key is masked as a value
   (`password: …[redacted] = "…[redacted 19 chars]"`), since the excerpt masker reads the

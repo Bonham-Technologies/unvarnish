@@ -4883,14 +4883,23 @@ buried.
   (`Dict[str, str]`) is not read, which never holds a string literal anyway.
   *Cost if wrong:* a 65-character type, or one with a comma, before a literal is missed.
 - **A bare name or a validation rule list is not a value in these shapes.** Beside the
-  generic rule's checks (placeholders, entropy, test fixtures), a value of letters with `_`,
-  `.`, `:` or `-` and no digit (`user_password`, `services.stripe.key`) is a column or config
-  key a PHP array maps a field to, and `required|string|min:8` is a Laravel validation rule:
-  a known rule first (`required_with:...` too), then `|`-separated rules whose argument runs
-  to the next `|`, so a strength check such as `regex:/[A-Z]/` is part of the list.
-  The generic rule keeps reporting both after `=` or `:`. *Cost if wrong:* an all-letters
-  password written in one of the new shapes (`password: str = "CorrectHorseBattery"`) is
-  missed, and so is one that starts with a rule name and a `|` or `:` (`min:Xy9...`).
+  generic rule's checks (placeholders, entropy, test fixtures), a value of letters in any
+  script with `_`, `.`, `:` or `-` and no digit (`user_password`, `services.stripe.key`, a
+  translated attribute name such as `contraseña` in `lang/es/validation.php`) is a column,
+  config key or label a PHP array maps a field to. A value with a `|` or a `:` that is wholly
+  lower-case rule names, each with an argument running to the next `|`, is a Laravel
+  validation rule list (`required|string|min:8`, `unique:users,password`,
+  `exclude_if:sso,true|required`, `regex:/[A-Z]/`): any rule name counts, not a fixed list,
+  since Laravel has dozens and adds more. The generic rule keeps reporting both after `=` or
+  `:`. *Cost if wrong:* an all-letters password written in one of the new shapes
+  (`password: str = "CorrectHorseBattery"`, `'password' => 'Contraseña'`) is missed, and so
+  is one that starts with lower-case letters and a `:` or `|` (`admin:Xy9...`,
+  `min:Xy9...`).
+- **An env default that is a path or a URL is not the secret.** `env_fallback` skips a value
+  that starts with `/` or holds `://` (`os.getenv("TOKEN_FILE", "/var/run/secrets/.../token")`,
+  a vault or token-service URL): it names where the secret is read from. A URL with a
+  password in it is still reported by the URL rules. *Cost if wrong:* a credential that
+  starts with `/` or holds `://`, written as an env default, is missed.
 - **Linear.** The key words, the type and the env name are bounded, the receiver before an
   env call (`os.`, `std::`) is at most three bounded parts, and the value is the generic
   rule's possessive tail, so each start fails within a bounded run; tests measure growth
