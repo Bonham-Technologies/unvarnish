@@ -4755,6 +4755,24 @@ buried.
   node units, one module rollup, the tool rollup and verify of new high findings. *Cost if
   wrong:* a tool whose only export sits in `node_modules` keeps its stored inventory.
 
+## Named values and bearer tokens in imported SARIF text (UNVAR-236)
+
+- **Every line of imported text is masked, not only lines a secret rule hit.** `external.clean`
+  runs hygiene's bearer masking and `mask_named_values` after `redact_text`, so messages, rule
+  descriptions and names, suppression justifications and the importer's own notes lose the
+  value after every secret-named key, Bandit's `Possible hardcoded password: '<value>'`
+  included. Bearer masking runs first, so `token: Bearer <t>` loses the token, not only the
+  word "Bearer". *Cost if wrong:* over-masking: prose such as "missing token: see the docs"
+  reads "missing token: …[redacted] the docs"; the reviewer reads the producing scanner's own
+  report for the full text.
+- **Rule ids, tool names and versions keep `redact_text` alone.** They make the finding's
+  title, id and baseline match, and are cut to a small character set without spaces; masking
+  them would change ids for any rule id that happens to read `token:x`. *Cost if wrong:* a
+  value put in a rule id after a secret-named key shows (`docs/known-issues.md`).
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-18.2, so stored scans rerun once,
+  deterministic, no model calls. Imported findings keep their ids: titles do not change.
+  *Cost if wrong:* one scan rerun per tool.
+
 ## Agent setup files: a pass of `hidden_text` (UNVAR-230)
 
 - **A pass of `hidden_text`, not a scanner of its own.** `hidden_text` already reads AI rule

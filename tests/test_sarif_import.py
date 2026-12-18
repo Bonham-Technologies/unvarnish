@@ -461,6 +461,83 @@ def test_a_secret_in_an_imported_message_is_redacted(tmp_path):
     assert "redacted" in dumped
 
 
+# Values no built-in secrets rule recognises, so only named-value and bearer masking hide
+# them (UNVAR-236).
+NAMED_VALUES = {
+    "password=": ("pw", "Vq8tLm3Rx", "password={} found in the request handler"),
+    "bandit": ("b105", "Xk4pZ7a", "Possible hardcoded password: '{}'"),
+    "env": ("env", "Hy6nQw2Je", "DB_PASSWORD={} is set in the image"),
+    "aws": ("aws", "Rt5uIo9Pa", "aws_secret_access_key = {} in the profile"),
+    "bearer": ("bearer", "Zm9vYmFyYmF6cXV4", "sends Authorization: Bearer {} upstream"),
+}
+READABLE = "Use of a weak MD5 hash for the session id; prefer SHA-256"
+
+
+def _named_value_engagement(tmp_path: Path) -> tuple[Path, list[str]]:
+    eng = _engagement(tmp_path)
+    results, rules, values = [], [], []
+    for line, (rule, value, shape) in enumerate(NAMED_VALUES.values(), start=1):
+        results.append(_result(rule, line=line, message=shape.format(value)))
+        values.append(value)
+    # the same shapes in a rule's description and name, which stand in for an empty message
+    rules.append({"id": "desc", "shortDescription": {"text": "Bearer QmVhcmVyVG9rZW4x leaked"},
+                  "fullDescription": {"text": "api_key=Lw3dKe8Zq hardcoded"}})
+    results.append(_result("desc", line=6, message=""))
+    rules.append({"id": "named", "name": "token: Nb5vCx1Mz"})
+    results.append(_result("named", line=7, message=""))
+    rules.append({"id": "plain", "name": "weak-hash"})
+    results.append(_result("plain", line=8, message=READABLE))
+    values += ["QmVhcmVyVG9rZW4x", "Lw3dKe8Zq", "Nb5vCx1Mz"]
+    sarif = tmp_path / "t.sarif"
+    sarif.write_text(json.dumps(_sarif(results, rules)), encoding="utf-8")
+    r = _add(eng, TOOL, str(sarif))
+    assert r.exit_code == 0, r.output
+    return eng, values
+
+
+def test_named_values_and_bearer_tokens_in_imported_text_are_masked(tmp_path):
+    eng, values = _named_value_engagement(tmp_path)
+    doc = _doc(eng)
+    raw = (eng / "tools" / TOOL / "inventory" / "scanner-findings.json").read_text(
+        encoding="utf-8")
+    inventory = json.dumps(json.loads(raw), ensure_ascii=False)  # \u escapes undone
+    formats = ["--format", "sarif", "--format", "csv"]
+    if HAVE_PANDOC:
+        formats += ["--format", "html"]
+    r = runner.invoke(app, ["export", *formats, "-e", str(eng)])
+    assert r.exit_code == 0, r.output
+    exports = {p.name: p.read_text(encoding="utf-8") for p in (eng / "exports").rglob("*")
+               if p.suffix in (".sarif", ".csv", ".html")}
+    suffixes = {Path(n).suffix for n in exports}
+    assert {".sarif", ".csv"} <= suffixes and (".html" in suffixes or not HAVE_PANDOC)
+    for where, text in {"findings.md": doc, "scanner-findings.json": raw,
+                        "scanner-findings (decoded)": inventory, **exports}.items():
+        for value in values:
+            assert value not in text, (where, value)
+    # the masks show, Markdown-escaped as every imported string is
+    shown = "\n".join([f.summary for f in _imported(_artifact(eng))]
+                       + [e.note or "" for f in _imported(_artifact(eng)) for e in f.evidence])
+    assert r"Authorization\: Bearer …\[redacted\] upstream" in shown
+    assert r"Possible hardcoded password\: …\[redacted\]" in shown
+    assert r"token\: …\[redacted\]" in shown  # a rule name
+    # ordinary text that names no secret stays readable
+    assert READABLE in shown and READABLE in doc
+    assert "found in the request handler" in shown
+
+
+def test_clean_masks_named_values_on_a_line_no_rule_hit():
+    assert ext.clean("password=Vq8tLm3Rx here", 400) == "password=…[redacted] here"
+    assert ext.clean("Possible hardcoded password: 'Xk4pZ7a'", 400) == (
+        "Possible hardcoded password: …[redacted]")
+    assert ext.clean("Authorization: Bearer Zm9vYmFyYmF6cXV4", 400) == (
+        "Authorization: Bearer …[redacted]")
+    # the token goes, not only the word "Bearer" after a secret-named key
+    assert ext.clean("token: Bearer Zm9vYmFyYmF6cXV4", 400) == "token: …[redacted] …[redacted]"
+    # a word after "bearer" that reads as prose is kept, as in hygiene's TODO excerpts
+    assert ext.clean("Uses bearer authentication.", 400) == "Uses bearer authentication."
+    assert ext.clean(READABLE, 400) == READABLE
+
+
 @pytest.mark.parametrize("hostile", ["https://evil.example/login", "www.evil.example",
                                      "a@evil.example", "[x](http://e)"])
 def test_titles_hold_no_live_link(tmp_path, hostile):

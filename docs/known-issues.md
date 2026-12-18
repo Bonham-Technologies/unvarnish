@@ -781,6 +781,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-178] Imported SARIF text is escaped as inline Markdown before it is stored, so the
   SARIF and CSV exports (and `ask`) show its backslashes: a message `a [b](c)` exports as
   `a \[b\](c)`. The documents render it as written.
+- [UNVAR-236] Imported SARIF text still shows these values. In messages, rule descriptions
+  and names, and suppression justifications, a value is masked only when a secret rule
+  recognises it, it follows "bearer" (and is not a letters-only word under 20 characters), or
+  it follows a secret-named key (one ending in `api_key`, `secret`, `password`, `passwd`,
+  `pwd`, `auth_token`, `access_token`, `token`, `access_key` or `secret_key`) and `=`, `:`,
+  `=>`, `==` or `:=`, or, for an upper-case key, a space. So a value after another name
+  (`credential=`, `pass=`, `private_key=`, `Authorization: Basic ...`), after a lower-case key
+  and a space (`password hunter2`), or past the first word of an unquoted value with spaces
+  (`password=two words` keeps `words`) still shows. Rule ids, tool names and versions are
+  redacted only by the secret rules before they are cut to their character sets, so a rule id
+  `password:hunter2` shows whole and `password=hunter2` shows as `password_hunter2`. The
+  source line beside an imported result is read from the tool's own copy and redacted as
+  `sast` excerpts are (UNVAR-198, above).
 - [UNVAR-178] The scan's inputs hash reads at most 256 MiB of SARIF per tool; past that, a
   file counts by its name, size and modification time, so an edit that keeps both is missed
   until `run --phase scan --force`. The config mirror itself always compares the bytes.

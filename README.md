@@ -140,7 +140,11 @@ effort band M (`scanners.external.effort.rule` sets another). Results in files t
 excludes, or naming no file of the tool, are counted under "Not analysed"; results the
 client's scan suppressed stay in their rule's finding and are listed in a "Suppressions in
 `<producer>`'s imported results" finding. findings.md lists each imported file with its tool,
-version and run date. Every string from a SARIF file is redacted and escaped, a file over
+version and run date. Every string from a SARIF file is redacted and escaped. Messages, rule
+descriptions and names, and suppression justifications also lose bearer tokens and the value
+after every secret-named key (`password=`, `api_key:`, `DB_PASSWORD=`, Bandit's `Possible
+hardcoded password: '...'`); rule ids, tool names and versions are only redacted by the
+secret rules, and `docs/known-issues.md` (UNVAR-236) lists what else still shows. A file over
 32 MiB or one that is not SARIF 2.1.0 is a note, and the name `external` is reserved for
 this import (`unvarnish scanners list` shows it as "external (SARIF import)"). Details:
 `docs/operations.md`, "SARIF import".
