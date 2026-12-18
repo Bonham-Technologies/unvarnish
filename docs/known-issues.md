@@ -14,9 +14,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   Java's `getOrDefault`, a shell `${X:-...}` default outside the deployment files
   `deployment_exposure` reads, an all-letters value with no digit in any script, which
   these rules read as a name, a value with a `|` or `:` made of lower-case rule names and
-  their arguments, read as a Laravel validation list (`admin:Xy9...` included), and an env
-  default that starts with `/` or holds `://`, read as a path or URL. The plain `SECRET_KEY = "..."` (Django) is still not read by the generic
-  rule, whose key words leave out `secret_key`; `SECRET_KEY: str = "..."` is.
+  their arguments, read as a Laravel validation list (`admin:Xy9...` included), a value
+  holding a Thai, kana, CJK, Hangul or fullwidth character, read as a translated message,
+  and an env default that starts with `/` or holds `://`, read as a path or URL. A rule list
+  with a capitalised rule name (`Required|String|Min:8`) and a short label ending in
+  punctuation (`'password' => 'Incorrect!'`) are still reported. The generic rule still
+  reports a translated message after `=` or `:` (`"password": "パスワード…"` in a JSON lang
+  file outside a locale folder). The plain `SECRET_KEY = "..."` (Django) is still not read by
+  the generic rule, whose key words leave out `secret_key`; `SECRET_KEY: str = "..."` is.
   On a reported line, the type after a secret-named key is masked as a value
   (`password: …[redacted] = "…[redacted 19 chars]"`), since the excerpt masker reads the
   first word after `key:` as its value.

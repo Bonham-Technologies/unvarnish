@@ -190,13 +190,21 @@ NAME_VALUE_RE = re.compile(r"[^\W\d](?:[^\W\d]|[.:-])*+")
 # the next `|`, so a strength check such as `regex:/[A-Z]/` is part of it. Any rule name
 # counts, not a fixed list; the value must hold a `|` or a `:`.
 VALIDATION_RULE_RE = re.compile(r"[a-z_]++(?::[^|]*+)?+(?:\|[a-z_]++(?::[^|]*+)?+)*+")
+# A character of a script written without spaces between words (Thai, CJK punctuation, kana,
+# CJK ideographs, Hangul syllables, fullwidth forms): a value holding one is a translated
+# message (`lang/ja/auth.php`), not a credential written in source.
+UNSPACED_SCRIPT_RE = re.compile(
+    "[\u0e00-\u0e7f\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+    "\uac00-\ud7af\uff00-\uffef]")
 
 
 def _plausible_typed_value(raw: str) -> bool:
     """A value after a typed key, `:=`, `=>` or an env read (UNVAR-235): as the generic rule
     reads it, but not a bare name (a column, config key or translated label a PHP array maps
-    a field to) or a validation rule list."""
+    a field to), a message in a script written without spaces, or a validation rule list."""
     if not _plausible_generic_value(raw) or NAME_VALUE_RE.fullmatch(raw) is not None:
+        return False
+    if UNSPACED_SCRIPT_RE.search(raw) is not None:
         return False
     return not (("|" in raw or ":" in raw) and VALIDATION_RULE_RE.fullmatch(raw) is not None)
 

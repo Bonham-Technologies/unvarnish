@@ -1972,6 +1972,17 @@ def test_each_credential_assignment_shape_is_one_redacted_finding(path, line, ru
     ("lang/es/validation.php", "        'password' => 'Contraseña',"),
     ("config.php", "'password' => 'Contraseña',"),
     ("config.php", "'api_token' => 'jeton_d_accès',"),
+    # translated messages in languages written without spaces (stock Laravel lang files)
+    ("lang/ja/auth.php", "    'password' => 'パスワードが正しくありません。',"),
+    ("lang/ja/passwords.php",
+     "    'token' => 'このパスワード再設定トークンは無効です。',"),
+    ("lang/ja/validation.php",
+     "    'password' => 'パスワードは8文字以上で入力してください。',"),
+    ("lang/ja/validation.php", "    'password' => 'パスワード（確認）',"),
+    ("lang/zh_CN/passwords.php", "    'token' => '密码重置令牌无效。',"),
+    ("lang/zh_CN/auth.php", "    'password' => '密码错误，请重新输入。',"),
+    ("lang/th/auth.php", "    'password' => 'รหัสผ่านไม่ถูกต้อง',"),
+    ("lang/ko/auth.php", "    'password' => '비밀번호가 올바르지 않습니다.',"),
     # validation lists that start with any rule name, not only a listed one
     ("Request.php", "'password' => 'unique:users,password',"),
     ("Request.php", "'api_token' => 'exists:users,api_token',"),

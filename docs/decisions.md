@@ -4890,11 +4890,14 @@ buried.
   lower-case rule names, each with an argument running to the next `|`, is a Laravel
   validation rule list (`required|string|min:8`, `unique:users,password`,
   `exclude_if:sso,true|required`, `regex:/[A-Z]/`): any rule name counts, not a fixed list,
-  since Laravel has dozens and adds more. The generic rule keeps reporting both after `=` or
-  `:`. *Cost if wrong:* an all-letters password written in one of the new shapes
+  since Laravel has dozens and adds more. A value holding a character of a script written
+  without spaces (Thai, kana, CJK ideographs and punctuation, Hangul, fullwidth forms) is a
+  translated message from a stock lang file (`lang/ja/auth.php`), which the space check
+  that silences European sentences cannot catch. The generic rule keeps reporting all three
+  after `=` or `:`. *Cost if wrong:* an all-letters password written in one of the new shapes
   (`password: str = "CorrectHorseBattery"`, `'password' => 'Contraseña'`) is missed, and so
   is one that starts with lower-case letters and a `:` or `|` (`admin:Xy9...`,
-  `min:Xy9...`).
+  `min:Xy9...`) and one with a CJK, Thai or fullwidth character in it.
 - **An env default that is a path or a URL is not the secret.** `env_fallback` skips a value
   that starts with `/` or holds `://` (`os.getenv("TOKEN_FILE", "/var/run/secrets/.../token")`,
   a vault or token-service URL): it names where the secret is read from. A URL with a
