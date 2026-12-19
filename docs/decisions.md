@@ -4976,11 +4976,27 @@ buried.
   one it was and the response cache answers it. A comparison written before the field says
   to run `compare` again in place of the table. *Cost if wrong:* none known.
 
+## Imported results that cite a line past the end of our copy (UNVAR-238)
+
+- **Counted against the file on disk, kept, and said.** A kept SARIF result whose
+  `startLine` exceeds its file's line count on disk (the census `lines` for a plain file; a
+  notebook or an n8n export, whose census `lines` are its view's, is counted on disk, since a
+  SARIF result cites the raw file; a workbook is not judged, as its raw lines are dropped) is
+  counted per file (`ImportedSarif.past_end`),
+  its evidence keeps the place and gains "the line is past the end of our copy" in its note,
+  and the "Imported scanner results" line and a scanner note say "n results cite a line past
+  the end of our copy; the scan may be from another revision". Reviewer-added evidence
+  already warned the same way (UNVAR-196). *Cost if wrong:* a scan from the same revision
+  whose file we read with a different line count (a lone `\r` or a form feed counts as a
+  break in one place and not the other) gets a false warning; the evidence is still kept.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-19.1: the evidence note is finding text, so
+  stored scans rerun once (deterministic, no model calls).
+
 ## Data and model files committed with the code (UNVAR-231)
 
 - **Supersedes "never data files".** UNVAR-100's ruling that the sensitive_data pass opens
   no data file stood for declarations, and still does; it left committed exports, databases
-  and pickles unreported. On the owner's option B (approved 2026-12-19) the pass now lists
+  and pickles unreported. On the owner's option B (approved 2026-12-17) the pass now lists
   every file with a data or model suffix (`languages.DATA_EXTS`, which gained `.sqlite3`,
   `.db3`, `.pickle`, `.pt`, `.joblib`, `.npz`, `.ndjson`, `.h5`, `.hdf5`) and reads exactly
   this: a CSV or TSV file's first line (64 KiB at most), and a SQLite database's 16-byte
@@ -5047,3 +5063,4 @@ buried.
   `rollup_tool` does not rerun. A tool with matching data files or pickles gains findings.
   *Cost if wrong:* one compare and one brief call per engagement whose tools gained a
   finding.
+

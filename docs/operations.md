@@ -196,8 +196,13 @@ no keychain, quote it before spending, cap it, and bill it after (UNVAR-228).
     examples/one-repo.sh /path/to/checkout /path/to/new-engagement
 
 1. `unvarnish init <dir> --client <name>`, then the script writes `engagement.yaml` whole: one
-   backend named `llm` with its `api_key_env` (never a key) and, when given, one price.
-2. `unvarnish add <tool> --link --repo <folder>` (loose files: `--files`).
+   backend named `llm` with its `api_key_env` (never a key) and, when given, one price. Each
+   text value (`CLIENT`, `LLM_TYPE`, `LLM_API_KEY_ENV`, `LLM_BASE_URL`) is written as a quoted
+   YAML string, so quotes, backslashes, colons and `#` survive; a newline or other control
+   character in one exits 2 before anything is written, and a price must be a plain number
+   (UNVAR-237).
+2. `unvarnish add <tool> --link --repo <folder>` (loose files: `--files`). A folder with a
+   `.git` directory or file (a worktree or submodule checkout) is added as a repo.
 3. `unvarnish run --dry-run --json > estimate.json`: the quote.
 4. `unvarnish run`: stops at the cap with exit 3; a rerun resumes.
 5. `unvarnish cost --json > usage.json`: the bill, with whether the run stopped at the cap.
@@ -712,7 +717,11 @@ cannot be read.
   the longest census path it ends with (so an absolute path from the client's CI matches);
   no other path is ever opened. Excerpts come from Unvarnish's own copy of the source, never
   from the SARIF snippet. Results in excluded, vendored or binary files, and results naming
-  no file of the tool, are counted per file under "Not analysed".
+  no file of the tool, are counted per file under "Not analysed". A result whose line is
+  past the end of our copy of its file is kept, with no excerpt and a note on its evidence;
+  the count per file is in the "Imported scanner results" list and a scanner note ("n results
+  cite a line past the end of our copy; the scan may be from another revision"), since a
+  SARIF file from another commit puts every line off (UNVAR-238).
 - A result is suppressed when it carries a suppression whose `status` is absent or
   `accepted`; `underReview` and `rejected` do not count. Suppressed results stay in their
   rule's finding and are listed per producer in a low "Suppressions in ...'s imported

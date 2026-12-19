@@ -30,6 +30,7 @@ class ImportedSarif(BaseModel):
     over_cap: int = 0  # past the per-file result cap
     suppressed: int = 0  # kept results the client's scan marks suppressed
     skipped: int = 0  # results of kind pass or notApplicable
+    past_end: int = 0  # kept results citing a line past the end of our copy (UNVAR-238)
     error: str | None = None
 
 

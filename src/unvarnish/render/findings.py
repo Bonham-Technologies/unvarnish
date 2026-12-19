@@ -507,7 +507,7 @@ def imports_context(scan: ScannerFindings) -> list[dict]:
     """The "Imported scanner results" list of findings.md (UNVAR-178): each SARIF file the
     scan read, with its producer, version and run date. Every part is Markdown already: the
     names are charset-limited code spans, the rest escaped as inline text."""
-    from unvarnish.scanners.external import run_date_text, span  # import cycle
+    from unvarnish.scanners.external import past_end_text, run_date_text, span  # import cycle
 
     out = []
     for i in scan.imports:
@@ -529,6 +529,8 @@ def imports_context(scan: ScannerFindings) -> list[dict]:
             counts += f", {i.suppressed} marked suppressed"
         if i.skipped:
             counts += f", {i.skipped} passed or not applicable"
+        if i.past_end:
+            counts += f"; {past_end_text(i.past_end)}"
         out.append({"where": where,
                     "what": f"{producer}, {run_date_text(i.run_date)}; {counts}"})
     return out
