@@ -1117,8 +1117,8 @@ subject ends `(#n)`, and it had a second person when its committer, its merger o
 `Reviewed-by:`, `Approved-by:` or `Acked-by:` trailer names someone other than its authors
 (a hosting platform's committer and bots never count). Bot landings are counted apart.
 
-`findings.md` shows the counts as "Review trail (from history alone)" under "By the
-numbers" ("no history" without git), and the comparison's risk table as "Reviewed (from
+`findings.md` shows the counts as "Review trail" under "By the numbers", noted "from
+history alone" ("no history" without git), and the comparison's risk table as "Reviewed (from
 history)": the reviewed share and, in brackets, the pull request share ("no history" without
 git, "—" in a comparison written before the measure; run `compare` again).
 

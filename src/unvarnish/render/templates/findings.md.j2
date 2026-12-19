@@ -132,7 +132,7 @@ Reviewer's triage (`triage` in `engagement.yaml`): {{ triage.added }} added by t
 | Top author share · bus factor | {{ git.top_author_share | pct }} · {{ git.bus_factor }} |
 | Commits over {{ git.large_commit_threshold | fmt_int }} lines | {{ git.large_commits | length }} |
 {% if numbers.review_trail %}
-| Review trail (from history alone) | {{ numbers.review_trail }} |
+| Review trail | {{ numbers.review_trail }} |
 {% endif %}
 {% else %}
 | Git history | unavailable ({{ git.reason }}) |

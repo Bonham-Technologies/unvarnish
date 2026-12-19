@@ -371,7 +371,7 @@ def review_trail_text(git: GitStats) -> str | None:
         parts.append(f"{plural(r.bot_landed, 'bot landing')} left out")
     if r.shallow:
         parts.append("shallow clone: older landings missing")
-    parts.append("reviews done on the hosting platform leave no trace here")
+    parts.append("from history alone; reviews done on the hosting platform leave no trace here")
     return "; ".join(parts)
 
 

@@ -353,8 +353,10 @@ def test_findings_document_has_the_review_trail_row(engagement, tmp_path):
     ingest_tool(engagement, "trail", str(repo), "repo")
     doc = _findings_doc(engagement, "trail")
     row = next(ln for ln in doc.splitlines() if ln.startswith("| Review trail"))
-    assert row.startswith("| Review trail (from history alone) | 1 of 2 landings reviewed (50%)")
-    assert "hosting platform leave no trace here" in row
+    assert row.startswith("| Review trail | 1 of 2 landings reviewed (50%)")
+    # the acceptance criterion's note, word for word
+    assert row.endswith("; from history alone; reviews done on the hosting platform leave no "
+                        "trace here |")
 
 
 def test_findings_document_without_git_says_no_history(engagement, tmp_path):
