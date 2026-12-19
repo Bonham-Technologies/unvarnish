@@ -1,0 +1,1 @@
+- Said, in the imported-results section and a scanner note, when a SARIF result cites a line past the end of our copy of the file, and noted it on the kept evidence, so a scan from another revision no longer imports silently. (UNVAR-238)

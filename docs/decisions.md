@@ -4974,3 +4974,19 @@ buried.
   the risk table), but the "Tools reviewed" prose facts leave it out, so that request is the
   one it was and the response cache answers it. A comparison written before the field says
   to run `compare` again in place of the table. *Cost if wrong:* none known.
+
+## Imported results that cite a line past the end of our copy (UNVAR-238)
+
+- **Counted against the file on disk, kept, and said.** A kept SARIF result whose
+  `startLine` exceeds its file's line count on disk (the census `lines` for a plain file; a
+  notebook or an n8n export, whose census `lines` are its view's, is counted on disk, since a
+  SARIF result cites the raw file; a workbook is not judged, as its raw lines are dropped) is
+  counted per file (`ImportedSarif.past_end`),
+  its evidence keeps the place and gains "the line is past the end of our copy" in its note,
+  and the "Imported scanner results" line and a scanner note say "n results cite a line past
+  the end of our copy; the scan may be from another revision". Reviewer-added evidence
+  already warned the same way (UNVAR-196). *Cost if wrong:* a scan from the same revision
+  whose file we read with a different line count (a lone `\r` or a form feed counts as a
+  break in one place and not the other) gets a false warning; the evidence is still kept.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-19.1: the evidence note is finding text, so
+  stored scans rerun once (deterministic, no model calls).
