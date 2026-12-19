@@ -465,3 +465,46 @@ def test_scanners_list_shows_the_review_options(tmp_path, monkeypatch):
     line = next(ln for ln in r.output.splitlines() if " bus_factor " in ln)
     assert "single_author_share=0.9" in line
     assert "min_reviewed_share=0.5" in line and "min_landings=10" in line
+
+
+# --- parsing robustness -------------------------------------------------------------------------
+
+def test_separator_bytes_in_a_message_keep_its_parents_and_files(engagement, tmp_path):
+    """git passes control bytes through `%B`: a message holding the log's own separators must
+    not cut the commit off its parents, which would end the first-parent walk there."""
+    repo = _repo(tmp_path)
+    _c(repo, "first", ALICE)
+    _c(repo, "evil \x1e\x1d\x1c\x1f subject\n\nbody \x1e x \x1d y \x1c z", ALICE, committer=BOB)
+    _c(repo, "third", ALICE)
+    stats = _stats(engagement, repo)
+    assert stats.commit_count == 3
+    assert stats.review is not None
+    assert _counts(stats.review) == (3, 0, 1, 1)
+    assert sum(e.changes for e in stats.churn_hotspots) == 3
+
+
+def test_parse_log_skips_a_forged_header_in_a_message():
+    sha_a, sha_b = "a" * 40, "b" * 40
+    forged = "\x1e" + "d" * 40 + "\x1fMallory\x1fm@example.com\x1fnot-a-date\x1fx"
+    raw = (
+        "\x1e" + sha_a + "\x1fAlice\x1falice@example.com\x1f2026-01-05T10:00:00+00:00\x1f"
+        + "subject" + forged + "\n\x1d" + sha_b + "\x1fAlice\x1falice@example.com\x1c\n\n"
+        + "\x1e" + sha_b + "\x1fAlice\x1falice@example.com\x1f2026-01-04T10:00:00+00:00\x1f"
+        + "older\n\x1d\x1fAlice\x1falice@example.com\x1c\n"
+    )
+    assert [c.sha for c in parse_log(raw)][-1] == sha_b  # no ValueError from the forged date
+
+
+def test_an_octopus_merge_is_one_landing_with_every_merged_side(engagement, tmp_path):
+    repo = _repo(tmp_path)
+    _c(repo, "initial", ALICE)
+    for name in ("a", "b"):
+        _branch(repo, name)
+        _c(repo, f"feature {name}" + ("\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
+                                      if name == "b" else ""), ALICE)
+        _checkout(repo, "main")
+    _git(repo, "merge", "--no-ff", "-q", "-m", "Merge branches 'a' and 'b'", "a", "b",
+         env=_env(BOB))
+    r = _review(engagement, repo)
+    assert _counts(r) == (2, 1, 1, 1)
+    assert r.ai_landed == 1 and r.ai_unreviewed == 0

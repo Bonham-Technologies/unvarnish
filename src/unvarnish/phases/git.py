@@ -22,6 +22,9 @@ from unvarnish.util.plural import plural
 
 # The author fields, then the parents and the committer for the review trail (UNVAR-234).
 LOG_FORMAT = "%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%B%x1d%P%x1f%cN%x1f%cE%x1c"
+# A record starts at a separator followed by a commit hash and a field separator, so the byte
+# alone in a commit message does not start one.
+COMMIT_START_RE = re.compile(r"\x1e(?=[0-9a-f]+\x1f)")
 
 AI_FINGERPRINT_FILES = [
     "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".cursor", ".clinerules",
@@ -146,18 +149,26 @@ def ai_coauthors(body: str) -> set[str]:
 
 
 def parse_log(raw: str) -> list[ParsedCommit]:
+    """`raw` is `git log --format=LOG_FORMAT --numstat`. A message may hold the separator
+    bytes themselves (git passes them through `%B`), so a record starts only where one is
+    followed by a commit hash, and the message is cut from the record's last separators:
+    numstat paths never hold them raw, git quotes control characters (UNVAR-234)."""
     commits: list[ParsedCommit] = []
-    for chunk in raw.split("\x1e")[1:]:
-        head, _, rest = chunk.partition("\x1d")
+    for chunk in COMMIT_START_RE.split(raw)[1:]:
+        meta: str | None = None
+        if "\x1c" in chunk:  # parents and committer; a log without them keeps the author
+            head_meta, _, rest = chunk.rpartition("\x1c")
+            head, _, meta = head_meta.rpartition("\x1d")
+        else:
+            head, _, rest = chunk.rpartition("\x1d")
         try:
             sha, name, email, date_s, body = head.split("\x1f", 4)
+            date = datetime.fromisoformat(date_s)
         except ValueError:
             continue
-        c = ParsedCommit(sha=sha, author=name, email=email,
-                         date=datetime.fromisoformat(date_s), body=body,
+        c = ParsedCommit(sha=sha, author=name, email=email, date=date, body=body,
                          committer=name, committer_email=email)
-        if "\x1c" in rest:  # parents and committer; a log without them keeps the author
-            meta, _, rest = rest.partition("\x1c")
+        if meta is not None:
             fields = meta.strip("\n").split("\x1f")
             if len(fields) == 3:
                 c.parents = fields[0].split()
