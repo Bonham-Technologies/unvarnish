@@ -4,6 +4,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-231] Data files: a semicolon-delimited CSV (common in European locales) and a
+  header with non-ASCII names (`Straße`, `Teléfono`) fall to "no header row recognised", so
+  their names are not matched. The headers of files only in git history are not read. A
+  single-word value with no digit that matches a term (`MySecret`, `Email`) in a header-less
+  first row can still be stored as a column name. A table still in a SQLite `-wal` file is
+  not read. A data file under `tests/` gives no finding unless `include_tests` is set.
 - [UNVAR-235] The typed and env-fallback credential rules read one line and these shapes
   only: a type annotation, `:=`, Go's `name string =`, `=>` after a quoted key, VBA's
   `As String =`, and literal fallbacks of `getenv`, `environ.get`, `env.get`, `ENV.fetch`,

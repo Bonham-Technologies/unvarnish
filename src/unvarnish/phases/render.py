@@ -48,14 +48,16 @@ DOCUMENTS: list[tuple[str, str, Builder, Needs]] = [
     ("architecture.md.j2", "architecture_doc", build_architecture_context,
      lambda inp: inp.tool_model is not None),
     # Without a model, requirements.md holds only the sensitive data section, written when
-    # field names suggest any (UNVAR-100).
+    # field names suggest any (UNVAR-100) or data files are committed (UNVAR-231).
     ("requirements.md.j2", "requirements_doc", build_requirements_context,
      lambda inp: inp.requirements is not None or has_sensitive_fields(inp.sensitive_data)),
 ]
 
 
 def has_sensitive_fields(sd: SensitiveData | None) -> bool:
-    return sd is not None and bool(sd.fields)
+    """Whether the sensitive data section has anything to list: a field whose name matched,
+    or a data or model file committed with the code (UNVAR-231)."""
+    return sd is not None and (bool(sd.fields) or bool(sd.data_files))
 
 
 def override_dirs(root: Path, config: EngagementConfig) -> list[Path]:

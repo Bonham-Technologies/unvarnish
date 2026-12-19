@@ -4,6 +4,7 @@ import logging
 import re
 from pathlib import Path
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.split import notebook_units, split_file, vba_units, workflow_units
@@ -58,6 +59,10 @@ def split_records(ctx: ToolContext, records: list[FileRecord]) -> tuple[UnitsInd
     for rec in records:
         if (rec.excluded or rec.classification not in SPLIT_CLASSES
                 or describes_no_behaviour(rec.path)):
+            continue
+        # A data file is never an extract unit, whatever its class: a CSV under tests/ or
+        # docs/ holds rows, not behaviour, and its rows must not reach a model (UNVAR-231).
+        if skipped_as_records(rec.path):
             continue
         generated = rec.classification == Classification.generated
         # A notebook is split from its cells (UNVAR-133): its stored outputs, which make up

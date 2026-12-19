@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from unvarnish.analysis import datafiles
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.findings import analysis_mode, generated_at, model_gaps
 from unvarnish.render.inputs import RenderInputs
@@ -12,6 +13,7 @@ STORES_SHOWN = 6  # stores per data class row
 EVIDENCE_SHOWN = 3  # locations per data class row
 DESTINATION_ROWS = 40
 PATHS_SHOWN = 3
+DATA_FILE_ROWS = 25  # data files listed; the rest are in inventory/sensitive-data.json
 
 
 def capability_label(actor: str, action: str, obj: str) -> str:
@@ -95,13 +97,22 @@ def sensitive_context(inp: RenderInputs) -> dict | None:
                                  "stores": stores_in(p["paths"]), "flows": "—"})
     more = len(destinations) - DESTINATION_ROWS
     persistent = sum(1 for f in sd.fields if f.persistent)
+    # Data and model files committed with the code (UNVAR-231): names only, never a value.
+    data_files = [{"path": code_span(d.path), "kind": datafiles.kind_label(d),
+                   "where": "working tree" if d.location == "tree" else "git history only",
+                   "size": datafiles.size_text(d.bytes), "added": datafiles.commit_text(d),
+                   "names": datafiles.names_text(d, sd.classes)}
+                  for d in sd.data_files]
     return {"rows": rows, "classes": len(rows), "fields": len(sd.fields),
             "persistent": persistent, "transient": len(sd.fields) - persistent,
             "structures": sd.structures_read, "files": sd.files_read,
             "overridden": sd.patterns_overridden,
             "destinations": destinations[:DESTINATION_ROWS], "more_destinations": max(0, more),
             "tool_model": tm is not None, "ai_usage": usage is not None,
-            "unparsed": sd.unparsed, "not_read": sd.not_read}
+            "unparsed": sd.unparsed, "not_read": sd.not_read,
+            "data_files": data_files[:DATA_FILE_ROWS],
+            "more_data_files": max(0, len(data_files) - DATA_FILE_ROWS),
+            "data_files_history": any(d.location == "history" for d in sd.data_files)}
 
 
 def build_requirements_context(ctx: ToolContext, inp: RenderInputs) -> dict:

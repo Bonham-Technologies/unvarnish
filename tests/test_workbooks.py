@@ -577,6 +577,9 @@ RAW_READS_ALLOWED = {
     "analysis/lockfiles.py": 1,  # lockfiles by name
     "analysis/languages.py": 2,  # .gitignore; the sample that sniffs binary files
     "analysis/metrics.py": 1,  # counts newlines, never keeps a byte
+    # a CSV or TSV file's first line and a SQLite file's signature, by suffix; a spreadsheet
+    # is listed, never read (UNVAR-231)
+    "analysis/datafiles.py": 2,
     # test files its grammars parse; runner files by name, never a workbook
     "analysis/testquality.py": 2,
     "scanners/dependencies.py": 2,  # manifests by name

@@ -40,7 +40,8 @@ CWE_RULES: dict[str, dict[str, tuple[str, ...]]] = {
         "output_sink": ("CWE-1426",),
         "agent_tools": C250,
     },
-    "sensitive_data": {"notebook_outputs": ("CWE-212",)},
+    "sensitive_data": {"notebook_outputs": ("CWE-212",), "data_file_columns": ("CWE-212",),
+                       "unsafe_model_files": ("CWE-502",)},
     "hardcoded_infra": {"email": ("CWE-200",)},
     "deployment_exposure": {
         "compose_literal_password": C798, "dockerfile_secret_literal": C798,

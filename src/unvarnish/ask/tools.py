@@ -8,6 +8,7 @@ from typing import Any
 
 import regex
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.workbooks import is_workbook, load_workbook, read_file_text
 from unvarnish.analysis.workflows import is_workflow_name, load_workflow
@@ -264,6 +265,10 @@ class AskTools:
         deadline = time.monotonic() + self.eng.config.ask.grep_timeout_s
         for rec in census.files:
             if rec.excluded or rec.classification == "binary":
+                continue
+            # Data files hold rows, not code: never searched, so no row reaches the model
+            # (UNVAR-231). A macro workbook is still searched as its VBA modules.
+            if skipped_as_records(rec.path):
                 continue
             searched += 1
             try:

@@ -1,0 +1,1 @@
+- Sensitive data: data and model files committed with the code are reported by header and schema names only: a CSV or TSV file's first line, a SQLite database's table and column names, pickles never opened (CWE-502), files only in git history listed "in history"; requirements.md lists them, and no data file becomes an extract unit or an `ask` search result (UNVAR-231).
