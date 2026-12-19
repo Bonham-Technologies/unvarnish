@@ -246,6 +246,22 @@ def test_ai_co_authored_landings_and_those_without_review(engagement, tmp_path):
     r = _review(engagement, repo)
     assert r.landed == 3
     assert r.ai_landed == 2 and r.ai_unreviewed == 1
+    assert r.ai_without_second == 1  # the direct one; Bob merged the feature
+
+
+def test_a_solo_developer_squashing_own_ai_prs_has_no_second_person(engagement, tmp_path):
+    """The ticket's third figure: squashes through GitHub are pull request landings, so they
+    count as reviewed, but nobody but the author and the platform touched them."""
+    repo = _repo(tmp_path)
+    trailer = "\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
+    for n in range(1, 4):
+        _c(repo, f"Add feature {n} (#{n})" + trailer, ALICE, committer=GITHUB)
+    _c(repo, "Fix typo (#4)", ALICE, committer=GITHUB)
+    r = _review(engagement, repo)
+    assert _counts(r) == (4, 4, 0, 4)
+    assert (r.ai_landed, r.ai_unreviewed, r.ai_without_second) == (3, 0, 3)
+    text = review_trail_text(GitStats(tool="t", available=True, review=r))
+    assert "3 of 3 AI-co-authored landings with no second person" in text
 
 
 # --- edges --------------------------------------------------------------------------------------
@@ -275,6 +291,7 @@ def test_no_git_and_no_commits_have_no_review(engagement, tmp_path):
 def test_old_git_json_without_review_loads():
     stats = GitStats.model_validate({"tool": "t", "available": True, "commit_count": 3})
     assert stats.review is None
+    assert ReviewStats.model_validate({"landed": 2, "ai_landed": 1}).ai_without_second == 0
 
 
 def test_shares_are_none_without_landings():
@@ -329,11 +346,18 @@ def _findings_doc(engagement: Engagement, name: str) -> str:
 
 def test_review_trail_text():
     r = ReviewStats(landed=12, pr_landed=3, second_identity=2, reviewed=4, ai_landed=2,
-                    ai_unreviewed=1, bot_landed=2)
+                    ai_unreviewed=1, ai_without_second=2, bot_landed=2)
     text = review_trail_text(GitStats(tool="t", available=True, review=r))
     assert text.startswith("4 of 12 landings reviewed (33%): 3 through a pull request, "
                            "2 with a second person")
-    assert "1 AI-co-authored landing without review" in text
+    assert "2 of 2 AI-co-authored landings with no second person" in text
+    assert "without review" not in text  # the finding says that; the row keeps one AI figure
+    one = r.model_copy(update={"ai_landed": 1, "ai_without_second": 0})
+    assert "0 of 1 AI-co-authored landing with no second person" in review_trail_text(
+        GitStats(tool="t", available=True, review=one))
+    no_ai = r.model_copy(update={"ai_landed": 0, "ai_unreviewed": 0, "ai_without_second": 0})
+    assert "no AI-co-authored landings" in review_trail_text(
+        GitStats(tool="t", available=True, review=no_ai))
     assert "2 bot landings left out" in text
     assert "|" not in text
     shallow = r.model_copy(update={"shallow": True})
@@ -485,6 +509,25 @@ def test_separator_bytes_in_a_message_keep_its_parents_and_files(engagement, tmp
     assert sum(e.changes for e in stats.churn_hotspots) == 3
 
 
+def test_a_forged_record_with_a_valid_date_stays_inside_its_message(engagement, tmp_path):
+    """A message may hold a whole forged record, with a real commit's hash and a valid date:
+    the commit it is in is still read whole, and the forgery is only message text."""
+    repo = _repo(tmp_path)
+    _c(repo, "first", ALICE)
+    first = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True,
+                           capture_output=True, text=True).stdout.strip()
+    forged = ("\x1e" + first + "\x1fMallory\x1fm@example.com\x1f2026-01-01T00:00:00+00:00"
+              "\x1fforged\n\x1d\x1fMallory\x1fm@example.com\x1c" + first + "\x1c\n\n"
+              "9\t0\tforged.txt\n")
+    _c(repo, "second" + forged + "\nmore text", ALICE, committer=BOB)
+    _c(repo, "third", ALICE)
+    stats = _stats(engagement, repo)
+    assert stats.commit_count == 3
+    assert [a.name for a in stats.authors] == ["Alice"]
+    assert "forged.txt" not in {e.path for e in stats.churn_hotspots}
+    assert stats.review is not None and _counts(stats.review) == (3, 0, 1, 1)
+
+
 def test_parse_log_skips_a_forged_header_in_a_message():
     sha_a, sha_b = "a" * 40, "b" * 40
     forged = "\x1e" + "d" * 40 + "\x1fMallory\x1fm@example.com\x1fnot-a-date\x1fx"
@@ -509,4 +552,4 @@ def test_an_octopus_merge_is_one_landing_with_every_merged_side(engagement, tmp_
          env=_env(BOB))
     r = _review(engagement, repo)
     assert _counts(r) == (2, 1, 1, 1)
-    assert r.ai_landed == 1 and r.ai_unreviewed == 0
+    assert r.ai_landed == 1 and r.ai_unreviewed == 0 and r.ai_without_second == 0

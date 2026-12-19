@@ -56,7 +56,9 @@ class ReviewStats(BaseModel):
     second_identity: int = 0
     reviewed: int = 0  # a pull request landing or a second identity
     ai_landed: int = 0  # AI-co-authored: a trailer on the landing or its merged side
-    ai_unreviewed: int = 0
+    ai_unreviewed: int = 0  # neither a pull request landing nor a second identity
+    # AI-co-authored with no second person (a pull request merged by its own author counts)
+    ai_without_second: int = 0
     bot_landed: int = 0
     shallow: bool = False  # a shallow clone: older landings are missing
 

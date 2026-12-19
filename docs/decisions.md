@@ -4983,7 +4983,8 @@ buried.
   *Cost if wrong:* a checkout whose HEAD is not the default branch measures that branch
   (docs/known-issues.md).
 - **A pull request landing** is a merge or a commit whose subject ends `(#n)` (GitHub's squash
-  and rebase merges). Back-merges are not: `Merge branch 'main' into x` (and `master`,
+  merges; its rebase merges add no `(#n)`, so each rebased commit reads as a direct push,
+  docs/known-issues.md). Back-merges are not: `Merge branch 'main' into x` (and `master`,
   `develop`, `development`, `dev`, `trunk`, with or without `origin/`), `Merge
   remote-tracking branch ...` and git's pull merge `Merge branch 'x' of <url>`; GitLab's
   `Merge branch 'feature' into 'main'` is a pull request. A back-merge counts as a plain
@@ -5007,6 +5008,12 @@ buried.
   reach beyond that set. Each commit is visited once, never a walk per merge. A merge landing
   is AI-co-authored when its own message or any commit on its merged side carries an AI
   co-author trailer.
+- **Two AI figures.** `ai_without_second` counts AI-co-authored landings with no second
+  person (the ticket's figure: a pull request its own author merged or squashed counts), and
+  findings.md shows it as "n of m AI-co-authored landings with no second person".
+  `ai_unreviewed` counts those that are neither a pull request landing nor have a second
+  person; it sets the finding's severity and its summary names it. The row shows only the
+  first, so it carries one AI figure. *Cost if wrong:* none known; both are stored.
 - **Reviewed share, one threshold.** A landing is reviewed when it is a pull request landing
   or has a second identity. `bus_factor` raises "Little review trail in the history" (process,
   effort M, no CWE) when the reviewed share is under `min_reviewed_share` (default 0.5) of at
@@ -5029,5 +5036,9 @@ buried.
   request carries. *Cost if wrong:* every stored tool rollup reruns once on upgrade (its
   request is identical, so the response cache answers it); after that, git phase changes that
   leave those facts alone no longer make the paid rollup stale.
+- **A forged record in a message stays message text.** The log format closes each record with
+  the commit's own hash, which its message cannot contain, so a record forged in a message,
+  hash and date included, never ends or replaces the real one. *Cost if wrong:* none known; a
+  log without the end mark (hand-built in tests) is still read record by record.
 - **Reruns.** `GIT_STATS_VERSION` is `review.1` and `SCANNER_TEXT_VERSION` is 2026-12-19.3, so
   stored git stats and scans rerun once (deterministic, no model calls).

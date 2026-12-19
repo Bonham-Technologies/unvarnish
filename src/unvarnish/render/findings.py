@@ -364,7 +364,8 @@ def review_trail_text(git: GitStats) -> str | None:
         parts.append(f"{r.reviewed} of {plural(r.landed, 'landing')} reviewed "
                      f"({r.reviewed / r.landed:.0%}): {r.pr_landed} through a pull request, "
                      f"{r.second_identity} with a second person")
-        parts.append(f"{plural(r.ai_unreviewed, 'AI-co-authored landing')} without review")
+        parts.append(f"{r.ai_without_second} of {plural(r.ai_landed, 'AI-co-authored landing')} "
+                     "with no second person" if r.ai_landed else "no AI-co-authored landings")
     else:
         parts.append("no human landings")
     if r.bot_landed:

@@ -8,7 +8,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   leave no merge commit, `(#n)` subject or review trailer are invisible; a teammate who
   rebased or amended a branch counts as a second person (the committer); HEAD is taken as the
   default branch, so a checkout of another branch measures that branch; Azure DevOps'
-  `Merged PR 123:` squash subjects are not read as pull request landings; and a back-merge
+  `Merged PR 123:` squash subjects and GitHub's rebase merges (no `(#n)` on the rebased
+  commits) are not read as pull request landings; and a back-merge
   (`git pull` without rebase) counts as one landing, so the commits it brings in from others
   are not landings of their own.
 - [UNVAR-235] The typed and env-fallback credential rules read one line and these shapes

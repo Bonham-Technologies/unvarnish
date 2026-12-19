@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,11 +21,11 @@ from unvarnish.schemas.git import (
 from unvarnish.util.gitcmd import GitError, git, is_git_repo
 from unvarnish.util.plural import plural
 
-# The author fields, then the parents and the committer for the review trail (UNVAR-234).
-LOG_FORMAT = "%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%B%x1d%P%x1f%cN%x1f%cE%x1c"
-# A record starts at a separator followed by a commit hash and a field separator, so the byte
-# alone in a commit message does not start one.
-COMMIT_START_RE = re.compile(r"\x1e(?=[0-9a-f]+\x1f)")
+# The author fields, then the parents and the committer for the review trail (UNVAR-234),
+# closed by the commit's own hash: a message cannot hold that (it would have to contain its
+# own hash), so a record forged in a message never ends the real one.
+LOG_FORMAT = "%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%B%x1d%P%x1f%cN%x1f%cE%x1c%H%x1c"
+RECORD_START_RE = re.compile(r"\x1e([0-9a-f]+)\x1f")
 
 AI_FINGERPRINT_FILES = [
     "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".cursor", ".clinerules",
@@ -148,19 +149,39 @@ def ai_coauthors(body: str) -> set[str]:
     return found
 
 
-def parse_log(raw: str) -> list[ParsedCommit]:
-    """`raw` is `git log --format=LOG_FORMAT --numstat`. A message may hold the separator
-    bytes themselves (git passes them through `%B`), so a record starts only where one is
-    followed by a commit hash, and the message is cut from the record's last separators:
-    numstat paths never hold them raw, git quotes control characters (UNVAR-234)."""
-    commits: list[ParsedCommit] = []
-    for chunk in COMMIT_START_RE.split(raw)[1:]:
-        meta: str | None = None
-        if "\x1c" in chunk:  # parents and committer; a log without them keeps the author
+def _records(raw: str) -> Iterator[tuple[str, str | None, str]]:
+    """(header and message, parents and committer or None, numstat) per commit. A message may
+    hold the separator bytes, a forged record included (git passes them through `%B`), so a
+    record runs from its start to the end mark carrying its own hash, and the numstat after
+    it to the next separator: numstat paths never hold one raw, git quotes control
+    characters. A log without the end mark (hand-built ones) runs to the next record start,
+    the message cut at its last separator (UNVAR-234)."""
+    m = RECORD_START_RE.search(raw)
+    while m:
+        end = raw.find(f"\x1c{m.group(1)}\x1c", m.end())
+        if end != -1:
+            head, _, meta = raw[m.start() + 1:end].rpartition("\x1d")
+            stats_from = end + len(m.group(1)) + 2
+            nxt = raw.find("\x1e", stats_from)
+            yield head, meta, raw[stats_from:nxt if nxt != -1 else len(raw)]
+            m = RECORD_START_RE.search(raw, nxt) if nxt != -1 else None
+            continue
+        following = RECORD_START_RE.search(raw, m.end())
+        chunk = raw[m.start() + 1:following.start() if following else len(raw)]
+        if "\x1c" in chunk:  # parents and committer without the end mark
             head_meta, _, rest = chunk.rpartition("\x1c")
             head, _, meta = head_meta.rpartition("\x1d")
-        else:
+            yield head, meta, rest
+        else:  # a log without them keeps the author
             head, _, rest = chunk.rpartition("\x1d")
+            yield head, None, rest
+        m = following
+
+
+def parse_log(raw: str) -> list[ParsedCommit]:
+    """`raw` is `git log --format=LOG_FORMAT --numstat`; see `_records`."""
+    commits: list[ParsedCommit] = []
+    for head, meta, rest in _records(raw):
         try:
             sha, name, email, date_s, body = head.split("\x1f", 4)
             date = datetime.fromisoformat(date_s)
@@ -299,6 +320,7 @@ def review_stats(commits: list[ParsedCommit], head: str, ids: Identities,
         stats.reviewed += pr or second
         stats.ai_landed += ai
         stats.ai_unreviewed += ai and not (pr or second)
+        stats.ai_without_second += ai and not second
     return stats
 
 

@@ -41,7 +41,7 @@ Scanner findings: 13. Model findings: 7 (8 as reported, grouped by root cause; 5
 | History span | 2026-01-05 to 2026-02-01 |
 | Top author share · bus factor | 100% · 1 |
 | Commits over 2,000 lines | 1 |
-| Review trail | 0 of 4 landings reviewed (0%): 0 through a pull request, 0 with a second person; 1 AI-co-authored landing without review; from history alone; reviews done on the hosting platform leave no trace here |
+| Review trail | 0 of 4 landings reviewed (0%): 0 through a pull request, 0 with a second person; 1 of 1 AI-co-authored landing with no second person; from history alone; reviews done on the hosting platform leave no trace here |
 | AI tooling indicators | CLAUDE.md; Co-Authored-By Claude ×1 |
 
 ### Largest source files

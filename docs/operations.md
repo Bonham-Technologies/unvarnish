@@ -1115,10 +1115,13 @@ first-parent line is a landing. A landing went through a pull request when it is
 a back-merge such as `Merge branch 'main' into x` or a `git pull` merge) or a squash whose
 subject ends `(#n)`, and it had a second person when its committer, its merger or a
 `Reviewed-by:`, `Approved-by:` or `Acked-by:` trailer names someone other than its authors
-(a hosting platform's committer and bots never count). Bot landings are counted apart.
+(a hosting platform's committer and bots never count). Bot landings are counted apart. Of
+the AI-co-authored landings (an AI co-author trailer on the landing or its merged side), it
+counts those with no second person: a pull request its own author merged is one of them.
 
-`findings.md` shows the counts as "Review trail" under "By the numbers", noted "from
-history alone" ("no history" without git), and the comparison's risk table as "Reviewed (from
+`findings.md` shows the counts as "Review trail" under "By the numbers" (the reviewed
+landings, by pull request and with a second person, and "n of m AI-co-authored landings with
+no second person"), noted "from history alone" ("no history" without git), and the comparison's risk table as "Reviewed (from
 history)": the reviewed share and, in brackets, the pull request share ("no history" without
 git, "—" in a comparison written before the measure; run `compare` again).
 
