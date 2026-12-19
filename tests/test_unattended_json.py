@@ -629,3 +629,21 @@ def test_the_example_script_refuses_a_price_that_is_not_a_number(tmp_path):
                               PRICE_OUTPUT_PER_MTOK="15")
     assert proc.returncode == 2 and "PRICE_INPUT_PER_MTOK" in proc.stderr
     assert not log.exists()
+
+
+def _has_c_utf8() -> bool:
+    found = subprocess.run(["locale", "-a"], capture_output=True, text=True, check=False).stdout
+    return any(name.lower().replace("-", "") == "c.utf8" for name in found.split())
+
+
+@pytest.mark.skipif(shutil.which("locale") is None or not _has_c_utf8(), reason="no C.UTF-8")
+@pytest.mark.parametrize("char", ["\x80", "\x9f"])
+def test_the_example_script_refuses_a_unicode_control_character(tmp_path, char):
+    # A C1 control is not printable YAML; in a UTF-8 locale it is refused before init, as an
+    # ASCII one is, by a character class rather than a byte range (which bash 3.2 reads by
+    # the locale's collation, missing tab, newline and carriage return under glibc's en_US).
+    proc, eng, log = _shimmed(tmp_path, _source(tmp_path), CLIENT=f"A{char}B",
+                              LC_ALL="C.UTF-8")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "CLIENT" in proc.stderr
+    assert not log.exists()

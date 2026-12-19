@@ -47,14 +47,15 @@ export UNVARNISH_MODEL UNVARNISH_MAX_TOKENS  # every step below sees the same mo
 
 # Every environment value written into engagement.yaml goes through these two, so no value can
 # end its scalar early and add a key (UNVAR-237). Checked before anything is written.
-bad_char=$'[\x01-\x1f\x7f]'
 refuse() { echo "error: $* (examples/one-repo.sh, docs/operations.md)" >&2; exit 2; }
 # yaml_str NAME VALUE: VALUE as a YAML double-quoted scalar; control characters (newline,
-# carriage return, tab, escape...) and the Unicode line breaks are refused with exit 2.
+# carriage return, tab, escape...; in a UTF-8 locale the Unicode ones too) and the Unicode
+# line breaks are refused with exit 2. A class, not a byte range: bash 3.2 (macOS) reads a
+# range by the locale's collation, where \x01-\x1f can miss tab and newline.
 yaml_str() {
   local v=$2
   case "$v" in
-    *$bad_char*|*$'\xc2\x85'*|*$'\xe2\x80\xa8'*|*$'\xe2\x80\xa9'*)
+    *[[:cntrl:]]*|*$'\xc2\x85'*|*$'\xe2\x80\xa8'*|*$'\xe2\x80\xa9'*)
       refuse "$1 holds a control or line-break character; it is written into engagement.yaml" ;;
   esac
   v=${v//\\/\\\\}
@@ -68,7 +69,7 @@ base_url_y=
 [ -z "${LLM_BASE_URL:-}" ] || base_url_y=$(yaml_str LLM_BASE_URL "$LLM_BASE_URL")
 for var in PRICE_INPUT_PER_MTOK PRICE_OUTPUT_PER_MTOK; do
   case "${!var:-}" in
-    ''|*[!0-9.]*|.*|*.|*.*.*) [ -z "${!var:-}" ] || refuse "$var must be a number, not" "'${!var}'" ;;
+    ''|*[!0123456789.]*|.*|*.|*.*.*) [ -z "${!var:-}" ] || refuse "$var must be a number, not" "'${!var}'" ;;
   esac
 done
 
