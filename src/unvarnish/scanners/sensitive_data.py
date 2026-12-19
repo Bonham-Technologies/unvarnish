@@ -10,8 +10,11 @@ word by word against the pattern set in `sensitive_data.yaml`, which
 `scanners.sensitive_data.patterns` overrides. The result is an inventory
 (`inventory/sensitive-data.json`), not findings, plus one finding for notebooks committed
 with stored outputs (UNVAR-133), which names the outputs whose table column headers match the
-same patterns. Name-based only: no data value is read or recorded. Offline and
-deterministic."""
+same patterns. Data and model files committed with the code (UNVAR-231,
+`analysis/datafiles.py`) are listed in the same inventory with the names read from them, a
+CSV or TSV file's first line and a SQLite database's table and column names, and give two
+findings: data files whose column names match the patterns, and pickles, which are never
+opened. Name-based only: no data value is read or recorded. Offline and deterministic."""
 
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from unvarnish.analysis import datafiles
 from unvarnish.analysis.languages import CONFIG_LANGS, DATA_EXTS, DOC_LANGS, Classification
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, grammar_cached
@@ -31,7 +35,7 @@ from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
-from unvarnish.schemas.sensitive_data import SensitiveData, SensitiveField
+from unvarnish.schemas.sensitive_data import DataFile, SensitiveData, SensitiveField
 from unvarnish.util.plural import is_are, plural
 
 NAME = "sensitive_data"
@@ -55,18 +59,20 @@ UNREAD_LANGUAGES = {"go", "java", "kotlin", "ruby", "php", "c_sharp", "swift",
                     "scala", "dart", "elixir", "graphql", "proto", "vue", "svelte"}
 
 
-MAX_EVIDENCE = 25  # notebooks listed in the notebook-outputs finding (UNVAR-133)
+MAX_EVIDENCE = 25  # files listed in one finding (notebooks UNVAR-133, data files UNVAR-231)
 
 
 # Languages whose files are never opened for declarations: configuration, documents and
 # notebooks (whose saved outputs can hold data). Of a notebook, only the column headers of
-# its table outputs are read, for the notebook-outputs finding (UNVAR-133).
+# its table outputs are read, for the notebook-outputs finding (UNVAR-133). Data files are
+# not opened for declarations either; `analysis/datafiles.py` reads a CSV or TSV file's first
+# line and a SQLite database's schema names, and nothing else (UNVAR-231).
 NEVER_OPENED = CONFIG_LANGS | DOC_LANGS | {"jupyter"}
 
 
 def opens(path: str, language: str | None) -> bool:
-    """Whether the pass opens a file: source code (SQL included) and Prisma schemas only,
-    never data files, configuration or documents."""
+    """Whether the pass opens a file for declarations: source code (SQL included) and Prisma
+    schemas only, never data files, configuration or documents."""
     suffix = Path(path).suffix.lower()
     if suffix == ".prisma":
         return True
@@ -702,8 +708,9 @@ class SensitiveDataScanner:
         raw = ctx.options.get("patterns", DEFAULT_SCANNER_OPTIONS[NAME]["patterns"])
         patterns = compile_patterns(raw)
         include_tests = bool(ctx.options.get("include_tests", False))
-        # Source code (SQL included) and Prisma schemas only: data files (records, exports)
-        # and configuration (JSON, YAML, XML, TOML, ...) are never opened.
+        # Declarations come from source code (SQL included) and Prisma schemas only:
+        # configuration (JSON, YAML, XML, TOML, ...) is never opened, and of data files only
+        # header and schema names are read, below (UNVAR-231).
         classes = {Classification.source, Classification.data}
         if include_tests:
             classes.add(Classification.test)
@@ -746,8 +753,68 @@ class SensitiveDataScanner:
         out.fields.sort(key=lambda f: (f.path, f.line, f.field, f.data_class))
         out.not_read = dict(sorted(not_read.items()))
         out.unparsed.sort()
+        out.data_files = datafiles.collect(ctx.source_root, ctx.census.files, patterns.classify)
         ctx.inventory = out
-        return self._notebook_outputs(ctx, patterns, include_tests)
+        return (self._notebook_outputs(ctx, patterns, include_tests)
+                + self._data_file_findings(ctx, out, include_tests))
+
+    def _data_file_findings(self, ctx: ScanContext, sd: SensitiveData,
+                            include_tests: bool) -> list[Finding]:
+        """Data files in the working tree whose header or column names match the patterns,
+        and pickles (UNVAR-231). Evidence cites the file alone, with no line or excerpt: its
+        size, the commit that added it and the names or terms read. A file only in git
+        history gives no finding, and test files count only with `include_tests`."""
+        shown = [d for d in sd.data_files if d.location == "tree"
+                 and (include_tests or d.classification != Classification.test)]
+        out: list[Finding] = []
+        named = [d for d in shown if d.matches]
+        if named:
+            n = len(named)
+            out.append(Finding(
+                tool=ctx.tool, category=self.category, severity=Severity.medium,
+                title="Data file committed with sensitive column names",
+                summary=(f"In {plural(n, 'data file')} committed with the code, header or "
+                         "column names match the sensitive-data patterns; the evidence names "
+                         "them. Only header and schema names were read, never a row."),
+                impact=("A data file in the repository is a copy of the data: every clone, "
+                        "fork, CI runner and backup holds it, and deleting it later leaves it "
+                        "in git history."),
+                remediation=("Remove the file from the repository and its history, load the "
+                             "data from its system of record at run time, and use synthetic "
+                             "fixtures in tests."),
+                evidence=[self._data_evidence(d, sd) for d in named[:MAX_EVIDENCE]],
+                source=Source.scanner, scanner=self.name, tags=["data-files", f"count:{n}"],
+                **rule_effort(ctx, self.name, "data_file_columns"),
+            ))
+        pickles = [d for d in shown if d.kind == "pickle"]
+        if pickles:
+            n = len(pickles)
+            formats = ", ".join(sorted({datafiles.suffix_of(d.path) for d in pickles}))
+            out.append(Finding(
+                tool=ctx.tool, category=self.category, severity=Severity.medium,
+                title="Pickled model or data file committed",
+                summary=(f"{plural(n, 'pickle file')} ({formats}) {is_are(n)} committed with "
+                         "the code. Loading one runs whatever code it holds; Unvarnish never "
+                         "opened them."),
+                impact=("Unpickling (pickle, joblib, torch.load without weights_only) executes "
+                        "code embedded in the file, so whoever can change it can run code "
+                        "wherever it is loaded; it may also hold the records it was built "
+                        "from."),
+                remediation=("Store weights in a format that holds no code (safetensors, ONNX, "
+                             "or JSON for plain parameters), load with "
+                             "`torch.load(weights_only=True)` where a pickle stays, and check a "
+                             "pinned checksum before loading a model file."),
+                evidence=[self._data_evidence(d, sd) for d in pickles[:MAX_EVIDENCE]],
+                source=Source.scanner, scanner=self.name, tags=["model-files", f"count:{n}"],
+                **rule_effort(ctx, self.name, "unsafe_model_files"),
+            ))
+        return out
+
+    @staticmethod
+    def _data_evidence(d: DataFile, sd: SensitiveData) -> Evidence:
+        return Evidence(path=d.path, note=f"{datafiles.size_text(d.bytes)}; "
+                                          f"{datafiles.commit_text(d)}; "
+                                          f"{datafiles.names_text(d, sd.classes)}")
 
     def _notebook_outputs(self, ctx: ScanContext, patterns: Patterns,
                           include_tests: bool) -> list[Finding]:

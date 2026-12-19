@@ -4,6 +4,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-231] Data files: a semicolon-delimited CSV (common in European locales) and a
+  header with non-ASCII names (`Straße`, `Teléfono`) fall to "no header row recognised", so
+  their names are not matched. The headers of files only in git history are not read. A
+  single-word value with no digit that matches a term (`MySecret`, `Email`) in a header-less
+  first row can still be stored as a column name. A table still in a SQLite `-wal` file is
+  not read. A data file under `tests/` gives no finding unless `include_tests` is set.
 - [UNVAR-234] The review trail reads history alone. Reviews on a hosting platform that
   leave no merge commit, `(#n)` subject or review trailer are invisible; a teammate who
   rebased or amended a branch counts as a second person (the committer); HEAD is taken as the

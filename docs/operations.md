@@ -196,8 +196,13 @@ no keychain, quote it before spending, cap it, and bill it after (UNVAR-228).
     examples/one-repo.sh /path/to/checkout /path/to/new-engagement
 
 1. `unvarnish init <dir> --client <name>`, then the script writes `engagement.yaml` whole: one
-   backend named `llm` with its `api_key_env` (never a key) and, when given, one price.
-2. `unvarnish add <tool> --link --repo <folder>` (loose files: `--files`).
+   backend named `llm` with its `api_key_env` (never a key) and, when given, one price. Each
+   text value (`CLIENT`, `LLM_TYPE`, `LLM_API_KEY_ENV`, `LLM_BASE_URL`) is written as a quoted
+   YAML string, so quotes, backslashes, colons and `#` survive; a newline or other control
+   character in one exits 2 before anything is written, and a price must be a plain number
+   (UNVAR-237).
+2. `unvarnish add <tool> --link --repo <folder>` (loose files: `--files`). A folder with a
+   `.git` directory or file (a worktree or submodule checkout) is added as a repo.
 3. `unvarnish run --dry-run --json > estimate.json`: the quote.
 4. `unvarnish run`: stops at the cap with exit 3; a rerun resumes.
 5. `unvarnish cost --json > usage.json`: the bill, with whether the run stopped at the cap.
@@ -712,7 +717,11 @@ cannot be read.
   the longest census path it ends with (so an absolute path from the client's CI matches);
   no other path is ever opened. Excerpts come from Unvarnish's own copy of the source, never
   from the SARIF snippet. Results in excluded, vendored or binary files, and results naming
-  no file of the tool, are counted per file under "Not analysed".
+  no file of the tool, are counted per file under "Not analysed". A result whose line is
+  past the end of our copy of its file is kept, with no excerpt and a note on its evidence;
+  the count per file is in the "Imported scanner results" list and a scanner note ("n results
+  cite a line past the end of our copy; the scan may be from another revision"), since a
+  SARIF file from another commit puts every line off (UNVAR-238).
 - A result is suppressed when it carries a suppression whose `status` is absent or
   `accepted`; `underReview` and `rejected` do not count. Suppressed results stay in their
   rule's finding and are listed per producer in a low "Suppressions in ...'s imported
@@ -880,12 +889,41 @@ cannot be read.
 ## Sensitive data
 
 - `sensitive_data` writes `inventory/sensitive-data.json` and the "Sensitive data" section of
-  requirements.md: the data classes field names suggest, where each is declared, and the
-  external systems and AI providers the same tool reaches. Without a model, requirements.md
-  holds that section alone, and only when a field matched.
+  requirements.md: the data classes field names suggest, where each is declared, the
+  external systems and AI providers the same tool reaches, and the data files committed with
+  the code. Without a model, requirements.md holds that section alone, and only when a field
+  matched or a data file is committed.
 - It opens source code (SQL included) and `.prisma` schemas only for declarations, never
-  data files, configuration (JSON, YAML, XML, TOML) or notebooks; in `.sql` files, strings
-  and dump rows (`INSERT`, `COPY ... FROM stdin`) are blanked before parsing.
+  configuration (JSON, YAML, XML, TOML) or notebooks; in `.sql` files, strings and dump rows
+  (`INSERT`, `COPY ... FROM stdin`) are blanked before parsing.
+- Data and model files (by suffix, whatever their class, so under `tests/` and `docs/` too;
+  vendored, generated and excluded files are left out) are read exactly this far:
+  - CSV and TSV: the first line of a CSV or TSV file, at most 64 KiB. It counts as a header
+    only when every cell reads as a column name; otherwise only the column count is kept
+    ("no header row recognised"). Of a header cell that matches the pattern set, the text is
+    kept only when it is one word with no digit (`ssn`, `customer_email`); otherwise only the
+    term it matched and its class (`Home Address` is kept as term `address`, Contact details).
+  - SQLite (`.sqlite`, `.sqlite3`, `.db`, `.db3`): the 16-byte signature, then the
+    table and column names from the schema, opened read-only and immutable with
+    `query_only` on and untrusted schema functions off; no row, default value or `CREATE`
+    text is read, and no journal, WAL or lock file is written. A `-wal` file beside it is not
+    read ("schema may be in the WAL, not read").
+  - Pickles (`.pkl`, `.pickle`, `.pt`, `.joblib`): never opened. A text `.pt` file is a page
+    template, not a PyTorch file, and is not listed.
+  - Other formats (Parquet, Feather, Avro, NumPy, JSON Lines, HDF5, spreadsheets): listed,
+    contents not read.
+  - Git history: one `git log --name-status` over the data suffixes, names and statuses only,
+    when the tool's own folder is a repository (a folder nested in another repository has no
+    history here). A file deleted from the tree but still in history is listed "git history
+    only" with the commit that added it ("at or before" in a shallow clone) and never read.
+- Two findings come from them, both medium: "Data file committed with sensitive column
+  names" (CWE-212) for files whose names match, and "Pickled model or data file committed"
+  (CWE-502). Their evidence cites the file alone (size, commit, the names or terms read), with
+  no line or excerpt. Files only in history give none, and test files count only with
+  `include_tests`; they are listed either way.
+- A data file is never an extract unit, whatever its class, and `ask`'s `grep_source` never
+  searches one (a macro workbook is still searched as its VBA modules), so no row reaches a
+  model prompt.
 - Of a notebook it reads only the column headers of stored HTML table outputs, for the one
   finding it reports, "Notebook committed with outputs" (count, size, and the outputs whose
   column names match the pattern set). Clear outputs with

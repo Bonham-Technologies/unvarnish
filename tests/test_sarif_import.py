@@ -26,6 +26,7 @@ from unvarnish.engagement import Engagement
 from unvarnish.scanners import builtin_scanners
 from unvarnish.scanners import external as ext
 from unvarnish.scanners.effort import EFFORT_RULES
+from unvarnish.schemas.inventory import Census
 from unvarnish.schemas.scan import ScannerFindings
 
 runner = CliRunner()
@@ -1293,10 +1294,10 @@ def test_one_bad_results_file_never_drops_another_files_findings(tmp_path, monke
     _place(eng, "b-bad.sarif", _sarif([_result("BAD-1")], name="Bad"))
     real = ext._read_run
 
-    def boom(run, rec, census, budget):
+    def boom(run, rec, census, budget, *rest):
         if rec.file == "b-bad.sarif":
             raise RuntimeError("unexpected")
-        return real(run, rec, census, budget)
+        return real(run, rec, census, budget, *rest)
 
     monkeypatch.setattr(ext, "_read_run", boom)
     scan = _scan(eng)
@@ -1329,3 +1330,92 @@ def test_remove_reports_an_unlink_failure_in_one_line(tmp_path, monkeypatch):
     r = _add(eng, TOOL, "--remove", "trivy.sarif")
     assert r.exit_code == 2
     assert "Traceback" not in r.output and "cannot remove" in r.output
+
+
+# --- UNVAR-238: a result that cites a line past the end of our copy ---------------------------
+
+def test_a_line_past_the_end_of_our_copy_is_counted_and_noted(tmp_path):
+    eng = _engagement(tmp_path)
+    last = len(APP_PY.splitlines())
+    results = [_result("r1", line=6), _result("r1", line=99),
+               _result("r1", line=last)]
+    _place(eng, "probe.sarif", _sarif(results))
+    doc = _doc(eng)
+    scan = _artifact(eng)
+    (record,) = scan.imports
+    assert (record.kept, record.past_end) == (3, 1)
+    said = "1 result cites a line past the end of our copy; the scan may be from another revision"
+    section = doc.split("## Imported scanner results", 1)[1].split("\n## ", 1)[0]
+    assert said in section
+    assert any(said in n for n in scan.notes), scan.notes
+    (f,) = _imported(scan)
+    by_line = {e.line_start: e for e in f.evidence}
+    assert by_line[99].excerpt is None
+    assert "past the end of our copy" in by_line[99].note
+    assert "past the end" not in by_line[6].note
+    assert "past the end" not in by_line[last].note
+
+
+def test_the_past_the_end_count_is_per_file_and_plural(tmp_path):
+    eng = _engagement(tmp_path)
+    _place(eng, "a.sarif", _sarif([_result("r1", line=50), _result("r2", line=60),
+                                   _result("r2", line=6)]))
+    _place(eng, "b.sarif", _sarif([_result("r1", line=6)]))
+    doc = _doc(eng)
+    section = doc.split("## Imported scanner results", 1)[1].split("\n## ", 1)[0]
+    assert section.count("past the end of our copy") == 1
+    assert "2 results cite a line past the end of our copy; the scan may be from another " \
+           "revision" in section
+
+
+def test_no_past_the_end_text_when_every_line_is_in_range(tmp_path):
+    eng = _engagement(tmp_path)
+    _place(eng, "probe.sarif", _sarif([_result("r1", line=6)]))
+    assert "past the end" not in _doc(eng)
+    assert not any("past the end" in n for n in _artifact(eng).notes)
+
+
+
+def _notebook_text() -> str:
+    nb = {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None,
+                     "outputs": [], "source": ["x = 1\n", "y = 2"]}],
+          "metadata": {"kernelspec": {"language": "python", "name": "python3"}},
+          "nbformat": 4, "nbformat_minor": 5}
+    return json.dumps(nb, indent=1) + "\n"
+
+
+def _workflow_text() -> str:
+    from tests.n8n_fixtures import flow_document
+
+    return json.dumps(flow_document(), indent=2) + "\n"
+
+
+@pytest.mark.parametrize("name, text", [("analysis.ipynb", _notebook_text),
+                                        ("flow.json", _workflow_text)])
+def test_past_the_end_is_judged_on_the_file_on_disk(tmp_path, name, text):
+    # A notebook's or an n8n export's census lines are its view's, but a SARIF scanner (a
+    # secret scanner, say) cites lines of the JSON on disk (`cites_raw_file`): a line inside
+    # that file is not past the end of our copy.
+    raw = text()
+    raw_lines = len(raw.splitlines())
+    src = tmp_path / "src"
+    for rel, body in {**SOURCE, name: raw}.items():
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text(body, encoding="utf-8")
+    eng = tmp_path / "acme"
+    assert runner.invoke(app, ["init", str(eng), "--client", "Acme"]).exit_code == 0
+    assert runner.invoke(app, ["add", TOOL, "--files", str(src), "-e", str(eng)]).exit_code == 0
+    inside = raw_lines - 1
+    _place(eng, "probe.sarif", _sarif([_result("r1", uri=name, line=inside),
+                                       _result("r1", uri=name, line=raw_lines + 5)]))
+    scan = _scan(eng)
+    stored = json.loads((eng / "tools" / TOOL / "inventory" / "census.json")
+                        .read_text(encoding="utf-8"))["data"]
+    census = {f.path: f.lines for f in Census.model_validate(stored).files}
+    assert census[name] < inside  # the view is shorter than the file on disk
+    (record,) = scan.imports
+    assert record.past_end == 1
+    (f,) = _imported(scan)
+    by_line = {e.line_start: e for e in f.evidence}
+    assert "past the end" not in by_line[inside].note
+    assert "past the end of our copy" in by_line[raw_lines + 5].note

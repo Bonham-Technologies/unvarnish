@@ -107,6 +107,11 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
     # Otherwise an inventory of field names that suggest sensitive data (UNVAR-100).
     "sensitive_data": {
         "notebook_outputs": (S, "clear the outputs and keep them out of commits"),
+        # Data and model files committed with the code (UNVAR-231).
+        "data_file_columns": (M, "remove the data from the repository and its history, and "
+                                 "load it at run time"),
+        "unsafe_model_files": (M, "move the model to a format that holds no code, or check it "
+                                  "before loading"),
     },
     "end_of_life": {
         "past": (L, "move to a supported release, retest and update every place it is pinned"),

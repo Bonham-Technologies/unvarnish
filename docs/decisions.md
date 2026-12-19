@@ -1927,9 +1927,10 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   parsed, tests unless `include_tests`, and the path from store to destination).
   This PR waits for the owner's merge because it adds data-protection wording to a client
   deliverable. *Cost if wrong:* the wording is in `requirements.md.j2`, one template edit.
-- **Only source code, SQL and Prisma files are opened (review).** The pass opens a file
-  only when it is in a programming language (SQL included) or is a `.prisma` schema: never
-  data files (`.csv`, `.jsonl` and other data extensions, or text with no known language),
+- **Only source code, SQL and Prisma files are opened (review).** (For data files,
+  superseded by "Data and model files committed with the code (UNVAR-231)".) The pass opens
+  a file for declarations only when it is in a programming language (SQL included) or is a
+  `.prisma` schema: never data files (`.csv`, `.jsonl` and other data extensions, or text with no known language),
   configuration (JSON, YAML, XML, TOML, INI, `.env`, HCL), documents or notebooks, whose
   saved outputs can hold data. In `.sql` files, `COPY ... FROM stdin` rows (to their `\.`
   line) are blanked first, so an apostrophe in a row cannot invert which text counts as a
@@ -4974,6 +4975,94 @@ buried.
   the risk table), but the "Tools reviewed" prose facts leave it out, so that request is the
   one it was and the response cache answers it. A comparison written before the field says
   to run `compare` again in place of the table. *Cost if wrong:* none known.
+
+## Imported results that cite a line past the end of our copy (UNVAR-238)
+
+- **Counted against the file on disk, kept, and said.** A kept SARIF result whose
+  `startLine` exceeds its file's line count on disk (the census `lines` for a plain file; a
+  notebook or an n8n export, whose census `lines` are its view's, is counted on disk, since a
+  SARIF result cites the raw file; a workbook is not judged, as its raw lines are dropped) is
+  counted per file (`ImportedSarif.past_end`),
+  its evidence keeps the place and gains "the line is past the end of our copy" in its note,
+  and the "Imported scanner results" line and a scanner note say "n results cite a line past
+  the end of our copy; the scan may be from another revision". Reviewer-added evidence
+  already warned the same way (UNVAR-196). *Cost if wrong:* a scan from the same revision
+  whose file we read with a different line count (a lone `\r` or a form feed counts as a
+  break in one place and not the other) gets a false warning; the evidence is still kept.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-19.1: the evidence note is finding text, so
+  stored scans rerun once (deterministic, no model calls).
+
+## Data and model files committed with the code (UNVAR-231)
+
+- **Supersedes "never data files".** UNVAR-100's ruling that the sensitive_data pass opens
+  no data file stood for declarations, and still does; it left committed exports, databases
+  and pickles unreported. On the owner's option B (approved 2026-12-17) the pass now lists
+  every file with a data or model suffix (`languages.DATA_EXTS`, which gained `.sqlite3`,
+  `.db3`, `.pickle`, `.pt`, `.joblib`, `.npz`, `.ndjson`, `.h5`, `.hdf5`) and reads exactly
+  this: a CSV or TSV file's first line (64 KiB at most), and a SQLite database's 16-byte
+  signature and its table and column names. Pickles are never opened; other formats are
+  listed only. Option C, sampling values, was not approved: no row is read or stored.
+  *Cost if wrong:* a data file with an uninformative header (or none) is listed with no
+  class, and the consultant has to ask what it holds.
+- **What a header keeps (the owner's fix, 2026-12-19).** The first line counts as a header
+  only when every cell is a name: 1-64 characters, starting with a letter or `_`, at most
+  three words, no run of three digits, no `@` or `:`, not a date, no name twice; otherwise
+  only the cell count is kept ("no header row recognised"). Of a header cell that matches
+  the pattern set, the text is kept only when it is one word with no digit (`ssn`,
+  `customer_email`); otherwise only the term it matched and its class (`Home Address` is
+  term `address`, Contact details), so a first row of values (`Jane Doe,Password hunter2`,
+  `passport K12`, `admin,Password1`) keeps none of its text. *Cost if wrong (the residual):*
+  a single-word value with no digit that matches a term, such as `MySecret` or `Email` in a
+  header-less first row, can still be stored and shown as a column name.
+- **SQLite is read for its schema only.** Opened through a percent-encoded `file:` URI with
+  `mode=ro&immutable=1` (no journal, WAL, shared-memory or lock file is written, and the
+  file's bytes and mtime stay as they were), `query_only` on, `trusted_schema` off and a
+  progress-handler bound. Table names come from `sqlite_master` (never its `sql` column),
+  columns from `pragma_table_info` per table (never `dflt_value`), each table in its own
+  try, as a virtual table whose module is not loaded cannot list them; `sqlite_` tables are
+  skipped; 200 tables and 200 columns per table are kept, and a name over 128 characters or
+  with a control character is counted, not kept. No SQLite error text is stored. A `-wal`
+  file beside it is not read and says so. *Cost if wrong:* a table created since the last
+  checkpoint (still in the WAL) is missed.
+- **Two findings, path-only evidence.** `data_file_columns` (medium, effort M, CWE-212) for
+  files in the working tree whose names match, and `unsafe_model_files` (medium, effort M,
+  CWE-502) for pickles (`.pkl`, `.pickle`, `.joblib`, and a binary `.pt`; a text `.pt` is a
+  page template and is not listed). The evidence cites the file with no line or excerpt; its
+  note gives the size, the commit that added it and the names or terms read. Both are
+  findings, not inventory alone, because a copy of data or a code-running file travels with
+  every clone. A new rule of the existing scanner, not a new scanner. *Cost if wrong:* a
+  fixture of made-up records is reported; the consultant dismisses it.
+- **Tests and docs folders.** Data files are chosen by suffix, whatever their class, so a
+  CSV under `tests/` or `docs/` is listed (a fixture copied from production is still a
+  copy); in the findings, test files count only with `include_tests`, as for field names.
+  Vendored, generated and excluded files are not listed. *Cost if wrong:* a production
+  extract kept as a test fixture is in the inventory and requirements.md but gives no
+  finding by default.
+- **History is metadata only, from the scanner.** One `git log --all -z -M
+  --diff-filter=ADR --name-status` over the data suffixes, run by the scanner when the
+  tool's own root is a repository (a folder nested in another repository lists nothing and
+  says "commit unknown (no repository)"), not by the git phase, so `rollup_tool`'s inputs
+  and model calls stay as they were. A file is "git history only" when the census and the
+  disk lack it and it is not vendored or generated; it is never opened and gives no finding.
+  In a shallow clone every commit reads "at or before <sha>". *Cost if wrong:* a data file
+  removed before the clone's depth is not listed.
+- **No data file reaches a model.** A data file is never an extract unit, whatever its
+  class (a CSV under `tests/` or `docs/` was one before, through the test and docs classes),
+  and `ask`'s `grep_source` never searches one; a macro workbook is still read as its VBA
+  modules. The split phase's hash is unchanged, so a stored split keeps its units until the
+  census changes. *Cost if wrong:* a data file the tool reads as configuration (a `.jsonl`
+  of prompts) is not shown to the model or to `ask`.
+- **requirements.md.** The "Sensitive data" section gains a "Data files in the repository"
+  table (the first 25 files, then a pointer to `inventory/sensitive-data.json`) and its
+  wording says exactly what is read; without a model the document is now written when a data
+  file is committed as well as when a field matched.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-19.2, so each engagement reruns scan once
+  (deterministic, no model calls), and with it render, compare and render_brief, whose
+  inputs include the scan; compare and render_brief are model phases, answered from the
+  response cache where their prompts are unchanged. No unit is re-extracted and
+  `rollup_tool` does not rerun. A tool with matching data files or pickles gains findings.
+  *Cost if wrong:* one compare and one brief call per engagement whose tools gained a
+  finding.
 
 ## The review trail from git history (UNVAR-234)
 

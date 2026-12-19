@@ -31,7 +31,10 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from unvarnish.analysis.languages import Classification
-from unvarnish.analysis.workbooks import read_file_text
+from unvarnish.analysis.metrics import count_lines_in_file
+from unvarnish.analysis.notebooks import is_notebook
+from unvarnish.analysis.workbooks import is_workbook, read_file_text
+from unvarnish.analysis.workflows import is_workflow_name
 from unvarnish.render.markdown import code_span, plain_text
 from unvarnish.scanners.hygiene import mask_bearer_tokens
 from unvarnish.scanners.secrets import MAX_SCAN_BYTES, mask_named_values, redact_text
@@ -839,6 +842,7 @@ class _Hit:
     message: str
     suppressed: bool = False
     justification: str = ""
+    past_end: bool = False  # the line is past the end of our copy (UNVAR-238)
 
 
 def _suppression(res: dict) -> tuple[bool, str]:
@@ -873,8 +877,8 @@ def _location(res: dict, run: dict, census: _Census) -> tuple[str | None, int | 
     return path, start, end
 
 
-def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int]
-              ) -> list[_Hit]:
+def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int],
+              past_end_of: Callable[[str, int], bool]) -> list[_Hit]:
     tool = _dict(run.get("tool"))
     rules = _Rules(tool)
     driver = rules.driver
@@ -908,6 +912,7 @@ def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int]
         if not isinstance(name, str) or not name.strip():
             name = rule.get("name")
         suppressed, why = _suppression(res)
+        past_end = start is not None and past_end_of(path, start)
         hits.append(_Hit(
             producer_raw=producer_raw, producer=rec.producer, version=rec.version,
             rule_raw=rule_raw, rule=limited(rule_raw, RULE_DROP), rule_name=clean(name,
@@ -915,8 +920,9 @@ def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int]
             severity=severity_of(res, rule), category=_category(rule), cwe=cwe_of(res, rule),
             path=path, line_start=start, line_end=end,
             message=clean(message, MESSAGE_CHARS).rstrip(".") or "no message",
-            suppressed=suppressed, justification=why))
+            suppressed=suppressed, justification=why, past_end=past_end))
         rec.kept += 1
+        rec.past_end += int(past_end)
         rec.suppressed += int(suppressed)
     return hits
 
@@ -948,7 +954,28 @@ class _Excerpts:
     def __init__(self, ctx: ScanContext) -> None:
         self.root = ctx.source_root
         self.sizes = {r.path: r.bytes for r in ctx.census.files}
+        self.census_lines = {r.path: r.lines for r in ctx.census.files}
         self.cache: dict[str, list[str] | None] = {}
+        self.raw_lines: dict[str, int | None] = {}
+
+    def past_end(self, path: str, line: int) -> bool:
+        """Whether `line` is past the end of our copy of the file (UNVAR-238). A SARIF result
+        cites a line of the file on disk (`cites_raw_file`): a plain file's census lines are
+        that count, but a notebook's or an n8n export's are its view's, so those files are
+        counted as they are on disk. A workbook's raw lines are never placed (its evidence
+        loses the line), so it is not judged, nor is a file that cannot be read."""
+        if is_workbook(path):
+            return False
+        if is_notebook(path) or is_workflow_name(path):
+            if path not in self.raw_lines:
+                try:
+                    self.raw_lines[path] = count_lines_in_file(self.root / path)
+                except OSError:
+                    self.raw_lines[path] = None
+            count = self.raw_lines[path]
+        else:
+            count = self.census_lines.get(path)
+        return count is not None and line > count
 
     def line(self, path: str, line: int | None) -> str | None:
         if line is None:
@@ -995,6 +1022,8 @@ def _evidence(hits: list[_Hit], key: str, excerpts: _Excerpts, max_evidence: int
             if h.suppressed:
                 note += "; suppressed in the client's results" + (
                     f": {plain_text(h.justification)}" if h.justification else "")
+        if h.past_end:
+            note += "; the line is past the end of our copy"
         out.append(Evidence(path=h.path, line_start=h.line_start, line_end=h.line_end,
                             excerpt=excerpts.line(h.path, h.line_start), fingerprint=key,
                             note=note))
@@ -1073,6 +1102,12 @@ def _label(rec: ImportedSarif) -> str:
     if rec.configured is not None:
         label += f" (from {span(rec.configured, NOTE_CHARS)})"
     return label
+
+
+def past_end_text(count: int) -> str:
+    """The sentence for results that cite a line past the end of our copy (UNVAR-238)."""
+    return (f"{plural(count, 'result')} {'cites' if count == 1 else 'cite'} a line past the "
+            "end of our copy; the scan may be from another revision")
 
 
 def _drop_note(rec: ImportedSarif) -> str | None:
@@ -1158,6 +1193,7 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
     one more per producer for its suppressions; a file that cannot be read is a note."""
     out = ImportOutcome()
     census = _Census(ctx.census)
+    excerpts = _Excerpts(ctx)
     hits: list[_Hit] = []
     for origin, folder in (("added", paths.results_added), ("config", paths.results_config)):
         files, more = _results_files(folder)
@@ -1193,10 +1229,15 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
                     if not isinstance(run, dict):
                         continue
                     run_rec = rec.model_copy()
-                    file_hits.extend(_read_run(run, run_rec, census, budget))
+                    file_hits.extend(_read_run(run, run_rec, census, budget,
+                                               excerpts.past_end))
                     file_imports.append(run_rec)
                     if (note := _drop_note(run_rec)) is not None:
                         file_notes.append(note)
+                    if run_rec.past_end:
+                        file_notes.append(f"external: {_label(rec)} "
+                                          f"({code_span(run_rec.producer or 'unknown')}): "
+                                          f"{past_end_text(run_rec.past_end)}.")
             except Exception as exc:  # noqa: BLE001 - per-file guard; type name only
                 rec.error = f"it could not be read ({type(exc).__name__})"
                 out.imports.append(rec)
@@ -1207,7 +1248,6 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
             out.imports.extend(file_imports or [rec])
             out.notes.extend(file_notes)
     max_evidence = max(1, int(ctx.options.get("max_evidence", 25)))
-    excerpts = _Excerpts(ctx)
     by_rule: dict[tuple[str, str], list[_Hit]] = {}
     by_producer: dict[str, list[_Hit]] = {}
     for h in hits:

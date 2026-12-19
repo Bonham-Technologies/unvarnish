@@ -52,8 +52,12 @@ SHEBANG_MAP: dict[str, str] = {
 
 CONFIG_LANGS = {"yaml", "json", "toml", "xml", "ini", "dotenv", "hcl"}
 DOC_LANGS = {"markdown", "rst", "text"}
-DATA_EXTS = {".csv", ".tsv", ".parquet", ".sqlite", ".db", ".xlsx", ".xls", ".pkl",
-             ".npy", ".jsonl", ".avro", ".feather"}
+# Data and model files: records, exports, databases and serialised objects. None of these has
+# a language, so the class of a text file stays what it was; the sensitive_data scanner lists
+# them by these suffixes, whatever their class (UNVAR-231).
+DATA_EXTS = {".csv", ".tsv", ".parquet", ".sqlite", ".sqlite3", ".db", ".db3", ".xlsx", ".xls",
+             ".pkl", ".pickle", ".pt", ".joblib", ".npy", ".npz", ".jsonl", ".ndjson", ".avro",
+             ".feather", ".h5", ".hdf5"}
 MANIFEST_NAMES = {
     "package.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt",
     "Pipfile", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
