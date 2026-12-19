@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.tokens import estimate_tokens
@@ -95,16 +97,29 @@ def partition_digests(digests: Sequence[ModuleDigest], budget_tokens: int) -> li
     return labelled
 
 
+def git_facts(git: GitStats) -> dict[str, Any]:
+    """The git facts the tool rollup reads, and all its inputs hash covers of git.json, so a
+    git phase change that leaves them alone keeps the paid rollup fresh (UNVAR-234)."""
+    return {
+        "commits": git.commit_count if git.available else None,
+        "authors": len(git.authors) if git.available else None,
+        "first_commit": git.first_commit.date().isoformat() if git.first_commit else None,
+        "last_commit": git.last_commit.date().isoformat() if git.last_commit else None,
+    }
+
+
+def read_git(ctx: ToolContext) -> GitStats:
+    return (read_artifact(ctx.paths.git, GitStats).data if ctx.paths.git.exists()
+            else GitStats(tool=ctx.tool, available=False, reason="git phase has not run"))
+
+
 def tool_facts(ctx: ToolContext, census: Census, git: GitStats) -> ToolFacts:
     live = [f for f in census.files if not f.excluded]
     return ToolFacts(
         tool=ctx.tool, languages=dict(census.languages), frameworks=list(census.frameworks),
         files_analysed=sum(1 for f in live if f.classification != Classification.binary),
         source_lines=sum(f.lines for f in live if f.classification == Classification.source),
-        commits=git.commit_count if git.available else None,
-        authors=len(git.authors) if git.available else None,
-        first_commit=git.first_commit.date().isoformat() if git.first_commit else None,
-        last_commit=git.last_commit.date().isoformat() if git.last_commit else None,
+        **git_facts(git),
     )
 
 
@@ -284,8 +299,8 @@ class RollupToolPhase:
     def inputs_hash(self, ctx: ToolContext) -> str:
         ref = resolve_model_ref(ctx.config, self.name)
         model_part = f"{ref.backend}|{ref.model}|{ref.effort or ''}" if ref else "no-model"
-        return hash_inputs([hash_files([ctx.paths.modules_index, ctx.paths.census,
-                                        ctx.paths.git]),
+        return hash_inputs([hash_files([ctx.paths.modules_index, ctx.paths.census]),
+                            json.dumps(git_facts(read_git(ctx)), sort_keys=True),
                             model_part, TOOL_ROLLUP_PROMPT_VERSION,
                             str(ctx.config.pipeline.rollup_input_tokens)])
 
@@ -326,8 +341,7 @@ class RollupToolPhase:
         ref = resolve_model_ref(ctx.config, self.name)
         effort = ref.effort if ref else None
         census = read_artifact(ctx.paths.census, Census).data
-        git = (read_artifact(ctx.paths.git, GitStats).data if ctx.paths.git.exists()
-               else GitStats(tool=ctx.tool, available=False, reason="git phase has not run"))
+        git = read_git(ctx)
         known = {d.path for d in index.modules}
         budget = ctx.budget or BudgetTracker(ctx.config.budget.max_tokens)
         usage = Usage()

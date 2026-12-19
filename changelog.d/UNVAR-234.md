@@ -1,0 +1,1 @@
+- Review trail: the git phase reads how changes reached the default branch (pull request landings, a second person as committer, merger or review trailer, AI-co-authored landings), findings.md and the comparison's risk table show it, and `bus_factor` raises "Little review trail in the history" under `min_reviewed_share` (UNVAR-234).

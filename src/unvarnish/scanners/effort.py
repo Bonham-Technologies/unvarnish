@@ -50,6 +50,9 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
     "bus_factor": {
         "single_author": (L, "pair a second maintainer and document the design"),
         "low_bus_factor": (M, "spread ownership through reviews"),
+        # Landings with no trace of review in the history (UNVAR-234).
+        "unreviewed_history": (M, "require a reviewed pull request for every change to the "
+                                  "default branch"),
     },
     "dependencies": {
         "advisories": (S, "upgrade the package; more across a major version"),

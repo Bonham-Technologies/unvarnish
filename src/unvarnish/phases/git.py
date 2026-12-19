@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,12 +15,17 @@ from unvarnish.schemas.git import (
     ChurnEntry,
     CommitInfo,
     GitStats,
+    ReviewStats,
     WeeklyBucket,
 )
 from unvarnish.util.gitcmd import GitError, git, is_git_repo
 from unvarnish.util.plural import plural
 
-LOG_FORMAT = "%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%B%x1d"
+# The author fields, then the parents and the committer for the review trail (UNVAR-234),
+# closed by the commit's own hash: a message cannot hold that (it would have to contain its
+# own hash), so a record forged in a message never ends the real one.
+LOG_FORMAT = "%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%B%x1d%P%x1f%cN%x1f%cE%x1c%H%x1c"
+RECORD_START_RE = re.compile(r"\x1e([0-9a-f]+)\x1f")
 
 AI_FINGERPRINT_FILES = [
     "CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".cursor", ".clinerules",
@@ -33,6 +39,21 @@ BOT_IDENTITY_RE = re.compile(r"(?i)\[bot\]|noreply|-ai\b|\bai-|\bbot\b")
 AI_EMAIL_RE = re.compile(r"(?i)@(anthropic\.com|openai\.com|cursor\.(com|sh)|"
                          r"cognition\.ai|codeium\.com)$|^copilot@github\.com$")
 BOT_RE = re.compile(r"(?i)\[bot\]|(^|\W)bot@|dependabot|renovate|github-actions")
+# The review trail (UNVAR-234). Trailers that name a reviewer; Signed-off-by and
+# Co-authored-by name authors, not reviewers.
+REVIEW_TRAILER_RE = re.compile(
+    r"(?im)^(?:reviewed|approved|acked)-by:[ \t]*([^<\n]*?)[ \t]*(?:<([^>\n]*)>)?[ \t]*$")
+PR_SUBJECT_RE = re.compile(r"\(#\d+\)\s*$")  # GitHub's squash or rebase merge subject
+# Merges that bring the mainline into a branch, or a local pull: not a pull request landing.
+# (Azure DevOps' "Merged PR 123:" subjects are not read: docs/known-issues.md.)
+BACK_MERGE_RE = re.compile(
+    r"^Merge (?:remote-tracking branch\b"
+    r"|branch '[^']*' of \S"
+    r"|branch '(?:origin/)?(?:main|master|develop|development|dev|trunk)' into )")
+# Hosting platforms commit web merges and squashes under their own identity: never a person.
+PLATFORM_EMAIL_RE = re.compile(
+    r"(?i)^(?:noreply@github\.com|noreply@gitlab\.com|noreply@bitbucket\.org)$")
+PLATFORM_NAMES = frozenset({"github", "gitlab", "bitbucket"})
 AI_MESSAGE_RE = re.compile(
     r"(?i)\b(generated (?:by|with) (?:claude|chatgpt|copilot|cursor|ai)"
     r"|ai[- ]generated|vibe[- ]coded)\b"
@@ -50,12 +71,16 @@ class ParsedCommit:
     deleted: int = 0
     files: list[tuple[str, int]] = field(default_factory=list)
     renames: list[tuple[str, str]] = field(default_factory=list)  # (old path, new path)
+    parents: list[str] = field(default_factory=list)
+    committer: str = ""
+    committer_email: str = ""
 
 
 # Mixed into the inputs hash: bump when what the phase records changes, so a git.json written
 # before reruns once (deterministic, no model calls). churn.2: every file's churn, not the top
 # 20, and a renamed file's earlier changes counted under its current name (UNVAR-177).
-GIT_STATS_VERSION = "churn.2"
+# review.1: the review trail (UNVAR-234).
+GIT_STATS_VERSION = "review.1"
 
 RENAME_RE = re.compile(r"^(.*?)\{([^{}]*?) => ([^{}]*?)\}(.*)$")
 
@@ -124,16 +149,51 @@ def ai_coauthors(body: str) -> set[str]:
     return found
 
 
+def _records(raw: str) -> Iterator[tuple[str, str | None, str]]:
+    """(header and message, parents and committer or None, numstat) per commit. A message may
+    hold the separator bytes, a forged record included (git passes them through `%B`), so a
+    record runs from its start to the end mark carrying its own hash, and the numstat after
+    it to the next separator: numstat paths never hold one raw, git quotes control
+    characters. A log without the end mark (hand-built ones) runs to the next record start,
+    the message cut at its last separator (UNVAR-234)."""
+    m = RECORD_START_RE.search(raw)
+    while m:
+        end = raw.find(f"\x1c{m.group(1)}\x1c", m.end())
+        if end != -1:
+            head, _, meta = raw[m.start() + 1:end].rpartition("\x1d")
+            stats_from = end + len(m.group(1)) + 2
+            nxt = raw.find("\x1e", stats_from)
+            yield head, meta, raw[stats_from:nxt if nxt != -1 else len(raw)]
+            m = RECORD_START_RE.search(raw, nxt) if nxt != -1 else None
+            continue
+        following = RECORD_START_RE.search(raw, m.end())
+        chunk = raw[m.start() + 1:following.start() if following else len(raw)]
+        if "\x1c" in chunk:  # parents and committer without the end mark
+            head_meta, _, rest = chunk.rpartition("\x1c")
+            head, _, meta = head_meta.rpartition("\x1d")
+            yield head, meta, rest
+        else:  # a log without them keeps the author
+            head, _, rest = chunk.rpartition("\x1d")
+            yield head, None, rest
+        m = following
+
+
 def parse_log(raw: str) -> list[ParsedCommit]:
+    """`raw` is `git log --format=LOG_FORMAT --numstat`; see `_records`."""
     commits: list[ParsedCommit] = []
-    for chunk in raw.split("\x1e")[1:]:
-        head, _, rest = chunk.partition("\x1d")
+    for head, meta, rest in _records(raw):
         try:
             sha, name, email, date_s, body = head.split("\x1f", 4)
+            date = datetime.fromisoformat(date_s)
         except ValueError:
             continue
-        c = ParsedCommit(sha=sha, author=name, email=email,
-                         date=datetime.fromisoformat(date_s), body=body)
+        c = ParsedCommit(sha=sha, author=name, email=email, date=date, body=body,
+                         committer=name, committer_email=email)
+        if meta is not None:
+            fields = meta.strip("\n").split("\x1f")
+            if len(fields) == 3:
+                c.parents = fields[0].split()
+                c.committer, c.committer_email = fields[1], fields[2]
         for line in rest.strip("\n").splitlines():
             parts = line.split("\t")
             if len(parts) != 3:
@@ -152,28 +212,128 @@ def parse_log(raw: str) -> list[ParsedCommit]:
     return commits
 
 
-def _merge_identities(commits: list[ParsedCommit]) -> list[list[ParsedCommit]]:
-    """Union-find over (normalised name, normalised email) keys."""
-    parent: dict[tuple[str, str], tuple[str, str]] = {}
+Key = tuple[str, str]
 
-    def find(x: tuple[str, str]) -> tuple[str, str]:
+
+class Identities:
+    """Union-find over the authors' (normalised name, normalised email) keys: one person may
+    commit under several emails (work, GitHub noreply)."""
+
+    def __init__(self, commits: list[ParsedCommit]) -> None:
+        self._parent: dict[Key, Key] = {}
+        for c in commits:
+            self._union(("n", c.author.strip().lower()), ("e", c.email.strip().lower()))
+
+    def _find(self, x: Key) -> Key:
+        parent = self._parent
         parent.setdefault(x, x)
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
 
-    def union(a: tuple[str, str], b: tuple[str, str]) -> None:
-        ra, rb = find(a), find(b)
+    def _union(self, a: Key, b: Key) -> None:
+        ra, rb = self._find(a), self._find(b)
         if ra != rb:
-            parent[ra] = rb
+            self._parent[ra] = rb
 
-    for c in commits:
-        union(("n", c.author.strip().lower()), ("e", c.email.strip().lower()))
-    grouped: dict[tuple[str, str], list[ParsedCommit]] = defaultdict(list)
-    for c in commits:
-        grouped[find(("e", c.email.strip().lower()))].append(c)
-    return list(grouped.values())
+    def groups(self, commits: list[ParsedCommit]) -> list[list[ParsedCommit]]:
+        grouped: dict[Key, list[ParsedCommit]] = defaultdict(list)
+        for c in commits:
+            grouped[self._find(("e", c.email.strip().lower()))].append(c)
+        return list(grouped.values())
+
+    def resolve(self, name: str, email: str) -> Key:
+        """The identity a name and email belong to, adding no union, so the authors' groups
+        (and churn and bus factor) never change: an author's group when the email, or else
+        the name, is an author's; otherwise an identity of its own (UNVAR-234)."""
+        e, n = ("e", email.strip().lower()), ("n", name.strip().lower())
+        if e[1] and e in self._parent:
+            return self._find(e)
+        if n[1] and n in self._parent:
+            return self._find(n)
+        return e if e[1] else n
+
+
+def _is_bot(name: str, email: str) -> bool:
+    return bool(BOT_RE.search(name) or BOT_RE.search(email))
+
+
+def _is_platform(name: str, email: str) -> bool:
+    return bool(PLATFORM_EMAIL_RE.match(email.strip())) or name.strip().lower() in PLATFORM_NAMES
+
+
+def _subject(body: str) -> str:
+    text = body.strip()
+    return text.splitlines()[0] if text else ""
+
+
+def review_stats(commits: list[ParsedCommit], head: str, ids: Identities,
+                 shallow: bool = False) -> ReviewStats:
+    """The review trail (UNVAR-234): each commit on HEAD's first-parent line is a landing.
+    Walked oldest first, keeping every commit reachable from the landings so far, so a merge's
+    merged side (what its other parents bring that the line did not have) is found in one
+    pass over the history, never a walk per merge."""
+    by_sha = {c.sha: c for c in commits}
+    line: list[ParsedCommit] = []
+    on_line: set[str] = set()
+    sha = head
+    while sha in by_sha and sha not in on_line:
+        on_line.add(sha)
+        line.append(by_sha[sha])
+        sha = by_sha[sha].parents[0] if by_sha[sha].parents else ""
+    line.reverse()
+
+    stats = ReviewStats(shallow=shallow)
+    reach: set[str] = set()
+    for c in line:
+        merged: list[ParsedCommit] = []
+        stack = [p for p in c.parents[1:] if p in by_sha]
+        while stack:
+            s = stack.pop()
+            if s in reach:
+                continue
+            reach.add(s)
+            merged.append(by_sha[s])
+            stack.extend(p for p in by_sha[s].parents if p in by_sha and p not in reach)
+        reach.add(c.sha)
+
+        subject = _subject(c.body)
+        real_merge = len(c.parents) > 1 and not BACK_MERGE_RE.match(subject)
+        side = merged if real_merge and merged else [c]
+        humans = [m for m in side if not _is_bot(m.author, m.email)]
+        if not humans:
+            stats.bot_landed += 1
+            continue
+        authors = {ids.resolve(m.author, m.email) for m in humans}
+        others: list[tuple[str, str]] = [(c.committer, c.committer_email)]
+        if real_merge:
+            others.append((c.author, c.email))  # the merger
+        others += REVIEW_TRAILER_RE.findall(c.body)
+        second = any((n.strip() or e.strip()) and not _is_platform(n, e) and not _is_bot(n, e)
+                     and ids.resolve(n, e) not in authors for n, e in others)
+        pr = real_merge or bool(PR_SUBJECT_RE.search(subject))
+        ai = any(ai_coauthors(m.body) for m in (c, *side))
+        stats.landed += 1
+        stats.pr_landed += pr
+        stats.second_identity += second
+        stats.reviewed += pr or second
+        stats.ai_landed += ai
+        stats.ai_unreviewed += ai and not (pr or second)
+        stats.ai_without_second += ai and not second
+    return stats
+
+
+def _review(root: Path, commits: list[ParsedCommit], ids: Identities) -> ReviewStats | None:
+    try:
+        head = git(["rev-parse", "HEAD"], cwd=root).strip()
+    except GitError:
+        return None
+    try:
+        shallow = git(["rev-parse", "--is-shallow-repository"], cwd=root).strip() == "true"
+    except GitError:
+        shallow = False
+    return review_stats(commits, head, ids, shallow)
 
 
 class GitPhase:
@@ -236,7 +396,8 @@ class GitPhase:
 
         # authors: one person may commit under several emails (work, GitHub noreply);
         # merge identities that share a normalised name or an email.
-        groups = _merge_identities(commits)
+        ids = Identities(commits)
+        groups = ids.groups(commits)
         authors: list[AuthorStats] = []
         bots: list[AuthorStats] = []
         for members in groups:
@@ -298,4 +459,5 @@ class GitPhase:
             weekly_velocity=velocity, churn_hotspots=hotspots,
             ai_fingerprints=AiFingerprints(files=fp_files, coauthor_trailers=dict(trailers),
                                            message_patterns=patterns),
+            review=_review(root, commits, ids),
         )

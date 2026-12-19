@@ -65,10 +65,14 @@ def test_dry_run_after_a_source_edit_lists_every_downstream_phase(ingested, fake
 
 def _changed(raw: bytes) -> bytes:
     """The file with its content changed: an artifact's data, since freshness hashes cover an
-    artifact's data and not its meta (UNVAR-34); any other file's bytes."""
+    artifact's data and not its meta (UNVAR-34); any other file's bytes. git.json's commit
+    count changes too: rollup_tool hashes only the git facts its request carries
+    (UNVAR-234), so a key it never reads would not reach it."""
     try:
         doc = json.loads(raw)
         doc["data"]["__probe__"] = True
+        if isinstance(doc["data"].get("commit_count"), int):
+            doc["data"]["commit_count"] += 1
     except (ValueError, KeyError, TypeError):
         return raw + b"\n"
     return json.dumps(doc).encode("utf-8")

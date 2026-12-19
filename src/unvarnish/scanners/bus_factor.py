@@ -12,8 +12,14 @@ class BusFactorScanner:
     category = Category.process
 
     def run(self, ctx: ScanContext) -> list[Finding]:
+        if not ctx.git.available:
+            return []
+        # both checks run: who wrote the code, and whether anyone else saw it land (UNVAR-234)
+        return self._concentration(ctx) + self._review(ctx)
+
+    def _concentration(self, ctx: ScanContext) -> list[Finding]:
         g = ctx.git
-        if not g.available or g.commit_count < 2 or not g.authors:
+        if g.commit_count < 2 or not g.authors:
             return []
         threshold = float(ctx.options.get("single_author_share", 0.9))
         top = g.authors[0]
@@ -51,3 +57,46 @@ class BusFactorScanner:
                 **rule_effort(ctx, self.name, "low_bus_factor"),
             )]
         return []
+
+    def _review(self, ctx: ScanContext) -> list[Finding]:
+        """Landings on the default branch with no trace of review in the history (UNVAR-234):
+        low under `min_reviewed_share`, medium when AI-co-authored landings are among the
+        unreviewed ones. Nothing for a git.json without the review trail, a shallow clone or
+        fewer than `min_landings` landings."""
+        r = ctx.git.review
+        min_share = float(ctx.options.get("min_reviewed_share", 0.5))
+        min_landings = int(ctx.options.get("min_landings", 10))
+        if r is None or r.shallow or not r.landed or r.landed < min_landings:
+            return []
+        share = r.reviewed / r.landed
+        if share >= min_share:
+            return []
+        summary = (f"{r.reviewed} of {plural(r.landed, 'landing')} on the default branch show "
+                   f"review in the history ({share:.0%}, threshold {min_share:.0%}): "
+                   f"{r.pr_landed} landed through a pull request, {r.second_identity} with a "
+                   "second person (a committer, merger or review trailer other than the "
+                   "author).")
+        if r.ai_unreviewed:
+            summary += (f" {plural(r.ai_unreviewed, 'AI-co-authored landing')} "
+                        f"{'shows' if r.ai_unreviewed == 1 else 'show'} no review.")
+        if r.bot_landed:
+            summary += f" {plural(r.bot_landed, 'bot landing')} left out."
+        return [Finding(
+            tool=ctx.tool, category=self.category,
+            severity=Severity.medium if r.ai_unreviewed else Severity.low,
+            title="Little review trail in the history",
+            summary=summary,
+            impact=("Nothing in the history shows that a second person saw most changes before "
+                    "they reached the default branch, so mistakes, AI-written code included, "
+                    "go straight to the code people run. Reviews done on the hosting platform "
+                    "that leave no merge commit or trailer leave no trace here: confirm with "
+                    "the team before relying on this."),
+            remediation=("Protect the default branch: require a pull request with one approval "
+                         "for every change, and keep the merge commits that record it."),
+            evidence=[Evidence(path=".", note=(
+                f"{plural(r.landed, 'landing')} on HEAD's first-parent line: "
+                f"{r.pr_landed} pull request, {r.second_identity} second person, "
+                f"{r.ai_landed} AI-co-authored"))],
+            source=Source.scanner, scanner=self.name,
+            **rule_effort(ctx, self.name, "unreviewed_history"),
+        )]

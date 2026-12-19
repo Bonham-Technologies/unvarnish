@@ -350,6 +350,32 @@ def suite_numbers(census: Census, scan: ScannerFindings) -> dict[str, str]:
     return {"lines": lines, "functions": functions}
 
 
+def review_trail_text(git: GitStats) -> str | None:
+    """The "Review trail" row of findings.md (UNVAR-234): "no history" without git, None for a
+    git.json written before the review trail (no row), otherwise the counts. Numbers and
+    fixed words only, so the cell needs no escaping."""
+    if not git.available:
+        return "no history"
+    r = git.review
+    if r is None:
+        return None
+    parts: list[str] = []
+    if r.landed:
+        parts.append(f"{r.reviewed} of {plural(r.landed, 'landing')} reviewed "
+                     f"({r.reviewed / r.landed:.0%}): {r.pr_landed} through a pull request, "
+                     f"{r.second_identity} with a second person")
+        parts.append(f"{r.ai_without_second} of {plural(r.ai_landed, 'AI-co-authored landing')} "
+                     "with no second person" if r.ai_landed else "no AI-co-authored landings")
+    else:
+        parts.append("no human landings")
+    if r.bot_landed:
+        parts.append(f"{plural(r.bot_landed, 'bot landing')} left out")
+    if r.shallow:
+        parts.append("shallow clone: older landings missing")
+    parts.append("from history alone; reviews done on the hosting platform leave no trace here")
+    return "; ".join(parts)
+
+
 def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     census, metrics, git, deps, scan = inp.census, inp.metrics, inp.git, inp.deps, inp.scan
     live = [f for f in census.files if not f.excluded]
@@ -435,6 +461,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "secrets_current": secrets_current,
         "secrets_history": secrets_history,
         "ai_indicators": indicators,
+        # not in prose_facts, so the prose request and its cached answer stay (UNVAR-234)
+        "review_trail": review_trail_text(git),
         "hardcoded": hardcoded_counts(scan_live),
         "client_exposure": (exposure_counts(scan_live)
                             if "client_exposure" in scan.scanners_run else None),

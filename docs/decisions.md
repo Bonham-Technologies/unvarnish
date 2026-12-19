@@ -5064,3 +5064,70 @@ buried.
   *Cost if wrong:* one compare and one brief call per engagement whose tools gained a
   finding.
 
+## The review trail from git history (UNVAR-234)
+
+- **A landing is a commit on HEAD's first-parent line.** HEAD stands for the default branch
+  (the `git` phase already reads it); each commit on its first-parent line is one change that
+  reached it, so a merged branch counts once, as its merge, and its own commits do not count.
+  *Cost if wrong:* a checkout whose HEAD is not the default branch measures that branch
+  (docs/known-issues.md).
+- **A pull request landing** is a merge or a commit whose subject ends `(#n)` (GitHub's squash
+  merges; its rebase merges add no `(#n)`, so each rebased commit reads as a direct push,
+  docs/known-issues.md). Back-merges are not: `Merge branch 'main' into x` (and `master`,
+  `develop`, `development`, `dev`, `trunk`, with or without `origin/`), `Merge
+  remote-tracking branch ...` and git's pull merge `Merge branch 'x' of <url>`; GitLab's
+  `Merge branch 'feature' into 'main'` is a pull request. A back-merge counts as a plain
+  commit: its merger and merged side are not read. *Cost if wrong:* a team that merges
+  features into a branch named like a mainline loses those pull requests; Azure DevOps'
+  `Merged PR 123:` squash subjects are not read (docs/known-issues.md).
+- **A second identity** is a committer, a merge's merger, or a `Reviewed-by:`,
+  `Approved-by:` or `Acked-by:` trailer that resolves to someone other than the landing's
+  authors (for a merge, the authors of its merged side). `Signed-off-by` and `Co-authored-by`
+  name authors, not reviewers. A hosting platform's committer (GitHub, GitLab, Bitbucket and
+  their `noreply` addresses) and a bot never count. *Cost if wrong:* the counts are
+  generous: a teammate who rebased or amended a branch counts as a second person
+  (docs/known-issues.md), so the finding understates the gap, never overstates it.
+- **Identities resolve against the authors' union-find without adding to it.** A committer or
+  trailer is the author whose email, or else name, it carries; otherwise an identity of its
+  own. Nothing is unioned, so the authors, churn and bus factor are what they were. *Cost if
+  wrong:* a reviewer under an email no author used, and a name no author used, counts as a
+  second person even when it is the author's other address.
+- **Merged sides in one pass.** The first-parent line is walked oldest first, keeping every
+  commit reachable from the landings so far; a merge's merged side is what its other parents
+  reach beyond that set. Each commit is visited once, never a walk per merge. A merge landing
+  is AI-co-authored when its own message or any commit on its merged side carries an AI
+  co-author trailer.
+- **Two AI figures.** `ai_without_second` counts AI-co-authored landings with no second
+  person (the ticket's figure: a pull request its own author merged or squashed counts), and
+  findings.md shows it as "n of m AI-co-authored landings with no second person".
+  `ai_unreviewed` counts those that are neither a pull request landing nor have a second
+  person; it sets the finding's severity and its summary names it. The row shows only the
+  first, so it carries one AI figure. *Cost if wrong:* none known; both are stored.
+- **Reviewed share, one threshold.** A landing is reviewed when it is a pull request landing
+  or has a second identity. `bus_factor` raises "Little review trail in the history" (process,
+  effort M, no CWE) when the reviewed share is under `min_reviewed_share` (default 0.5) of at
+  least `min_landings` (default 10) human landings: low, or medium when any AI-co-authored
+  landing is among the unreviewed. Nothing for a shallow clone (older landings missing), a
+  git.json written before the review trail, or bot-only history. *Cost if wrong:* a
+  pull-request team whose reviews happen on the platform gets no finding (a pull request
+  counts as reviewed), and a team that pushes directly but reviews in person gets a low one
+  the impact text tells the consultant to confirm.
+- **No new scanner.** The finding comes from `bus_factor`, so the registry, the site and the
+  scanner order are unchanged; both its concentration finding and this one can be raised.
+- **Kept out of the prose requests.** The findings.md "Review trail" row and the comparison's
+  "Reviewed (from history)" measure (`RiskRow.reviewed_share`, `pr_share`, `review_history`;
+  `RISK_ROW_VERSION` 2026-12-19.1) are left out of the prose facts, so those requests are
+  unchanged and the response cache answers them, except where the new finding fires and
+  changes the severity counts. The measure reads "no history" for a tool without git and "—"
+  in a comparison written before it.
+- **The tool rollup hashes the git facts it reads.** `rollup_tool`'s inputs hash covered the
+  whole git.json; it now covers the commits, authors and first and last commit dates its
+  request carries. *Cost if wrong:* every stored tool rollup reruns once on upgrade (its
+  request is identical, so the response cache answers it); after that, git phase changes that
+  leave those facts alone no longer make the paid rollup stale.
+- **A forged record in a message stays message text.** The log format closes each record with
+  the commit's own hash, which its message cannot contain, so a record forged in a message,
+  hash and date included, never ends or replaces the real one. *Cost if wrong:* none known; a
+  log without the end mark (hand-built in tests) is still read record by record.
+- **Reruns.** `GIT_STATS_VERSION` is `review.1` and `SCANNER_TEXT_VERSION` is 2026-12-19.3, so
+  stored git stats and scans rerun once (deterministic, no model calls).
