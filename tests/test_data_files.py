@@ -501,6 +501,25 @@ def test_a_renamed_data_file_is_added_where_it_now_lives(tmp_path):
     assert "keep.csv" not in _by_path(sd)  # the old name is the same file, renamed
 
 
+def test_a_control_character_in_a_file_name_does_not_break_the_history(tmp_path):
+    """The log's commit marker is a control character a file name can hold too: a name that
+    holds it is still one path, and every other file keeps the commit that added it."""
+    root, first, second = _history_repo(tmp_path / "repo")
+    odd = "old/ctl\x01x.csv"
+    _write(root, {odd: "id\n1\n", "old/later.csv": "id\n1\n"})
+    _commit(root, "odd", "a", "a@example.com", "2026-01-03T00:00:00")
+    third = _head(root)
+    (root / odd).unlink()
+    (root / "old" / "later.csv").unlink()
+    _commit(root, "rm odd", "a", "a@example.com", "2026-01-04T00:00:00")
+    hist = datafiles.read_history(root)
+    assert hist.added == {"old/customers.csv": first[:12], "old/model.pkl": first[:12],
+                          "keep.csv": second[:12], odd: third[:12],
+                          "old/later.csv": third[:12]}
+    assert set(hist.seen) == {"old/customers.csv", "old/model.pkl", "keep.csv", odd,
+                              "old/later.csv"}
+
+
 def test_vendored_history_is_skipped_and_history_is_capped(tmp_path, monkeypatch):
     root = _repo(tmp_path / "repo")
     _write(root, {"node_modules/pkg/data.csv": "email\n", "a.csv": "id\n", "b.csv": "id\n",

@@ -277,32 +277,36 @@ def read_history(root: Path) -> History:
         return History(reason=HISTORY_UNREADABLE)
     hist = History()
     latest: dict[str, str] = {}  # path -> its newest event: "A", "D", "moved" or "R"
-    for chunk in out.split("\x01"):
-        sha, _, rest = chunk.partition("\0")
-        sha = sha.strip()
-        if not sha:
+    # Read the NUL-separated tokens in order: a commit marker (\x01 and the hash) where a
+    # status may stand, then each status with its one path, or two for a rename. A path is
+    # never read as a marker, whatever characters its name holds.
+    tokens = out.split("\0")
+    when: str | None = None
+    i = 0
+    while i < len(tokens):
+        token = tokens[i].lstrip("\n")
+        if token.startswith("\x01"):
+            sha = token[1:].strip()
+            when = f"at or before {sha[:12]}" if shallow else sha[:12]
+            i += 1
             continue
-        when = f"at or before {sha[:12]}" if shallow else sha[:12]
-        tokens = rest.lstrip("\n").split("\0")
-        i = 0
-        while i < len(tokens):
-            status = tokens[i].strip()
-            if not status:
-                i += 1
-                continue
-            if status[0] in "RC" and i + 2 < len(tokens):
-                old, new = tokens[i + 1], tokens[i + 2]
-                latest.setdefault(old, "moved")
-                latest.setdefault(new, "R")
-                hist.added.setdefault(new, when)
-                i += 3
-                continue
-            if i + 1 < len(tokens):
-                path = tokens[i + 1]
-                latest.setdefault(path, status[0])
-                if status[0] == "A":
-                    hist.added.setdefault(path, when)  # the newest add: the current content
-            i += 2
+        status = token.strip()
+        if not status or when is None:
+            i += 1
+            continue
+        if status[0] in "RC" and i + 2 < len(tokens):
+            old, new = tokens[i + 1], tokens[i + 2]
+            latest.setdefault(old, "moved")
+            latest.setdefault(new, "R")
+            hist.added.setdefault(new, when)
+            i += 3
+            continue
+        if i + 1 < len(tokens):
+            path = tokens[i + 1]
+            latest.setdefault(path, status[0])
+            if status[0] == "A":
+                hist.added.setdefault(path, when)  # the newest add: the current content
+        i += 2
     hist.seen = [p for p, event in latest.items() if event != "moved"]
     return hist
 
