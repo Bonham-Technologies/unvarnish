@@ -31,7 +31,10 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from unvarnish.analysis.languages import Classification
-from unvarnish.analysis.workbooks import read_file_text
+from unvarnish.analysis.metrics import count_lines_in_file
+from unvarnish.analysis.notebooks import is_notebook
+from unvarnish.analysis.workbooks import is_workbook, read_file_text
+from unvarnish.analysis.workflows import is_workflow_name
 from unvarnish.render.markdown import code_span, plain_text
 from unvarnish.scanners.hygiene import mask_bearer_tokens
 from unvarnish.scanners.secrets import MAX_SCAN_BYTES, mask_named_values, redact_text
@@ -781,7 +784,6 @@ class _Census:
 
     def __init__(self, census: Census) -> None:
         self.paths = {r.path for r in census.files}
-        self.lines = {r.path: r.lines for r in census.files}
         self.skipped = {r.path for r in census.files
                         if r.excluded or r.classification in (Classification.binary,
                                                               Classification.vendored)}
@@ -875,8 +877,8 @@ def _location(res: dict, run: dict, census: _Census) -> tuple[str | None, int | 
     return path, start, end
 
 
-def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int]
-              ) -> list[_Hit]:
+def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int],
+              past_end_of: Callable[[str, int], bool]) -> list[_Hit]:
     tool = _dict(run.get("tool"))
     rules = _Rules(tool)
     driver = rules.driver
@@ -910,7 +912,7 @@ def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int]
         if not isinstance(name, str) or not name.strip():
             name = rule.get("name")
         suppressed, why = _suppression(res)
-        past_end = start is not None and start > census.lines.get(path, start)
+        past_end = start is not None and past_end_of(path, start)
         hits.append(_Hit(
             producer_raw=producer_raw, producer=rec.producer, version=rec.version,
             rule_raw=rule_raw, rule=limited(rule_raw, RULE_DROP), rule_name=clean(name,
@@ -952,7 +954,28 @@ class _Excerpts:
     def __init__(self, ctx: ScanContext) -> None:
         self.root = ctx.source_root
         self.sizes = {r.path: r.bytes for r in ctx.census.files}
+        self.census_lines = {r.path: r.lines for r in ctx.census.files}
         self.cache: dict[str, list[str] | None] = {}
+        self.raw_lines: dict[str, int | None] = {}
+
+    def past_end(self, path: str, line: int) -> bool:
+        """Whether `line` is past the end of our copy of the file (UNVAR-238). A SARIF result
+        cites a line of the file on disk (`cites_raw_file`): a plain file's census lines are
+        that count, but a notebook's or an n8n export's are its view's, so those files are
+        counted as they are on disk. A workbook's raw lines are never placed (its evidence
+        loses the line), so it is not judged, nor is a file that cannot be read."""
+        if is_workbook(path):
+            return False
+        if is_notebook(path) or is_workflow_name(path):
+            if path not in self.raw_lines:
+                try:
+                    self.raw_lines[path] = count_lines_in_file(self.root / path)
+                except OSError:
+                    self.raw_lines[path] = None
+            count = self.raw_lines[path]
+        else:
+            count = self.census_lines.get(path)
+        return count is not None and line > count
 
     def line(self, path: str, line: int | None) -> str | None:
         if line is None:
@@ -1170,6 +1193,7 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
     one more per producer for its suppressions; a file that cannot be read is a note."""
     out = ImportOutcome()
     census = _Census(ctx.census)
+    excerpts = _Excerpts(ctx)
     hits: list[_Hit] = []
     for origin, folder in (("added", paths.results_added), ("config", paths.results_config)):
         files, more = _results_files(folder)
@@ -1205,7 +1229,8 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
                     if not isinstance(run, dict):
                         continue
                     run_rec = rec.model_copy()
-                    file_hits.extend(_read_run(run, run_rec, census, budget))
+                    file_hits.extend(_read_run(run, run_rec, census, budget,
+                                               excerpts.past_end))
                     file_imports.append(run_rec)
                     if (note := _drop_note(run_rec)) is not None:
                         file_notes.append(note)
@@ -1223,7 +1248,6 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
             out.imports.extend(file_imports or [rec])
             out.notes.extend(file_notes)
     max_evidence = max(1, int(ctx.options.get("max_evidence", 25)))
-    excerpts = _Excerpts(ctx)
     by_rule: dict[tuple[str, str], list[_Hit]] = {}
     by_producer: dict[str, list[_Hit]] = {}
     for h in hits:

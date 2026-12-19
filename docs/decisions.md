@@ -4925,7 +4925,7 @@ buried.
   env call (`os.`, `std::`) is at most three bounded parts, and the value is the generic
   rule's possessive tail, so each start fails within a bounded run; tests measure growth
   from n to 4n on 100 KB lines, not a wall-clock bound.
-- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-19.1, so stored scans rerun once
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-18.3, so stored scans rerun once
   (deterministic, no model calls); a tool with such an assignment gains a finding, and the
   extract prompts for its file change, as the value is now masked.
 
@@ -4977,8 +4977,11 @@ buried.
 
 ## Imported results that cite a line past the end of our copy (UNVAR-238)
 
-- **Counted against the census line count, kept, and said.** A kept SARIF result whose
-  `startLine` exceeds its file's census `lines` is counted per file (`ImportedSarif.past_end`),
+- **Counted against the file on disk, kept, and said.** A kept SARIF result whose
+  `startLine` exceeds its file's line count on disk (the census `lines` for a plain file; a
+  notebook or an n8n export, whose census `lines` are its view's, is counted on disk, since a
+  SARIF result cites the raw file; a workbook is not judged, as its raw lines are dropped) is
+  counted per file (`ImportedSarif.past_end`),
   its evidence keeps the place and gains "the line is past the end of our copy" in its note,
   and the "Imported scanner results" line and a scanner note say "n results cite a line past
   the end of our copy; the scan may be from another revision". Reviewer-added evidence
