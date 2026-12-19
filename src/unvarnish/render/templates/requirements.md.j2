@@ -8,7 +8,7 @@ Field names suggest the tool {{ "stores" if not sensitive.transient else ("handl
 Field names suggest none of the sensitive data classes: no field of the tables, models and types read ({{ sensitive.structures | fmt_int }}) matched the pattern set.
 {% endif %}
 
-Classification is by name alone: the names of columns, model fields and typed-structure properties in SQL, ORM models, migrations, schemas and type definitions were matched against {{ "the bundled pattern set with this engagement's changes" if sensitive.overridden else "the bundled pattern set" }} (`unvarnish scanners list` shows it). No data values were read: no database was queried; only source code, SQL files and Prisma schemas were opened, never data files (exports, spreadsheets, database files) or configuration files (JSON, YAML, XML, TOML); in SQL files, string literals and the rows of a dump (`INSERT` and `COPY` data) were skipped before anything was parsed; and only names were recorded, never a value. A name can mislead either way (a `notes` column can hold health data; an `ssn` column can be empty), so confirm each class with the people who own the data. This is an inventory to start that conversation, not a legal or regulatory classification.
+Classification is by name alone: the names of columns, model fields and typed-structure properties in SQL, ORM models, migrations, schemas and type definitions, and the header and schema names of the data files committed with the tool, were matched against {{ "the bundled pattern set with this engagement's changes" if sensitive.overridden else "the bundled pattern set" }} (`unvarnish scanners list` shows it). No data values were read: no database was queried; source code, SQL files and Prisma schemas were opened for their declarations; of a data file, only the first line of a CSV or TSV file was read (kept as a header only when every cell reads as a column name, and a header cell's text recorded only when it is one word with no digit, otherwise only the term it matched and its class), and only the table and column names of a SQLite database (its 16-byte signature checked first, then opened read-only, no row read); pickles were never opened, and no other data file (Parquet, spreadsheets and other formats) or configuration file (JSON, YAML, XML, TOML) was opened; in SQL files, string literals and the rows of a dump (`INSERT` and `COPY` data) were skipped before anything was parsed; and only names were recorded, never a value. A name can mislead either way (a `notes` column can hold health data; an `ssn` column can be empty), so confirm each class with the people who own the data. This is an inventory to start that conversation, not a legal or regulatory classification.
 {% if sensitive.rows %}
 
 | Data class | Field names | Where declared | Evidence |
@@ -43,6 +43,22 @@ External systems from the tool model are not included because no model has analy
 AI model providers are not included because the ai_usage scanner did not run for this tool.
 {% endif %}
 {% endif %}
+{% if sensitive.data_files %}
+
+**Data files in the repository**
+
+Data and model files committed with the code, in the working tree and in git history. *Names* is what was read: the column or table count and the names or terms that matched the pattern set.
+
+| File | Kind | Where | Size | Added | Names |
+|---|---|---|---|---|---|
+{% for d in sensitive.data_files %}
+| {{ d.path | cell }} | {{ d.kind | cell }} | {{ d.where }} | {{ d.size }} | {{ d.added | cell }} | {{ d.names | cell }} |
+{% endfor %}
+{% if sensitive.more_data_files %}
+
+{{ sensitive.more_data_files }} more in `inventory/sensitive-data.json`.
+{% endif %}
+{% endif %}
 
 **Not analysed**
 
@@ -54,6 +70,9 @@ AI model providers are not included because the ai_usage scanner did not run for
 {% endif %}
 {% if sensitive.unparsed %}
 - {{ sensitive.unparsed | length | plural("file") }} that could not be parsed: {% for p in sensitive.unparsed | cap(10) %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}{% if sensitive.unparsed | length > 10 %}, and {{ sensitive.unparsed | length - 10 }} more{% endif %}.
+{% endif %}
+{% if sensitive.data_files %}
+- Data files past the first line of a CSV or TSV file or the schema of a SQLite database: no row was read, so a file whose headers say nothing (or that has none) can still hold sensitive data.{{ " Files only in git history were not read at all." if sensitive.data_files_history else "" }}
 {% endif %}
 - Test code, unless `scanners.sensitive_data.include_tests` is set, and vendored, generated and excluded files.
 - Which fields reach which destination: the code paths between stores and destinations were not traced.
@@ -151,8 +170,9 @@ Raised directly by the analysis:
 {% else %}
 > No model analysis is available for this tool (no model was configured, or the model phases
 > did not finish), so this document holds only the sensitive data section, which comes from
-> field names alone. The actors, capabilities, data inventory, business rules and open questions
-> need a completed model-assisted run.
+> names alone (field names, and the header and schema names of committed data files). The
+> actors, capabilities, data inventory, business rules and open questions need a completed
+> model-assisted run.
 
 ## Sensitive data
 

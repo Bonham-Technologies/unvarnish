@@ -387,8 +387,10 @@ def test_pattern_set_is_bundled_data_and_the_default_option():
     assert DEFAULT_SCANNER_OPTIONS["sensitive_data"]["patterns"] == bundled
     assert DEFAULT_SCANNER_OPTIONS["sensitive_data"]["include_tests"] is False
     assert EngagementConfig().scanners["sensitive_data"]["patterns"] == bundled
-    # one finding only, for notebooks committed with outputs (UNVAR-133)
-    assert set(EFFORT_RULES["sensitive_data"]) == {"notebook_outputs"}
+    # findings only for notebooks committed with outputs (UNVAR-133) and for data and model
+    # files committed with the code (UNVAR-231)
+    assert set(EFFORT_RULES["sensitive_data"]) == {"notebook_outputs", "data_file_columns",
+                                                   "unsafe_model_files"}
 
 
 def test_engagement_yaml_overrides_the_patterns(tmp_path, monkeypatch):
@@ -461,7 +463,7 @@ def test_scanner_is_registered_last_and_the_scan_reruns():
     from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 
     assert [s.name for s in builtin_scanners()][-1] == "sensitive_data"
-    assert SCANNER_TEXT_VERSION == "2026-12-19.1"
+    assert SCANNER_TEXT_VERSION == "2026-12-19.2"
 
 
 # --- the pipeline: the artifact and requirements.md -------------------------------------------
@@ -781,7 +783,8 @@ def test_long_decorators_cost_about_what_plain_fields_cost():
 
 def test_data_files_are_never_opened(tmp_path, monkeypatch):
     """Exports, records and configuration (CSV, JSON Lines, JSON, YAML, XML, TOML) are not
-    declarations: the section says no data or configuration file was opened, so none is."""
+    declarations: none is opened for them. Of a CSV only the first line is read, for its
+    header names (UNVAR-231, tests/test_data_files.py), so the later line is never seen."""
     from unvarnish.scanners import sensitive_data
 
     opened: list[str] = []
@@ -803,6 +806,7 @@ def test_data_files_are_never_opened(tmp_path, monkeypatch):
     assert _triples(sd) == {("contact", "User", "email")}
     assert opened == ["schema.prisma"]
     assert sd.files_read == 1
+    assert "leak" not in sd.model_dump_json()
 
 
 @pytest.mark.parametrize("dump, expected", [

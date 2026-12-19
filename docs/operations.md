@@ -889,12 +889,41 @@ cannot be read.
 ## Sensitive data
 
 - `sensitive_data` writes `inventory/sensitive-data.json` and the "Sensitive data" section of
-  requirements.md: the data classes field names suggest, where each is declared, and the
-  external systems and AI providers the same tool reaches. Without a model, requirements.md
-  holds that section alone, and only when a field matched.
+  requirements.md: the data classes field names suggest, where each is declared, the
+  external systems and AI providers the same tool reaches, and the data files committed with
+  the code. Without a model, requirements.md holds that section alone, and only when a field
+  matched or a data file is committed.
 - It opens source code (SQL included) and `.prisma` schemas only for declarations, never
-  data files, configuration (JSON, YAML, XML, TOML) or notebooks; in `.sql` files, strings
-  and dump rows (`INSERT`, `COPY ... FROM stdin`) are blanked before parsing.
+  configuration (JSON, YAML, XML, TOML) or notebooks; in `.sql` files, strings and dump rows
+  (`INSERT`, `COPY ... FROM stdin`) are blanked before parsing.
+- Data and model files (by suffix, whatever their class, so under `tests/` and `docs/` too;
+  vendored, generated and excluded files are left out) are read exactly this far:
+  - CSV and TSV: the first line of a CSV or TSV file, at most 64 KiB. It counts as a header
+    only when every cell reads as a column name; otherwise only the column count is kept
+    ("no header row recognised"). Of a header cell that matches the pattern set, the text is
+    kept only when it is one word with no digit (`ssn`, `customer_email`); otherwise only the
+    term it matched and its class (`Home Address` is kept as term `address`, Contact details).
+  - SQLite (`.sqlite`, `.sqlite3`, `.db`, `.db3`): the 16-byte signature, then the
+    table and column names from the schema, opened read-only and immutable with
+    `query_only` on and untrusted schema functions off; no row, default value or `CREATE`
+    text is read, and no journal, WAL or lock file is written. A `-wal` file beside it is not
+    read ("schema may be in the WAL, not read").
+  - Pickles (`.pkl`, `.pickle`, `.pt`, `.joblib`): never opened. A text `.pt` file is a page
+    template, not a PyTorch file, and is not listed.
+  - Other formats (Parquet, Feather, Avro, NumPy, JSON Lines, HDF5, spreadsheets): listed,
+    contents not read.
+  - Git history: one `git log --name-status` over the data suffixes, names and statuses only,
+    when the tool's own folder is a repository (a folder nested in another repository has no
+    history here). A file deleted from the tree but still in history is listed "git history
+    only" with the commit that added it ("at or before" in a shallow clone) and never read.
+- Two findings come from them, both medium: "Data file committed with sensitive column
+  names" (CWE-212) for files whose names match, and "Pickled model or data file committed"
+  (CWE-502). Their evidence cites the file alone (size, commit, the names or terms read), with
+  no line or excerpt. Files only in history give none, and test files count only with
+  `include_tests`; they are listed either way.
+- A data file is never an extract unit, whatever its class, and `ask`'s `grep_source` never
+  searches one (a macro workbook is still searched as its VBA modules), so no row reaches a
+  model prompt.
 - Of a notebook it reads only the column headers of stored HTML table outputs, for the one
   finding it reports, "Notebook committed with outputs" (count, size, and the outputs whose
   column names match the pattern set). Clear outputs with
