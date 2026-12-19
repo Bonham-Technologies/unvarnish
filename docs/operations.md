@@ -196,8 +196,13 @@ no keychain, quote it before spending, cap it, and bill it after (UNVAR-228).
     examples/one-repo.sh /path/to/checkout /path/to/new-engagement
 
 1. `unvarnish init <dir> --client <name>`, then the script writes `engagement.yaml` whole: one
-   backend named `llm` with its `api_key_env` (never a key) and, when given, one price.
-2. `unvarnish add <tool> --link --repo <folder>` (loose files: `--files`).
+   backend named `llm` with its `api_key_env` (never a key) and, when given, one price. Each
+   text value (`CLIENT`, `LLM_TYPE`, `LLM_API_KEY_ENV`, `LLM_BASE_URL`) is written as a quoted
+   YAML string, so quotes, backslashes, colons and `#` survive; a newline or other control
+   character in one exits 2 before anything is written, and a price must be a plain number
+   (UNVAR-237).
+2. `unvarnish add <tool> --link --repo <folder>` (loose files: `--files`). A folder with a
+   `.git` directory or file (a worktree or submodule checkout) is added as a repo.
 3. `unvarnish run --dry-run --json > estimate.json`: the quote.
 4. `unvarnish run`: stops at the cap with exit 3; a rerun resumes.
 5. `unvarnish cost --json > usage.json`: the bill, with whether the run stopped at the cap.

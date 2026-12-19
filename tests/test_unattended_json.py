@@ -559,3 +559,73 @@ def test_the_example_script_refuses_without_a_model(tmp_path):
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 2 and "UNVARNISH_MODEL" in proc.stderr
     assert not (tmp_path / "e").exists()
+
+
+# --- examples/one-repo.sh: YAML safety and git worktrees (UNVAR-237) -----------------------------
+SHIM = """#!/usr/bin/env bash
+# Stands in for unvarnish: init makes the folder, every call is logged, nothing else runs.
+printf '%s\\n' "$*" >> "$SHIM_LOG"
+case "$1" in
+  init) mkdir -p "$2" ;;
+  run|cost) echo '{}' ;;
+esac
+exit 0
+"""
+
+
+def _shimmed(tmp_path: Path, src: Path, **extra: str) -> tuple[subprocess.CompletedProcess,
+                                                              Path, Path]:
+    shim = tmp_path / "shim.sh"
+    shim.write_text(SHIM, encoding="utf-8")
+    shim.chmod(0o755)
+    log = tmp_path / "shim.log"
+    eng = tmp_path / "engagement"
+    env = {k: v for k, v in os.environ.items() if k not in ("CLIENT", "LLM_BASE_URL")}
+    env.update({"UNVARNISH": str(shim), "SHIM_LOG": str(log), "UNVARNISH_MODEL": "llm:model-a",
+                "UNVARNISH_MAX_TOKENS": "1000", **extra})
+    proc = subprocess.run(["bash", str(SCRIPT), str(src), str(eng)], env=env,
+                          capture_output=True, text=True, timeout=60)
+    return proc, eng, log
+
+
+def test_the_example_script_quotes_a_hostile_client_name(tmp_path):
+    from unvarnish.config import load_config
+    name = 'Acme "North" \\ Co: a # b'
+    proc, eng, _ = _shimmed(tmp_path, _source(tmp_path), CLIENT=name,
+                            LLM_BASE_URL='http://h:1/v1?a="b"\\#c')
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    cfg = load_config(eng / "engagement.yaml", overrides=False)
+    assert cfg.client == name
+    assert cfg.consultant is None
+    assert cfg.backends["llm"].base_url == 'http://h:1/v1?a="b"\\#c'
+
+
+@pytest.mark.parametrize("var", ["CLIENT", "LLM_BASE_URL"])
+@pytest.mark.parametrize("sep", ["\n", "\r", "\t", "\x1b"])
+def test_the_example_script_refuses_control_characters_in_yaml_values(tmp_path, var, sep):
+    value = f'x"{sep}consultant: "Injected"' if var == "CLIENT" else f"http://h{sep}x"
+    proc, eng, log = _shimmed(tmp_path, _source(tmp_path), **{var: value})
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert var in proc.stderr
+    assert not (eng / "engagement.yaml").exists()
+    assert not log.exists()
+
+
+def test_the_example_script_adds_a_git_worktree_as_a_repo(tmp_path):
+    repo = _git_repo(tmp_path)
+    wt = tmp_path / "worktree"
+    subprocess.run(["git", "worktree", "add", "-q", "-b", "side", str(wt)], cwd=repo,
+                   env={**os.environ, **GIT_ENV}, check=True)
+    assert (wt / ".git").is_file()
+    proc, _, log = _shimmed(tmp_path, wt)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    add = next(line for line in log.read_text(encoding="utf-8").splitlines()
+               if line.startswith("add "))
+    assert "--repo" in add and "--files" not in add
+
+
+def test_the_example_script_refuses_a_price_that_is_not_a_number(tmp_path):
+    proc, eng, log = _shimmed(tmp_path, _source(tmp_path), PRICE_INPUT_PER_MTOK="1\nx: 2",
+                              PRICE_OUTPUT_PER_MTOK="15")
+    assert proc.returncode == 2 and "PRICE_INPUT_PER_MTOK" in proc.stderr
+    assert not log.exists()
