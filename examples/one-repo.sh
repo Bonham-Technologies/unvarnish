@@ -20,6 +20,10 @@
 #   CLIENT, TOOL          the client's name (default "Review") and the tool's (default repo)
 #   UNVARNISH             the command to run (default: unvarnish)
 #
+# CLIENT, LLM_TYPE, LLM_API_KEY_ENV and LLM_BASE_URL may hold quotes, backslashes, colons and
+# hashes (written quoted); a newline or other control character exits 2. The prices must be
+# plain numbers.
+#
 # Writes <engagement>/estimate.json (run --dry-run --json) and <engagement>/usage.json
 # (cost --json), and the documents as HTML and PDF under <engagement>/exports/.
 # Exit code: 2 for a usage or configuration error at any step; otherwise the run's own code
@@ -41,14 +45,41 @@ done
 [ -d "$SRC" ] || { echo "error: $SRC is not a folder" >&2; exit 2; }
 export UNVARNISH_MODEL UNVARNISH_MAX_TOKENS  # every step below sees the same model and cap
 
+# Every environment value written into engagement.yaml goes through these two, so no value can
+# end its scalar early and add a key (UNVAR-237). Checked before anything is written.
+refuse() { echo "error: $* (examples/one-repo.sh, docs/operations.md)" >&2; exit 2; }
+# yaml_str NAME VALUE: VALUE as a YAML double-quoted scalar; control characters (newline,
+# carriage return, tab, escape...; in a UTF-8 locale the Unicode ones too) and the Unicode
+# line breaks are refused with exit 2. A class, not a byte range: bash 3.2 (macOS) reads a
+# range by the locale's collation, where \x01-\x1f can miss tab and newline.
+yaml_str() {
+  local v=$2
+  case "$v" in
+    *[[:cntrl:]]*|*$'\xc2\x85'*|*$'\xe2\x80\xa8'*|*$'\xe2\x80\xa9'*)
+      refuse "$1 holds a control or line-break character; it is written into engagement.yaml" ;;
+  esac
+  v=${v//\\/\\\\}
+  v=${v//\"/\\\"}
+  printf '"%s"' "$v"
+}
+client_y=$(yaml_str CLIENT "${CLIENT:-Review}")
+type_y=$(yaml_str LLM_TYPE "${LLM_TYPE:-anthropic}")
+key_env_y=$(yaml_str LLM_API_KEY_ENV "${LLM_API_KEY_ENV:-ANTHROPIC_API_KEY}")
+base_url_y=
+[ -z "${LLM_BASE_URL:-}" ] || base_url_y=$(yaml_str LLM_BASE_URL "$LLM_BASE_URL")
+for var in PRICE_INPUT_PER_MTOK PRICE_OUTPUT_PER_MTOK; do
+  case "${!var:-}" in
+    ''|*[!0123456789.]*|.*|*.|*.*.*) [ -z "${!var:-}" ] || refuse "$var must be a number, not" "'${!var}'" ;;
+  esac
+done
+
 # 1. A new engagement. The file is then written whole: init's own holds every key, and a
 #    key given twice is an error.
 $UNV init "$ENG" --client "${CLIENT:-Review}" >&2
 {
-  printf 'client: "%s"\n' "${CLIENT:-Review}"
-  printf 'backends:\n  llm:\n    type: %s\n    api_key_env: %s\n' \
-    "${LLM_TYPE:-anthropic}" "${LLM_API_KEY_ENV:-ANTHROPIC_API_KEY}"
-  if [ -n "${LLM_BASE_URL:-}" ]; then printf '    base_url: "%s"\n' "$LLM_BASE_URL"; fi
+  printf 'client: %s\n' "$client_y"
+  printf 'backends:\n  llm:\n    type: %s\n    api_key_env: %s\n' "$type_y" "$key_env_y"
+  if [ -n "$base_url_y" ]; then printf '    base_url: %s\n' "$base_url_y"; fi
   if [ -n "${PRICE_INPUT_PER_MTOK:-}" ] && [ -n "${PRICE_OUTPUT_PER_MTOK:-}" ]; then
     printf 'budget:\n  prices:\n    input_per_mtok: %s\n    output_per_mtok: %s\n' \
       "$PRICE_INPUT_PER_MTOK" "$PRICE_OUTPUT_PER_MTOK"
@@ -56,7 +87,8 @@ $UNV init "$ENG" --client "${CLIENT:-Review}" >&2
 } > "$ENG/engagement.yaml"
 
 # 2. The folder as one tool, linked in place: a git checkout with its history, else loose files.
-if [ -d "$SRC/.git" ]; then kind=--repo; else kind=--files; fi
+#    .git is a file in a worktree or a submodule checkout, so test -e, not -d.
+if [ -e "$SRC/.git" ]; then kind=--repo; else kind=--files; fi
 $UNV add "${TOOL:-repo}" --link "$kind" "$SRC" -e "$ENG" >&2
 
 # 3. The quote: tokens and dollars per phase, before anything is spent.
