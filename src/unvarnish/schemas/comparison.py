@@ -117,6 +117,13 @@ class RiskRow(BaseModel):
     # findings left out: the "review first" order (UNVAR-233). None in a comparison written
     # before it.
     scanner_findings_by_severity: dict[str, int] | None = None
+    # The review trail from git history (UNVAR-234): landings reviewed (a pull request or a
+    # second person) and landed through a pull request, None without human landings.
+    # review_history is False for a tool without git history and None in a comparison
+    # written before the measure (or from a git.json without the review trail).
+    reviewed_share: float | None = None
+    pr_share: float | None = None
+    review_history: bool | None = None
 
 
 class AbstractRequirement(BaseModel):

@@ -65,3 +65,59 @@ def test_builtin_registry_order():
         "n8n",
         "sensitive_data",
     ]
+
+
+# --- the review trail (UNVAR-234) ---------------------------------------------------------------
+
+from unvarnish.schemas.git import ReviewStats  # noqa: E402
+
+
+def _reviewed(landed: int, reviewed: int, *, ai_unreviewed: int = 0, shallow: bool = False,
+              shares: list[float] | None = None) -> GitStats:
+    g = _git(shares or [0.4, 0.35, 0.25], commits=max(landed, 2))
+    g.review = ReviewStats(landed=landed, pr_landed=reviewed, second_identity=0,
+                           reviewed=reviewed, ai_landed=ai_unreviewed,
+                           ai_unreviewed=ai_unreviewed, bot_landed=2, shallow=shallow)
+    return g
+
+
+def _review_findings(git: GitStats, **options) -> list:
+    ctx = _ctx(git)
+    ctx.options.update(options)
+    return [f for f in BusFactorScanner().run(ctx) if "unreviewed_history" in f.effort_note]
+
+
+def test_unreviewed_history_is_low_under_the_threshold():
+    findings = _review_findings(_reviewed(20, 5))
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == Severity.low
+    assert f.effort == "M" and f.cwe == []
+    assert "5 of 20 landings" in f.summary and "25%" in f.summary and "50%" in f.summary
+    assert "2 bot landings" in f.summary
+    assert "hosting platform" in f.impact
+    assert f.evidence[0].path == "."
+
+
+def test_unreviewed_history_is_medium_with_unreviewed_ai_landings():
+    findings = _review_findings(_reviewed(20, 5, ai_unreviewed=3))
+    assert [f.severity for f in findings] == [Severity.medium]
+    assert "3 AI-co-authored landings" in findings[0].summary
+
+
+def test_no_unreviewed_history_finding_at_or_over_the_threshold():
+    assert _review_findings(_reviewed(20, 10)) == []
+    assert _review_findings(_reviewed(20, 5), min_reviewed_share=0.2) == []
+
+
+def test_no_unreviewed_history_finding_with_few_landings_a_shallow_clone_or_no_review():
+    assert _review_findings(_reviewed(9, 0)) == []
+    assert _review_findings(_reviewed(5, 0), min_landings=5) != []
+    assert _review_findings(_reviewed(20, 0, shallow=True)) == []
+    assert _review_findings(_git([0.4, 0.35, 0.25], commits=20)) == []  # git.json before it
+
+
+def test_concentration_and_unreviewed_history_are_both_reported():
+    findings = BusFactorScanner().run(_ctx(_reviewed(20, 0, shares=[0.97, 0.03])))
+    assert [f.title for f in findings] == ["Single-author concentration",
+                                           "Little review trail in the history"]

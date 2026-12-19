@@ -37,7 +37,9 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     # Evidence rows of the assertion_free finding (UNVAR-180); TODO and swallowed-error
     # evidence keeps its fixed cap.
     "hygiene": {"max_evidence": 25},
-    "bus_factor": {"single_author_share": 0.9},
+    # The review trail's finding (UNVAR-234): under min_reviewed_share of at least
+    # min_landings landings on the default branch.
+    "bus_factor": {"single_author_share": 0.9, "min_reviewed_share": 0.5, "min_landings": 10},
     "generated_bulk": {"commit_lines": 2000},
     # Rules can be switched off, and private package names kept from the registry check
     # (UNVAR-134).

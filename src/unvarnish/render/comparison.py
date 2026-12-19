@@ -66,6 +66,18 @@ def _test_functions(r: RiskRow) -> str:
     return f"{r.test_functions:,} ({r.assertion_free_tests} / {r.skipped_tests})"
 
 
+def _review_cell(r: RiskRow) -> str:
+    """The review trail measure (UNVAR-234): "no history" without git, "—" in a comparison
+    written before the measure."""
+    if r.review_history is None:
+        return "—"
+    if not r.review_history:
+        return "no history"
+    if r.reviewed_share is None or r.pr_share is None:
+        return "no landings"
+    return f"{r.reviewed_share:.0%} ({r.pr_share:.0%} by pull request)"
+
+
 def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict]:
     rows = cmp.risk_table
     severities = ("critical", "high", "medium", "low", "info")
@@ -90,6 +102,7 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
         ("AI services used", [ai_services_cell(r.ai_services) for r in rows]),
         ("Bus factor", ["—" if r.bus_factor is None else str(r.bus_factor) for r in rows]),
         ("Top author share", [_pct(r.top_author_share) for r in rows]),
+        ("Reviewed (from history)", [_review_cell(r) for r in rows]),
         ("Critical or high findings", [str(r.critical_or_high) for r in rows]),
     ]
     measures += [(f"Findings: {sev}", [str(r.findings_by_severity.get(sev, 0)) for r in rows])
@@ -104,6 +117,8 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
 
 
 REVIEW_FIRST_SEVERITIES = ("critical", "high", "medium", "low")
+PROSE_EXCLUDED_RISK_FIELDS = {"scanner_findings_by_severity", "reviewed_share", "pr_share",
+                              "review_history"}
 
 
 def review_first_rows(cmp: Comparison) -> list[dict] | None:
@@ -175,10 +190,10 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
     tools_reviewed: dict = {
         "client": eng.config.client,
         "tools": [s.model_dump() for s in cmp.summaries],
-        # The review-first counts stay out, so the prose request is the one it was before
-        # them and the response cache still answers it (UNVAR-233).
-        "risk": [r.model_dump(exclude={"scanner_findings_by_severity"})
-                 for r in cmp.risk_table],
+        # The review-first counts (UNVAR-233) and the review trail (UNVAR-234) stay out, so
+        # the prose request is the one it was before them and the response cache still
+        # answers it.
+        "risk": [r.model_dump(exclude=PROSE_EXCLUDED_RISK_FIELDS) for r in cmp.risk_table],
     }
     if contexts:  # facts only, and only when recorded: the payload is otherwise as before
         tools_reviewed["business_context"] = {

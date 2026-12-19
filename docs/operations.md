@@ -1108,6 +1108,37 @@ files (oversized and most changed)" ("—" without git history). After upgrading
 phase and the scan rerun once; the tool rollup, which reads the git history, reruns too, and
 the response cache answers its unchanged request (no new model calls).
 
+## Review trail
+
+The `git` phase also reads how changes reached the default branch (HEAD): each commit on its
+first-parent line is a landing. A landing went through a pull request when it is a merge (not
+a back-merge such as `Merge branch 'main' into x` or a `git pull` merge) or a squash whose
+subject ends `(#n)`, and it had a second person when its committer, its merger or a
+`Reviewed-by:`, `Approved-by:` or `Acked-by:` trailer names someone other than its authors
+(a hosting platform's committer and bots never count). Bot landings are counted apart.
+
+`findings.md` shows the counts as "Review trail (from history alone)" under "By the
+numbers" ("no history" without git), and the comparison's risk table as "Reviewed (from
+history)": the reviewed share and, in brackets, the pull request share ("no history" without
+git, "—" in a comparison written before the measure; run `compare` again).
+
+The `bus_factor` scanner raises "Little review trail in the history" when fewer than
+`min_reviewed_share` of the landings were reviewed (a pull request or a second person), with
+at least `min_landings` landings: low, medium when AI-co-authored landings are among the
+unreviewed ones. A shallow clone gets no finding (its row says so); fetch the full history
+first (`git fetch --unshallow`). Reviews done on the hosting platform without a merge commit
+leave no trace in history, so confirm the finding with the team before reporting it.
+
+```yaml
+scanners:
+  bus_factor:
+    min_reviewed_share: 0.5
+    min_landings: 10
+```
+
+After upgrading, the `git` phase and the scan rerun once (no model calls); the tool rollup
+reruns once too, and the response cache answers its unchanged request.
+
 ## Leadership brief
 
 `unvarnish compare` also writes `comparison/brief.md` (the `render_brief` phase), a short

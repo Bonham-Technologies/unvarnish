@@ -140,8 +140,9 @@ def integration_map(models: dict[str, ToolModel],
 # Bump whenever risk_row counts something differently, so a stored comparison.json's risk
 # table is recomputed (UNVAR-188: credential-like values count credential matches only;
 # UNVAR-180: test lines and test functions; UNVAR-227: Rust's inline test functions make tests
-# present; UNVAR-233: scanner findings per severity for the review-first order).
-RISK_ROW_VERSION = "2026-12-18.1"
+# present; UNVAR-233: scanner findings per severity for the review-first order; UNVAR-234: the
+# review trail's shares).
+RISK_ROW_VERSION = "2026-12-19.1"
 
 
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
@@ -160,6 +161,7 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
     exposure = (exposure_counts(scan_live) if "client_exposure" in scan.scanners_run
                 else {"credentials": None, "open_tables": None})
     quality = scan.test_quality  # the hygiene scanner's (UNVAR-180)
+    review = git.review if git.available else None  # the review trail (UNVAR-234)
     return RiskRow(
         tool=tool,
         model_analysed=(model_findings is not None if model_analysed is None
@@ -184,6 +186,9 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         skipped_tests=quality.skipped if quality else None,
         scanner_findings_by_severity=_by_severity(live_findings(tool, scan.findings, [],
                                                                 triage)),
+        reviewed_share=review.reviewed_share if review else None,
+        pr_share=review.pr_share if review else None,
+        review_history=(False if not git.available else None if review is None else True),
     )
 
 

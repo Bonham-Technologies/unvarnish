@@ -60,6 +60,7 @@ flowchart LR
 | AI services used | none found | none found | 
 | Bus factor | 1 | 1 | 
 | Top author share | 100% | 100% | 
+| Reviewed (from history) | 0% (0% by pull request) | 0% (0% by pull request) | 
 | Critical or high findings | 10 | 10 | 
 | Findings: high | 10 | 10 | 
 | Findings: medium | 7 | 7 | 
