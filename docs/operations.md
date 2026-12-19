@@ -712,7 +712,11 @@ cannot be read.
   the longest census path it ends with (so an absolute path from the client's CI matches);
   no other path is ever opened. Excerpts come from Unvarnish's own copy of the source, never
   from the SARIF snippet. Results in excluded, vendored or binary files, and results naming
-  no file of the tool, are counted per file under "Not analysed".
+  no file of the tool, are counted per file under "Not analysed". A result whose line is
+  past the end of our copy of its file is kept, with no excerpt and a note on its evidence;
+  the count per file is in the "Imported scanner results" list and a scanner note ("n results
+  cite a line past the end of our copy; the scan may be from another revision"), since a
+  SARIF file from another commit puts every line off (UNVAR-238).
 - A result is suppressed when it carries a suppression whose `status` is absent or
   `accepted`; `underReview` and `rejected` do not count. Suppressed results stay in their
   rule's finding and are listed per producer in a low "Suppressions in ...'s imported

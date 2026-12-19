@@ -1329,3 +1329,46 @@ def test_remove_reports_an_unlink_failure_in_one_line(tmp_path, monkeypatch):
     r = _add(eng, TOOL, "--remove", "trivy.sarif")
     assert r.exit_code == 2
     assert "Traceback" not in r.output and "cannot remove" in r.output
+
+
+# --- UNVAR-238: a result that cites a line past the end of our copy ---------------------------
+
+def test_a_line_past_the_end_of_our_copy_is_counted_and_noted(tmp_path):
+    eng = _engagement(tmp_path)
+    last = len(APP_PY.splitlines())
+    results = [_result("r1", line=6), _result("r1", line=99),
+               _result("r1", line=last)]
+    _place(eng, "probe.sarif", _sarif(results))
+    doc = _doc(eng)
+    scan = _artifact(eng)
+    (record,) = scan.imports
+    assert (record.kept, record.past_end) == (3, 1)
+    said = "1 result cites a line past the end of our copy; the scan may be from another revision"
+    section = doc.split("## Imported scanner results", 1)[1].split("\n## ", 1)[0]
+    assert said in section
+    assert any(said in n for n in scan.notes), scan.notes
+    (f,) = _imported(scan)
+    by_line = {e.line_start: e for e in f.evidence}
+    assert by_line[99].excerpt is None
+    assert "past the end of our copy" in by_line[99].note
+    assert "past the end" not in by_line[6].note
+    assert "past the end" not in by_line[last].note
+
+
+def test_the_past_the_end_count_is_per_file_and_plural(tmp_path):
+    eng = _engagement(tmp_path)
+    _place(eng, "a.sarif", _sarif([_result("r1", line=50), _result("r2", line=60),
+                                   _result("r2", line=6)]))
+    _place(eng, "b.sarif", _sarif([_result("r1", line=6)]))
+    doc = _doc(eng)
+    section = doc.split("## Imported scanner results", 1)[1].split("\n## ", 1)[0]
+    assert section.count("past the end of our copy") == 1
+    assert "2 results cite a line past the end of our copy; the scan may be from another " \
+           "revision" in section
+
+
+def test_no_past_the_end_text_when_every_line_is_in_range(tmp_path):
+    eng = _engagement(tmp_path)
+    _place(eng, "probe.sarif", _sarif([_result("r1", line=6)]))
+    assert "past the end" not in _doc(eng)
+    assert not any("past the end" in n for n in _artifact(eng).notes)

@@ -781,6 +781,7 @@ class _Census:
 
     def __init__(self, census: Census) -> None:
         self.paths = {r.path for r in census.files}
+        self.lines = {r.path: r.lines for r in census.files}
         self.skipped = {r.path for r in census.files
                         if r.excluded or r.classification in (Classification.binary,
                                                               Classification.vendored)}
@@ -839,6 +840,7 @@ class _Hit:
     message: str
     suppressed: bool = False
     justification: str = ""
+    past_end: bool = False  # the line is past the end of our copy (UNVAR-238)
 
 
 def _suppression(res: dict) -> tuple[bool, str]:
@@ -908,6 +910,7 @@ def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int]
         if not isinstance(name, str) or not name.strip():
             name = rule.get("name")
         suppressed, why = _suppression(res)
+        past_end = start is not None and start > census.lines.get(path, start)
         hits.append(_Hit(
             producer_raw=producer_raw, producer=rec.producer, version=rec.version,
             rule_raw=rule_raw, rule=limited(rule_raw, RULE_DROP), rule_name=clean(name,
@@ -915,8 +918,9 @@ def _read_run(run: dict, rec: ImportedSarif, census: _Census, budget: list[int]
             severity=severity_of(res, rule), category=_category(rule), cwe=cwe_of(res, rule),
             path=path, line_start=start, line_end=end,
             message=clean(message, MESSAGE_CHARS).rstrip(".") or "no message",
-            suppressed=suppressed, justification=why))
+            suppressed=suppressed, justification=why, past_end=past_end))
         rec.kept += 1
+        rec.past_end += int(past_end)
         rec.suppressed += int(suppressed)
     return hits
 
@@ -995,6 +999,8 @@ def _evidence(hits: list[_Hit], key: str, excerpts: _Excerpts, max_evidence: int
             if h.suppressed:
                 note += "; suppressed in the client's results" + (
                     f": {plain_text(h.justification)}" if h.justification else "")
+        if h.past_end:
+            note += "; the line is past the end of our copy"
         out.append(Evidence(path=h.path, line_start=h.line_start, line_end=h.line_end,
                             excerpt=excerpts.line(h.path, h.line_start), fingerprint=key,
                             note=note))
@@ -1073,6 +1079,12 @@ def _label(rec: ImportedSarif) -> str:
     if rec.configured is not None:
         label += f" (from {span(rec.configured, NOTE_CHARS)})"
     return label
+
+
+def past_end_text(count: int) -> str:
+    """The sentence for results that cite a line past the end of our copy (UNVAR-238)."""
+    return (f"{plural(count, 'result')} {'cites' if count == 1 else 'cite'} a line past the "
+            "end of our copy; the scan may be from another revision")
 
 
 def _drop_note(rec: ImportedSarif) -> str | None:
@@ -1197,6 +1209,10 @@ def import_results(ctx: ScanContext, paths: ToolPaths, configured: dict[str, str
                     file_imports.append(run_rec)
                     if (note := _drop_note(run_rec)) is not None:
                         file_notes.append(note)
+                    if run_rec.past_end:
+                        file_notes.append(f"external: {_label(rec)} "
+                                          f"({code_span(run_rec.producer or 'unknown')}): "
+                                          f"{past_end_text(run_rec.past_end)}.")
             except Exception as exc:  # noqa: BLE001 - per-file guard; type name only
                 rec.error = f"it could not be read ({type(exc).__name__})"
                 out.imports.append(rec)
