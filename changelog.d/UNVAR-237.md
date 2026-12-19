@@ -1,0 +1,1 @@
+- `examples/one-repo.sh` writes every environment value into `engagement.yaml` as a quoted YAML string and exits 2 on a newline or other control character (so no value can add a config key), requires numeric prices, and adds a git worktree or submodule checkout with `--repo` (UNVAR-237).
