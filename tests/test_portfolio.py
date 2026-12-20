@@ -282,6 +282,212 @@ def test_from_dir_with_link_records_each_folder(tmp_path):
     assert not (eng / "tools" / "tool-a" / "source").exists()
 
 
+# --- UNVAR-242: a child's git directory must lie in the folder given -------------------------
+
+
+SECRET = "other-client-secret-history"
+
+
+def _other_client(tmp_path: Path) -> Path:
+    """A repository elsewhere on the consultant's machine whose history must not enter."""
+    other = tmp_path / "other-client" / "secret-repo"
+    other.mkdir(parents=True)
+    _git(other, "init", "-q", "-b", "main")
+    (other / "plan.txt").write_text(f"{SECRET}\n", encoding="utf-8")
+    _commit(other, SECRET, "Mallory", "m@example.com", "2026-01-05T10:00:00+00:00")
+    return other
+
+
+def _leaked(eng: Path) -> bool:
+    """Whether anything of the other repository reached the engagement's tools."""
+    for f in (eng / "tools").rglob("*"):
+        if f.is_file() and not f.is_symlink():
+            if SECRET.encode() in f.read_bytes():
+                return True
+    return False
+
+
+def _escape_relative(child: Path, other: Path) -> None:
+    child.mkdir(parents=True)
+    rel = Path("..") / ".." / other.relative_to(child.parent.parent) / ".git"
+    (child / ".git").write_text(f"gitdir: {rel.as_posix()}\n", encoding="utf-8")
+
+
+def _escape_absolute(child: Path, other: Path) -> None:
+    child.mkdir(parents=True)
+    (child / ".git").write_text(f"gitdir: {other / '.git'}\n", encoding="utf-8")
+
+
+def _escape_symlinked_git_dir(child: Path, other: Path) -> None:
+    child.mkdir(parents=True)
+    (child / ".git").symlink_to(other / ".git", target_is_directory=True)
+
+
+def _escape_through_a_link_inside(child: Path, other: Path) -> None:
+    # `gitdir: inner/.git` names a path inside the child, but `inner` leads out
+    child.mkdir(parents=True)
+    (child / "inner").symlink_to(other, target_is_directory=True)
+    (child / ".git").write_text("gitdir: inner/.git\n", encoding="utf-8")
+
+
+def _escape_commondir_of_a_gitdir_file(child: Path, other: Path) -> None:
+    # a worktree-style git dir inside the child whose commondir is the other repository's
+    (child / "gd").mkdir(parents=True)
+    (child / "gd" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (child / "gd" / "commondir").write_text(f"{other / '.git'}\n", encoding="utf-8")
+    (child / ".git").write_text("gitdir: gd\n", encoding="utf-8")
+
+
+def _escape_commondir_of_a_git_directory(child: Path, other: Path) -> None:
+    (child / ".git").mkdir(parents=True)
+    (child / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (child / ".git" / "commondir").write_text(f"{other / '.git'}\n", encoding="utf-8")
+
+
+def _escape_alternates(child: Path, other: Path) -> None:
+    # the child's own repository borrows objects from the other one
+    _repo(child)
+    alternates = child / ".git" / "objects" / "info" / "alternates"
+    alternates.write_text(f"{other / '.git' / 'objects'}\n", encoding="utf-8")
+
+
+def _escape_symlink_in_git_dir(child: Path, other: Path) -> None:
+    _repo(child)
+    (child / ".git" / "borrowed").symlink_to(other / ".git", target_is_directory=True)
+
+
+@pytest.mark.parametrize("make", [
+    _escape_relative, _escape_absolute, _escape_symlinked_git_dir,
+    _escape_through_a_link_inside, _escape_commondir_of_a_gitdir_file,
+    _escape_commondir_of_a_git_directory, _escape_alternates, _escape_symlink_in_git_dir,
+])
+@pytest.mark.parametrize("link", [False, True])
+def test_from_dir_skips_a_child_whose_git_directory_lies_outside_the_folder(tmp_path, make,
+                                                                            link):
+    """A `.git` in the client's folder can name any git directory on the consultant's machine
+    (another client's repository): such a child is skipped and reported, and none of that
+    history is copied, recorded or read into the engagement (UNVAR-242)."""
+    eng = _init(tmp_path)
+    other = _other_client(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    _repo(portfolio / "good")
+    make(portfolio / "sneaky", other)
+    argv = ["add", "--from-dir", str(portfolio), "-e", str(eng)] + (["--link"] if link else [])
+    r = runner.invoke(app, argv, env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["good"]
+    assert re.search(r"Skipped sneaky: its \.git points outside the folder given", r.output)
+    assert re.search(r"Added 1 tool, skipped 1", r.output)
+    assert not (eng / "tools" / "sneaky").exists()
+    assert not _leaked(eng)
+
+
+def test_from_dir_still_adds_a_git_directory_kept_in_the_folder_given(tmp_path):
+    """Kept: a worktree of a sibling repository (covered above), a git directory inside the
+    child itself (a file or a symlink pointing in), and a submodule whose git directory is the
+    folder's own `.git/modules` (the folder is the superproject)."""
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    portfolio.mkdir()
+    inner = portfolio / "separate"
+    inner.mkdir()
+    _git(inner, "init", "-q", "-b", "main", "--separate-git-dir", str(inner / "gitdata"))
+    (inner / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _commit(inner, "initial", "Alice", "alice@example.com", "2026-01-05T10:00:00+00:00")
+    linked = _repo(portfolio / "linked")
+    (linked / ".git").rename(linked / "realgit")
+    (linked / ".git").symlink_to("realgit", target_is_directory=True)
+    sub = portfolio / "sub"
+    sub.mkdir()
+    (portfolio / ".git" / "modules").mkdir(parents=True)
+    _git(sub, "init", "-q", "-b", "main", "--separate-git-dir",
+         str(portfolio / ".git" / "modules" / "sub"))
+    (sub / "app.py").write_text("y = 1\n", encoding="utf-8")
+    _commit(sub, "initial", "Alice", "alice@example.com", "2026-01-05T10:00:00+00:00")
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                      env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert sorted(Engagement.load(eng).tool_names()) == ["linked", "separate", "sub"]
+    assert all(_meta(eng, t)["origin_kind"] == "repo" for t in ("linked", "separate", "sub"))
+    assert all(_meta(eng, t)["commit"] for t in ("linked", "separate", "sub"))
+
+
+def test_from_dir_skips_a_child_whose_git_file_cannot_be_read(tmp_path):
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    _repo(portfolio / "good")
+    (portfolio / "broken").mkdir()
+    (portfolio / "broken" / ".git").write_text("not a gitdir line\n", encoding="utf-8")
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                      env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["good"]
+    assert re.search(r"Skipped broken: its \.git cannot be read", r.output)
+
+
+def test_repo_still_adds_a_worktree_whose_git_directory_lies_elsewhere(tmp_path):
+    """`--repo` is unchanged: the consultant names that repository, so its git directory may
+    be anywhere."""
+    eng = _init(tmp_path)
+    other = _other_client(tmp_path)
+    child = tmp_path / "portfolio" / "chosen"
+    _escape_absolute(child, other)
+    r = runner.invoke(app, ["add", "chosen", "--repo", str(child), "-e", str(eng)])
+    assert r.exit_code == 0, r.output
+    assert _meta(eng, "chosen")["commit"]
+
+
+def test_from_dir_rerun_matches_folders_by_their_recorded_origin(tmp_path, monkeypatch):
+    """`A` fails to copy, so `a` is added as `a-2`; the rerun adds `A` as `a` and knows `a` by
+    its recorded origin, so it is not added a second time as `a-3` (UNVAR-242)."""
+    import shutil
+
+    from unvarnish.phases import ingest
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    for name in ("A", "a"):
+        (portfolio / name).mkdir(parents=True)
+        (portfolio / name / f"{name}.py").write_text("x = 1\n", encoding="utf-8")
+    real = shutil.copytree
+
+    def copytree(src, dst, *args, **kwargs):
+        if Path(src).name == "A":
+            raise shutil.Error([(str(src), str(dst), "Permission denied")])
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(ingest.shutil, "copytree", copytree)
+    first = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                          env={"COLUMNS": "200"})
+    assert first.exit_code == 1, first.output
+    assert Engagement.load(eng).tool_names() == ["a-2"]
+    monkeypatch.setattr(ingest.shutil, "copytree", real)
+    again = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                          env={"COLUMNS": "200"})
+    assert again.exit_code == 0, again.output
+    assert sorted(Engagement.load(eng).tool_names()) == ["a", "a-2"]
+    assert (eng / "tools" / "a" / "source" / "A.py").is_file()
+    assert (eng / "tools" / "a-2" / "source" / "a.py").is_file()
+    assert re.search(r"Skipped a: already registered as a-2", again.output)
+    assert re.search(r"Added 1 tool \(1 renamed\), skipped 1", again.output)
+    third = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)])
+    assert third.exit_code == 0, third.output
+    assert re.search(r"Added 0 tools", third.output)
+
+
+def test_from_dir_link_rerun_matches_a_folder_by_its_recorded_path(tmp_path):
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    (portfolio / "tool-a").mkdir(parents=True)
+    (portfolio / "tool-a" / "x.py").write_text("x = 1\n", encoding="utf-8")
+    assert runner.invoke(app, ["add", "renamed", "--link", "--files", str(portfolio / "tool-a"),
+                               "-e", str(eng)]).exit_code == 0
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "--link", "-e", str(eng)],
+                      env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["renamed"]
+    assert re.search(r"Skipped tool-a: already registered as renamed", r.output)
+
+
 # --- acceptance criterion 2: run --no-model makes no model call --------------------------------
 
 
@@ -394,6 +600,30 @@ def test_no_model_refuses_model_and_dry_run_shows_no_estimate(tmp_path, stub):
     assert data["rows"] == []
     assert "inventory" in data["would_run"]["tool-a"]
     assert _calls(stub) == 0
+
+
+def test_compare_no_model_warns_before_it_drops_what_a_model_wrote(tmp_path, stub):
+    """`compare --no-model` over a comparison a model wrote rewrites it without the grouping
+    and the proposal, and the documents without prose: it says so first, as `run --no-model`
+    does (UNVAR-242); over a comparison written without a model it says nothing."""
+    eng = _init(tmp_path)
+    _with_backend(eng)
+    assert runner.invoke(app, ["add", "--from-dir", str(_portfolio(tmp_path)),
+                               "-e", str(eng)]).exit_code == 0
+    assert runner.invoke(app, ["run", "leaky", "-e", str(eng)]).exit_code in (0, 1)
+    assert runner.invoke(app, ["run", "--no-model", "quiet", "-e", str(eng)]).exit_code == 0
+    first = runner.invoke(app, ["compare", "-e", str(eng)])
+    assert first.exit_code in (0, 1), first.output
+    c = runner.invoke(app, ["compare", "--no-model", "-e", str(eng)], env={"COLUMNS": "200"})
+    assert c.exit_code in (0, 1), c.output
+    text = " ".join(c.output.split())
+    warning = re.search(r"warning:.*?comparison.*?written with a model[^.]*\.", text)
+    assert warning, c.output
+    assert "without the model's prose" in text
+    assert "unvarnish compare" in text
+    again = runner.invoke(app, ["compare", "--no-model", "-e", str(eng)])
+    assert again.exit_code in (0, 1), again.output
+    assert "written with a model" not in " ".join(again.output.split())
 
 
 # --- acceptance criterion 3: the review-first order --------------------------------------------
