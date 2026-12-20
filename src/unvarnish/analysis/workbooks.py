@@ -138,18 +138,30 @@ class Workbook:
             return None
         return module.first_line + line - 1
 
+    def spans(self, line_start: int, line_end: int | None = None) -> list[tuple[str, int, int]]:
+        """View lines as (module, first line, last line) in each module they cover, in view
+        order (UNVAR-240); the lines of the spans add up to the view range. Empty when the
+        first line is outside the view."""
+        out: list[tuple[str, int, int]] = []
+        end = line_end if line_end is not None and line_end > line_start else line_start
+        line = line_start
+        while line <= end and (where := self.locate(line)) is not None:
+            name, first = where
+            module = self.module(name)
+            last = min(first + end - line, module.lines if module else first)
+            out.append((name, first, last))
+            line += last - first + 1
+        return out
+
     def evidence(self, path: str, line_start: int, line_end: int | None = None,
                  **fields: object) -> Evidence | None:
         """Evidence for view lines, as a module and lines within it; None outside the view.
-        A range that runs past its first module stops at that module's last line."""
-        where = self.locate(line_start)
-        if where is None:
+        A range that runs past its first module stops at that module's last line (`spans`
+        gives the rest)."""
+        spans = self.spans(line_start, line_end)
+        if not spans:
             return None
-        name, first = where
-        last = first
-        if line_end is not None and line_end > line_start:
-            module = self.module(name)
-            last = min(first + line_end - line_start, module.lines if module else first)
+        name, first, last = spans[0]
         return Evidence(path=path, vba_module=name, line_start=first, line_end=last,
                         **fields)  # type: ignore[arg-type]
 
