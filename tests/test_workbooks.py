@@ -586,6 +586,7 @@ RAW_READS_ALLOWED = {
     "scanners/opengrep.py": 1,  # rule files
     "phases/base.py": 2,  # artifacts
     "phases/inventory.py": 3,  # artifacts; the sample that sniffs binary files
+    "phases/ingest.py": 2,  # a child's .git file and objects/info/alternates (UNVAR-242)
     "model/selftest.py": 1, "model/cache.py": 1,
     "model/prompts/extract.py": 1, "model/prompts/rollup.py": 1,
     "model/prompts/verify.py": 1, "model/prompts/compare.py": 1, "model/prompts/ask.py": 1,
