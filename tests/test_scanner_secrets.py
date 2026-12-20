@@ -2154,7 +2154,7 @@ def test_real_values_after_equals_or_colon_are_still_reported(path: str, line: s
 GENERIC_ADVERSARIAL_UNITS = [
     "secret_key=", 'secret_key="', "SECRET-KEY: '", "secretKey='a", "secret_", "secret_k",
     "secret-key ", 'password="ab|', 'password="ab:', 'password="éa-', 'password="ab|cd:',
-    'password="パス',
+    'password="パス', '"password" = "パ', "password :  'a|b", 'password: "' + "é" * 8 + '" ',
 ]
 
 
@@ -2170,8 +2170,8 @@ def test_the_generic_rule_and_its_value_checks_grow_linearly(unit: str):
         value = unit[unit.find('"') + 1:] * count  # one long value for the checks
 
         def run() -> str:
-            for _ in rule.pattern.finditer(line):
-                pass
+            for m in rule.pattern.finditer(line):
+                rule.is_text(m)
             secrets_mod._accepts(rule, value)
             secrets_mod._reads_as_text(value)
             return line
@@ -2180,3 +2180,30 @@ def test_the_generic_rule_and_its_value_checks_grow_linearly(unit: str):
     count = 100_000 // len(unit) + 1  # about 100 KB, then 400 KB
     growth, _ = _growth(runner(count), runner(4 * count))
     assert growth < LINEAR_GROWTH, f"{unit!r}: {growth:.1f} times from n to 4n: not linear"
+
+
+# The text checks hold in a mapping entry (`key: "..."`, `"key": "..."`, `"key" = "..."` in
+# an Apple `.strings` file), where rule lists and translations sit. A plain `key = "..."`
+# assignment in code is the value itself, so a password with a letter outside ASCII, a `|`
+# or a CJK character there is still reported.
+@pytest.mark.parametrize("path, line, value", [
+    ("a.py", 'password = "{}"', "Geheimnisäpfel"),
+    ("a.py", 'password = "{}"', "abc|defgh"),
+    ("a.py", "secret = '{}'", "密码abc123!"),
+    ("app.py", 'app = Flask(__name__, secret_key="{}")', "Geheimnisäpfel"),
+    ("a.php", '$password = "{}";', "Contraseña"),
+    ("a.sh", "DB_PASSWORD='{}'", "pässwört_geheim"),
+])
+def test_a_plain_assignment_of_text_shaped_value_is_still_reported(path: str, line: str,
+                                                                   value: str):
+    found = scan_text(path, line.format(value) + "\n")
+    assert [(m.rule, m.raw) for m in found] == [("generic_assignment", value)], line
+
+
+@pytest.mark.parametrize("path, line", [
+    ("es.lproj/Localizable.strings", '"password" = "Contraseña";'),
+    ("ja.lproj/Localizable.strings", '"api_token" = "パスワードが正しくありません。";'),
+    ("app/strings.txt", "'password' = 'required|string|min:8'"),
+])
+def test_a_quoted_key_and_equals_is_a_mapping_entry_and_stays_silent(path: str, line: str):
+    assert scan_text(path, line + "\n") == [], line

@@ -210,12 +210,12 @@ def _plausible_typed_value(raw: str) -> bool:
 
 
 def _reads_as_text(raw: str) -> bool:
-    """The typed rule's checks where they hold after a plain `=` or `:` too (UNVAR-243): a
+    """The typed rule's checks where they hold in a mapping entry too (UNVAR-243): a
     message in a script written without spaces, a name with a letter outside ASCII (a
     translated label such as `Contraseña`), or a validation rule list with a `|`
-    (`required|string|min:8`). After `=` an ASCII word (`mysecretpassword`) is as likely a
-    weak real password as a name, and one `name:value` pair (`admin:Xy9...`) a user and
-    password, so both are still values there."""
+    (`required|string|min:8`). An ASCII word (`mysecretpassword`) is as likely a weak real
+    password as a name, and one `name:value` pair (`admin:Xy9...`) a user and password, so
+    both are still values there."""
     if UNSPACED_SCRIPT_RE.search(raw) is not None:
         return True
     if not raw.isascii() and NAME_VALUE_RE.fullmatch(raw) is not None:
@@ -223,10 +223,16 @@ def _reads_as_text(raw: str) -> bool:
     return "|" in raw and VALIDATION_RULE_RE.fullmatch(raw) is not None
 
 
-def _plausible_assigned_value(raw: str) -> bool:
-    """A value after a secret-named key and `=` or `:`: as `_plausible_generic_value` reads
-    it, and not text (`_reads_as_text`, UNVAR-243)."""
-    return _plausible_generic_value(raw) and not _reads_as_text(raw)
+def _mapped_text(m: re.Match[str]) -> bool:
+    """A generic match (group 2 its value) that is a mapping entry holding text, not a value
+    (UNVAR-243): the key is followed by `:` or quoted (`"password": "..."`, `password:
+    '...'`, `"password" = "...";` in an Apple `.strings` file), where rule lists and
+    translations sit, and the value reads as text (`_reads_as_text`). A plain `key = "..."`
+    assignment in code is the value itself, so a password with a `|`, a letter outside ASCII
+    or a CJK character is still reported there."""
+    head = m.string[m.start():m.start(2) - 1].rstrip()  # the key, its separator
+    mapping = head.endswith(":") or head[:-1].rstrip().endswith(("'", '"'))
+    return mapping and _reads_as_text(m.group(2))
 
 
 def _plausible_env_default(raw: str) -> bool:
@@ -854,6 +860,8 @@ class SecretRule:
     keep_prefix: bool = False  # show the first 4 chars (safe only for well-known key prefixes)
     validate: Callable[[str], bool] | None = None
     applies: Callable[[str], bool] | None = None  # the paths the rule reads; None for all
+    # A match whose value is text in its place, not a credential (UNVAR-243); None for none.
+    is_text: Callable[[re.Match[str]], bool] | None = None
 
 
 # The key words every assignment rule reads, `SECRET_KEY` (Django, MinIO's `secretKey`)
@@ -980,7 +988,7 @@ RULES: list[SecretRule] = [
         "generic_assignment",
         re.compile(rf"(?i)(?:{_CONFIG_KEYS})\b['\"]?+\s*+[:=]\s*+{_QUOTED_VALUE}"),
         Severity.critical, "Hardcoded credential assignment", value_group=2,
-        validate=_plausible_assigned_value,
+        validate=_plausible_generic_value, is_text=_mapped_text,
     ),
     # The same quoted value after a secret-named key written another way (UNVAR-235): a type
     # annotation (`password: Optional[str] = "..."`, `apiKey: string`, `API_KEY: &'static
@@ -1897,7 +1905,7 @@ def _match_line(
         # `# KEY=sk_test_xxx` (UNVAR-172); a vendor-shaped key is read as in any other file
         if rule.name not in VENDOR_RULES and _env_template_placeholder(path, text, raw):
             continue
-        if _accepts(rule, raw):
+        if _accepts(rule, raw) and not (rule.is_text is not None and rule.is_text(m)):
             if rule.name in URL_RULES and _placeholder_userinfo(m, rule.value_group):
                 continue  # `user:pass@`, in any file (UNVAR-194)
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,

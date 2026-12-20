@@ -5142,21 +5142,27 @@ buried.
   `get_random_secret_key()` call is not a quoted value, and placeholders (`changeme`,
   `<your-secret-key>`, `${SECRET_KEY}`) stay silent as for every key. *Cost if wrong:* a
   non-secret setting named `secret_key` with a quoted 8-character value is reported.
-- **The typed rule's checks hold after `=` or `:` only where an ASCII word is not a
+- **The typed rule's checks hold in a mapping entry, and only where an ASCII word is not a
   password too.** UNVAR-235 left the generic rule reporting rule lists and translated
-  messages. It now skips a value holding a Thai, kana, CJK, Hangul or fullwidth character
-  (`UNSPACED_SCRIPT_RE`), a name (`NAME_VALUE_RE`: letters with `_`, `.`, `:` or `-` and no
-  digit) that holds a letter outside ASCII (`Contraseña`, `jeton_d_accès`), and a validation
-  rule list (`VALIDATION_RULE_RE`) with a `|` (`required|string|min:8`). Not the name check
-  for an ASCII word: after `=` a letters-only value is a weak real password as often as a
-  label (`password = "mysecretpassword"`, `secret = 'fixture-bypass-must-not-print'`, both
-  pinned as reported), and not a single `name:value` pair with no `|`, which is how a
-  `user:password` reads (`token = "admin:Xy9..."`). The unquoted config rule is unchanged,
-  so its tests pinning `password: Zurücksetzen` in an ordinary config file still hold.
-  *Cost if wrong:* after `=` or `:`, an all-letters password with a letter outside ASCII, one
-  of lower-case words joined by `|`, and one with a CJK, Thai or fullwidth character are
-  missed; an ASCII label in a lang file outside a locale folder (`"password": "Passwort"`)
-  is still reported.
+  messages. In a mapping entry (the key followed by `:`, or quoted: `"password": "..."`,
+  `password: '...'`, `"password" = "...";` in an Apple `.strings` file), where rule lists
+  and translations sit, it now skips a value holding a Thai, kana, CJK, Hangul or fullwidth
+  character (`UNSPACED_SCRIPT_RE`), a name (`NAME_VALUE_RE`: letters with `_`, `.`, `:` or
+  `-` and no digit) that holds a letter outside ASCII (`Contraseña`, `jeton_d_accès`), and a
+  validation rule list (`VALIDATION_RULE_RE`) with a `|` (`required|string|min:8`). Not the
+  name check for an ASCII word: after `=` a letters-only value is a weak real password as
+  often as a label (`password = "mysecretpassword"`, `secret =
+  'fixture-bypass-must-not-print'`, both pinned as reported), and not a single `name:value`
+  pair with no `|`, which is how a `user:password` reads (`token = "admin:Xy9..."`). The
+  unquoted config rule is unchanged, so its tests pinning `password: Zurücksetzen` in an
+  ordinary config file still hold. A plain `key = "..."` assignment in code (`password =
+  "..."`, `secret_key="..."` as an argument, `$password = "..."`) is the value itself, so
+  these checks do not apply there and a password with a `|`, a letter outside ASCII or a CJK
+  character is still reported. *Cost if wrong:* in a mapping entry, an all-letters password
+  with a letter outside ASCII, one of lower-case words joined by `|`, and one with a CJK,
+  Thai or fullwidth character are missed; a translated message assigned with a plain `=` is
+  still reported, and so is an ASCII label in a lang file outside a locale folder
+  (`"password": "Passwort"`).
 - **Linear.** The key word is bounded and the value checks are possessive runs over the
   value the generic pattern already matched; tests measure growth from n to 4n on 100 KB
   lines and values.
