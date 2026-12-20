@@ -5131,3 +5131,35 @@ buried.
   log without the end mark (hand-built in tests) is still read record by record.
 - **Reruns.** `GIT_STATS_VERSION` is `review.1` and `SCANNER_TEXT_VERSION` is 2026-12-19.3, so
   stored git stats and scans rerun once (deterministic, no model calls).
+
+## The generic credential rule reads `SECRET_KEY` and skips text (UNVAR-243)
+
+- **`SECRET_KEY` is a key word of every assignment rule.** The generic rule (`password =
+  "..."`, `"api_key": "..."`) left out `secret_key`, so Django's default `SECRET_KEY =
+  "..."` line was not read, while the typed, env-fallback and unquoted rules read it. The
+  key words are now one list (`_CONFIG_KEYS`) for all of them. `secret` alone still needs a
+  word end after it, so `SECRET_KEY_BASE` is still not read. Django's
+  `get_random_secret_key()` call is not a quoted value, and placeholders (`changeme`,
+  `<your-secret-key>`, `${SECRET_KEY}`) stay silent as for every key. *Cost if wrong:* a
+  non-secret setting named `secret_key` with a quoted 8-character value is reported.
+- **The typed rule's checks hold after `=` or `:` only where an ASCII word is not a
+  password too.** UNVAR-235 left the generic rule reporting rule lists and translated
+  messages. It now skips a value holding a Thai, kana, CJK, Hangul or fullwidth character
+  (`UNSPACED_SCRIPT_RE`), a name (`NAME_VALUE_RE`: letters with `_`, `.`, `:` or `-` and no
+  digit) that holds a letter outside ASCII (`Contraseña`, `jeton_d_accès`), and a validation
+  rule list (`VALIDATION_RULE_RE`) with a `|` (`required|string|min:8`). Not the name check
+  for an ASCII word: after `=` a letters-only value is a weak real password as often as a
+  label (`password = "mysecretpassword"`, `secret = 'fixture-bypass-must-not-print'`, both
+  pinned as reported), and not a single `name:value` pair with no `|`, which is how a
+  `user:password` reads (`token = "admin:Xy9..."`). The unquoted config rule is unchanged,
+  so its tests pinning `password: Zurücksetzen` in an ordinary config file still hold.
+  *Cost if wrong:* after `=` or `:`, an all-letters password with a letter outside ASCII, one
+  of lower-case words joined by `|`, and one with a CJK, Thai or fullwidth character are
+  missed; an ASCII label in a lang file outside a locale folder (`"password": "Passwort"`)
+  is still reported.
+- **Linear.** The key word is bounded and the value checks are possessive runs over the
+  value the generic pattern already matched; tests measure growth from n to 4n on 100 KB
+  lines and values.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-20.2, so stored scans rerun once
+  (deterministic, no model calls); a tool with a quoted `SECRET_KEY` gains a finding, and
+  one with a rule list or translated message after `=` or `:` loses one.

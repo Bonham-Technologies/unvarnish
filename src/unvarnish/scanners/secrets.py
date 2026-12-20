@@ -209,6 +209,26 @@ def _plausible_typed_value(raw: str) -> bool:
     return not (("|" in raw or ":" in raw) and VALIDATION_RULE_RE.fullmatch(raw) is not None)
 
 
+def _reads_as_text(raw: str) -> bool:
+    """The typed rule's checks where they hold after a plain `=` or `:` too (UNVAR-243): a
+    message in a script written without spaces, a name with a letter outside ASCII (a
+    translated label such as `Contraseña`), or a validation rule list with a `|`
+    (`required|string|min:8`). After `=` an ASCII word (`mysecretpassword`) is as likely a
+    weak real password as a name, and one `name:value` pair (`admin:Xy9...`) a user and
+    password, so both are still values there."""
+    if UNSPACED_SCRIPT_RE.search(raw) is not None:
+        return True
+    if not raw.isascii() and NAME_VALUE_RE.fullmatch(raw) is not None:
+        return True
+    return "|" in raw and VALIDATION_RULE_RE.fullmatch(raw) is not None
+
+
+def _plausible_assigned_value(raw: str) -> bool:
+    """A value after a secret-named key and `=` or `:`: as `_plausible_generic_value` reads
+    it, and not text (`_reads_as_text`, UNVAR-243)."""
+    return _plausible_generic_value(raw) and not _reads_as_text(raw)
+
+
 def _plausible_env_default(raw: str) -> bool:
     """An env fallback (UNVAR-235), as a typed value, that is not a path or a URL: a default
     such as `/var/run/secrets/.../token` names where the secret is read from. A URL with a
@@ -836,12 +856,13 @@ class SecretRule:
     applies: Callable[[str], bool] | None = None  # the paths the rule reads; None for all
 
 
-_GENERIC_KEYS = (
+# The key words every assignment rule reads, `SECRET_KEY` (Django, MinIO's `secretKey`)
+# included: the generic rule left it out until UNVAR-243. `secret` alone needs a word end
+# after it, so `secret[_-]?key` is tried next.
+_CONFIG_KEYS = (
     r"api[_-]?key|secret|password|passwd|pwd|auth[_-]?token|access[_-]?token|token"
-    r"|access[_-]?key"
+    r"|access[_-]?key|secret[_-]?key"
 )
-# Unquoted values also take `SECRET_KEY` (Django, MinIO's `secretKey`) as secret-named.
-_CONFIG_KEYS = _GENERIC_KEYS + r"|secret[_-]?key"
 _DB_SCHEMES = r"postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|mssql"
 # One character of a quoted value with no whitespace, by its opening quote (UNVAR-155): any
 # character but that quote, whitespace or a backslash; a backslash and the character it
@@ -957,9 +978,9 @@ RULES: list[SecretRule] = [
     # possessive, so each character is read a bounded number of times.
     SecretRule(
         "generic_assignment",
-        re.compile(rf"(?i)(?:{_GENERIC_KEYS})\b['\"]?+\s*+[:=]\s*+{_QUOTED_VALUE}"),
+        re.compile(rf"(?i)(?:{_CONFIG_KEYS})\b['\"]?+\s*+[:=]\s*+{_QUOTED_VALUE}"),
         Severity.critical, "Hardcoded credential assignment", value_group=2,
-        validate=_plausible_generic_value,
+        validate=_plausible_assigned_value,
     ),
     # The same quoted value after a secret-named key written another way (UNVAR-235): a type
     # annotation (`password: Optional[str] = "..."`, `apiKey: string`, `API_KEY: &'static

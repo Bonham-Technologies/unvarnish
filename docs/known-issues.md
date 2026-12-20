@@ -32,11 +32,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   holding a Thai, kana, CJK, Hangul or fullwidth character, read as a translated message,
   and an env default that starts with `/` or holds `://`, read as a path or URL. A rule list
   with a capitalised rule name (`Required|String|Min:8`) and a short label ending in
-  punctuation (`'password' => 'Incorrect!'`) are still reported. The generic rule still
-  reports a translated message after `=` or `:` (`"password": "パスワード…"` in a JSON lang
-  file outside a locale folder). The plain `SECRET_KEY = "..."` (Django) is still not read by
-  the generic rule, whose key words leave out `secret_key`; `SECRET_KEY: str = "..."` is.
-  On a reported line, the type after a secret-named key is masked as a value
+  punctuation (`'password' => 'Incorrect!'`) are still reported. Since UNVAR-243 the
+  generic rule (`=` or `:`) reads `SECRET_KEY` too and skips a message in a script written
+  without spaces, a name with a letter outside ASCII (`"password": "Contraseña"`) and a rule
+  list with a `|` (`password: 'required|string|min:8'`), but still reports an ASCII word
+  (`"password": "Passwort"`, `password: 'required'`), a single rule with no `|`
+  (`password: 'unique:users'`, shaped like `admin:Xy9...`) and an unquoted rule list in a
+  YAML file (`password: required|string|min:8`, the config rule's). It still misses a key
+  read by subscript (`app.config["SECRET_KEY"] = "..."`) and `SECRET_KEY_BASE = "..."`. The
+  other way, an all-letters password with a letter outside ASCII (`"Geheimnisäpfel"`), one
+  of lower-case words joined by `|` (`password = "abc|defgh"`) and one with a CJK, Thai or
+  fullwidth character in it are now missed after `=` or `:` as well. On a reported line, the
+  type after a secret-named key is masked as a value
   (`password: …[redacted] = "…[redacted 19 chars]"`), since the excerpt masker reads the
   first word after `key:` as its value.
 - [UNVAR-233] `run --no-model` on a tool that already had its model review re-renders its

@@ -2065,3 +2065,118 @@ def test_typed_and_fallback_rules_grow_linearly(unit: str):
     count = 100_000 // len(unit) + 1  # about 100 KB, then 400 KB
     growth, _ = _growth(runner(count), runner(4 * count))
     assert growth < LINEAR_GROWTH, f"{unit!r}: {growth:.1f} times from n to 4n: not linear"
+
+
+# --- UNVAR-243: the generic rule reads `SECRET_KEY` and the typed rule's value checks -------
+# A value shaped like Django's generated key, built from fragments as every fixture is.
+DJANGO_KEY = "django-insecure-" + "q7x!m2lp9" + "@vr4tw8yz3bn6ck1d"
+
+GENERIC_SECRET_KEY_SHAPES = [
+    ("settings.py", 'SECRET_KEY = "{}"'),
+    ("settings.py", "SECRET_KEY = '{}'"),
+    ("settings.py", "    SECRET_KEY='{}'"),
+    ("app.py", 'app = Flask(__name__, secret_key="{}")'),
+    ("config.json", '{{"secret_key": "{}"}}'),
+    ("config.yaml", 'secret-key: "{}"'),
+    ("minio.js", "const cfg = {{ secretKey: '{}' }};"),
+]
+
+
+@pytest.mark.parametrize("value", [TYPED_KEY, DJANGO_KEY])
+@pytest.mark.parametrize("path, line", GENERIC_SECRET_KEY_SHAPES)
+def test_a_plain_secret_key_assignment_is_one_redacted_finding(path: str, line: str,
+                                                               value: str):
+    text = line.format(value)
+    found = scan_text(path, text + "\n")
+    assert [(m.rule, m.raw) for m in found] == [("generic_assignment", value)], text
+    assert secrets_mod._rule("generic_assignment").title == "Hardcoded credential assignment"
+    excerpt = redact_line(text, found)
+    assert value not in excerpt and value[:6] not in excerpt and "…[redacted" in excerpt
+
+
+@pytest.mark.parametrize("line", [
+    "SECRET_KEY = get_random_secret_key()",
+    "SECRET_KEY = os.environ['DJANGO_SECRET_KEY']",
+    'SECRET_KEY = ""',
+    'SECRET_KEY = "changeme"',
+    'SECRET_KEY = "<your-secret-key>"',
+    'SECRET_KEY = "your-secret-key-here"',
+    'SECRET_KEY = "${SECRET_KEY}"',
+    "SECRET_KEY = '{{ secret_key }}'",
+    'SECRET_KEY = "xxxxxxxxxxxxxxxx"',
+])
+def test_a_secret_key_call_or_placeholder_stays_silent(line: str):
+    assert scan_text("settings.py", line + "\n") == [], line
+
+
+@pytest.mark.parametrize("path, line", [
+    # a Laravel validation rule list in a YAML or JSON rules file
+    ("rules.yaml", "password: 'required|string|min:8|confirmed'"),
+    ("rules.json", '{"password": "required|string|min:8"}'),
+    ("rules.json", '{"api_token": "nullable|string|size:64"}'),
+    ("validation.js", "  password: 'required|min:8|regex:/[A-Z]/',"),
+    # a translated message or label in a lang file outside a locale folder
+    ("resources/js/ja.json", '{"password": "パスワードが正しくありません。"}'),
+    ("src/messages.json", '  "password": "パスワードは8文字以上で入力してください。",'),
+    ("app/zh.json", '{"token": "密码重置令牌无效。"}'),
+    ("app/th.yaml", "password: 'รหัสผ่านไม่ถูกต้อง'"),
+    ("src/es.json", '{"password": "Contraseña"}'),
+    ("config.json", '  "password": "Contraseña",'),
+    ("src/i18n.js", "  password: 'Contraseña',"),
+    ("src/fr.js", "  api_token: 'jeton_d_accès',"),
+    ("app/de.json", '{"password": "Passwörter"}'),
+])
+def test_rule_lists_and_translated_messages_after_equals_or_colon_stay_silent(path: str,
+                                                                              line: str):
+    assert scan_text(path, line + "\n") == [], line
+
+
+@pytest.mark.parametrize("path, line, value", [
+    ("a.py", 'password = "{}"', "mysecretpassword"),
+    ("a.py", 'password = "{}"', "CorrectHorseBattery"),
+    ("a.py", "secret = '{}'", "fixture-bypass-must-not-print"),
+    ("c.yaml", 'password: "{}"', "Hunter2!"),
+    ("c.json", '{{"password": "{}"}}', "hunter2hunter2"),
+    ("c.json", '{{"password": "{}"}}', "Contraseña1"),
+    ("c.json", '{{"password": "{}"}}', "pässwört!"),
+    # one `name:value` pair with no `|` is a user and password, not a rule list
+    ("a.py", 'token = "{}"', "admin:Xy9Lp2Qr7v"),
+    ("a.py", 'api_key = "{}"', "Tr0ub4dor&3xyz"),
+])
+def test_real_values_after_equals_or_colon_are_still_reported(path: str, line: str,
+                                                              value: str):
+    found = scan_text(path, line.format(value) + "\n")
+    assert [(m.rule, m.raw) for m in found] == [("generic_assignment", value)], line
+
+
+# The generic rule's new key word and the values its new checks read, repeated so each start
+# fails late, or so one long value reaches the checks.
+GENERIC_ADVERSARIAL_UNITS = [
+    "secret_key=", 'secret_key="', "SECRET-KEY: '", "secretKey='a", "secret_", "secret_k",
+    "secret-key ", 'password="ab|', 'password="ab:', 'password="éa-', 'password="ab|cd:',
+    'password="パス',
+]
+
+
+@pytest.mark.parametrize("unit", GENERIC_ADVERSARIAL_UNITS)
+def test_the_generic_rule_and_its_value_checks_grow_linearly(unit: str):
+    """Measured as growth from n to 4n, never a wall-clock bound (UNVAR-220)."""
+    from tests.test_secret_masking import LINEAR_GROWTH, _growth
+
+    rule = secrets_mod._rule("generic_assignment")
+
+    def runner(count: int):
+        line = unit * count + " x"
+        value = unit[unit.find('"') + 1:] * count  # one long value for the checks
+
+        def run() -> str:
+            for _ in rule.pattern.finditer(line):
+                pass
+            secrets_mod._accepts(rule, value)
+            secrets_mod._reads_as_text(value)
+            return line
+        return run
+
+    count = 100_000 // len(unit) + 1  # about 100 KB, then 400 KB
+    growth, _ = _growth(runner(count), runner(4 * count))
+    assert growth < LINEAR_GROWTH, f"{unit!r}: {growth:.1f} times from n to 4n: not linear"
