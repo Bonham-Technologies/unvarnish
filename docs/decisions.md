@@ -5149,3 +5149,37 @@ buried.
   instead have changed how many places a group shows and the `max_evidence` cap.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-20.1, so stored scans rerun once
   (deterministic, no model calls).
+
+## `add --from-dir` guards: git data outside the folder, reruns by origin (UNVAR-242)
+
+- **A child whose git data lies outside the folder given is skipped.** Its `.git` (a file,
+  a link or a directory) must resolve, symlinks followed, inside the child itself, inside a
+  sibling's `.git` (a worktree of a sibling repository) or inside the folder's own `.git` (a
+  submodule, the folder being the superproject). The git and common directory are the ones
+  git itself reports, as the copy asks it; `objects/info/alternates` (chained, up to git's 5)
+  and every symlink inside those directories are checked the same way. A `.git` file or link
+  that plainly points out is refused before git reads anything there. The skip line says
+  "its .git points outside the folder given"; one whose `.git` git cannot read, or whose
+  `.git` directory git passes over for a parent's, says "its .git cannot be read as a git
+  directory". The check holds with `--link` too, since the git phase would read that
+  history in place. `add NAME --repo PATH` is unchanged: there the consultant names the
+  repository. *Cost if wrong:* a worktree of a repository kept elsewhere, or a submodule
+  checkout copied out of its superproject, is skipped; the consultant adds it with `--repo`.
+  A C-quoted alternates line is refused rather than unquoted.
+- **A partial clone is skipped too.** A promisor remote (`extensions.partialClone` or any
+  `remote.*.promisor`, in the repository's config or a file it includes under any condition,
+  since an `includeIf gitdir:` can hold only in the copy) makes git fetch each object the
+  repository lacks from that remote, by any local path or a URL the consultant's credentials
+  open, the first time a later phase reads it. The skip line says "its .git fetches missing
+  objects from a remote (a partial clone)". *Cost if wrong:* a real partial clone of the
+  client's own repository is skipped; the consultant adds it with `--repo`.
+- **A rerun knows a folder by its recorded origin first.** A copied tool records the folder
+  name it came from (`origin`, no path, as before), a linked one its resolved path; a child
+  that matches one is skipped as "already registered as NAME" before its tool name is made,
+  so `A` (failed to copy) and `a` (added as `a-2`) rerun as `A` added as `a` and `a` skipped.
+  The tool-name match stays behind it. *Cost if wrong:* a different folder with the same
+  name as one copied earlier under another tool name is skipped; the line names that tool.
+- **`compare --no-model` warns before it drops what a model wrote.** When `comparison.json`
+  records a model or a consolidation proposal, it says, as `run --no-model` does, that the
+  grouping, proposal and prose are dropped until a plain `compare` restores them from the
+  response cache. *Cost if wrong:* none known.
