@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -15,7 +16,13 @@ from unvarnish.analysis.languages import is_dependency_or_build_dir
 from unvarnish.config import ConfigError, read_yaml, validation_problems
 from unvarnish.engagement import TOOL_NAME_MAX, TOOL_NAME_RE, Engagement, ToolPaths, tool_name_from
 from unvarnish.schemas.tool import OriginKind, ToolMeta
-from unvarnish.util.gitcmd import GitError, UntrustedRepoError, git, is_git_repo
+from unvarnish.util.gitcmd import (
+    GitError,
+    UntrustedRepoError,
+    git,
+    is_git_repo,
+    repo_config_entries,
+)
 
 
 class IngestError(Exception):
@@ -75,6 +82,9 @@ def _free_name(base: str, taken: set[str]) -> str:
 
 GIT_DIR_OUTSIDE = "its .git points outside the folder given; add it by name if meant"
 GIT_DIR_UNREADABLE = "its .git cannot be read as a git directory"
+GIT_LAZY_FETCH = ("its .git fetches missing objects from a remote (a partial clone); add it by "
+                  "name if meant")
+_PROMISOR_KEY = re.compile(r"extensions\.partialclone|remote\..*\.promisor", re.DOTALL)
 MAX_ALTERNATES = 5  # git's own limit on how deep alternates chain
 
 
@@ -89,8 +99,10 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
     repository), and a git directory can borrow from others through `commondir`,
     `objects/info/alternates` or a symlink inside it, so each is resolved, symlinks followed,
     and checked. Git itself says which git and common directory it uses, as the copy asks it;
-    an obviously outside `.git` file or link is refused before git reads anything there. Any
-    answer that can't be checked refuses the child."""
+    an obviously outside `.git` file or link is refused before git reads anything there. A
+    promisor remote in the repository's config (included files too, under any condition)
+    would fetch what it lacks from anywhere, so it refuses the child as well. Any answer that
+    can't be checked refuses the child."""
     dot = child / ".git"
     if not os.path.lexists(dot):
         return None
@@ -127,6 +139,13 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
         return GIT_DIR_UNREADABLE
     if not (inside(git_dir) and inside(common_dir)):
         return GIT_DIR_OUTSIDE
+    # a promisor remote (a partial clone) has git fetch each object it lacks from that remote
+    # the first time a later phase reads it: another repository's history, by any path or URL
+    try:
+        if any(_PROMISOR_KEY.fullmatch(key) for key, _ in repo_config_entries(child)):
+            return GIT_LAZY_FETCH
+    except UntrustedRepoError:
+        return GIT_DIR_UNREADABLE
     pending, seen = [common_dir / "objects"], set[Path]()
     while pending:
         objects = pending.pop()

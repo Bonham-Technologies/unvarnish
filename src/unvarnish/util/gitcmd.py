@@ -175,6 +175,18 @@ def repo_drivers(repo: Path) -> set[tuple[str, str]]:
     drivers (git-lfs, say) are trusted and not listed. More than MAX_INCLUDED_FILES files is
     refused rather than read in part, since git reads them all."""
     found: set[tuple[str, str]] = set()
+    for key, _value in repo_config_entries(repo):
+        match = _DRIVER_KEY.fullmatch(key)
+        if match:
+            found.add((match[1], match[2]))
+    return found
+
+
+def repo_config_entries(repo: Path) -> Iterator[tuple[str, str]]:
+    """(key, value) of every entry in the repository's own config files and in each file they
+    include under any condition (an includeIf false now, onbranch: or gitdir:, can turn true
+    after a checkout or in a copy elsewhere), never the operator's global or system config.
+    More than MAX_INCLUDED_FILES files raises UntrustedRepoError rather than read in part."""
     queue = _repo_config_files(repo)
     # A file is read once per directory it is opened from: its relative includes resolve
     # from there, so the same file reached through a symlinked directory can lead elsewhere.
@@ -192,15 +204,12 @@ def repo_drivers(repo: Path) -> set[tuple[str, str]]:
                                      f"{MAX_INCLUDED_FILES} files; refusing to run git on it")
         seen.add(key)
         for key, value in _read_config(["--file", str(path), "--no-includes"], repo):
-            match = _DRIVER_KEY.fullmatch(key)
-            if match:
-                found.add((match[1], match[2]))
-            elif key == "include.path" or (key.startswith("includeif.")
-                                           and key.endswith(".path")):
+            yield key, value
+            if key == "include.path" or (key.startswith("includeif.")
+                                         and key.endswith(".path")):
                 target = _include_target(value, path)
                 if target is not None:
                     queue.append(target)
-    return found
 
 
 def _driver_overrides(repo: Path | None) -> list[tuple[str, str]]:

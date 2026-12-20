@@ -5148,6 +5148,13 @@ buried.
   repository. *Cost if wrong:* a worktree of a repository kept elsewhere, or a submodule
   checkout copied out of its superproject, is skipped; the consultant adds it with `--repo`.
   A C-quoted alternates line is refused rather than unquoted.
+- **A partial clone is skipped too.** A promisor remote (`extensions.partialClone` or any
+  `remote.*.promisor`, in the repository's config or a file it includes under any condition,
+  since an `includeIf gitdir:` can hold only in the copy) makes git fetch each object the
+  repository lacks from that remote, by any local path or a URL the consultant's credentials
+  open, the first time a later phase reads it. The skip line says "its .git fetches missing
+  objects from a remote (a partial clone)". *Cost if wrong:* a real partial clone of the
+  client's own repository is skipped; the consultant adds it with `--repo`.
 - **A rerun knows a folder by its recorded origin first.** A copied tool records the folder
   name it came from (`origin`, no path, as before), a linked one its resolved path; a child
   that matches one is skipped as "already registered as NAME" before its tool name is made,

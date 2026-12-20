@@ -269,7 +269,8 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    hidden`, `a symlink`, `not a folder`, `already registered`, `no usable tool name`, `holds this
    engagement`, or `its .git points outside the folder given` (a `.git` file, link,
    `commondir`, alternates entry or symlink that leads out of the folder, other than to a
-   sibling's or the folder's own `.git`: add such a repo with `--repo` if you mean it, UNVAR-242).
+   sibling's or the folder's own `.git`: add such a repo with `--repo` if you mean it, UNVAR-242),
+   or `its .git fetches missing objects from a remote (a partial clone)`.
    A rerun adds only the folders not yet registered, known by the folder name or linked path
    each tool recorded, then by tool name. A folder that cannot be added
    (a repo with no commits, a file it cannot read) is an error line; the rest are added and

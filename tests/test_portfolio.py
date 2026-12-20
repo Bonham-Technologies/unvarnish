@@ -388,6 +388,50 @@ def test_from_dir_skips_a_child_whose_git_directory_lies_outside_the_folder(tmp_
     assert not _leaked(eng)
 
 
+def _promisor_in_config(child: Path, other: Path) -> None:
+    # a partial clone: git fetches any object it lacks from the promisor remote, on demand
+    _repo(child)
+    _git(child, "config", "core.repositoryformatversion", "1")
+    _git(child, "config", "extensions.partialClone", "origin")
+    _git(child, "config", "remote.origin.url", str(other))
+    _git(child, "config", "remote.origin.promisor", "true")
+
+
+def _promisor_remote_alone(child: Path, other: Path) -> None:
+    _repo(child)
+    _git(child, "config", "remote.Elsewhere.url", str(other))
+    _git(child, "config", "remote.Elsewhere.promisor", "true")
+
+
+def _promisor_in_an_include_true_only_in_the_copy(child: Path, other: Path) -> None:
+    # false where the folder lies now, true once copied under the engagement's tools/
+    _repo(child)
+    (child / ".git" / "extra").write_text(
+        f'[remote "x"]\n\turl = {other}\n\tpromisor = true\n', encoding="utf-8")
+    _git(child, "config", "includeIf.gitdir:**/tools/**.path", "extra")
+
+
+@pytest.mark.parametrize("make", [
+    _promisor_in_config, _promisor_remote_alone, _promisor_in_an_include_true_only_in_the_copy,
+])
+@pytest.mark.parametrize("link", [False, True])
+def test_from_dir_skips_a_partial_clone_that_fetches_from_elsewhere(tmp_path, make, link):
+    """A promisor remote makes git fetch every object the repository lacks from that remote
+    (another client's repository, a local path or a URL the consultant's credentials open)
+    the first time a later phase reads it: such a child is skipped too (UNVAR-242)."""
+    eng = _init(tmp_path)
+    other = _other_client(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    _repo(portfolio / "good")
+    make(portfolio / "sneaky", other)
+    argv = ["add", "--from-dir", str(portfolio), "-e", str(eng)] + (["--link"] if link else [])
+    r = runner.invoke(app, argv, env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["good"]
+    assert re.search(r"Skipped sneaky: its \.git fetches missing objects from a remote", r.output)
+    assert not (eng / "tools" / "sneaky").exists()
+
+
 def test_from_dir_still_adds_a_git_directory_kept_in_the_folder_given(tmp_path):
     """Kept: a worktree of a sibling repository (covered above), a git directory inside the
     child itself (a file or a symlink pointing in), and a submodule whose git directory is the
