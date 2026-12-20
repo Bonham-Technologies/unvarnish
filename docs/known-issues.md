@@ -974,6 +974,13 @@ Fixed in the known-issues burn-down (see the CHANGELOG for details):
 - Second export in one second overwrites: suffix `-2`, `-3`.
 - Export table truncates paths: paths fold instead of truncating.
 - `--template` treats any non-`.docx` as CSS: only `.css`; anything else is an error.
+- [UNVAR-206] Code-review bake-off: a failed or capped run's row has a blank `score`,
+  which the shared ledger's test (bonham-ops `tests/test_model_results.py`) rejects today;
+  such rows stay in `bench/code-review/results/` until that test accepts a blank score
+  when `notes` starts `failed:` or `capped:`. A row's cost is the list price given times the
+  real token counts, not what the provider charged, so it can differ from earlier ledger
+  rows taken from OpenRouter's bill. A real problem the answer key does not list counts as
+  a false finding unless it sits near a key entry or hits one of its patterns.
 - Exporting one tool exports the comparison: only when no tools are named or `--doc comparison`.
 - Dependencies reinstall on every source change; `VOLUME` hides a missing `-v`: dependency layer before source; no `VOLUME`; warn when `/engagement` is not a mount.
 - The image and site kit had no exploit data bundle, so their runs said "exploit data: not checked" (UNVAR-90): the image now fetches it beside the end-of-life bundle (`EXPLOIT_DATA=skip` builds without it), and the site-kit check prints its date (UNVAR-101).

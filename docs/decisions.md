@@ -5131,3 +5131,41 @@ buried.
   log without the end mark (hand-built in tests) is still read record by record.
 - **Reruns.** `GIT_STATS_VERSION` is `review.1` and `SCANNER_TEXT_VERSION` is 2026-12-19.3, so
   stored git stats and scans rerun once (deterministic, no model calls).
+
+## The code-review bake-off suite (UNVAR-206)
+
+- **One headline row per model, the other metrics in its notes.** The shared ledger is one
+  row per model, per test, per role, so the score is the seeded findings recalled over all
+  runs and false findings, evidence accuracy, verify agreement, structured-output failures
+  and the per-run recall go in `notes` in a fixed order, and in full in the JSON beside
+  `rows.csv`. *Cost if wrong:* a ranking on a secondary metric parses notes; the JSON holds
+  each number as a field for that.
+- **The score counts automatic matches only.** A finding matches a key entry by file (and
+  cell), lines within 5, and the entry's category or pattern; anything the key can neither
+  match nor rule out goes to a grader from another lab under a rubric committed before any
+  run. The grader's `seeded:<id>` labels are reported beside the score, never in it or the
+  quality floor. *Cost if wrong:* a model that words a seeded finding unusually and cites
+  it far from its lines scores low; the notes and the JSON show the grader's view.
+- **A false finding needs no grader when it is obvious.** A finding within 2 lines of a
+  decoy, or near no key entry and hitting no key pattern in its files, is false. That counts
+  a real problem the key does not list as false. *Cost if wrong:* thorough models lose a
+  little against terse ones; the fixtures are kept small and otherwise clean so this is
+  rare, and the per-finding JSON lets a reader check.
+- **A failed or capped run keeps its row.** `score` blank, `score_max` filled, `cost_usd`
+  what was spent, `cost_per_unit` and `unit` blank, `notes` starting `failed:` or `capped:`,
+  and the counts after it labelled partial, as the methodology's "never dropped" rule asks.
+  *Cost if wrong:* the shared ledger's test rejects a blank score today
+  (docs/known-issues.md), so those rows wait outside it.
+- **Scan and render are not run.** The suite scores model findings, so no scanner binary is
+  needed and no prose call is paid. *Cost if wrong:* the verify phase's view of a finding no
+  longer has scanner masks; the fixtures hold no secrets, so nothing is masked anyway.
+- **Cost is list price times real tokens.** The ledger's earlier rows are what OpenRouter
+  charged; the harness reads the engagement's own cost ledger and multiplies by the prices
+  given on the command line, which every row's notes state. *Cost if wrong:* a route with
+  discounts or a different tokenizer charge differs a little from the row (known issue).
+- **The fixtures are Apache-2.0 and stay out of reach of the repository's scanners.** They
+  are the repository's own licence; the Python app imports an intranet web wrapper rather
+  than Flask, so no scanner models its request as a remote source, the template key is an
+  obvious `<...>` placeholder, and ruff skips `bench/code-review/tools`. *Cost if wrong:* a
+  code scanner that learns the pattern raises an alert on a fixture; the fixture changes, no
+  scanner setting does.
