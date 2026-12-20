@@ -1,0 +1,1 @@
+- A duplicated-code finding in a macro workbook cites its clones by VBA module in the summary as in the evidence, names every module a clone runs on into ("and ThisWorkbook, lines 1-3"), and states a line count that equals the ranges shown. (UNVAR-240)
