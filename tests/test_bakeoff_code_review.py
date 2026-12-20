@@ -384,8 +384,10 @@ def test_estimate_prints_a_labelled_figure_and_writes_no_row(tmp_path: Path, cap
                                                              no_network):
     assert bench.main(_stub_args(tmp_path, "--estimate", "--price-in", "3",
                                  "--price-out", "15")) == 0
-    out = capsys.readouterr().out
-    assert out.startswith("ESTIMATE (no model called)") and "$" in out
+    # Another test may have pointed the package's log handler at stdout, so find the line.
+    lines = capsys.readouterr().out.splitlines()
+    estimate = [line for line in lines if line.startswith("ESTIMATE (no model called)")]
+    assert len(estimate) == 1 and "$" in estimate[0]
     assert not (tmp_path / "out").exists()
 
 
