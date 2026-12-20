@@ -544,7 +544,7 @@ and resumes on the next `run`.
 
     engagement.yaml            client, tools, scanner thresholds, model config
     cost.json                  token and price totals for the engagement (`unvarnish cost`)
-    model-selftest.json        latest result of `unvarnish model-selftest`
+    model-selftest.json        latest result of `unvarnish model selftest`
     .unvarnish/                last-run record and the run lock
     tools/<name>/source/       the ingested code
     tools/<name>/inventory/    census, metrics, dependencies, git stats, scanner findings, AI
