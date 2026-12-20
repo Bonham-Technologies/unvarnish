@@ -351,6 +351,12 @@ def _escape_alternates(child: Path, other: Path) -> None:
     alternates.write_text(f"{other / '.git' / 'objects'}\n", encoding="utf-8")
 
 
+def _unreadable_alternates(child: Path, other: Path) -> None:
+    _repo(child)
+    alternates = child / ".git" / "objects" / "info" / "alternates"
+    alternates.write_text(f"{other / '.git' / 'objects'}\0\n", encoding="utf-8")
+
+
 def _escape_symlink_in_git_dir(child: Path, other: Path) -> None:
     _repo(child)
     (child / ".git" / "borrowed").symlink_to(other / ".git", target_is_directory=True)
@@ -412,17 +418,32 @@ def test_from_dir_still_adds_a_git_directory_kept_in_the_folder_given(tmp_path):
     assert all(_meta(eng, t)["commit"] for t in ("linked", "separate", "sub"))
 
 
-def test_from_dir_skips_a_child_whose_git_file_cannot_be_read(tmp_path):
+@pytest.mark.parametrize("content", ["not a gitdir line\n", "gitdir: a\0b\n"])
+def test_from_dir_skips_a_child_whose_git_file_cannot_be_read(tmp_path, content):
     eng = _init(tmp_path)
     portfolio = tmp_path / "portfolio"
     _repo(portfolio / "good")
     (portfolio / "broken").mkdir()
-    (portfolio / "broken" / ".git").write_text("not a gitdir line\n", encoding="utf-8")
+    (portfolio / "broken" / ".git").write_text(content, encoding="utf-8")
     r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
                       env={"COLUMNS": "200"})
     assert r.exit_code == 0, r.output
     assert Engagement.load(eng).tool_names() == ["good"]
     assert re.search(r"Skipped broken: its \.git cannot be read", r.output)
+
+
+def test_from_dir_skips_a_child_whose_alternates_cannot_be_read(tmp_path):
+    eng = _init(tmp_path)
+    other = _other_client(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    _repo(portfolio / "good")
+    _unreadable_alternates(portfolio / "odd", other)
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                      env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["good"]
+    assert re.search(r"Skipped odd: its \.git cannot be read", r.output)
+    assert not _leaked(eng)
 
 
 def test_repo_still_adds_a_worktree_whose_git_directory_lies_elsewhere(tmp_path):

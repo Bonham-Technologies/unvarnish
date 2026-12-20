@@ -223,7 +223,11 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
             note = "" if name == child.name else f" as {name}"
             plans.append(FolderPlan(child, skip=f"already registered{note}"))
             continue
-        if (outside := _git_dir_escape(child, src_real)) is not None:
+        try:
+            outside = _git_dir_escape(child, src_real)
+        except (OSError, ValueError):  # a NUL in a path it names, a folder it can't list
+            outside = GIT_DIR_UNREADABLE
+        if outside is not None:
             plans.append(FolderPlan(child, skip=outside))
             continue
         renamed = None if name == child.name else "to fit the tool-name rule"
