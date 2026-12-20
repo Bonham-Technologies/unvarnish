@@ -5132,6 +5132,24 @@ buried.
 - **Reruns.** `GIT_STATS_VERSION` is `review.1` and `SCANNER_TEXT_VERSION` is 2026-12-19.3, so
   stored git stats and scans rerun once (deterministic, no model calls).
 
+## A clone in a macro workbook is cited by module, across modules (UNVAR-240)
+
+- **One location system.** The duplication scanner reads a workbook's view, so its places are
+  view lines. Its evidence used to be mapped to a module only later by the scan phase, which
+  stops a range at its first module's last line, while the summary cited the view lines
+  themselves (`Letter.docm:1-12`), which no reader can find in the VBA editor. The scanner
+  now places workbook evidence itself with `Workbook.spans`, which splits view lines into
+  each module's range, and the summary and the evidence both use it.
+- **A clone that runs on past its module.** The evidence row cites the first module's range,
+  as before (so a finding id keyed on it is unchanged), and its note names the rest:
+  "12 lines: these 9 and ThisWorkbook, lines 1-3". The summary cites the place as
+  `Letter.docm, Module1, lines 1-9, and ThisWorkbook, lines 1-3`. The stated line count is
+  the sum of the ranges shown, since the view has no lines between modules. *Cost if wrong:*
+  a clone across several modules gets a long summary location; one row per module would
+  instead have changed how many places a group shows and the `max_evidence` cap.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-20.1, so stored scans rerun once
+  (deterministic, no model calls).
+
 ## The code-review bake-off suite (UNVAR-206)
 
 - **One headline row per model, the other metrics in its notes.** The shared ledger is one

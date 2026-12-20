@@ -69,6 +69,19 @@ def _module_view(src: str) -> str:
     return workbooks.module_source(src)
 
 
+def test_view_lines_split_into_module_spans_that_add_up():
+    # UNVAR-240: a range across modules is each module's lines, in view order.
+    wb = workbooks._build([("Module1", "std", "a\nb\nc\n"), ("Sheet1", "doc", ""),
+                           ("Module2", "std", "d\ne\n"), ("ThisWorkbook", "doc", "f\ng\nh\n")])
+    assert wb.spans(2, 8) == [("Module1", 2, 3), ("Module2", 1, 2), ("ThisWorkbook", 1, 3)]
+    assert sum(b - a + 1 for _, a, b in wb.spans(2, 8)) == 7
+    assert wb.spans(4) == wb.spans(4, 4) == [("Module2", 1, 1)]
+    assert wb.spans(7, 20) == [("ThisWorkbook", 2, 3)]  # stops at the end of the view
+    assert wb.spans(9) == []
+    ev = wb.evidence("b.xlsm", 2, 8)  # the evidence is the first span
+    assert (ev.vba_module, ev.line_start, ev.line_end) == ("Module1", 2, 3)
+
+
 # --- the reader ----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", ["book.xlsm", "book.xlsb", "report.docm", "legacy.xls",
