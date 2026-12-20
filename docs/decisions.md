@@ -5184,6 +5184,55 @@ buried.
   grouping, proposal and prose are dropped until a plain `compare` restores them from the
   response cache. *Cost if wrong:* none known.
 
+## The generic credential rule reads `SECRET_KEY` and skips text (UNVAR-243)
+
+- **`SECRET_KEY` is a key word of every assignment rule.** The generic rule (`password =
+  "..."`, `"api_key": "..."`) left out `secret_key`, so Django's default `SECRET_KEY =
+  "..."` line was not read, while the typed, env-fallback and unquoted rules read it. The
+  key words are now one list (`_CONFIG_KEYS`) for all of them. `secret` alone still needs a
+  word end after it, so `SECRET_KEY_BASE` is still not read. Django's
+  `get_random_secret_key()` call is not a quoted value, and placeholders (`changeme`,
+  `<your-secret-key>`, `${SECRET_KEY}`) stay silent as for every key. *Cost if wrong:* a
+  non-secret setting named `secret_key` with a quoted 8-character value is reported.
+- **The typed rule's checks hold in a mapping entry, and only where an ASCII word is not a
+  password too.** UNVAR-235 left the generic rule reporting rule lists and translated
+  messages. In a mapping entry (the key followed by `:`, or quoted: `"password": "..."`,
+  `password: '...'`, `"password" = "...";` in an Apple `.strings` file), where rule lists
+  and translations sit, it now skips a value holding a Thai, kana, CJK, Hangul or fullwidth
+  character (`UNSPACED_SCRIPT_RE`), a name (`NAME_VALUE_RE`: letters with `_`, `.`, `:` or
+  `-` and no digit) that holds a letter outside ASCII (`Contraseña`, `jeton_d_accès`), and a
+  validation rule list (`VALIDATION_RULE_RE`) with a `|` (`required|string|min:8`). Not the
+  name check for an ASCII word: a letters-only value is a weak real password as often as a
+  label (`password = "mysecretpassword"`, `secret =
+  'fixture-bypass-must-not-print'`, both pinned as reported), and not a single `name:value`
+  pair with no `|`, which is how a `user:password` reads (`token = "admin:Xy9..."`). The
+  unquoted config rule is unchanged, so its tests pinning `password: Zurücksetzen` in an
+  ordinary config file still hold. A plain `key = "..."` assignment in code (`password =
+  "..."`, `secret_key="..."` as an argument, `$password = "..."`) is the value itself, so
+  these checks do not apply there and a password with a `|`, a letter outside ASCII or a CJK
+  character is still reported. *Cost if wrong:* in a mapping entry, an all-letters password
+  with a letter outside ASCII (`"Geheimnisäpfel"`), one with a CJK, Thai or fullwidth
+  character (`"密码abc123!"`), and any value the rule-list check reads are not reported: one
+  that starts with a lower-case word, holds a `|`, and whose every `|` segment is a
+  lower-case word optionally followed by `:` and anything (`"hunter|two:Zx9!"`,
+  `"abc|def:XYZ99!"`, `"sk|live|abcdefgh"`); a translated message assigned with a plain `=`
+  is still reported, and so is an ASCII label in a lang file outside a locale folder
+  (`"password": "Passwort"`).
+- **A value skipped as text is still masked.** The checks decide only what is reported.
+  Masking errs on the side of hiding: `redact_text` (another scanner's excerpt, a model's
+  output) and the model-prompt masker (`secret_mask`) call `scan_text(..., mask=True)`, which
+  returns those values too, so a real password the rule misreads as text never reaches an
+  excerpt or a prompt. An n8n parameter's text masks them the same way but does not record
+  them as a workflow secret, so the n8n scanner raises no finding for them either. *Cost if
+  wrong:* a rule list or translated label in a mapping entry is masked in excerpts and
+  prompts, as it was before UNVAR-243.
+- **Linear.** The key word is bounded and the value checks are possessive runs over the
+  value the generic pattern already matched; tests measure growth from n to 4n on 100 KB
+  lines and values.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-20.2, so stored scans rerun once
+  (deterministic, no model calls); a tool with a quoted `SECRET_KEY` gains a finding, and
+  one with a rule list or translated message in a mapping entry loses one.
+
 ## The code-review bake-off suite (UNVAR-206)
 
 - **One headline row per model, the other metrics in its notes.** The shared ledger is one

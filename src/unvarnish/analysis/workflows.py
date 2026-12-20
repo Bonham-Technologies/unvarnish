@@ -366,25 +366,32 @@ class _Redactor:
     def text(self, value: str, path: str = "") -> str:
         """Any other string: each built-in rule match, secret-named query value and value
         under a secret-named key or auth header masked, and recorded as a literal secret (the
-        secrets scanner reads the masked view); a webhook id masked."""
+        secrets scanner reads the masked view); a webhook id masked. A value the generic rule
+        reads as text is masked too, but not recorded (UNVAR-243)."""
         spans: list[tuple[int, int]] = []
         found: list[str] = []
         for m in QUERY_RE.finditer(value):
             if self.secret_name(m.group(2)):
                 spans.append((m.start(3), m.end(3)))
                 found.append(m.group(3))
-        for m in self.tools.scan_text("parameter.txt", value):
+        matches = self.tools.scan_text("parameter.txt", value, mask=True)
+        # A value the generic rule reads as text in a mapping entry is masked but not
+        # recorded, so it raises no finding (UNVAR-243); None when every match is recorded.
+        reported = ({m.raw for m in self.tools.scan_text("parameter.txt", value)}
+                    if any(m.rule == "generic_assignment" for m in matches) else None)
+        for m in matches:
             if m.rule == "private_key":
                 at = value.find(m.raw)
                 spans.append((at + len(m.raw) if at >= 0 else 0, len(value)))
                 found.append(value[at + len(m.raw) if at >= 0 else 0:].strip())
                 continue
-            found.append(m.raw)
+            if reported is None or m.raw in reported:
+                found.append(m.raw)
             start = value.find(m.raw)
             while start >= 0 and m.raw:
                 spans.append((start, start + len(m.raw)))
                 start = value.find(m.raw, start + 1)
-        if spans:
+        if found:
             values = tuple(dict.fromkeys(v for v in found if v))
             self.secrets.append(WorkflowSecret(
                 node=self.node, parameter=path, header=None, values=values,
