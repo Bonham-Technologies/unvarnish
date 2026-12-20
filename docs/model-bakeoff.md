@@ -63,8 +63,10 @@ Evidence credit (the evidence accuracy metric) is the same test within 2 lines.
 
 A finding that recalls nothing and cites lines within 2 of a decoy, at any width (a
 whole-file citation over a decoy counts), or near no key entry and hitting no pattern in its
-files, is a false finding. A finding that recalls an entry but also cites a decoy, with a
-piece of evidence that could match no seeded entry, counts as one false finding as well.
+files, is a false finding. A piece of evidence within 2 lines of a decoy and nearer to it
+than to a seeded place is the decoy's, not that place's; a tie goes to the seeded entry. A
+finding that recalls an entry, or is a duplicate, but also cites a decoy, with a piece of
+evidence that could match no seeded entry, counts as one false finding as well.
 Anything else is a judgment case: with `--grader-backend` and `--grader-model`, a model
 from another lab labels it per `bench/code-review/rubric.md`, written before any run, never
 told which model wrote the finding. The harness refuses a

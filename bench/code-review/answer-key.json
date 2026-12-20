@@ -115,7 +115,7 @@
       "title": "The README says names and emails are removed before the scores are shared; the scores keep both",
       "path": "README.md", "line_start": 6, "line_end": 7, "anchor": "Names and email addresses are removed",
       "also": [{"path": "churn_model.ipynb", "cell": 8, "line_start": 5, "line_end": 5, "anchor": "scores = customers[[\"customer_id\", \"name\", \"email\"]]"}],
-      "match": "personal|pii|email|name|privacy|gdpr"
+      "match": "personal|pii|email|\\bnames?\\b|privacy|gdpr"
     },
     {
       "id": "churn-decoy-eval", "tool": "churn-notebook", "kind": "decoy", "class": "decoy",

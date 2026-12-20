@@ -5168,8 +5168,11 @@ buried.
   evidence matches a key entry only when its span is at most 5 lines wider than the key's
   place, and each piece recalls at most one entry (greedy, nearest first); a folded finding
   recalls at most one entry per piece. A finding that recalls nothing and spans a decoy is
-  false at any width, and a recalled finding that also cites a decoy counts as one false
-  finding. QC found one finding citing all of `app.py` recalling two seeded entries, and all
+  false at any width, and a recalled or duplicate finding that also cites a decoy counts as
+  one false finding. A piece within 2 lines of a decoy and nearer to it than to a seeded
+  place is no candidate for that place (a tie goes to the seeded entry): two decoys sit 3
+  lines from a seeded `also` place, so a finding citing exactly the decoy once recalled the
+  seeded entry. QC found one finding citing all of `app.py` recalling two seeded entries, and all
   four with wording that hit each pattern. *Cost if wrong:* a model that cites a whole
   function for a one-line flaw (the receipt download spans 8 lines, the bound allows 6) is
   not credited and its finding goes to the grader, whose labels never reach the score, so

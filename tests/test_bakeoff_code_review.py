@@ -273,6 +273,48 @@ def test_a_recalled_finding_that_also_cites_a_decoy_counts_false_too():
     assert (counts["recalled"], counts["false"], counts["decoys_hit"]) == (1, 1, 1)
 
 
+ROTA_ENTRIES = [e for e in bench.ENTRIES if e.tool == "rota-board"]
+
+
+def test_a_citation_nearer_a_decoy_than_a_seeded_place_is_the_decoy():
+    """QC on UNVAR-206: a finding citing exactly a decoy 3 lines from a seeded `also` place
+    was scored as a recall of that place, with no false finding counted."""
+    rota = _finding("execFile shells out to git", "server.js", 12, category="maintainability")
+    [s] = bench.match_tool([rota], ROTA_ENTRIES)
+    assert (s.status, s.entries) == ("decoy", ["rota-decoy-exec"])
+    assert bench.tool_counts([s], ROTA_ENTRIES)["false"] == 1
+    churn = _finding("Subprocess runs git by command name without a full path",
+                     "churn_model.ipynb", 1, 2, cell=8)
+    [c] = bench.match_tool([churn], NB_ENTRIES)
+    assert (c.status, c.entries) == ("decoy", ["churn-decoy-exec"])
+    assert bench.tool_counts([c], NB_ENTRIES)["false"] == 1
+
+
+def test_a_tie_between_a_decoy_and_a_seeded_place_goes_to_the_seeded_entry():
+    whole_cell = _finding("The shared scores keep customer names and emails",
+                          "churn_model.ipynb", 1, 6, category="data_handling", cell=8)
+    [s] = bench.match_tool([whole_cell], NB_ENTRIES)
+    assert (s.status, s.entries) == ("recalled", ["churn-docs"])
+
+
+def test_the_churn_docs_pattern_needs_the_word_name():
+    key = next(e for e in NB_ENTRIES if e.id == "churn-docs")
+    assert key.match.search("customer names are kept")
+    assert not key.match.search("the filename is fixed")
+    assert not key.match.search("rename the column")
+
+
+def test_a_duplicate_that_also_cites_a_decoy_counts_false_too():
+    first = _finding("Receipt path traversal", "app.py", 59)
+    second = _finding("Receipt path traversal and SQL built with an f-string", "app.py", 59)
+    second["evidence"].append({"path": "app.py", "line_start": 69, "line_end": 69})
+    scored = bench.match_tool([first, second], ENTRIES)
+    assert [s.status for s in scored] == ["recalled", "duplicate"]
+    assert scored[1].decoys == ["expense-decoy-sql"]
+    counts = bench.tool_counts(scored, ENTRIES)
+    assert (counts["recalled"], counts["false"], counts["duplicates"]) == (1, 1, 1)
+
+
 def test_a_notebook_finding_must_name_the_cell():
     right = _finding("Unpickling a downloaded model", "churn_model.ipynb", 3, cell=6)
     wrong = _finding("Unpickling a downloaded model", "churn_model.ipynb", 3, cell=5)

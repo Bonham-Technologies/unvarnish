@@ -202,8 +202,10 @@ def match_tool(findings: list[dict], entries: list[Entry]) -> list[Scored]:
     EVIDENCE_SLACK. Of the findings that recall nothing, one within DECOY_SLACK of a decoy
     (at any width, so a whole-file citation over a decoy counts) is a decoy hit, and one with
     no key entry within MATCH_SLACK and no pattern hit in its files is a clean miss; both
-    are false findings. Anything else is a judgment case for the grader. A recalled finding
-    whose other evidence (matching no seeded entry) lies on a decoy also counts as one false
+    are false findings. Anything else is a judgment case for the grader. An evidence entry
+    within DECOY_SLACK of a decoy and nearer to it than to a seeded place is no candidate for
+    that place (a tie goes to the seeded entry). A recalled or duplicate finding whose other
+    evidence (a candidate for no seeded entry) lies on a decoy also counts as one false
     finding."""
     seeded = [e for e in entries if e.kind == "seeded"]
     decoys = [e for e in entries if e.kind == "decoy"]
@@ -231,6 +233,11 @@ def match_tool(findings: list[dict], entries: list[Entry]) -> list[Scored]:
                     if best is None or cand[0] < best[0] or (cand[0] == best[0]
                                                              and cand[1] > best[1]):
                         best = cand
+                if best is not None and best[0] != PATH_ONLY:
+                    near = [g for d in decoys for span in d.spans
+                            if (g := _gap(ev, span, DECOY_SLACK)) is not None]
+                    if near and min(near) < best[0]:
+                        best = None  # nearer a decoy than this place: it cites the decoy
                 if best is not None:
                     pairs.append((best[0], 0 if hit else 1, fi, ei, ki, best[1]))
                     candidates.setdefault(fi, set()).add(ei)
@@ -246,12 +253,11 @@ def match_tool(findings: list[dict], entries: list[Entry]) -> list[Scored]:
         scored[fi].evidence_right.append(right)
     for fi, s in enumerate(scored):
         evidence = s.finding.get("evidence", [])
-        if s.status == "recalled":
-            s.decoys = _decoys_hit([ev for ei, ev in enumerate(evidence)
-                                    if ei not in candidates.get(fi, set())], decoys)
-            continue
         if fi in candidates:
-            s.status = "duplicate"
+            if s.status != "recalled":
+                s.status = "duplicate"
+            s.decoys = _decoys_hit([ev for ei, ev in enumerate(evidence)
+                                    if ei not in candidates[fi]], decoys)
             continue
         hit_decoys = _decoys_hit(evidence, decoys)
         if hit_decoys:
