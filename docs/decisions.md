@@ -5164,6 +5164,17 @@ buried.
   run. The grader's `seeded:<id>` labels are reported beside the score, never in it or the
   quality floor. *Cost if wrong:* a model that words a seeded finding unusually and cites
   it far from its lines scores low; the notes and the JSON show the grader's view.
+- **A match must name one place: narrow evidence, one entry per piece.** A piece of
+  evidence matches a key entry only when its span is at most 5 lines wider than the key's
+  place, and each piece recalls at most one entry (greedy, nearest first); a folded finding
+  recalls at most one entry per piece. A finding that recalls nothing and spans a decoy is
+  false at any width, and a recalled finding that also cites a decoy counts as one false
+  finding. QC found one finding citing all of `app.py` recalling two seeded entries, and all
+  four with wording that hit each pattern. *Cost if wrong:* a model that cites a whole
+  function for a one-line flaw (the receipt download spans 8 lines, the bound allows 6) is
+  not credited and its finding goes to the grader, whose labels never reach the score, so
+  recall reads low; the per-finding JSON keeps the evidence, and the bound is one constant
+  (`WIDTH_SLACK` in `run.py`), changed only with a new suite version.
 - **A false finding needs no grader when it is obvious.** A finding within 2 lines of a
   decoy, or near no key entry and hitting no key pattern in its files, is false. That counts
   a real problem the key does not list as false. *Cost if wrong:* thorough models lose a

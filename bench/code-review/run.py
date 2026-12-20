@@ -76,6 +76,7 @@ COLUMNS = (
 ).split(",")
 TEST, SOURCE = "bakeoff-unvarnish", "Bonham-Technologies/unvarnish:docs/model-bakeoff.md"
 MATCH_SLACK = 5  # lines either side of a key span a finding may cite and still match
+WIDTH_SLACK = 5  # lines a matching citation may be wider than the key span it matches
 EVIDENCE_SLACK = 2  # selftest.LINE_SLACK: what counts as citing the right line
 DECOY_SLACK = 2
 PATH_ONLY = 10_000  # the distance of a match by file and wording alone
@@ -130,14 +131,25 @@ TOOLS = list(dict.fromkeys(e.tool for e in ENTRIES))
 
 
 # --- matching -------------------------------------------------------------------------------
-def _gap(ev: dict, span: Span, slack: int) -> int | None:
-    """Lines between cited evidence and a key span, or None when it is further than `slack`,
-    in another file or cell, or cites no lines."""
-    if ev.get("path") != span.path or ev.get("cell") != span.cell:
-        return None
+def _lines(ev: dict) -> tuple[int, int] | None:
     if ev.get("line_start") is None:
         return None
-    lo, hi = ev["line_start"], ev.get("line_end") or ev["line_start"]
+    a, b = ev["line_start"], ev.get("line_end") or ev["line_start"]
+    return min(a, b), max(a, b)
+
+
+def _gap(ev: dict, span: Span, slack: int, *, narrow: bool = False) -> int | None:
+    """Lines between cited evidence and a key span, or None when it is further than `slack`,
+    in another file or cell, or cites no lines. With `narrow`, also None when the evidence is
+    more than WIDTH_SLACK lines wider than the span: a wide citation names no one place."""
+    if ev.get("path") != span.path or ev.get("cell") != span.cell:
+        return None
+    lines = _lines(ev)
+    if lines is None:
+        return None
+    lo, hi = lines
+    if narrow and hi - lo > span.line_end - span.line_start + WIDTH_SLACK:
+        return None
     gap = max(span.line_start - hi, lo - span.line_end, 0)
     return gap if gap <= slack else None
 
@@ -156,6 +168,7 @@ class Scored:
     entries: list[str] = field(default_factory=list)  # recalled (or decoy) entry ids
     evidence_right: list[bool] = field(default_factory=list)  # per recalled entry
     label: str | None = None  # the grader's, for a judgment case
+    decoys: list[str] = field(default_factory=list)  # decoys a recalled finding also cites
 
     @property
     def truth(self) -> bool | None:
@@ -169,64 +182,80 @@ class Scored:
         return self.label != "false"
 
 
+def _decoys_hit(evidence: list[dict], decoys: list[Entry]) -> list[str]:
+    return list(dict.fromkeys(d.id for d in decoys for ev in evidence for span in d.spans
+                              if _gap(ev, span, DECOY_SLACK) is not None))
+
+
 def match_tool(findings: list[dict], entries: list[Entry]) -> list[Scored]:
     """Classify a tool's model findings against its key entries.
 
-    A finding matches a seeded entry when one of its evidence entries (verify folds
-    duplicates into one finding, so every entry counts) cites the entry's file, and cell,
-    within MATCH_SLACK lines of one of its places, and the finding has the entry's category
-    or its wording hits the entry's pattern; evidence without lines matches on the file and
-    the pattern alone. Pairs are taken greedily, pattern hits first, then the nearest: each
-    entry is recalled once, a finding may recall several, and a finding whose entries were
-    all taken is a duplicate. Of the rest, one within DECOY_SLACK of a decoy is a decoy hit,
-    and one with no key entry within MATCH_SLACK and no pattern hit in its files is a clean
-    miss; both are false findings. Anything else is a judgment case for the grader."""
+    Every evidence entry of a finding is matched on its own (verify folds duplicates into
+    one finding). An evidence entry matches a seeded entry when it cites the entry's file,
+    and cell, within MATCH_SLACK lines of one of its places, is at most WIDTH_SLACK lines
+    wider than that place, and the finding has the entry's category or its wording hits the
+    entry's pattern; evidence without lines matches on the file and the pattern alone. Pairs
+    are taken greedily, nearest first and pattern hits before category-only matches at the
+    same distance: each seeded entry is recalled once and each evidence entry recalls at
+    most one, so a finding recalls at most one entry per evidence entry, and a finding whose
+    every candidate was taken is a duplicate. Evidence credit is the same test at
+    EVIDENCE_SLACK. Of the findings that recall nothing, one within DECOY_SLACK of a decoy
+    (at any width, so a whole-file citation over a decoy counts) is a decoy hit, and one with
+    no key entry within MATCH_SLACK and no pattern hit in its files is a clean miss; both
+    are false findings. Anything else is a judgment case for the grader. A recalled finding
+    whose other evidence (matching no seeded entry) lies on a decoy also counts as one false
+    finding."""
     seeded = [e for e in entries if e.kind == "seeded"]
     decoys = [e for e in entries if e.kind == "decoy"]
     scored = [Scored(f) for f in findings]
-    pairs: list[tuple[int, int, int, int, bool]] = []  # rank, gap, finding, entry, right
+    # gap, pattern miss, finding, evidence entry, key entry, evidence right
+    pairs: list[tuple[int, int, int, int, int, bool]] = []
+    candidates: dict[int, set[int]] = {}  # finding -> its evidence entries with a candidate
     for fi, s in enumerate(scored):
         f = s.finding
         text = f"{f.get('title', '')} {f.get('summary', '')}"
         for ki, k in enumerate(seeded):
             hit = bool(k.match and k.match.search(text))
-            best: tuple[int, int, bool] | None = None
-            for ev in f.get("evidence", []):
+            if not hit and f.get("category") != k.category:
+                continue
+            for ei, ev in enumerate(f.get("evidence", [])):
+                best: tuple[int, bool] | None = None
                 for span in k.spans:
-                    gap = _gap(ev, span, MATCH_SLACK)
-                    if gap is not None and (hit or f.get("category") == k.category):
-                        cand = (0 if hit else 1, gap,
-                                _gap(ev, span, EVIDENCE_SLACK) is not None)
+                    gap = _gap(ev, span, MATCH_SLACK, narrow=True)
+                    if gap is not None:
+                        cand = (gap, _gap(ev, span, EVIDENCE_SLACK, narrow=True) is not None)
                     elif hit and _path_only(ev, span):
-                        cand = (0, PATH_ONLY, False)
+                        cand = (PATH_ONLY, False)
                     else:
                         continue
-                    if best is None or cand[:2] < best[:2] or (cand[:2] == best[:2]
-                                                               and cand[2] > best[2]):
+                    if best is None or cand[0] < best[0] or (cand[0] == best[0]
+                                                             and cand[1] > best[1]):
                         best = cand
-            if best is not None:
-                pairs.append((best[0], best[1], fi, ki, best[2]))
+                if best is not None:
+                    pairs.append((best[0], 0 if hit else 1, fi, ei, ki, best[1]))
+                    candidates.setdefault(fi, set()).add(ei)
     taken: set[int] = set()
-    paired: set[int] = set()
-    for _, _, fi, ki, right in sorted(pairs, key=lambda p: (p[0], p[1], p[2], p[3])):
-        paired.add(fi)
-        if ki in taken:
+    used: set[tuple[int, int]] = set()
+    for _, _, fi, ei, ki, right in sorted(pairs, key=lambda p: p[:5]):
+        if ki in taken or (fi, ei) in used:
             continue
         taken.add(ki)
+        used.add((fi, ei))
         scored[fi].status = "recalled"
         scored[fi].entries.append(seeded[ki].id)
         scored[fi].evidence_right.append(right)
     for fi, s in enumerate(scored):
+        evidence = s.finding.get("evidence", [])
         if s.status == "recalled":
+            s.decoys = _decoys_hit([ev for ei, ev in enumerate(evidence)
+                                    if ei not in candidates.get(fi, set())], decoys)
             continue
-        if fi in paired:
+        if fi in candidates:
             s.status = "duplicate"
             continue
-        evidence = s.finding.get("evidence", [])
-        hit_decoys = [d.id for d in decoys for ev in evidence for span in d.spans
-                      if _gap(ev, span, DECOY_SLACK) is not None]
+        hit_decoys = _decoys_hit(evidence, decoys)
         if hit_decoys:
-            s.status, s.entries = "decoy", list(dict.fromkeys(hit_decoys))
+            s.status, s.entries = "decoy", hit_decoys
             continue
         text = f"{s.finding.get('title', '')} {s.finding.get('summary', '')}"
         near = any(_gap(ev, span, MATCH_SLACK) is not None for e in entries
@@ -492,14 +521,15 @@ def run_once(c: argparse.Namespace, cfg: BackendConfig, backend: Any, n: int, wo
         except (BackendUnavailable, BackendConfigError) as exc:
             results = getattr(exc, "phase_results", [])
             out["outcome"] = "failed"
-            out["reason"] = f"{tool}: {redact_secrets(str(exc))[:300]}"
+            out["reason"] = f"{tool}: {redact_secrets(str(exc)) or type(exc).__name__}"[:300]
         tool_out: dict[str, Any] = {"phases": {r.phase: r.status.value for r in results}}
         out["tools"][tool] = tool_out
         bad = [r for r in results if r.status in (PhaseStatus.failed, PhaseStatus.stopped)]
         if bad and out["outcome"] == "ok":
             r = bad[0]
             out["outcome"] = "capped" if r.status == PhaseStatus.stopped else "failed"
-            out["reason"] = f"{tool}: {r.phase} {r.status.value}: {r.message}"
+            out["reason"] = redact_secrets(f"{tool}: {r.phase} {r.status.value}: "
+                                           f"{r.message}")[:300]
         paths = ctx.paths
         tool_out["structured_failures"] = structured_failures(paths)
         tool_out["dropped_findings"] = {
@@ -514,11 +544,12 @@ def run_once(c: argparse.Namespace, cfg: BackendConfig, backend: Any, n: int, wo
                 if s.status == "judgment":
                     grader_usage = grader_usage + grade(grader, s, tool, entries,
                                                         ctx.source_root)
-        tool_out["verified"] = results[-1].phase == "verify" and results[-1].status == "ok"
+        tool_out["verified"] = bool(results) and (results[-1].phase, results[-1].status) == (
+            "verify", PhaseStatus.ok)
         tool_out["findings"] = [
             {"title": s.finding.get("title"), "severity": s.finding.get("severity"),
              "category": s.finding.get("category"), "status": s.status, "entries": s.entries,
-             "evidence_right": s.evidence_right, "label": s.label,
+             "evidence_right": s.evidence_right, "decoys": s.decoys, "label": s.label,
              "verification": s.finding.get("verification"),
              "evidence": s.finding.get("evidence"),
              **({"grader_error": s.finding["grader_error"]}
@@ -544,8 +575,10 @@ def tool_counts(scored: list[Scored], entries: list[Entry]) -> dict[str, int]:
         "recalled": sum(len(s.entries) for s in scored if s.status == "recalled"),
         "evidence_right": sum(sum(s.evidence_right) for s in scored),
         "duplicates": sum(1 for s in scored if s.status == "duplicate"),
-        "decoys_hit": len({e for s in scored if s.status == "decoy" for e in s.entries}),
-        "false": sum(1 for s in scored if s.status in ("decoy", "clean-miss")) + graded_false,
+        "decoys_hit": len({e for s in scored if s.status == "decoy" for e in s.entries}
+                          | {e for s in scored for e in s.decoys}),
+        "false": sum(1 for s in scored if s.status in ("decoy", "clean-miss") or s.decoys)
+                 + graded_false,
         "judgment": sum(1 for s in scored if s.status == "judgment"),
         "ungraded": sum(1 for s in scored if s.status == "judgment" and s.label is None),
         "graded_seeded": sum(1 for s in scored if (s.label or "").startswith("seeded:")),

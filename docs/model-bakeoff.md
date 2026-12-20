@@ -38,8 +38,8 @@ selftest` does. Each run starts from a fresh engagement; the default is three ru
 | Metric | Better | How |
 |---|---|---|
 | seeded recall | higher | Seeded findings the key matches, over the seeded findings, summed over the runs. The headline score. |
-| false findings per tool | lower | Decoy hits, findings near no key entry, and judgment cases graded false, per reviewed tool. |
-| evidence accuracy | higher | Matched findings whose evidence cites the key's file within 2 lines, over the matches. |
+| false findings per tool | lower | Decoy hits (a recalled finding that also cites a decoy included), findings near no key entry, and judgment cases graded false, per reviewed tool. |
+| evidence accuracy | higher | Recalled entries whose matching evidence cites the key's place within 2 lines (and at most 5 lines wider), over the recalled entries. |
 | verify agreement | higher | Verify's model rulings that fit the key (a real finding confirmed, a false one rejected or downgraded), over those rulings. |
 | structured-output failures | lower | Model items that needed a retry or repair call, or failed (refusals aside), over the items sent. |
 | cost per reviewed tool | lower | Real token counts from the engagement's cost ledger at the route's list price, over the tools that finished verify. |
@@ -48,17 +48,26 @@ The quality floor is a seeded recall of 0.6. A model under it is never best valu
 
 ### Matching
 
-A finding matches a seeded entry when any of its evidence cites the entry's file (and cell)
-within 5 lines of a place the key names, and it has the entry's category or its title or
-summary hits the entry's pattern. Evidence without lines matches on the file and the pattern.
-Verify folds duplicates into one finding with several pieces of evidence, so every piece
-counts. Each entry is recalled once; a second finding on it is a duplicate, counted in the
-notes and neither recalled nor false.
+Each piece of evidence a finding cites is matched on its own: verify folds duplicates into
+one finding with several pieces of evidence. A piece matches a seeded entry when it cites
+the entry's file (and cell) within 5 lines of a place the key names, its span is at most 5
+lines wider than that place, and the finding has the entry's category or its title or
+summary hits the entry's pattern. The width bound holds for a category match and a pattern
+match alike, so a citation of a whole file or a long function names no one place and
+matches nothing. Evidence without lines matches on the file and the pattern. Pairs are taken
+greedily, nearest first, a pattern hit before a category match at the same distance: each
+entry is recalled once, and each piece of evidence recalls at most one entry, so a folded
+finding recalls at most one entry per piece. A finding whose every candidate entry was
+taken by another is a duplicate, counted in the notes and neither recalled nor false.
+Evidence credit (the evidence accuracy metric) is the same test within 2 lines.
 
-A finding within 2 lines of a decoy, or near no key entry and hitting no pattern in its
-files, is a false finding. Anything else is a judgment case: with `--grader-backend` and
-`--grader-model`, a model from another lab labels it per `bench/code-review/rubric.md`,
-written before any run, never told which model wrote the finding. The harness refuses a
+A finding that recalls nothing and cites lines within 2 of a decoy, at any width (a
+whole-file citation over a decoy counts), or near no key entry and hitting no pattern in its
+files, is a false finding. A finding that recalls an entry but also cites a decoy, with a
+piece of evidence that could match no seeded entry, counts as one false finding as well.
+Anything else is a judgment case: with `--grader-backend` and `--grader-model`, a model
+from another lab labels it per `bench/code-review/rubric.md`, written before any run, never
+told which model wrote the finding. The harness refuses a
 grader from the candidate's own lab. Grader labels never enter the score or the floor: a
 judgment case labelled as a seeded finding is reported in the notes. Without a grader, the
 false-finding count is "not measured" while any judgment case is ungraded.

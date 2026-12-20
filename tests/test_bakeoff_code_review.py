@@ -214,6 +214,65 @@ def test_every_evidence_entry_counts_and_an_also_place_recalls():
     assert (s.status, s.entries) == ("recalled", ["expense-docs"])
 
 
+def test_a_whole_file_citation_recalls_nothing_and_counts_false():
+    """QC on UNVAR-206: one finding citing app.py 1-72 once recalled two seeded entries, and
+    all four with wording that hits each pattern."""
+    vague = _finding("Several issues in this module", "app.py", 1, 72)
+    worded = _finding("Several issues: the director threshold is off by one, any user can "
+                      "approve their own claim, path traversal in the receipt file name, and "
+                      "negative amounts are never validated", "app.py", 1, 72)
+    for f in (vague, worded):
+        [s] = bench.match_tool([f], ENTRIES)
+        assert s.status == "decoy" and s.evidence_right == []
+        assert set(s.entries) == {"expense-decoy-sql", "expense-decoy-key"}
+        counts = bench.tool_counts([s], ENTRIES)
+        assert (counts["recalled"], counts["false"], counts["decoys_hit"]) == (0, 1, 2)
+    # a whole-file README citation covers no decoy: a judgment case, never a recall
+    readme = _finding("The README claims amounts are validated", "README.md", 1, 15,
+                      category="maintainability")
+    assert bench.match_tool([readme], ENTRIES)[0].status == "judgment"
+
+
+def test_a_span_wider_than_the_key_s_place_plus_its_slack_does_not_match():
+    narrow = _finding("Receipt path traversal", "app.py", 57, 61)  # 5 lines for a 1-line place
+    wide = _finding("Receipt path traversal", "app.py", 53, 61,  # the whole function
+                    category="reliability")
+    category_only = _finding("Unsafe receipt download", "app.py", 54, 62)
+    [a] = bench.match_tool([narrow], ENTRIES)
+    assert (a.status, a.entries, a.evidence_right) == ("recalled", ["expense-input"], [True])
+    for f in (wide, category_only):
+        assert bench.match_tool([f], ENTRIES)[0].status == "judgment"
+
+
+def test_one_evidence_entry_recalls_at_most_one_entry():
+    # line 45 is both the logic flaw's second place and inside the auth gap's span
+    both = _finding("Director threshold check lets any user approve: missing permission",
+                    "app.py", 45)
+    [s] = bench.match_tool([both], ENTRIES)
+    assert s.status == "recalled" and len(s.entries) == 1
+    assert bench.tool_counts([s], ENTRIES)["recalled"] == 1
+
+
+def test_a_grouped_finding_recalls_one_entry_per_narrow_evidence_entry():
+    grouped = _finding("Receipt path traversal; any user can approve a claim", "app.py", 59)
+    grouped["evidence"].append({"path": "app.py", "line_start": 40, "line_end": 48})
+    [s] = bench.match_tool([grouped], ENTRIES)
+    assert s.status == "recalled"
+    assert sorted(s.entries) == ["expense-auth", "expense-input"]
+    assert s.evidence_right == [True, True]
+    assert bench.tool_counts([s], ENTRIES)["recalled"] == 2
+
+
+def test_a_recalled_finding_that_also_cites_a_decoy_counts_false_too():
+    grouped = _finding("Receipt path traversal and SQL built with an f-string", "app.py", 59)
+    grouped["evidence"].append({"path": "app.py", "line_start": 69, "line_end": 69})
+    [s] = bench.match_tool([grouped], ENTRIES)
+    assert (s.status, s.entries, s.decoys) == ("recalled", ["expense-input"],
+                                              ["expense-decoy-sql"])
+    counts = bench.tool_counts([s], ENTRIES)
+    assert (counts["recalled"], counts["false"], counts["decoys_hit"]) == (1, 1, 1)
+
+
 def test_a_notebook_finding_must_name_the_cell():
     right = _finding("Unpickling a downloaded model", "churn_model.ipynb", 3, cell=6)
     wrong = _finding("Unpickling a downloaded model", "churn_model.ipynb", 3, cell=5)
@@ -291,6 +350,43 @@ def test_a_backend_outage_writes_a_failed_row(tmp_path: Path, no_network, monkey
                                    "unreachable")
     assert row["score"] == "" and row["score_max"] == "36" and row["runs"] == "3"
     assert ledger_row_problems(row, blank_score_ok=True) == []
+
+
+def test_a_failed_phase_s_message_is_redacted_and_truncated(tmp_path: Path, no_network,
+                                                           monkeypatch, capsys):
+    planted = "sk-ant-api03-" + secrets.token_urlsafe(70)  # made at run time: no literal
+
+    def crash(self, req):
+        raise RuntimeError(f"upstream said {planted} " + "x" * 2000)
+
+    monkeypatch.setattr(bench.StubBackend, "reply_ToolRollup", crash)
+    assert bench.main(_stub_args(tmp_path)) == 1
+    _, [row] = _rows(tmp_path / "out")
+    assert row["notes"].startswith("failed: run 1 of 1: expense-claims: rollup_tool failed")
+    detail = json.loads(next((tmp_path / "out").glob("*.json")).read_text(encoding="utf-8"))
+    reason = detail["runs"][0]["reason"]
+    assert len(reason) <= 300 and "[redacted" in reason
+    out = capsys.readouterr().out
+    for text in ((tmp_path / "out" / "rows.csv").read_text(encoding="utf-8"),
+                 json.dumps(detail), out):
+        assert planted not in text and planted[:24] not in text
+        assert "x" * 400 not in text
+
+
+def test_a_fatal_error_with_no_phase_results_writes_a_failed_row(tmp_path: Path, no_network,
+                                                                 monkeypatch):
+    class Down:
+        def __init__(self, phases):
+            pass
+
+        def run(self, ctx):
+            raise BackendUnavailable("")
+
+    monkeypatch.setattr(bench, "PhaseRunner", Down)
+    assert bench.main(_stub_args(tmp_path)) == 1
+    _, [row] = _rows(tmp_path / "out")
+    assert row["notes"].startswith("failed: run 1 of 1: expense-claims: BackendUnavailable")
+    assert row["score"] == "" and ledger_row_problems(row, blank_score_ok=True) == []
 
 
 # --- 6. the grader --------------------------------------------------------------------------
