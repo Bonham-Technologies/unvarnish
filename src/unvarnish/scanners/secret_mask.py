@@ -348,7 +348,7 @@ class ToolSecrets:
 
         local: set[str] = set()  # this file's values: hidden on every line of it too
         short: dict[int, set[str]] = {}  # shorter values: hidden on their own line only
-        for m in scan_text(path, text):
+        for m in scan_text(path, text, mask=True):
             if m.line is None:
                 continue
             i = m.line - 1
@@ -384,7 +384,7 @@ class ToolSecrets:
         in these lines, so a rule that reads line by line (a Kubernetes env value, a key body
         under its header) can find a value there that it misses here. Hide every value the
         rules find in the file read the scanner's way, wherever it is in the file."""
-        found = scan_text(path, text.replace("\r\n", "\n").replace("\r", "\n"))
+        found = scan_text(path, text.replace("\r\n", "\n").replace("\r", "\n"), mask=True)
         headers = {m.raw for m in found if m.rule == "private_key"}
         values = _Matcher({m.raw for m in found if m.rule != "private_key"})
         for i, line in enumerate(lines):
@@ -537,7 +537,7 @@ def load_tool_secrets(source_root: Path, census, scanner_findings: Path) -> Tool
             except OSError:
                 continue
         for text in texts:
-            values.update(m.raw for m in scan_text(rec.path, text)
+            values.update(m.raw for m in scan_text(rec.path, text, mask=True)
                           if m.rule != "private_key" and len(m.raw) >= MIN_SHARED_VALUE)
     flagged = gitleaks_lines(scanner_findings)
     view_flagged: dict[str, tuple[str, list[tuple[int, int]]]] = {}

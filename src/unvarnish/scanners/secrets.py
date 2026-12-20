@@ -861,6 +861,7 @@ class SecretRule:
     validate: Callable[[str], bool] | None = None
     applies: Callable[[str], bool] | None = None  # the paths the rule reads; None for all
     # A match whose value is text in its place, not a credential (UNVAR-243); None for none.
+    # Not reported, but still masked: `scan_text(..., mask=True)` returns it.
     is_text: Callable[[re.Match[str]], bool] | None = None
 
 
@@ -1805,7 +1806,7 @@ def redact_text(text: str) -> str:
     included (UNVAR-198), and so is a run of key body lines with no header beside it
     (UNVAR-201)."""
     text = mask_userinfo(text)
-    matches = scan_text("", text)
+    matches = scan_text("", text, mask=True)
     masked = _MASK_MARKER.search(text) is not None
     bodies = BODY_HINT_RE.search(text) is not None
     if not matches and not masked and not bodies:
@@ -1889,8 +1890,11 @@ def _placeholder_url(rule: SecretRule, path: str, m: re.Match[str],
 
 def _match_line(
     rule: SecretRule, path: str, lineno: int | None, text: str, commit: str | None,
-    locale: bool = False, doc: Callable[[], Sequence[tuple[int, int]]] | None = None,
+    locale: bool = False, doc: Callable[[], Sequence[tuple[int, int]]] | None = None, *,
+    mask: bool = False,
 ) -> list[SecretMatch]:
+    """`mask` for a caller that hides values rather than reports them: a value a rule reads
+    as text in its place (`SecretRule.is_text`) is still returned, so it is masked."""
     out = []
     if rule.applies is not None and not rule.applies(path):
         return out
@@ -1905,7 +1909,7 @@ def _match_line(
         # `# KEY=sk_test_xxx` (UNVAR-172); a vendor-shaped key is read as in any other file
         if rule.name not in VENDOR_RULES and _env_template_placeholder(path, text, raw):
             continue
-        if _accepts(rule, raw) and not (rule.is_text is not None and rule.is_text(m)):
+        if _accepts(rule, raw) and (mask or rule.is_text is None or not rule.is_text(m)):
             if rule.name in URL_RULES and _placeholder_userinfo(m, rule.value_group):
                 continue  # `user:pass@`, in any file (UNVAR-194)
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
@@ -1947,9 +1951,12 @@ def _new_values(found: list[SecretMatch], seen: set[str]) -> list[SecretMatch]:
 
 
 def scan_text(path: str, text: str, commit: str | None = None, *,
-              po_dirs: Collection[str] = ()) -> list[SecretMatch]:
+              po_dirs: Collection[str] = (), mask: bool = False) -> list[SecretMatch]:
     """Matches in a file's text. `po_dirs` are the directories that hold `.po` files, so a
-    translation file beside them is read as one (`is_locale_path`)."""
+    translation file beside them is read as one (`is_locale_path`). `mask` for a caller that
+    hides values rather than reports them (an excerpt, a model's prompt): a value the generic
+    rule reads as text in a mapping entry is returned too, since masking errs on the side of
+    hiding (UNVAR-243)."""
     matches: list[SecretMatch] = []
     lines = text.split("\n")
     locale = is_locale_path(path, po_dirs)
@@ -1960,7 +1967,7 @@ def scan_text(path: str, text: str, commit: str | None = None, *,
         seen: set[str] = set()
         doc = partial(docs.spans, lineno - 1) if docs else None
         for rule in RULES:
-            found = _match_line(rule, path, lineno, line, commit, locale, doc)
+            found = _match_line(rule, path, lineno, line, commit, locale, doc, mask=mask)
             if rule.name == "private_key" and found:
                 inline = _pem_inline_body(line, found[0].raw)
                 body = inline or (lines[lineno].strip() if lineno < len(lines) else "")

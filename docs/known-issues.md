@@ -33,19 +33,22 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   and an env default that starts with `/` or holds `://`, read as a path or URL. A rule list
   with a capitalised rule name (`Required|String|Min:8`) and a short label ending in
   punctuation (`'password' => 'Incorrect!'`) are still reported. Since UNVAR-243 the generic
-  rule (`=` or `:`) reads `SECRET_KEY` too and, in a mapping entry (the key followed by `:`,
-  or quoted), skips a message in a script written without spaces, a name with a letter
-  outside ASCII (`"password": "Contraseña"`) and a rule list with a `|` (`password:
+  rule reads `SECRET_KEY` too and, in a mapping entry (the key followed by `:`, or quoted),
+  skips a message in a script written without spaces, a name with a letter outside ASCII
+  (`"password": "Contraseña"`) and a rule list with a `|` (`password:
   'required|string|min:8'`), but still reports an ASCII word (`"password": "Passwort"`,
   `password: 'required'`), a single rule with no `|` (`password: 'unique:users'`, shaped
   like `admin:Xy9...`) and an unquoted rule list in a YAML file (`password:
   required|string|min:8`, the config rule's). It still misses a key read by subscript
-  (`app.config["SECRET_KEY"] = "..."`) and `SECRET_KEY_BASE = "..."`. The other way, an
-  all-letters password with a letter outside ASCII (`"Geheimnisäpfel"`), one of lower-case
-  words joined by `|` (`password: "abc|defgh"`) and one with a CJK, Thai or fullwidth
-  character in it are now missed in a mapping entry as well; a plain `password = "..."`
-  assignment still reports them, and a translated message after a plain `=` is still
-  reported. On a reported line, the type after a secret-named key is masked as a value
+  (`app.config["SECRET_KEY"] = "..."`) and `SECRET_KEY_BASE = "..."`. The other way, in a
+  mapping entry it now also misses an all-letters password with a letter outside ASCII
+  (`"Geheimnisäpfel"`), one with a CJK, Thai or fullwidth character (`"密码abc123!"`), and
+  any value the rule-list check reads: one that starts with a lower-case word, holds a `|`,
+  and whose every `|` segment is a lower-case word optionally followed by `:` and anything
+  (`"hunter|two:Zx9!"`, `"abc|def:XYZ99!"`, `"sk|live|abcdefgh"`). A plain `password =
+  "..."` assignment still reports them, and a translated message after a plain `=` is still
+  reported. A value skipped this way is still masked in another scanner's excerpt and before
+  a model call. On a reported line, the type after a secret-named key is masked as a value
   (`password: …[redacted] = "…[redacted 19 chars]"`), since the excerpt masker reads the
   first word after `key:` as its value.
 - [UNVAR-233] `run --no-model` on a tool that already had its model review re-renders its
