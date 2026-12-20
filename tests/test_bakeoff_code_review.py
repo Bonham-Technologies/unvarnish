@@ -11,6 +11,7 @@ import datetime
 import importlib.util
 import json
 import re
+import secrets
 import socket
 import sys
 from pathlib import Path
@@ -323,13 +324,13 @@ def test_the_grader_labels_a_judgment_case(tmp_path: Path):
 # --- 7. keys, appends and refusals ----------------------------------------------------------
 def test_no_key_value_reaches_the_work_or_the_results(tmp_path: Path, no_network,
                                                       monkeypatch):
-    secret = "bakeoff-test-key-7f3a9c"
-    monkeypatch.setenv("BAKEOFF_TEST_KEY", secret)
+    planted = f"bakeoff-{secrets.token_hex(12)}"  # made at run time: no literal to scan
+    monkeypatch.setenv("BAKEOFF_TEST_KEY", planted)
     assert bench.main(_stub_args(tmp_path, "--key-env", "BAKEOFF_TEST_KEY",
                                  "--keep-work")) == 0
     files = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert files
-    assert not [p for p in files if secret in p.read_text(encoding="utf-8", errors="replace")]
+    assert not [p for p in files if planted in p.read_text(encoding="utf-8", errors="replace")]
     [config] = (tmp_path / "work").rglob("engagement.yaml")
     assert "api_key_env: BAKEOFF_TEST_KEY" in config.read_text(encoding="utf-8")
 
@@ -401,3 +402,36 @@ def test_candidates_file_runs_each_candidate(tmp_path: Path, no_network):
     _, rows = _rows(tmp_path / "out")
     assert [(r["model"], r["reasoning_effort"]) for r in rows] == [("stub/a", "medium"),
                                                                     ("stub/b", "low")]
+
+
+def test_a_missing_key_anywhere_in_the_candidates_is_refused_before_any_run(
+        tmp_path: Path, capsys, monkeypatch, no_network):
+    # The stub would run first and write its row; a later candidate's missing key must stop
+    # the whole invocation before then, so no run is paid for and then left half done.
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    file = tmp_path / "candidates.json"
+    file.write_text(json.dumps([{"backend": "stub", "model": "stub/a"},
+                                {"backend": "anthropic", "model": "claude-x"}]),
+                    encoding="utf-8")
+    assert bench.main(["--candidates", str(file), "--runs", "1", "--work",
+                       str(tmp_path / "work"), "--out", str(tmp_path / "out")]) == 2
+    assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_grader_without_its_key_is_refused(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.delenv("BAKEOFF_GRADER_KEY", raising=False)
+    args = _stub_args(tmp_path, "--grader-backend", "openai", "--grader-model", "openai/gpt-x",
+                      "--grader-key-env", "BAKEOFF_GRADER_KEY")
+    assert bench.main(args) == 2
+    assert "BAKEOFF_GRADER_KEY" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_candidate_named_twice_is_refused(tmp_path: Path, capsys):
+    file = tmp_path / "candidates.json"
+    file.write_text(json.dumps([{"backend": "stub", "model": "stub/a"},
+                                {"backend": "stub", "model": "stub/a"}]), encoding="utf-8")
+    assert bench.main(["--candidates", str(file), "--out", str(tmp_path / "out")]) == 2
+    assert "twice" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()

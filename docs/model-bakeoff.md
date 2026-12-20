@@ -130,6 +130,8 @@ uv run python bench/code-review/run.py --backend openai --model <lab>/<model> \
 - `--candidates FILE` runs a list of candidates, each a JSON object with the same keys
   (`backend`, `model`, `effort`, `pin_provider`, `price_in`, `price_out`, ...); the manifest's
   `run_command` uses `bench/code-review/candidates.json`, written by the thread that runs it.
+  Every candidate's key, and the grader's, is checked before the first run, and a model
+  named twice at one effort is refused.
 
 Spend follows the methodology: a bake-off is run from a thread only, never a scheduled role,
 on the bake-off key with its own cap, and a rerun or an added model needs the owner's

@@ -806,6 +806,7 @@ def _main(args: argparse.Namespace) -> int:
     existing = read_rows(rows_file)
     if existing and not args.append:
         raise UsageError(f"{rows_file} has rows; pass --append to add to it")
+    seen: set[tuple[str, str]] = set()
     for c in cands:
         same = [r for r in existing if (r["model"], r["reasoning_effort"], r["suite_version"],
                                         r["date"]) == (c.model, effort_label(c),
@@ -813,19 +814,26 @@ def _main(args: argparse.Namespace) -> int:
         if same:
             raise UsageError(f"{rows_file} already has a row for {c.model} at "
                              f"{effort_label(c)}, suite version {SUITE_VERSION}, {date}")
-    grader = build_grader(args)
+        if (c.model, effort_label(c)) in seen:
+            raise UsageError(f"{c.model} at {effort_label(c)} is named twice")
+        seen.add((c.model, effort_label(c)))
+    # Every backend, the grader's included, is built (and its key checked) before any run,
+    # so a later candidate's missing key never stops an invocation that has already spent.
+    try:
+        grader = build_grader(args)
+        backends = []
+        for c in cands:
+            cfg = backend_config(c)
+            backends.append((c, cfg, make_backend(c, cfg)))
+    except BackendConfigError as exc:
+        raise UsageError(str(exc)) from exc
     if grader is not None:
         for c in cands:
             if grader[1] == c.lab:
                 raise UsageError(f"the grader {args.grader_model} is from {c.lab}, the lab of "
                                  f"{c.model}: a grader never grades its own lab")
     worst = 0
-    for c in cands:
-        cfg = backend_config(c)
-        try:
-            backend = make_backend(c, cfg)
-        except BackendConfigError as exc:
-            raise UsageError(str(exc)) from exc
+    for c, cfg, backend in backends:
         budget = BudgetTracker(c.max_tokens)
         runs: list[dict] = []
         for n in range(1, c.runs + 1):
