@@ -5232,3 +5232,55 @@ buried.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-20.2, so stored scans rerun once
   (deterministic, no model calls); a tool with a quoted `SECRET_KEY` gains a finding, and
   one with a rule list or translated message in a mapping entry loses one.
+
+## The code-review bake-off suite (UNVAR-206)
+
+- **One headline row per model, the other metrics in its notes.** The shared ledger is one
+  row per model, per test, per role, so the score is the seeded findings recalled over all
+  runs and false findings, evidence accuracy, verify agreement, structured-output failures
+  and the per-run recall go in `notes` in a fixed order, and in full in the JSON beside
+  `rows.csv`. *Cost if wrong:* a ranking on a secondary metric parses notes; the JSON holds
+  each number as a field for that.
+- **The score counts automatic matches only.** A finding matches a key entry by file (and
+  cell), lines within 5, and the entry's category or pattern; anything the key can neither
+  match nor rule out goes to a grader from another lab under a rubric committed before any
+  run. The grader's `seeded:<id>` labels are reported beside the score, never in it or the
+  quality floor. *Cost if wrong:* a model that words a seeded finding unusually and cites
+  it far from its lines scores low; the notes and the JSON show the grader's view.
+- **A match must name one place: narrow evidence, one entry per piece.** A piece of
+  evidence matches a key entry only when its span is at most 5 lines wider than the key's
+  place, and each piece recalls at most one entry (greedy, nearest first); a folded finding
+  recalls at most one entry per piece. A finding that recalls nothing and spans a decoy is
+  false at any width, and a recalled or duplicate finding that also cites a decoy counts as
+  one false finding. A piece within 2 lines of a decoy and nearer to it than to a seeded
+  place is no candidate for that place (a tie goes to the seeded entry): two decoys sit 3
+  lines from a seeded `also` place, so a finding citing exactly the decoy once recalled the
+  seeded entry. QC found one finding citing all of `app.py` recalling two seeded entries, and all
+  four with wording that hit each pattern. *Cost if wrong:* a model that cites a whole
+  function for a one-line flaw (the receipt download spans 8 lines, the bound allows 6) is
+  not credited and its finding goes to the grader, whose labels never reach the score, so
+  recall reads low; the per-finding JSON keeps the evidence, and the bound is one constant
+  (`WIDTH_SLACK` in `run.py`), changed only with a new suite version.
+- **A false finding needs no grader when it is obvious.** A finding within 2 lines of a
+  decoy, or near no key entry and hitting no key pattern in its files, is false. That counts
+  a real problem the key does not list as false. *Cost if wrong:* thorough models lose a
+  little against terse ones; the fixtures are kept small and otherwise clean so this is
+  rare, and the per-finding JSON lets a reader check.
+- **A failed or capped run keeps its row.** `score` blank, `score_max` filled, `cost_usd`
+  what was spent, `cost_per_unit` and `unit` blank, `notes` starting `failed:` or `capped:`,
+  and the counts after it labelled partial, as the methodology's "never dropped" rule asks.
+  *Cost if wrong:* the shared ledger's test rejects a blank score today
+  (docs/known-issues.md), so those rows wait outside it.
+- **Scan and render are not run.** The suite scores model findings, so no scanner binary is
+  needed and no prose call is paid. *Cost if wrong:* the verify phase's view of a finding no
+  longer has scanner masks; the fixtures hold no secrets, so nothing is masked anyway.
+- **Cost is list price times real tokens.** The ledger's earlier rows are what OpenRouter
+  charged; the harness reads the engagement's own cost ledger and multiplies by the prices
+  given on the command line, which every row's notes state. *Cost if wrong:* a route with
+  discounts or a different tokenizer charge differs a little from the row (known issue).
+- **The fixtures are Apache-2.0 and stay out of reach of the repository's scanners.** They
+  are the repository's own licence; the Python app imports an intranet web wrapper rather
+  than Flask, so no scanner models its request as a remote source, the template key is an
+  obvious `<...>` placeholder, and ruff skips `bench/code-review/tools`. *Cost if wrong:* a
+  code scanner that learns the pattern raises an alert on a fixture; the fixture changes, no
+  scanner setting does.

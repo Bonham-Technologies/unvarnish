@@ -436,3 +436,10 @@ def test_sdist_holds_the_published_docs_sources(tmp_path: Path):
         names = {n.split("/", 1)[1] for n in tar.getnames() if "/" in n}
     for source in _docs_sources():
         assert source in names, f"the sdist lacks {source}"
+    # The code-review bake-off ships whole, so a release can rerun it (UNVAR-206).
+    bench = ROOT / "bench" / "code-review"
+    for path in bench.rglob("*"):
+        parts = path.relative_to(bench).parts
+        if path.is_file() and parts[0] != "results" and "__pycache__" not in parts:
+            rel = path.relative_to(ROOT).as_posix()
+            assert rel in names, f"the sdist lacks {rel}"
