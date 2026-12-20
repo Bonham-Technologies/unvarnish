@@ -5131,3 +5131,156 @@ buried.
   log without the end mark (hand-built in tests) is still read record by record.
 - **Reruns.** `GIT_STATS_VERSION` is `review.1` and `SCANNER_TEXT_VERSION` is 2026-12-19.3, so
   stored git stats and scans rerun once (deterministic, no model calls).
+
+## A clone in a macro workbook is cited by module, across modules (UNVAR-240)
+
+- **One location system.** The duplication scanner reads a workbook's view, so its places are
+  view lines. Its evidence used to be mapped to a module only later by the scan phase, which
+  stops a range at its first module's last line, while the summary cited the view lines
+  themselves (`Letter.docm:1-12`), which no reader can find in the VBA editor. The scanner
+  now places workbook evidence itself with `Workbook.spans`, which splits view lines into
+  each module's range, and the summary and the evidence both use it.
+- **A clone that runs on past its module.** The evidence row cites the first module's range,
+  as before (so a finding id keyed on it is unchanged), and its note names the rest:
+  "12 lines: these 9 and ThisWorkbook, lines 1-3". The summary cites the place as
+  `Letter.docm, Module1, lines 1-9, and ThisWorkbook, lines 1-3`. The stated line count is
+  the sum of the ranges shown, since the view has no lines between modules. *Cost if wrong:*
+  a clone across several modules gets a long summary location; one row per module would
+  instead have changed how many places a group shows and the `max_evidence` cap.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-20.1, so stored scans rerun once
+  (deterministic, no model calls).
+
+## `add --from-dir` guards: git data outside the folder, reruns by origin (UNVAR-242)
+
+- **A child whose git data lies outside the folder given is skipped.** Its `.git` (a file,
+  a link or a directory) must resolve, symlinks followed, inside the child itself, inside a
+  sibling's `.git` (a worktree of a sibling repository) or inside the folder's own `.git` (a
+  submodule, the folder being the superproject). The git and common directory are the ones
+  git itself reports, as the copy asks it; `objects/info/alternates` (chained, up to git's 5)
+  and every symlink inside those directories are checked the same way. A `.git` file or link
+  that plainly points out is refused before git reads anything there. The skip line says
+  "its .git points outside the folder given"; one whose `.git` git cannot read, or whose
+  `.git` directory git passes over for a parent's, says "its .git cannot be read as a git
+  directory". The check holds with `--link` too, since the git phase would read that
+  history in place. `add NAME --repo PATH` is unchanged: there the consultant names the
+  repository. *Cost if wrong:* a worktree of a repository kept elsewhere, or a submodule
+  checkout copied out of its superproject, is skipped; the consultant adds it with `--repo`.
+  A C-quoted alternates line is refused rather than unquoted.
+- **A partial clone is skipped too.** A promisor remote (`extensions.partialClone` or any
+  `remote.*.promisor`, in the repository's config or a file it includes under any condition,
+  since an `includeIf gitdir:` can hold only in the copy) makes git fetch each object the
+  repository lacks from that remote, by any local path or a URL the consultant's credentials
+  open, the first time a later phase reads it. The skip line says "its .git fetches missing
+  objects from a remote (a partial clone)". *Cost if wrong:* a real partial clone of the
+  client's own repository is skipped; the consultant adds it with `--repo`.
+- **A rerun knows a folder by its recorded origin first.** A copied tool records the folder
+  name it came from (`origin`, no path, as before), a linked one its resolved path; a child
+  that matches one is skipped as "already registered as NAME" before its tool name is made,
+  so `A` (failed to copy) and `a` (added as `a-2`) rerun as `A` added as `a` and `a` skipped.
+  The tool-name match stays behind it. *Cost if wrong:* a different folder with the same
+  name as one copied earlier under another tool name is skipped; the line names that tool.
+- **`compare --no-model` warns before it drops what a model wrote.** When `comparison.json`
+  records a model or a consolidation proposal, it says, as `run --no-model` does, that the
+  grouping, proposal and prose are dropped until a plain `compare` restores them from the
+  response cache. *Cost if wrong:* none known.
+
+## The generic credential rule reads `SECRET_KEY` and skips text (UNVAR-243)
+
+- **`SECRET_KEY` is a key word of every assignment rule.** The generic rule (`password =
+  "..."`, `"api_key": "..."`) left out `secret_key`, so Django's default `SECRET_KEY =
+  "..."` line was not read, while the typed, env-fallback and unquoted rules read it. The
+  key words are now one list (`_CONFIG_KEYS`) for all of them. `secret` alone still needs a
+  word end after it, so `SECRET_KEY_BASE` is still not read. Django's
+  `get_random_secret_key()` call is not a quoted value, and placeholders (`changeme`,
+  `<your-secret-key>`, `${SECRET_KEY}`) stay silent as for every key. *Cost if wrong:* a
+  non-secret setting named `secret_key` with a quoted 8-character value is reported.
+- **The typed rule's checks hold in a mapping entry, and only where an ASCII word is not a
+  password too.** UNVAR-235 left the generic rule reporting rule lists and translated
+  messages. In a mapping entry (the key followed by `:`, or quoted: `"password": "..."`,
+  `password: '...'`, `"password" = "...";` in an Apple `.strings` file), where rule lists
+  and translations sit, it now skips a value holding a Thai, kana, CJK, Hangul or fullwidth
+  character (`UNSPACED_SCRIPT_RE`), a name (`NAME_VALUE_RE`: letters with `_`, `.`, `:` or
+  `-` and no digit) that holds a letter outside ASCII (`Contraseña`, `jeton_d_accès`), and a
+  validation rule list (`VALIDATION_RULE_RE`) with a `|` (`required|string|min:8`). Not the
+  name check for an ASCII word: a letters-only value is a weak real password as often as a
+  label (`password = "mysecretpassword"`, `secret =
+  'fixture-bypass-must-not-print'`, both pinned as reported), and not a single `name:value`
+  pair with no `|`, which is how a `user:password` reads (`token = "admin:Xy9..."`). The
+  unquoted config rule is unchanged, so its tests pinning `password: Zurücksetzen` in an
+  ordinary config file still hold. A plain `key = "..."` assignment in code (`password =
+  "..."`, `secret_key="..."` as an argument, `$password = "..."`) is the value itself, so
+  these checks do not apply there and a password with a `|`, a letter outside ASCII or a CJK
+  character is still reported. *Cost if wrong:* in a mapping entry, an all-letters password
+  with a letter outside ASCII (`"Geheimnisäpfel"`), one with a CJK, Thai or fullwidth
+  character (`"密码abc123!"`), and any value the rule-list check reads are not reported: one
+  that starts with a lower-case word, holds a `|`, and whose every `|` segment is a
+  lower-case word optionally followed by `:` and anything (`"hunter|two:Zx9!"`,
+  `"abc|def:XYZ99!"`, `"sk|live|abcdefgh"`); a translated message assigned with a plain `=`
+  is still reported, and so is an ASCII label in a lang file outside a locale folder
+  (`"password": "Passwort"`).
+- **A value skipped as text is still masked.** The checks decide only what is reported.
+  Masking errs on the side of hiding: `redact_text` (another scanner's excerpt, a model's
+  output) and the model-prompt masker (`secret_mask`) call `scan_text(..., mask=True)`, which
+  returns those values too, so a real password the rule misreads as text never reaches an
+  excerpt or a prompt. An n8n parameter's text masks them the same way but does not record
+  them as a workflow secret, so the n8n scanner raises no finding for them either. *Cost if
+  wrong:* a rule list or translated label in a mapping entry is masked in excerpts and
+  prompts, as it was before UNVAR-243.
+- **Linear.** The key word is bounded and the value checks are possessive runs over the
+  value the generic pattern already matched; tests measure growth from n to 4n on 100 KB
+  lines and values.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-20.2, so stored scans rerun once
+  (deterministic, no model calls); a tool with a quoted `SECRET_KEY` gains a finding, and
+  one with a rule list or translated message in a mapping entry loses one.
+
+## The code-review bake-off suite (UNVAR-206)
+
+- **One headline row per model, the other metrics in its notes.** The shared ledger is one
+  row per model, per test, per role, so the score is the seeded findings recalled over all
+  runs and false findings, evidence accuracy, verify agreement, structured-output failures
+  and the per-run recall go in `notes` in a fixed order, and in full in the JSON beside
+  `rows.csv`. *Cost if wrong:* a ranking on a secondary metric parses notes; the JSON holds
+  each number as a field for that.
+- **The score counts automatic matches only.** A finding matches a key entry by file (and
+  cell), lines within 5, and the entry's category or pattern; anything the key can neither
+  match nor rule out goes to a grader from another lab under a rubric committed before any
+  run. The grader's `seeded:<id>` labels are reported beside the score, never in it or the
+  quality floor. *Cost if wrong:* a model that words a seeded finding unusually and cites
+  it far from its lines scores low; the notes and the JSON show the grader's view.
+- **A match must name one place: narrow evidence, one entry per piece.** A piece of
+  evidence matches a key entry only when its span is at most 5 lines wider than the key's
+  place, and each piece recalls at most one entry (greedy, nearest first); a folded finding
+  recalls at most one entry per piece. A finding that recalls nothing and spans a decoy is
+  false at any width, and a recalled or duplicate finding that also cites a decoy counts as
+  one false finding. A piece within 2 lines of a decoy and nearer to it than to a seeded
+  place is no candidate for that place (a tie goes to the seeded entry): two decoys sit 3
+  lines from a seeded `also` place, so a finding citing exactly the decoy once recalled the
+  seeded entry. QC found one finding citing all of `app.py` recalling two seeded entries, and all
+  four with wording that hit each pattern. *Cost if wrong:* a model that cites a whole
+  function for a one-line flaw (the receipt download spans 8 lines, the bound allows 6) is
+  not credited and its finding goes to the grader, whose labels never reach the score, so
+  recall reads low; the per-finding JSON keeps the evidence, and the bound is one constant
+  (`WIDTH_SLACK` in `run.py`), changed only with a new suite version.
+- **A false finding needs no grader when it is obvious.** A finding within 2 lines of a
+  decoy, or near no key entry and hitting no key pattern in its files, is false. That counts
+  a real problem the key does not list as false. *Cost if wrong:* thorough models lose a
+  little against terse ones; the fixtures are kept small and otherwise clean so this is
+  rare, and the per-finding JSON lets a reader check.
+- **A failed or capped run keeps its row.** `score` blank, `score_max` filled, `cost_usd`
+  what was spent, `cost_per_unit` and `unit` blank, `notes` starting `failed:` or `capped:`,
+  and the counts after it labelled partial, as the methodology's "never dropped" rule asks.
+  *Cost if wrong:* the shared ledger's test rejects a blank score today
+  (docs/known-issues.md), so those rows wait outside it.
+- **Scan and render are not run.** The suite scores model findings, so no scanner binary is
+  needed and no prose call is paid. *Cost if wrong:* the verify phase's view of a finding no
+  longer has scanner masks; the fixtures hold no secrets, so nothing is masked anyway.
+- **Cost is list price times real tokens.** The ledger's earlier rows are what OpenRouter
+  charged; the harness reads the engagement's own cost ledger and multiplies by the prices
+  given on the command line, which every row's notes state. *Cost if wrong:* a route with
+  discounts or a different tokenizer charge differs a little from the row (known issue).
+- **The fixtures are Apache-2.0 and stay out of reach of the repository's scanners.** They
+  are the repository's own licence; the Python app imports an intranet web wrapper rather
+  than Flask, so no scanner models its request as a remote source, the template key is an
+  obvious `<...>` placeholder, and ruff skips `bench/code-review/tools`. *Cost if wrong:* a
+  code scanner that learns the pattern raises an alert on a fixture; the fixture changes, no
+  scanner setting does.

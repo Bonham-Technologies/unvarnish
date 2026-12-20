@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -15,7 +16,13 @@ from unvarnish.analysis.languages import is_dependency_or_build_dir
 from unvarnish.config import ConfigError, read_yaml, validation_problems
 from unvarnish.engagement import TOOL_NAME_MAX, TOOL_NAME_RE, Engagement, ToolPaths, tool_name_from
 from unvarnish.schemas.tool import OriginKind, ToolMeta
-from unvarnish.util.gitcmd import GitError, UntrustedRepoError, git, is_git_repo
+from unvarnish.util.gitcmd import (
+    GitError,
+    UntrustedRepoError,
+    git,
+    is_git_repo,
+    repo_config_entries,
+)
 
 
 class IngestError(Exception):
@@ -73,17 +80,138 @@ def _free_name(base: str, taken: set[str]) -> str:
         n += 1
 
 
+GIT_DIR_OUTSIDE = "its .git points outside the folder given; add it by name if meant"
+GIT_DIR_UNREADABLE = "its .git cannot be read as a git directory"
+GIT_LAZY_FETCH = ("its .git fetches missing objects from a remote (a partial clone); add it by "
+                  "name if meant")
+_PROMISOR_KEY = re.compile(r"extensions\.partialclone|remote\..*\.promisor", re.DOTALL)
+MAX_ALTERNATES = 5  # git's own limit on how deep alternates chain
+
+
+def _git_dir_escape(child: Path, src_real: Path) -> str | None:
+    """Why `add --from-dir` must not take `child`'s git data (UNVAR-242), or None when it is
+    all inside what the consultant was handed: in the child itself, in a sibling's `.git` (a
+    worktree of a sibling repository) or in the folder's own `.git` (a submodule, the folder
+    being the superproject). `--repo` makes no such check: there the consultant names the
+    repository.
+
+    A `.git` file or link names any git directory on the machine (another client's
+    repository), and a git directory can borrow from others through `commondir`,
+    `objects/info/alternates` or a symlink inside it, so each is resolved, symlinks followed,
+    and checked. Git itself says which git and common directory it uses, as the copy asks it;
+    an obviously outside `.git` file or link is refused before git reads anything there. A
+    promisor remote in the repository's config (included files too, under any condition)
+    would fetch what it lacks from anywhere, so it refuses the child as well. Any answer that
+    can't be checked refuses the child."""
+    dot = child / ".git"
+    if not os.path.lexists(dot):
+        return None
+    child_real = child.resolve()
+
+    def inside(path: Path) -> bool:
+        real = path.resolve()
+        if real.is_relative_to(child_real):
+            return True
+        if not real.is_relative_to(src_real):
+            return False
+        parts = real.relative_to(src_real).parts
+        return parts[:1] == (".git",) or parts[1:2] == (".git",)
+
+    if dot.is_symlink() and not inside(dot):
+        return GIT_DIR_OUTSIDE
+    if dot.is_file() and not dot.is_symlink():
+        try:
+            text = dot.read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:
+            return GIT_DIR_UNREADABLE
+        if not text.startswith("gitdir: "):
+            return GIT_DIR_UNREADABLE
+        if not inside(child_real / text[len("gitdir: "):].rstrip("\r\n")):
+            return GIT_DIR_OUTSIDE
+    try:
+        out = git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+                  cwd=child).splitlines()
+        git_dir, common_dir = Path(out[0]), Path(out[1])
+    except (GitError, IndexError):  # UntrustedRepoError included
+        return GIT_DIR_UNREADABLE
+    # a `.git` directory git does not take as one sends it up to the parents' repositories
+    if dot.is_dir() and git_dir.resolve() != dot.resolve():
+        return GIT_DIR_UNREADABLE
+    if not (inside(git_dir) and inside(common_dir)):
+        return GIT_DIR_OUTSIDE
+    # a promisor remote (a partial clone) has git fetch each object it lacks from that remote
+    # the first time a later phase reads it: another repository's history, by any path or URL
+    try:
+        if any(_PROMISOR_KEY.fullmatch(key) for key, _ in repo_config_entries(child)):
+            return GIT_LAZY_FETCH
+    except UntrustedRepoError:
+        return GIT_DIR_UNREADABLE
+    pending, seen = [common_dir / "objects"], set[Path]()
+    while pending:
+        objects = pending.pop()
+        if not inside(objects):
+            return GIT_DIR_OUTSIDE
+        if objects.resolve() in seen:
+            continue
+        seen.add(objects.resolve())
+        if len(seen) > MAX_ALTERNATES + 1:
+            return GIT_DIR_UNREADABLE
+        alternates = objects / "info" / "alternates"
+        try:
+            lines = alternates.read_text(encoding="utf-8",
+                                         errors="surrogateescape").split("\n")
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return GIT_DIR_UNREADABLE
+        for line in lines:
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith('"'):  # C-quoted: not worth unquoting, refused instead
+                return GIT_DIR_UNREADABLE
+            pending.append(objects / line)  # an absolute line replaces the base
+    for top in {git_dir.resolve(), common_dir.resolve()}:
+        for folder, dirs, files in os.walk(top):  # symlinks are listed, not followed
+            for entry in (*dirs, *files):
+                path = Path(folder, entry)
+                if path.is_symlink() and not inside(path):
+                    return GIT_DIR_OUTSIDE
+    return None
+
+
+def registered_origins(eng: Engagement) -> dict[str, str]:
+    """Each registered tool by what it records of where it came from (UNVAR-242): a copied
+    local folder by its folder name (the recorded origin, which keeps no path), a linked one by
+    its resolved path. A URL origin, or a tool whose tool.yaml can't be read, is left out."""
+    origins: dict[str, str] = {}
+    for name in eng.tool_names():
+        try:
+            meta = load_tool_meta(eng.tool_paths(name))
+        except (IngestError, ConfigError, OSError):
+            continue
+        if meta.origin_kind == "link" and meta.source_path:
+            origins.setdefault(str(resolve_source_root(eng, meta).resolve()), name)
+        elif meta.origin_kind != "link" and not _is_url(meta.origin):
+            origins.setdefault(meta.origin, name)
+    return origins
+
+
 def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *,
-                  link: bool = False) -> list[FolderPlan]:
+                  link: bool = False, origins: Mapping[str, str] | None = None
+                  ) -> list[FolderPlan]:
     """One plan per entry of `src`, in name order. A folder whose `.git` exists (a directory,
     or a file: a linked worktree or a submodule) is added like `--repo`, any other folder like
     `--files`, and every one like `--link` when `link` is set. Skipped: hidden entries,
-    symlinks, plain files, a folder that is or holds the engagement, one whose name leaves no
-    tool name, and one whose tool name is already registered (so a rerun adds only what is
-    new). Two folders that come to the same name: the later one gets `-2`, `-3` ..."""
+    symlinks, plain files, a folder that is or holds the engagement, one already registered
+    (its folder name or linked path among `origins`, from registered_origins), one whose name
+    leaves no tool name, one whose tool name is already registered (so a rerun adds only what
+    is new), and one whose git data lies outside `src` (_git_dir_escape). Two folders that
+    come to the same name: the later one gets `-2`, `-3` ..."""
     registered = set(registered)
+    origins = origins or {}
     taken: set[str] = set()
     eng_root = engagement_root.resolve()
+    src_real = src.resolve()
     plans: list[FolderPlan] = []
     for child in sorted(src.iterdir(), key=lambda p: p.name):
         if child.name.startswith("."):
@@ -101,6 +229,11 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
         if resolved == eng_root or eng_root.is_relative_to(resolved):
             plans.append(FolderPlan(child, skip="holds this engagement"))
             continue
+        known = origins.get(child.name) or origins.get(str(resolved))
+        if known is not None:
+            note = "" if known == child.name else f" as {known}"
+            plans.append(FolderPlan(child, skip=f"already registered{note}"))
+            continue
         name = tool_name_from(child.name)
         if name is None:
             plans.append(FolderPlan(child, skip="no usable tool name"))
@@ -108,6 +241,13 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
         if name in registered:
             note = "" if name == child.name else f" as {name}"
             plans.append(FolderPlan(child, skip=f"already registered{note}"))
+            continue
+        try:
+            outside = _git_dir_escape(child, src_real)
+        except (OSError, ValueError):  # a NUL in a path it names, a folder it can't list
+            outside = GIT_DIR_UNREADABLE
+        if outside is not None:
+            plans.append(FolderPlan(child, skip=outside))
             continue
         renamed = None if name == child.name else "to fit the tool-name rule"
         if name in taken:

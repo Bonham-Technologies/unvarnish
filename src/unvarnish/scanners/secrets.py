@@ -209,6 +209,32 @@ def _plausible_typed_value(raw: str) -> bool:
     return not (("|" in raw or ":" in raw) and VALIDATION_RULE_RE.fullmatch(raw) is not None)
 
 
+def _reads_as_text(raw: str) -> bool:
+    """The typed rule's checks where they hold in a mapping entry too (UNVAR-243): a
+    message in a script written without spaces, a name with a letter outside ASCII (a
+    translated label such as `Contraseña`), or a validation rule list with a `|`
+    (`required|string|min:8`). An ASCII word (`mysecretpassword`) is as likely a weak real
+    password as a name, and one `name:value` pair (`admin:Xy9...`) a user and password, so
+    both are still values there."""
+    if UNSPACED_SCRIPT_RE.search(raw) is not None:
+        return True
+    if not raw.isascii() and NAME_VALUE_RE.fullmatch(raw) is not None:
+        return True
+    return "|" in raw and VALIDATION_RULE_RE.fullmatch(raw) is not None
+
+
+def _mapped_text(m: re.Match[str]) -> bool:
+    """A generic match (group 2 its value) that is a mapping entry holding text, not a value
+    (UNVAR-243): the key is followed by `:` or quoted (`"password": "..."`, `password:
+    '...'`, `"password" = "...";` in an Apple `.strings` file), where rule lists and
+    translations sit, and the value reads as text (`_reads_as_text`). A plain `key = "..."`
+    assignment in code is the value itself, so a password with a `|`, a letter outside ASCII
+    or a CJK character is still reported there."""
+    head = m.string[m.start():m.start(2) - 1].rstrip()  # the key, its separator
+    mapping = head.endswith(":") or head[:-1].rstrip().endswith(("'", '"'))
+    return mapping and _reads_as_text(m.group(2))
+
+
 def _plausible_env_default(raw: str) -> bool:
     """An env fallback (UNVAR-235), as a typed value, that is not a path or a URL: a default
     such as `/var/run/secrets/.../token` names where the secret is read from. A URL with a
@@ -834,14 +860,18 @@ class SecretRule:
     keep_prefix: bool = False  # show the first 4 chars (safe only for well-known key prefixes)
     validate: Callable[[str], bool] | None = None
     applies: Callable[[str], bool] | None = None  # the paths the rule reads; None for all
+    # A match whose value is text in its place, not a credential (UNVAR-243); None for none.
+    # Not reported, but still masked: `scan_text(..., mask=True)` returns it.
+    is_text: Callable[[re.Match[str]], bool] | None = None
 
 
-_GENERIC_KEYS = (
+# The key words every assignment rule reads, `SECRET_KEY` (Django, MinIO's `secretKey`)
+# included: the generic rule left it out until UNVAR-243. `secret` alone needs a word end
+# after it, so `secret[_-]?key` is tried next.
+_CONFIG_KEYS = (
     r"api[_-]?key|secret|password|passwd|pwd|auth[_-]?token|access[_-]?token|token"
-    r"|access[_-]?key"
+    r"|access[_-]?key|secret[_-]?key"
 )
-# Unquoted values also take `SECRET_KEY` (Django, MinIO's `secretKey`) as secret-named.
-_CONFIG_KEYS = _GENERIC_KEYS + r"|secret[_-]?key"
 _DB_SCHEMES = r"postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|mssql"
 # One character of a quoted value with no whitespace, by its opening quote (UNVAR-155): any
 # character but that quote, whitespace or a backslash; a backslash and the character it
@@ -957,9 +987,9 @@ RULES: list[SecretRule] = [
     # possessive, so each character is read a bounded number of times.
     SecretRule(
         "generic_assignment",
-        re.compile(rf"(?i)(?:{_GENERIC_KEYS})\b['\"]?+\s*+[:=]\s*+{_QUOTED_VALUE}"),
+        re.compile(rf"(?i)(?:{_CONFIG_KEYS})\b['\"]?+\s*+[:=]\s*+{_QUOTED_VALUE}"),
         Severity.critical, "Hardcoded credential assignment", value_group=2,
-        validate=_plausible_generic_value,
+        validate=_plausible_generic_value, is_text=_mapped_text,
     ),
     # The same quoted value after a secret-named key written another way (UNVAR-235): a type
     # annotation (`password: Optional[str] = "..."`, `apiKey: string`, `API_KEY: &'static
@@ -1776,7 +1806,7 @@ def redact_text(text: str) -> str:
     included (UNVAR-198), and so is a run of key body lines with no header beside it
     (UNVAR-201)."""
     text = mask_userinfo(text)
-    matches = scan_text("", text)
+    matches = scan_text("", text, mask=True)
     masked = _MASK_MARKER.search(text) is not None
     bodies = BODY_HINT_RE.search(text) is not None
     if not matches and not masked and not bodies:
@@ -1860,8 +1890,11 @@ def _placeholder_url(rule: SecretRule, path: str, m: re.Match[str],
 
 def _match_line(
     rule: SecretRule, path: str, lineno: int | None, text: str, commit: str | None,
-    locale: bool = False, doc: Callable[[], Sequence[tuple[int, int]]] | None = None,
+    locale: bool = False, doc: Callable[[], Sequence[tuple[int, int]]] | None = None, *,
+    mask: bool = False,
 ) -> list[SecretMatch]:
+    """`mask` for a caller that hides values rather than reports them: a value a rule reads
+    as text in its place (`SecretRule.is_text`) is still returned, so it is masked."""
     out = []
     if rule.applies is not None and not rule.applies(path):
         return out
@@ -1876,7 +1909,7 @@ def _match_line(
         # `# KEY=sk_test_xxx` (UNVAR-172); a vendor-shaped key is read as in any other file
         if rule.name not in VENDOR_RULES and _env_template_placeholder(path, text, raw):
             continue
-        if _accepts(rule, raw):
+        if _accepts(rule, raw) and (mask or rule.is_text is None or not rule.is_text(m)):
             if rule.name in URL_RULES and _placeholder_userinfo(m, rule.value_group):
                 continue  # `user:pass@`, in any file (UNVAR-194)
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
@@ -1918,9 +1951,12 @@ def _new_values(found: list[SecretMatch], seen: set[str]) -> list[SecretMatch]:
 
 
 def scan_text(path: str, text: str, commit: str | None = None, *,
-              po_dirs: Collection[str] = ()) -> list[SecretMatch]:
+              po_dirs: Collection[str] = (), mask: bool = False) -> list[SecretMatch]:
     """Matches in a file's text. `po_dirs` are the directories that hold `.po` files, so a
-    translation file beside them is read as one (`is_locale_path`)."""
+    translation file beside them is read as one (`is_locale_path`). `mask` for a caller that
+    hides values rather than reports them (an excerpt, a model's prompt): a value the generic
+    rule reads as text in a mapping entry is returned too, since masking errs on the side of
+    hiding (UNVAR-243)."""
     matches: list[SecretMatch] = []
     lines = text.split("\n")
     locale = is_locale_path(path, po_dirs)
@@ -1931,7 +1967,7 @@ def scan_text(path: str, text: str, commit: str | None = None, *,
         seen: set[str] = set()
         doc = partial(docs.spans, lineno - 1) if docs else None
         for rule in RULES:
-            found = _match_line(rule, path, lineno, line, commit, locale, doc)
+            found = _match_line(rule, path, lineno, line, commit, locale, doc, mask=mask)
             if rule.name == "private_key" and found:
                 inline = _pem_inline_body(line, found[0].raw)
                 body = inline or (lines[lineno].strip() if lineno < len(lines) else "")

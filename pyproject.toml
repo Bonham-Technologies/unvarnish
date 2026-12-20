@@ -82,7 +82,10 @@ skip_covered = true
 line-length = 100
 target-version = "py313"
 src = ["src", "tests"]
-extend-exclude = [".claude"]  # vendored from bonham-ops; edit it there
+extend-exclude = [
+  ".claude",  # vendored from bonham-ops; edit it there
+  "bench/code-review/tools",  # the bake-off's fixture tools: written to hold findings (UNVAR-206)
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

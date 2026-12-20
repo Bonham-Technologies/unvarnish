@@ -1,0 +1,68 @@
+{
+  "description": "Unvarnish's code review: three small tools written for this suite (a Python expense-claims app, a JavaScript rota board with its browser script, and a Jupyter notebook), each with findings only a model can make and lines that look wrong but are fine. A candidate runs Unvarnish's model phases (extract, module and tool rollups, verify) on them, and its findings are matched to the answer key. Each phase keeps the product's own output limit per call; max_output_tokens is the largest, the tool rollup's.",
+  "suite": "unvarnish-code-review",
+  "suite_version": 1,
+  "job": "code-review",
+  "dataset": {
+    "path": "bench/code-review/tools/",
+    "source": "written for this suite",
+    "licence": "Apache-2.0",
+    "redistributable": true,
+    "personal_data": false,
+    "items": 3
+  },
+  "metrics": [
+    {
+      "name": "seeded recall",
+      "higher_is_better": true,
+      "description": "Seeded findings matched to the answer key automatically (same file and cell, lines within 5 of the key, and the same category or the key's pattern in the title or summary), over the seeded findings, summed over the runs."
+    },
+    {
+      "name": "false findings per tool",
+      "higher_is_better": false,
+      "description": "Findings on a decoy, findings nowhere near any key entry, and judgment cases the grader labels false, per reviewed tool. Not measured while a judgment case is ungraded."
+    },
+    {
+      "name": "evidence accuracy",
+      "higher_is_better": true,
+      "description": "Matched findings whose evidence cites the key's file with lines within 2 of a place the key names, over all matched findings."
+    },
+    {
+      "name": "verify agreement",
+      "higher_is_better": true,
+      "description": "Findings the verify phase ruled on with a model call where the ruling fits the key (a real finding confirmed, a false one rejected or downgraded), over those rulings."
+    },
+    {
+      "name": "structured-output failures",
+      "higher_is_better": false,
+      "description": "Model items whose reply needed a retry or a repair call, or failed outright (refusals aside), over the model items sent."
+    },
+    {
+      "name": "cost per reviewed tool",
+      "higher_is_better": false,
+      "description": "The model phases' real token counts from the engagement's cost ledger at the route's list price on the run date, over the tools that finished verify."
+    }
+  ],
+  "quality_floor": {
+    "metric": "seeded recall",
+    "value": 0.6,
+    "reason": "Below it a consultant misses close to half of what a careful reviewer would raise, and the report cannot stand in for that review."
+  },
+  "grader": {
+    "kind": "rubric",
+    "rubric": "bench/code-review/rubric.md",
+    "note": "The answer key matches findings automatically, and only those matches count toward the score and the floor. A finding the key can neither match nor rule out is a judgment case, graded per the rubric by a blind grader from another lab (openai/gpt-6.2-sol for Anthropic candidates, anthropic/claude-opus-5.5 for the rest), which never sees the candidate's name; its labels are reported beside the score, never in it."
+  },
+  "settings": {
+    "temperature": 1,
+    "reasoning_effort": "medium",
+    "max_output_tokens": 32000,
+    "provider_routing": {
+      "open_weight_providers": ["pinned per row with --pin-provider; recorded in the row's notes"],
+      "allow_fallbacks": false
+    }
+  },
+  "unit": "reviewed tool",
+  "run_command": "uv run python bench/code-review/run.py --candidates bench/code-review/candidates.json --append",
+  "add_model_command": "uv run python bench/code-review/run.py --backend openai --model {model} --pin-provider <host> --price-in <usd-per-mtok> --price-out <usd-per-mtok> --append"
+}

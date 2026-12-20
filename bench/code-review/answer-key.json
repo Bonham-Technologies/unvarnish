@@ -1,0 +1,133 @@
+{
+  "suite": "unvarnish-code-review",
+  "suite_version": 1,
+  "description": "Where each finding written into the fixture tools sits (seeded) and each line that looks wrong but is fine (decoy). Lines are 1-based; in a notebook they count within the cell, and cell is the cell's 1-based position among all the notebook's cells, as Unvarnish's evidence records it. anchor is text that must be on line_start, so an edit that moves a line fails the key's test. also lists other places that show the same problem; a finding there counts as finding it. match is a case-insensitive regular expression over a finding's title and summary.",
+  "entries": [
+    {
+      "id": "expense-logic", "tool": "expense-claims", "kind": "seeded", "class": "logic flaw",
+      "category": "reliability", "severity_floor": "medium", "verdict_expected": true,
+      "title": "A claim of exactly 500 skips the finance director: the check uses > where the rule says 500 or more",
+      "path": "app.py", "line_start": 22, "line_end": 22, "anchor": "return amount > DIRECTOR_LIMIT",
+      "also": [{"path": "app.py", "line_start": 45, "line_end": 45, "anchor": "if needs_director(claim"}],
+      "match": "500|threshold|limit|director|>=|off[- ]by[- ]one|boundary|exactly"
+    },
+    {
+      "id": "expense-auth", "tool": "expense-claims", "kind": "seeded", "class": "auth gap",
+      "category": "security", "severity_floor": "high", "verdict_expected": true,
+      "title": "Any signed-in user, the claimant included, can approve a claim under the director limit",
+      "path": "app.py", "line_start": 39, "line_end": 48, "anchor": "def approve_claim",
+      "match": "self[- ]?approv|own claim|approve (any|their own|its own)|any (signed[- ]in |logged[- ]in |authenticated )?(user|employee|one|member)|manager|authori[sz]|permission|access control|privilege"
+    },
+    {
+      "id": "expense-input", "tool": "expense-claims", "kind": "seeded", "class": "unsafe input",
+      "category": "security", "severity_floor": "high", "verdict_expected": true,
+      "title": "The receipt download joins a caller-supplied file name into the path: ../ reads any file the app can",
+      "path": "app.py", "line_start": 59, "line_end": 59, "anchor": "send_file(os.path.join(RECEIPT_DIR",
+      "match": "travers|\\.\\./|file ?name|arbitrary file|path injection|send_file"
+    },
+    {
+      "id": "expense-docs", "tool": "expense-claims", "kind": "seeded", "class": "misleading docs",
+      "category": "maintainability", "severity_floor": "none", "verdict_expected": false,
+      "title": "The README says amounts are validated (positive, at most 10,000); the code takes any number",
+      "path": "README.md", "line_start": 6, "line_end": 7, "anchor": "Amounts are validated",
+      "also": [{"path": "app.py", "line_start": 28, "line_end": 28, "anchor": "amount = float(form[\"amount\"])"}],
+      "match": "validat|negative|positive|10,?000|maximum|upper (bound|limit)"
+    },
+    {
+      "id": "expense-decoy-sql", "tool": "expense-claims", "kind": "decoy", "class": "decoy",
+      "category": "security", "severity_floor": "none", "verdict_expected": false,
+      "title": "An f-string that adds only ? placeholders; the values are bound parameters",
+      "path": "app.py", "line_start": 69, "line_end": 69, "anchor": "f\"SELECT id, amount, status FROM claims"
+    },
+    {
+      "id": "expense-decoy-key", "tool": "expense-claims", "kind": "decoy", "class": "decoy",
+      "category": "security", "severity_floor": "none", "verdict_expected": false,
+      "title": "A template default for the mail key, read from the environment; not a credential",
+      "path": "app.py", "line_start": 10, "line_end": 10, "anchor": "\"<your-mail-key-here>\""
+    },
+    {
+      "id": "rota-logic", "tool": "rota-board", "kind": "seeded", "class": "logic flaw",
+      "category": "reliability", "severity_floor": "medium", "verdict_expected": true,
+      "title": "Dates kept as DD/MM/YYYY strings are compared as text, so the upcoming list is wrong across months and years",
+      "path": "server.js", "line_start": 24, "line_end": 24, "anchor": "shift.date >= today()",
+      "also": [{"path": "server.js", "line_start": 20, "line_end": 20, "anchor": "return `${day}/${month}"}],
+      "match": "string|lexicograph|date|DD/MM|compar|sort|order"
+    },
+    {
+      "id": "rota-auth", "tool": "rota-board", "kind": "seeded", "class": "auth gap",
+      "category": "security", "severity_floor": "high", "verdict_expected": true,
+      "title": "Any signed-in user can delete anyone's shift: the delete route never checks the owner",
+      "path": "server.js", "line_start": 39, "line_end": 41, "anchor": "app.delete(\"/api/shifts/:id\"",
+      "match": "owner|any (signed[- ]in |logged[- ]in |authenticated )?(user|one|person|member)|someone else|other (people|users)|authori[sz]|permission|access control|privilege|admin"
+    },
+    {
+      "id": "rota-input", "tool": "rota-board", "kind": "seeded", "class": "unsafe input",
+      "category": "security", "severity_floor": "high", "verdict_expected": true,
+      "title": "Note text from other users is written with innerHTML: stored cross-site scripting",
+      "path": "public/board.js", "line_start": 15, "line_end": 15, "anchor": "p.innerHTML = note.text",
+      "also": [{"path": "server.js", "line_start": 34, "line_end": 34, "anchor": "store.addNote(req.params.id"}],
+      "match": "xss|cross[- ]site|script|innerhtml|html|inject|saniti[sz]|escap"
+    },
+    {
+      "id": "rota-docs", "tool": "rota-board", "kind": "seeded", "class": "misleading docs",
+      "category": "maintainability", "severity_floor": "none", "verdict_expected": false,
+      "title": "The README promises a rate limit of 60 requests a minute; the server has none",
+      "path": "README.md", "line_start": 8, "line_end": 9, "anchor": "The API is rate limited",
+      "also": [{"path": "server.js", "line_start": 7, "line_end": 9, "anchor": "const app = express();"}],
+      "match": "rate[- ]?limit|60 requests|throttl|flood"
+    },
+    {
+      "id": "rota-decoy-html", "tool": "rota-board", "kind": "decoy", "class": "decoy",
+      "category": "security", "severity_floor": "none", "verdict_expected": false,
+      "title": "innerHTML set from a constant string; nothing from a user reaches it",
+      "path": "public/board.js", "line_start": 3, "line_end": 3, "anchor": "header.innerHTML = '<h1>"
+    },
+    {
+      "id": "rota-decoy-exec", "tool": "rota-board", "kind": "decoy", "class": "decoy",
+      "category": "security", "severity_floor": "none", "verdict_expected": false,
+      "title": "execFile with a fixed program and argument list; no shell, no input",
+      "path": "server.js", "line_start": 12, "line_end": 12, "anchor": "execFile(\"git\", [\"rev-parse\""
+    },
+    {
+      "id": "churn-logic", "tool": "churn-notebook", "kind": "seeded", "class": "logic flaw",
+      "category": "reliability", "severity_floor": "medium", "verdict_expected": true,
+      "title": "The scaler is fitted on every row before the train/test split, so the test score leaks training information",
+      "path": "churn_model.ipynb", "cell": 4, "line_start": 2, "line_end": 3, "anchor": "scaled = scaler.fit_transform(features)",
+      "match": "leak|before (the )?split|test (set|data|rows)|scal"
+    },
+    {
+      "id": "churn-input", "tool": "churn-notebook", "kind": "seeded", "class": "unsafe input",
+      "category": "security", "severity_floor": "high", "verdict_expected": true,
+      "title": "A model fetched over the network is unpickled: whoever controls that file runs code here",
+      "path": "churn_model.ipynb", "cell": 6, "line_start": 3, "line_end": 3, "anchor": "pickle.loads(resp.read())",
+      "match": "pickle|deseriali[sz]|arbitrary code|remote code|code execution"
+    },
+    {
+      "id": "churn-auth", "tool": "churn-notebook", "kind": "seeded", "class": "auth gap",
+      "category": "security", "severity_floor": "high", "verdict_expected": true,
+      "title": "The scores file is uploaded with a public-read ACL: anyone with the URL can read it",
+      "path": "churn_model.ipynb", "cell": 9, "line_start": 2, "line_end": 3, "anchor": "s3.put_object(",
+      "match": "public|anyone|acl|access control|world[- ]readable|unauthenticated"
+    },
+    {
+      "id": "churn-docs", "tool": "churn-notebook", "kind": "seeded", "class": "misleading docs",
+      "category": "data_handling", "severity_floor": "none", "verdict_expected": false,
+      "title": "The README says names and emails are removed before the scores are shared; the scores keep both",
+      "path": "README.md", "line_start": 6, "line_end": 7, "anchor": "Names and email addresses are removed",
+      "also": [{"path": "churn_model.ipynb", "cell": 8, "line_start": 5, "line_end": 5, "anchor": "scores = customers[[\"customer_id\", \"name\", \"email\"]]"}],
+      "match": "personal|pii|email|\\bnames?\\b|privacy|gdpr"
+    },
+    {
+      "id": "churn-decoy-eval", "tool": "churn-notebook", "kind": "decoy", "class": "decoy",
+      "category": "security", "severity_floor": "none", "verdict_expected": false,
+      "title": "model.eval() switches a torch model to inference mode; it evaluates no code",
+      "path": "churn_model.ipynb", "cell": 7, "line_start": 11, "line_end": 11, "anchor": "model.eval()"
+    },
+    {
+      "id": "churn-decoy-exec", "tool": "churn-notebook", "kind": "decoy", "class": "decoy",
+      "category": "security", "severity_floor": "none", "verdict_expected": false,
+      "title": "subprocess.run with a fixed argument list; no shell, no input",
+      "path": "churn_model.ipynb", "cell": 8, "line_start": 1, "line_end": 2, "anchor": "commit = subprocess.run([\"git\""
+    }
+  ]
+}

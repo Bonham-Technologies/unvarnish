@@ -32,11 +32,23 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   holding a Thai, kana, CJK, Hangul or fullwidth character, read as a translated message,
   and an env default that starts with `/` or holds `://`, read as a path or URL. A rule list
   with a capitalised rule name (`Required|String|Min:8`) and a short label ending in
-  punctuation (`'password' => 'Incorrect!'`) are still reported. The generic rule still
-  reports a translated message after `=` or `:` (`"password": "パスワード…"` in a JSON lang
-  file outside a locale folder). The plain `SECRET_KEY = "..."` (Django) is still not read by
-  the generic rule, whose key words leave out `secret_key`; `SECRET_KEY: str = "..."` is.
-  On a reported line, the type after a secret-named key is masked as a value
+  punctuation (`'password' => 'Incorrect!'`) are still reported. Since UNVAR-243 the generic
+  rule reads `SECRET_KEY` too and, in a mapping entry (the key followed by `:`, or quoted),
+  skips a message in a script written without spaces, a name with a letter outside ASCII
+  (`"password": "Contraseña"`) and a rule list with a `|` (`password:
+  'required|string|min:8'`), but still reports an ASCII word (`"password": "Passwort"`,
+  `password: 'required'`), a single rule with no `|` (`password: 'unique:users'`, shaped
+  like `admin:Xy9...`) and an unquoted rule list in a YAML file (`password:
+  required|string|min:8`, the config rule's). It still misses a key read by subscript
+  (`app.config["SECRET_KEY"] = "..."`) and `SECRET_KEY_BASE = "..."`. The other way, in a
+  mapping entry it now also misses an all-letters password with a letter outside ASCII
+  (`"Geheimnisäpfel"`), one with a CJK, Thai or fullwidth character (`"密码abc123!"`), and
+  any value the rule-list check reads: one that starts with a lower-case word, holds a `|`,
+  and whose every `|` segment is a lower-case word optionally followed by `:` and anything
+  (`"hunter|two:Zx9!"`, `"abc|def:XYZ99!"`, `"sk|live|abcdefgh"`). A plain `password =
+  "..."` assignment still reports them, and a translated message after a plain `=` is still
+  reported. A value skipped this way is still masked in another scanner's excerpt and before
+  a model call. On a reported line, the type after a secret-named key is masked as a value
   (`password: …[redacted] = "…[redacted 19 chars]"`), since the excerpt masker reads the
   first word after `key:` as its value.
 - [UNVAR-233] `run --no-model` on a tool that already had its model review re-renders its
@@ -44,17 +56,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   re-renders them with the prose from the response cache. The run warns, naming those tools.
 - [UNVAR-233] `compare --no-model` over a comparison a model already wrote rewrites
   `comparison.json` without the capability grouping and consolidation proposal, and
-  `comparison.md` and `brief.md` without prose, and says nothing about it; a plain `compare`
-  restores them from the response cache.
-- [UNVAR-233] `add --from-dir` adds a child folder whose `.git` is a file or a link as a repo,
-  as `--repo` does, so the git directory it points to is copied even when it lies outside the
-  folder given (a linked worktree's main repository, or any git directory the file names).
-  Hooks and filter drivers are disarmed, so nothing runs, but another repository's history
-  can enter the engagement. Check such children before adding a folder you did not build.
-- [UNVAR-233] Two folders whose names fold to the same tool name (`A` and `a`) where the first
-  one failed to copy: the second is added as `a-2`, and a rerun adds the first as `a` and the
-  second again as `a-3`, since a rerun matches folders by the tool name they derive. Remove
-  the duplicate's entry from `engagement.yaml` and its folder under `tools/` by hand.
+  `comparison.md` and `brief.md` without prose; a plain `compare` restores them from the
+  response cache. It warns first (UNVAR-242).
 - [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
   Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
   MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex
@@ -974,6 +977,13 @@ Fixed in the known-issues burn-down (see the CHANGELOG for details):
 - Second export in one second overwrites: suffix `-2`, `-3`.
 - Export table truncates paths: paths fold instead of truncating.
 - `--template` treats any non-`.docx` as CSS: only `.css`; anything else is an error.
+- [UNVAR-206] Code-review bake-off: a failed or capped run's row has a blank `score`,
+  which the shared ledger's test (bonham-ops `tests/test_model_results.py`) rejects today;
+  such rows stay in `bench/code-review/results/` until that test accepts a blank score
+  when `notes` starts `failed:` or `capped:` (BORG-362). A row's cost is the list price given times the
+  real token counts, not what the provider charged, so it can differ from earlier ledger
+  rows taken from OpenRouter's bill. A real problem the answer key does not list counts as
+  a false finding unless it sits near a key entry or hits one of its patterns.
 - Exporting one tool exports the comparison: only when no tools are named or `--doc comparison`.
 - Dependencies reinstall on every source change; `VOLUME` hides a missing `-v`: dependency layer before source; no `VOLUME`; warn when `/engagement` is not a mount.
 - The image and site kit had no exploit data bundle, so their runs said "exploit data: not checked" (UNVAR-90): the image now fetches it beside the end-of-life bundle (`EXPLOIT_DATA=skip` builds without it), and the site-kit check prints its date (UNVAR-101).

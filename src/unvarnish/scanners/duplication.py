@@ -17,7 +17,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.metrics import SCRIPT_RE
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.treesitter import MAX_PARSE_BYTES, get_parser, grammar_cached
-from unvarnish.analysis.workbooks import is_workbook, read_file_bytes
+from unvarnish.analysis.workbooks import Workbook, is_workbook, load_workbook, read_file_bytes
 from unvarnish.analysis.workflows import is_workflow_name, load_workflow
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
@@ -133,22 +133,48 @@ class DuplicationScanner:
         groups = clones.groups
         share = clones.duplicated_lines / clones.lines if clones.lines else 0.0
 
-        def evidence(place: dup.Place, note: str) -> Evidence:
+        books: dict[str, Workbook | None] = {}
+
+        def placed(place: dup.Place) -> tuple[Evidence, list[str]]:
+            """The place as evidence and, in a macro workbook, as a module and lines in it
+            (UNVAR-240): the scanner read the view, so its lines are view lines. A clone that
+            runs on past its first module cites that module's lines; the other modules' ranges
+            come back as `Module2, lines 1-3`, for the summary and the note to name."""
             seg = segments[place.segment]
+            if is_workbook(seg.path):
+                if seg.path not in books:
+                    books[seg.path] = load_workbook(ctx.source_root / seg.path)
+                wb = books[seg.path]
+                spans = wb.spans(place.line_start, place.line_end) if wb is not None else []
+                if spans:
+                    (name, first, last), rest = spans[0], spans[1:]
+                    return (Evidence(path=seg.path, vba_module=name, line_start=first,
+                                     line_end=last),
+                            [f"{m}, line {a}" if a == b else f"{m}, lines {a}-{b}"
+                             for m, a, b in rest])
             return Evidence(path=seg.path, cell=seg.cell, line_start=place.line_start,
-                            line_end=place.line_end, note=note)
+                            line_end=place.line_end), []
+
+        def location(place: dup.Place) -> str:
+            ev, rest = placed(place)
+            return ", and ".join([evidence_location(ev), *rest])
 
         rows: list[Evidence] = []
         for n, g in enumerate(groups, start=1):
             for p in g.places:
                 if len(rows) == max_evidence:
                     break
-                note = (f"clone group {n} of {len(groups)}, {plural(len(g.places), 'place')}: "
-                        f"{plural(p.line_end - p.line_start + 1, 'line')}"
-                        + (f"; {LINES_NOTE}" if g.method == "lines" else ""))
-                rows.append(evidence(p, note))
+                ev, rest = placed(p)
+                size = plural(p.line_end - p.line_start + 1, "line")
+                if rest:  # these lines and the rest add up to the size (UNVAR-240)
+                    here = (ev.line_end or 0) - (ev.line_start or 0) + 1
+                    size += (f": {'this one' if here == 1 else f'these {here}'} and "
+                             + ", and ".join(rest))
+                ev.note = (f"clone group {n} of {len(groups)}, {plural(len(g.places), 'place')}: "
+                           f"{size}" + (f"; {LINES_NOTE}" if g.method == "lines" else ""))
+                rows.append(ev)
         top = groups[0]
-        shown = ", ".join(code_span(evidence_location(evidence(p, ""))) for p in top.places[:3])
+        shown = ", ".join(code_span(location(p)) for p in top.places[:3])
         more = len(top.places) - 3
         summary = (f"{share:.1%} of the {clones.lines:,} lines of code compared "
                    f"({clones.duplicated_lines:,} lines) are duplicated, in "
