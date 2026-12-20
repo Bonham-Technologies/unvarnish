@@ -355,6 +355,26 @@ def test_a_workbook_clone_within_one_module_names_no_other(tmp_path):
     assert "`a.xlsm, Module1, lines 1-12`, `b.xlsm, Module1, lines 1-12`." in f.summary
 
 
+def test_a_workbook_clone_from_a_module_s_last_line_says_this_one(tmp_path):
+    from tests.vba_fixtures import write_package
+
+    # The clone starts on Module1's last line and runs 11 lines into ThisWorkbook.
+    shared = "    Totals.Refresh Sheet1, Sheet2, Sheet3, Grand\n"
+    this = 'Attribute VB_Name = "ThisWorkbook"\n' + "".join(
+        f"    Range(\"C{i}\").Value = Range(\"D{i}\").Value * {i} + Sum{i}\n" for i in range(1, 12))
+    for name, own in (("a.xlsm", "    MsgBox \"Ready for A\"\n"),
+                      ("b.xlsm", "    Debug.Print \"Started B now\"\n")):
+        write_package(tmp_path / name, modules=[
+            ("Module1", "std", 'Attribute VB_Name = "Module1"\n' + own + shared),
+            ("ThisWorkbook", "doc", this)])
+    (f,) = DuplicationScanner().run(_ctx(tmp_path, min_lines=10))
+    assert {(e.vba_module, e.line_start, e.line_end) for e in f.evidence} == {
+        ("Module1", 2, 2)}
+    for e in f.evidence:
+        assert "12 lines: this one and ThisWorkbook, lines 1-11" in e.note
+    assert "`a.xlsm, Module1, line 2, and ThisWorkbook, lines 1-11`" in f.summary
+
+
 def test_html_inline_scripts_are_compared_as_javascript(tmp_path):
     script = "".join(f"  const total{i} = items.filter(x => x.ok).map(x => x.v * {i});\n"
                      for i in range(12))

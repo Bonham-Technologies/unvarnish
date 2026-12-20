@@ -167,7 +167,8 @@ class DuplicationScanner:
                 ev, rest = placed(p)
                 size = plural(p.line_end - p.line_start + 1, "line")
                 if rest:  # these lines and the rest add up to the size (UNVAR-240)
-                    size += (f": these {(ev.line_end or 0) - (ev.line_start or 0) + 1} and "
+                    here = (ev.line_end or 0) - (ev.line_start or 0) + 1
+                    size += (f": {'this one' if here == 1 else f'these {here}'} and "
                              + ", and ".join(rest))
                 ev.note = (f"clone group {n} of {len(groups)}, {plural(len(g.places), 'place')}: "
                            f"{size}" + (f"; {LINES_NOTE}" if g.method == "lines" else ""))
