@@ -2065,3 +2065,219 @@ def test_typed_and_fallback_rules_grow_linearly(unit: str):
     count = 100_000 // len(unit) + 1  # about 100 KB, then 400 KB
     growth, _ = _growth(runner(count), runner(4 * count))
     assert growth < LINEAR_GROWTH, f"{unit!r}: {growth:.1f} times from n to 4n: not linear"
+
+
+# --- UNVAR-243: the generic rule reads `SECRET_KEY` and the typed rule's value checks -------
+# A value shaped like Django's generated key, built from fragments as every fixture is.
+DJANGO_KEY = "django-insecure-" + "q7x!m2lp9" + "@vr4tw8yz3bn6ck1d"
+
+GENERIC_SECRET_KEY_SHAPES = [
+    ("settings.py", 'SECRET_KEY = "{}"'),
+    ("settings.py", "SECRET_KEY = '{}'"),
+    ("settings.py", "    SECRET_KEY='{}'"),
+    ("app.py", 'app = Flask(__name__, secret_key="{}")'),
+    ("config.json", '{{"secret_key": "{}"}}'),
+    ("config.yaml", 'secret-key: "{}"'),
+    ("minio.js", "const cfg = {{ secretKey: '{}' }};"),
+]
+
+
+@pytest.mark.parametrize("value", [TYPED_KEY, DJANGO_KEY])
+@pytest.mark.parametrize("path, line", GENERIC_SECRET_KEY_SHAPES)
+def test_a_plain_secret_key_assignment_is_one_redacted_finding(path: str, line: str,
+                                                               value: str):
+    text = line.format(value)
+    found = scan_text(path, text + "\n")
+    assert [(m.rule, m.raw) for m in found] == [("generic_assignment", value)], text
+    assert secrets_mod._rule("generic_assignment").title == "Hardcoded credential assignment"
+    excerpt = redact_line(text, found)
+    assert value not in excerpt and value[:6] not in excerpt and "…[redacted" in excerpt
+
+
+@pytest.mark.parametrize("line", [
+    "SECRET_KEY = get_random_secret_key()",
+    "SECRET_KEY = os.environ['DJANGO_SECRET_KEY']",
+    'SECRET_KEY = ""',
+    'SECRET_KEY = "changeme"',
+    'SECRET_KEY = "<your-secret-key>"',
+    'SECRET_KEY = "your-secret-key-here"',
+    'SECRET_KEY = "${SECRET_KEY}"',
+    "SECRET_KEY = '{{ secret_key }}'",
+    'SECRET_KEY = "xxxxxxxxxxxxxxxx"',
+])
+def test_a_secret_key_call_or_placeholder_stays_silent(line: str):
+    assert scan_text("settings.py", line + "\n") == [], line
+
+
+@pytest.mark.parametrize("path, line", [
+    # a Laravel validation rule list in a YAML or JSON rules file
+    ("rules.yaml", "password: 'required|string|min:8|confirmed'"),
+    ("rules.json", '{"password": "required|string|min:8"}'),
+    ("rules.json", '{"api_token": "nullable|string|size:64"}'),
+    ("validation.js", "  password: 'required|min:8|regex:/[A-Z]/',"),
+    # a translated message or label in a lang file outside a locale folder
+    ("resources/js/ja.json", '{"password": "パスワードが正しくありません。"}'),
+    ("src/messages.json", '  "password": "パスワードは8文字以上で入力してください。",'),
+    ("app/zh.json", '{"token": "密码重置令牌无效。"}'),
+    ("app/th.yaml", "password: 'รหัสผ่านไม่ถูกต้อง'"),
+    ("src/es.json", '{"password": "Contraseña"}'),
+    ("config.json", '  "password": "Contraseña",'),
+    ("src/i18n.js", "  password: 'Contraseña',"),
+    ("src/fr.js", "  api_token: 'jeton_d_accès',"),
+    ("app/de.json", '{"password": "Passwörter"}'),
+])
+def test_rule_lists_and_translated_messages_in_a_mapping_entry_stay_silent(path: str,
+                                                                            line: str):
+    assert scan_text(path, line + "\n") == [], line
+
+
+@pytest.mark.parametrize("path, line, value", [
+    ("a.py", 'password = "{}"', "mysecretpassword"),
+    ("a.py", 'password = "{}"', "CorrectHorseBattery"),
+    ("a.py", "secret = '{}'", "fixture-bypass-must-not-print"),
+    ("c.yaml", 'password: "{}"', "Hunter2!"),
+    ("c.json", '{{"password": "{}"}}', "hunter2hunter2"),
+    ("c.json", '{{"password": "{}"}}', "Contraseña1"),
+    ("c.json", '{{"password": "{}"}}', "pässwört!"),
+    # one `name:value` pair with no `|` is a user and password, not a rule list
+    ("a.py", 'token = "{}"', "admin:Xy9Lp2Qr7v"),
+    ("a.py", 'api_key = "{}"', "Tr0ub4dor&3xyz"),
+])
+def test_real_values_in_an_assignment_or_mapping_entry_are_still_reported(path: str,
+                                                                           line: str,
+                                                                           value: str):
+    found = scan_text(path, line.format(value) + "\n")
+    assert [(m.rule, m.raw) for m in found] == [("generic_assignment", value)], line
+
+
+# The generic rule's new key word and the values its new checks read, repeated so each start
+# fails late, or so one long value reaches the checks.
+GENERIC_ADVERSARIAL_UNITS = [
+    "secret_key=", 'secret_key="', "SECRET-KEY: '", "secretKey='a", "secret_", "secret_k",
+    "secret-key ", 'password="ab|', 'password="ab:', 'password="éa-', 'password="ab|cd:',
+    'password="パス', '"password" = "パ', "password :  'a|b", 'password: "' + "é" * 8 + '" ',
+]
+
+
+@pytest.mark.parametrize("unit", GENERIC_ADVERSARIAL_UNITS)
+def test_the_generic_rule_and_its_value_checks_grow_linearly(unit: str):
+    """Measured as growth from n to 4n, never a wall-clock bound (UNVAR-220)."""
+    from tests.test_secret_masking import LINEAR_GROWTH, _growth
+
+    rule = secrets_mod._rule("generic_assignment")
+
+    def runner(count: int):
+        line = unit * count + " x"
+        value = unit[unit.find('"') + 1:] * count  # one long value for the checks
+
+        def run() -> str:
+            for m in rule.pattern.finditer(line):
+                rule.is_text(m)
+            secrets_mod._accepts(rule, value)
+            secrets_mod._reads_as_text(value)
+            return line
+        return run
+
+    count = 100_000 // len(unit) + 1  # about 100 KB, then 400 KB
+    growth, _ = _growth(runner(count), runner(4 * count))
+    assert growth < LINEAR_GROWTH, f"{unit!r}: {growth:.1f} times from n to 4n: not linear"
+
+
+# The text checks hold in a mapping entry (`key: "..."`, `"key": "..."`, `"key" = "..."` in
+# an Apple `.strings` file), where rule lists and translations sit. A plain `key = "..."`
+# assignment in code is the value itself, so a password with a letter outside ASCII, a `|`
+# or a CJK character there is still reported.
+@pytest.mark.parametrize("path, line, value", [
+    ("a.py", 'password = "{}"', "Geheimnisäpfel"),
+    ("a.py", 'password = "{}"', "abc|defgh"),
+    ("a.py", "secret = '{}'", "密码abc123!"),
+    ("app.py", 'app = Flask(__name__, secret_key="{}")', "Geheimnisäpfel"),
+    ("a.php", '$password = "{}";', "Contraseña"),
+    ("a.sh", "DB_PASSWORD='{}'", "pässwört_geheim"),
+])
+def test_a_plain_assignment_of_text_shaped_value_is_still_reported(path: str, line: str,
+                                                                   value: str):
+    found = scan_text(path, line.format(value) + "\n")
+    assert [(m.rule, m.raw) for m in found] == [("generic_assignment", value)], line
+
+
+@pytest.mark.parametrize("path, line", [
+    ("es.lproj/Localizable.strings", '"password" = "Contraseña";'),
+    ("ja.lproj/Localizable.strings", '"api_token" = "パスワードが正しくありません。";'),
+    ("app/strings.txt", "'password' = 'required|string|min:8'"),
+])
+def test_a_quoted_key_and_equals_is_a_mapping_entry_and_stays_silent(path: str, line: str):
+    assert scan_text(path, line + "\n") == [], line
+
+
+# The generic rule skips text in a mapping entry, but masking errs on the side of hiding: a
+# value it skips is still masked in another scanner's excerpt (`redact_text`) and before a
+# model call (`secret_mask`), as before UNVAR-243. Real passwords the rule list misreads as
+# text (a letter outside ASCII, lower-case words joined by `|`, a CJK character) included.
+TEXT_SHAPED_VALUES = [
+    ("a.py", 'cfg = {{"password": "{}"}}', "Geheimnisäpfel"),
+    ("a.py", 'q = {{"password": "{}"}}', "hunter|two:Zx9!"),
+    ("a.py", '# password: "{}"', "密码abc123!"),
+    ("c.yaml", "password: '{}'", "abc|def:XYZ99!"),
+    ("c.json", '{{"api_key": "{}"}}', "sk|live|abcdefgh"),
+    ("rules.yaml", "password: '{}'", "required|string|min:8|confirmed"),
+    ("rules.json", '{{"password": "{}"}}', "required|string|min:8"),
+    ("resources/js/ja.json", '{{"password": "{}"}}', "パスワードが正しくありません。"),
+    ("app/th.yaml", "password: '{}'", "รหัสผ่านไม่ถูกต้อง"),
+    ("src/es.json", '{{"password": "{}"}}', "Contraseña"),
+    ("es.lproj/Localizable.strings", '"password" = "{}";', "Contraseña"),
+]
+
+
+@pytest.mark.parametrize("path, line, value", TEXT_SHAPED_VALUES)
+def test_a_text_shaped_value_in_a_mapping_entry_is_not_reported(path: str, line: str,
+                                                                  value: str):
+    assert scan_text(path, line.format(value) + "\n") == [], line
+
+
+@pytest.mark.parametrize("path, line, value", TEXT_SHAPED_VALUES)
+def test_a_text_shaped_value_in_a_mapping_entry_is_still_redacted(path: str, line: str,
+                                                                  value: str):
+    text = line.format(value)
+    for quoted in (text, f"one\n{text}\nthree"):
+        out = secrets_mod.redact_text(quoted)
+        assert value not in out and "…[redacted" in out, out
+
+
+@pytest.mark.parametrize("path, line, value", TEXT_SHAPED_VALUES)
+def test_a_text_shaped_value_in_a_mapping_entry_is_masked_for_a_model(path: str, line: str,
+                                                                      value: str):
+    from unvarnish.scanners.secret_mask import ToolSecrets
+
+    text = line.format(value) + "\nx = 1\n"
+    for shown in (ToolSecrets().mask_text(path, text),
+                  ToolSecrets().mask_text(path, "y = 2\r" + text)):  # read the scanner's way
+        assert value not in shown and "x = 1" in shown, shown
+
+
+def test_a_text_shaped_value_is_hidden_wherever_it_appears(tmp_path: Path):
+    from unvarnish.analysis.languages import Classification
+    from unvarnish.scanners.secret_mask import load_tool_secrets
+    from unvarnish.schemas.inventory import Census, FileRecord
+
+    value = "Geheimnisäpfel"
+    (tmp_path / "config.json").write_text(f'{{"password": "{value}"}}\n', encoding="utf-8")
+    rec = FileRecord(path="config.json", language="json", classification=Classification.source,
+                     lines=1, bytes=40, excluded=False, exclusion_reason=None)
+    secrets = load_tool_secrets(tmp_path, Census.model_construct(files=[rec]),
+                                tmp_path / "missing.json")
+    shown = secrets.mask_text("db.py", f'connect("admin", "{value}")\n')
+    assert value not in shown
+
+
+def test_a_text_shaped_value_in_a_workflow_node_is_masked_but_not_reported():
+    from unvarnish.analysis.workflows import parse_workflow
+
+    body = "{ password: 'Geheimnisäpfel', note: 'password: \"密码abc123!\"' }"
+    data = {"nodes": [{"name": "N", "type": "n8n-nodes-base.httpRequest", "id": "1",
+                       "typeVersion": 1, "position": [0, 0], "parameters": {"body": body}}],
+            "connections": {}}
+    wf = parse_workflow(json.dumps(data).encode())
+    assert "Geheimnisäpfel" not in wf.view and "密码abc123!" not in wf.view
+    assert "{ password: '[masked" in wf.view
+    assert wf.secrets == ()
