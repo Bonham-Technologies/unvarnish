@@ -87,7 +87,13 @@ from unvarnish.phases.compare import (
     stale_comparison_docs,
     stale_comparison_warning,
 )
-from unvarnish.phases.ingest import IngestError, ingest_tool, load_tool_meta, plan_from_dir
+from unvarnish.phases.ingest import (
+    IngestError,
+    ingest_tool,
+    load_tool_meta,
+    plan_from_dir,
+    registered_origins,
+)
 from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.cwe import NO_CWE, rule_cwe
@@ -302,7 +308,8 @@ def _add_from_dir(eng: Engagement, src: Path, *, link: bool) -> None:
                           "folder; name the folder that holds the client's tools",
                           soft_wrap=True, highlight=False)
         raise typer.Exit(code=2)
-    plans = plan_from_dir(src, eng.tool_names(), eng.root, link=link)
+    plans = plan_from_dir(src, eng.tool_names(), eng.root, link=link,
+                          origins=registered_origins(eng))
     added = renamed = skipped = failed = 0
     for plan in plans:
         folder = escape(plan.folder.name)
@@ -940,8 +947,27 @@ def compare(
     _select_tools(eng, None)  # exits 2 when the engagement has no tools
     if no_model:
         _drop_models(eng)
+        _warn_comparison_loses_model_parts(eng)
     with _engagement_lock(eng, "compare"):
         _compare(eng, force=force, verbose=verbose)
+
+
+def _warn_comparison_loses_model_parts(eng: Engagement) -> None:
+    """`compare --no-model` over a comparison a model wrote rewrites comparison.json without
+    the capability grouping and consolidation proposal, and comparison.md and brief.md
+    without the model's prose (UNVAR-242, as `run --no-model` warns): say so before it does.
+    A comparison that can't be read warns nothing; compare reports it."""
+    try:
+        data = json.loads(eng.comparison_file.read_text(encoding="utf-8")).get("data") or {}
+    except (OSError, ValueError, AttributeError):
+        return
+    if isinstance(data, dict) and (data.get("model") or data.get("consolidation")):
+        err_console.print(
+            "[yellow]warning:[/yellow] comparison/comparison.json was written with a model; "
+            "--no-model rewrites it without the capability grouping and consolidation "
+            "proposal, and comparison.md and brief.md without the model's prose. A plain "
+            "[cyan]unvarnish compare[/cyan] restores them from the response cache.",
+            soft_wrap=True, highlight=False)
 
 
 def _compare(eng: Engagement, *, force: bool, verbose: bool) -> None:
