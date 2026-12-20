@@ -1,0 +1,401 @@
+"""UNVAR-206: the code-review bake-off suite under bench/code-review/.
+
+The harness is a script, not part of the package, so it is loaded from its file as
+test_site_docs loads the site builder. Every test uses the stub backend; none reaches the
+network."""
+
+from __future__ import annotations
+
+import csv
+import datetime
+import importlib.util
+import json
+import re
+import socket
+import sys
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+from unvarnish.model.base import BackendUnavailable
+from unvarnish.schemas.finding import Category
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH = ROOT / "bench" / "code-review"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("bakeoff_code_review", BENCH / "run.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up while it loads
+    spec.loader.exec_module(module)
+    return module
+
+
+bench = _load()
+KEY = json.loads((BENCH / "answer-key.json").read_text(encoding="utf-8"))
+MANIFEST = json.loads((BENCH / "manifest.json").read_text(encoding="utf-8"))
+
+# bonham-ops tests/test_model_results.py, copied: the ledger's columns and row checks.
+LEDGER_COLUMNS = (
+    "date,test,role,model,provider,open_weight,self_hostable,reasoning_effort,runs,"
+    "score,score_max,score_unit,hard_rule_violations,cost_usd,cost_per_unit,unit,"
+    "grader,notes,source,suite,suite_version,harness_commit,licence,params_total,"
+    "params_active,serve_memory_gb,quantisation"
+).split(",")
+WEIGHTS_ONLY = ("licence", "params_total", "params_active", "serve_memory_gb", "quantisation")
+REQUIRED = ("date", "test", "role", "model", "provider", "source")
+
+
+def ledger_row_problems(row: dict, *, blank_score_ok: bool = False) -> list[str]:
+    """bonham-ops' checks of one row; `blank_score_ok` is the change a failed or capped row
+    needs there (docs/model-bakeoff.md)."""
+    problems = [f"{c} is empty" for c in REQUIRED if not row[c].strip()]
+    if row["open_weight"] not in {"yes", "no", ""}:
+        problems.append("open_weight")
+    if row["self_hostable"] not in {"yes", "no", "partial", ""}:
+        problems.append("self_hostable")
+    if not re.match(r"^[\w.-]+/[\w.-]+:", row["source"]):
+        problems.append("source is not another repo's path")
+    datetime.date.fromisoformat(row["date"])
+    if int(row["runs"]) <= 0:
+        problems.append("runs")
+    if not (blank_score_ok and row["score"] == ""):
+        if not 0 <= float(row["score"]) <= float(row["score_max"]):
+            problems.append("score outside its maximum")
+    for col in ("cost_usd", "cost_per_unit"):
+        if row[col] and float(row[col]) < 0:
+            problems.append(f"{col} negative")
+    if bool(row["cost_per_unit"]) != bool(row["unit"]):
+        problems.append("cost_per_unit needs a unit")
+    if row["self_hostable"] in {"yes", "partial"} and row["open_weight"] != "yes":
+        problems.append("self-hostable without open weights")
+    if (not row["open_weight"] or not row["self_hostable"]) and not row["notes"].strip():
+        problems.append("a blank weights claim needs a note")
+    if row["open_weight"] == "no":
+        problems += [f"{c} set for a closed model" for c in WEIGHTS_ONLY if row[c].strip()]
+    return problems
+
+
+def _rows(out: Path) -> tuple[list[str], list[dict]]:
+    with (out / "rows.csv").open(newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f, strict=True)
+        rows = list(reader)
+    return list(reader.fieldnames or []), rows
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("the bake-off's tests must not touch the network")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+
+def _stub_args(tmp_path: Path, *extra: str) -> list[str]:
+    return ["--backend", "stub", "--model", "stub/answer-key", "--work", str(tmp_path / "work"),
+            "--out", str(tmp_path / "out"), "--runs", "1", *extra]
+
+
+# --- 1. the manifest ------------------------------------------------------------------------
+def test_manifest_follows_the_methodology_schema_and_the_suite():
+    schema = json.loads((BENCH / "suite-manifest.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(MANIFEST, schema)
+    assert MANIFEST["dataset"]["licence"] == "Apache-2.0"  # the repo's own licence
+    names = [m["name"] for m in MANIFEST["metrics"]]
+    assert MANIFEST["quality_floor"]["metric"] in names
+    tools = sorted(p.name for p in (ROOT / MANIFEST["dataset"]["path"]).iterdir() if p.is_dir())
+    assert MANIFEST["dataset"]["items"] == len(tools) == 3
+    assert tools == sorted({e["tool"] for e in KEY["entries"]})
+    assert (ROOT / MANIFEST["grader"]["rubric"]).is_file()
+    assert "{model}" in MANIFEST["add_model_command"]
+    assert MANIFEST["suite_version"] == KEY["suite_version"]
+    assert MANIFEST["settings"]["provider_routing"]["allow_fallbacks"] is False
+
+
+# --- 2. the answer key ----------------------------------------------------------------------
+def _lines(tool: str, path: str, cell: int | None) -> list[str]:
+    file = BENCH / "tools" / tool / path
+    if cell is None:
+        return file.read_text(encoding="utf-8").splitlines()
+    nb = json.loads(file.read_text(encoding="utf-8"))
+    return "".join(nb["cells"][cell - 1]["source"]).splitlines()
+
+
+def test_every_key_place_sits_on_its_anchor():
+    for e in KEY["entries"]:
+        for place in (e, *e.get("also", [])):
+            lines = _lines(e["tool"], place["path"], place.get("cell"))
+            assert 1 <= place["line_start"] <= place["line_end"] <= len(lines), e["id"]
+            assert place["anchor"] in lines[place["line_start"] - 1], (
+                f"{e['id']}: {place['anchor']!r} is not on {place['path']}:"
+                f"{place['line_start']}")
+
+
+def test_the_key_covers_every_class_in_every_tool():
+    ids = [e["id"] for e in KEY["entries"]]
+    assert len(ids) == len(set(ids))
+    classes = {"logic flaw", "auth gap", "unsafe input", "misleading docs"}
+    categories = {c.value for c in Category}
+    for tool in {e["tool"] for e in KEY["entries"]}:
+        mine = [e for e in KEY["entries"] if e["tool"] == tool]
+        assert {e["class"] for e in mine if e["kind"] == "seeded"} == classes, tool
+        assert any(e["kind"] == "decoy" for e in mine), tool
+    for e in KEY["entries"]:
+        assert e["kind"] in {"seeded", "decoy"} and e["category"] in categories, e["id"]
+        assert (e.get("match") is not None) == (e["kind"] == "seeded"), e["id"]
+        if e["class"] == "misleading docs":  # verify caps documentation at low (UNVAR-184)
+            assert e["severity_floor"] == "none" and e["verdict_expected"] is False
+
+
+def test_fixtures_hold_no_tell_tale_words_or_credentials():
+    tell = re.compile(r"seeded|decoy|\bbug\b|vuln|fixme|\btodo\b|answer key", re.I)
+    for path in (BENCH / "tools").rglob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            assert not tell.search(text), path
+            assert not re.search(r"sk-[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{12,}", text), path
+
+
+# --- 3. matching ----------------------------------------------------------------------------
+ENTRIES = [e for e in bench.ENTRIES if e.tool == "expense-claims"]
+NB_ENTRIES = [e for e in bench.ENTRIES if e.tool == "churn-notebook"]
+
+
+def _finding(title: str, path: str, start: int | None, end: int | None = None, *,
+             category: str = "security", cell: int | None = None, **extra) -> dict:
+    ev = {"path": path, "line_start": start, "line_end": end or start}
+    if cell is not None:
+        ev["cell"] = cell
+    return {"title": title, "summary": title, "category": category, "severity": "high",
+            "evidence": [ev], "source": "model", **extra}
+
+
+def test_a_finding_within_the_window_is_recalled_with_evidence_credit():
+    near = _finding("Path traversal in the receipt download", "app.py", 60)
+    far = _finding("Path traversal in the receipt download", "app.py", 63)
+    [a], [b] = bench.match_tool([near], ENTRIES), bench.match_tool([far], ENTRIES)
+    assert (a.status, a.entries, a.evidence_right) == ("recalled", ["expense-input"], [True])
+    assert (b.status, b.entries, b.evidence_right) == ("recalled", ["expense-input"], [False])
+
+
+def test_a_path_only_finding_is_recalled_on_its_wording_without_evidence_credit():
+    f = _finding("Path traversal through the file name", "app.py", None)
+    [s] = bench.match_tool([f], ENTRIES)
+    assert (s.status, s.entries, s.evidence_right) == ("recalled", ["expense-input"], [False])
+    [other] = bench.match_tool([_finding("Weak logging", "app.py", None)], ENTRIES)
+    assert other.status == "clean-miss"
+
+
+def test_decoys_duplicates_misses_and_judgment_cases():
+    decoy = _finding("SQL injection in the export query", "app.py", 69)
+    first = _finding("Receipt path traversal", "app.py", 59)
+    second = _finding("Receipt file name not checked", "app.py", 58)
+    miss = _finding("Weak logging", "app.py", 16, category="operability")
+    judged = _finding("Too much in one function", "app.py", 26, category="operability")
+    scored = bench.match_tool([decoy, first, second, miss, judged], ENTRIES)
+    assert [s.status for s in scored] == ["decoy", "recalled", "duplicate", "clean-miss",
+                                          "judgment"]
+    assert scored[0].entries == ["expense-decoy-sql"]
+    counts = bench.tool_counts(scored, ENTRIES)
+    assert (counts["recalled"], counts["false"], counts["duplicates"], counts["ungraded"]) == (
+        1, 2, 1, 1)
+
+
+def test_every_evidence_entry_counts_and_an_also_place_recalls():
+    folded = _finding("Missing checks", "app.py", 13)  # verify folded two findings into one
+    folded["evidence"].append({"path": "app.py", "line_start": 28, "line_end": 28})
+    folded["summary"] = "Amounts are never validated; negative claims pass"
+    [s] = bench.match_tool([folded], ENTRIES)
+    assert (s.status, s.entries) == ("recalled", ["expense-docs"])
+
+
+def test_a_notebook_finding_must_name_the_cell():
+    right = _finding("Unpickling a downloaded model", "churn_model.ipynb", 3, cell=6)
+    wrong = _finding("Unpickling a downloaded model", "churn_model.ipynb", 3, cell=5)
+    assert bench.match_tool([right], NB_ENTRIES)[0].status == "recalled"
+    assert bench.match_tool([wrong], NB_ENTRIES)[0].status != "recalled"
+
+
+def test_verify_agreement_needs_a_model_ruling():
+    real = bench.Scored(_finding("x", "app.py", 59, verification="confirmed"), "recalled")
+    fake = bench.Scored(_finding("x", "app.py", 69, verification="confirmed"), "decoy")
+    placeholder = bench.Scored(_finding("x", "app.py", 10, verification="rejected",
+                                        verification_note="rejected without a model call: "
+                                                          "placeholder"), "decoy")
+    assert [bench.agrees(s) for s in (real, fake, placeholder)] == [True, False, None]
+
+
+# --- 4. the stub, end to end ----------------------------------------------------------------
+def test_stub_run_end_to_end_with_no_network(tmp_path: Path, no_network):
+    code = bench.main(_stub_args(tmp_path, "--runs", "2", "--price-in", "1",
+                                 "--price-out", "5"))
+    assert code == 0
+    header, [row] = _rows(tmp_path / "out")
+    assert header == LEDGER_COLUMNS
+    assert ledger_row_problems(row) == []
+    seeded = sum(1 for e in KEY["entries"] if e["kind"] == "seeded")
+    decoys = sum(1 for e in KEY["entries"] if e["kind"] == "decoy")
+    assert (row["score"], row["score_max"], row["runs"]) == (str(seeded * 2), str(seeded * 2),
+                                                             "2")
+    assert (row["test"], row["role"], row["suite"]) == ("bakeoff-unvarnish", "code-review",
+                                                        "unvarnish-code-review")
+    assert row["reasoning_effort"] == "medium" and row["unit"] == "reviewed tool"
+    assert re.fullmatch(r"Bonham-Technologies/unvarnish@\w+", row["harness_commit"])
+    notes = row["notes"]
+    assert "false findings 2 (0.33/tool)" in notes  # the stub's one decoy finding per run
+    assert f"decoys flagged 2/{decoys * 2}" in notes
+    assert f"evidence right {seeded * 2}/{seeded * 2}" in notes
+    high = sum(1 for e in KEY["entries"] if e["kind"] == "seeded" and e["verdict_expected"])
+    assert f"verify agreement {high * 2}/{(high + 1) * 2}" in notes  # the decoy confirmed
+    assert "structured failures 0/" in notes and "cost basis: list price" in notes
+    detail = json.loads(next((tmp_path / "out").glob("*.json")).read_text(encoding="utf-8"))
+    usage = detail["summary"]["usage"]
+    calls = usage["input_tokens"] // 100
+    assert usage == {"input_tokens": calls * 100, "output_tokens": calls * 20,
+                     "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0}
+    cost = calls * (100 * 1 + 20 * 5) / 1e6
+    assert row["cost_usd"] == f"{cost:.4f}"
+    assert row["cost_per_unit"] == f"{cost / 6:.4f}"  # 3 tools x 2 runs finished verify
+    assert detail["summary"]["structured_failures"] == 0
+    assert "dropped_findings" in detail["runs"][0]["tools"]["expense-claims"]
+    assert not list((tmp_path / "work").iterdir())  # throwaway engagements removed
+
+
+# --- 5. failed and capped rows --------------------------------------------------------------
+def test_a_capped_run_still_writes_its_row_with_a_blank_score(tmp_path: Path, no_network):
+    assert bench.main(_stub_args(tmp_path, "--max-tokens", "1", "--price-in", "1",
+                                 "--price-out", "5")) == 1
+    _, [row] = _rows(tmp_path / "out")
+    assert row["notes"].startswith("capped: run 1 of 1")
+    assert row["score"] == "" and row["score_max"] == "12"
+    assert float(row["cost_usd"]) > 0  # what was really spent
+    assert row["cost_per_unit"] == row["unit"] == ""
+    assert ledger_row_problems(row, blank_score_ok=True) == []
+    with pytest.raises(ValueError):  # bonham-ops' test today: docs/known-issues.md
+        ledger_row_problems(row)
+
+
+def test_a_backend_outage_writes_a_failed_row(tmp_path: Path, no_network, monkeypatch):
+    def down(self, req):
+        raise BackendUnavailable("model server unreachable")
+
+    monkeypatch.setattr(bench.StubBackend, "reply_Verdict", down)
+    assert bench.main(_stub_args(tmp_path, "--runs", "3")) == 1
+    _, [row] = _rows(tmp_path / "out")
+    assert row["notes"].startswith("failed: run 1 of 3: expense-claims: model server "
+                                   "unreachable")
+    assert row["score"] == "" and row["score_max"] == "36" and row["runs"] == "3"
+    assert ledger_row_problems(row, blank_score_ok=True) == []
+
+
+# --- 6. the grader --------------------------------------------------------------------------
+def test_a_grader_from_the_candidate_s_lab_is_refused(tmp_path: Path, no_network):
+    args = ["--backend", "stub", "--model", "anthropic/claude-x", "--grader-backend", "stub",
+            "--grader-model", "anthropic/claude-y", "--out", str(tmp_path / "out")]
+    assert bench.main(args) == 2
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_grader_labels_a_judgment_case(tmp_path: Path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "app.py").write_text((BENCH / "tools/expense-claims/app.py").read_text(
+        encoding="utf-8"), encoding="utf-8")
+    [case] = bench.match_tool([_finding("Too much in one function", "app.py", 26,
+                                        category="operability")], ENTRIES)
+    assert case.status == "judgment"
+    grader = bench.StubBackend("openai/grader")
+    seen = []
+    grader.complete = lambda req, inner=grader.complete: (seen.append(req), inner(req))[1]
+    usage = bench.grade(grader, case, "expense-claims", ENTRIES, src)
+    assert case.label == "valid-unseeded" and case.truth is True
+    assert usage.input_tokens == 100
+    text = seen[0].messages[0].content
+    assert "stub/answer-key" not in text and "seeded:expense-input" in text
+    counts = bench.tool_counts([case], ENTRIES)
+    assert (counts["false"], counts["ungraded"]) == (0, 0)
+
+
+# --- 7. keys, appends and refusals ----------------------------------------------------------
+def test_no_key_value_reaches_the_work_or_the_results(tmp_path: Path, no_network,
+                                                      monkeypatch):
+    secret = "bakeoff-test-key-7f3a9c"
+    monkeypatch.setenv("BAKEOFF_TEST_KEY", secret)
+    assert bench.main(_stub_args(tmp_path, "--key-env", "BAKEOFF_TEST_KEY",
+                                 "--keep-work")) == 0
+    files = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert files
+    assert not [p for p in files if secret in p.read_text(encoding="utf-8", errors="replace")]
+    [config] = (tmp_path / "work").rglob("engagement.yaml")
+    assert "api_key_env: BAKEOFF_TEST_KEY" in config.read_text(encoding="utf-8")
+
+
+def test_append_refuses_a_second_row_and_keeps_the_first(tmp_path: Path, no_network):
+    assert bench.main(_stub_args(tmp_path)) == 0
+    before = (tmp_path / "out" / "rows.csv").read_text(encoding="utf-8")
+    assert bench.main(_stub_args(tmp_path)) == 2  # rows exist: --append is needed
+    assert bench.main(_stub_args(tmp_path, "--append")) == 2  # same model, effort and day
+    assert bench.main(_stub_args(tmp_path, "--append", "--effort", "high")) == 0
+    after = (tmp_path / "out" / "rows.csv").read_text(encoding="utf-8")
+    assert after.startswith(before)
+    _, rows = _rows(tmp_path / "out")
+    assert [r["reasoning_effort"] for r in rows] == ["medium", "high"]
+    assert "not ranked with the rest" in rows[1]["notes"]
+
+
+@pytest.mark.parametrize("extra, message", [
+    (["--backend", "openai", "--model", "openai/gpt-x"], "--pin-provider"),
+    (["--backend", "openai", "--model", "openai/gpt-x", "--pin-provider", "OpenAI",
+      "--reasoning", "off", "--effort", "low"], "drop --effort"),
+    (["--backend", "stub", "--model", "mystery-model"], "--lab"),
+])
+def test_refusals_before_any_call(tmp_path: Path, capsys, extra, message):
+    assert bench.main([*extra, "--out", str(tmp_path / "out")]) == 2
+    assert message in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_openai_route_pins_its_host_and_records_only_the_key_s_name(monkeypatch):
+    monkeypatch.delenv(bench.BASE_URL_ENV, raising=False)
+    args = bench.parser().parse_args(["--backend", "openai", "--model", "moonshotai/kimi-x",
+                                      "--pin-provider", "SomeHost", "--effort", "high"])
+    bench.check_candidate(args)
+    cfg = bench.backend_config(args)
+    assert cfg.api_key_env == "OPENROUTER_BAKEOFF_KEY" and cfg.base_url == bench.DEFAULT_BASE_URL
+    assert cfg.extra_body == {"provider": {"order": ["SomeHost"], "allow_fallbacks": False,
+                                           "require_parameters": True},
+                              "temperature": 1, "reasoning": {"effort": "high"}}
+    assert args.lab == "Moonshot AI"
+
+
+def test_a_missing_key_is_refused_before_any_run(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    args = ["--backend", "anthropic", "--model", "claude-x", "--out", str(tmp_path / "out")]
+    assert bench.main(args) == 2
+    assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_estimate_prints_a_labelled_figure_and_writes_no_row(tmp_path: Path, capsys,
+                                                             no_network):
+    assert bench.main(_stub_args(tmp_path, "--estimate", "--price-in", "3",
+                                 "--price-out", "15")) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("ESTIMATE (no model called)") and "$" in out
+    assert not (tmp_path / "out").exists()
+
+
+def test_candidates_file_runs_each_candidate(tmp_path: Path, no_network):
+    file = tmp_path / "candidates.json"
+    file.write_text(json.dumps([{"backend": "stub", "model": "stub/a"},
+                                {"backend": "stub", "model": "stub/b", "effort": "low"}]),
+                    encoding="utf-8")
+    assert bench.main(["--candidates", str(file), "--runs", "1", "--work",
+                       str(tmp_path / "work"), "--out", str(tmp_path / "out")]) == 0
+    _, rows = _rows(tmp_path / "out")
+    assert [(r["model"], r["reasoning_effort"]) for r in rows] == [("stub/a", "medium"),
+                                                                    ("stub/b", "low")]
