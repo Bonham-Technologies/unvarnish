@@ -545,7 +545,7 @@ and resumes on the next `run`.
     engagement.yaml            client, tools, scanner thresholds, model config
     cost.json                  token and price totals for the engagement (`unvarnish cost`)
     model-selftest.json        latest result of `unvarnish model selftest`
-    .unvarnish/                last-run record and the run lock
+    .unvarnish/                last-run record, the run lock and the cost-ledger lock
     tools/<name>/source/       the ingested code
     tools/<name>/inventory/    census, metrics, dependencies, git stats, scanner findings, AI
                                services used (JSON)
@@ -557,7 +557,7 @@ and resumes on the next `run`.
     comparison/                cross-tool comparison, brief and verdict (`compare`)
     exports/                   DOCX, HTML, PDF, SARIF, CSV and SBOM files (`export`)
     cache/                     cached model responses and the search index
-    logs/                      one log per run
+    logs/                      one log per run, compare and ask
     ask-sessions/              saved `ask` sessions
     templates/                 optional overrides for the bundled Jinja templates
 
