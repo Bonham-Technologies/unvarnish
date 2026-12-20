@@ -241,7 +241,7 @@ def test_registered_and_the_scan_reruns():
 
     assert "duplication" in [s.name for s in builtin_scanners()]
     assert INVENTORIES["duplication"] == "duplication"
-    assert SCANNER_TEXT_VERSION == "2026-12-19.3"
+    assert SCANNER_TEXT_VERSION == "2026-12-20.1"
 
 
 # --- the hash set: hashes, never code ---
@@ -307,6 +307,52 @@ def test_notebook_cells_are_compared_and_cited_by_cell(tmp_path):
     (f,), _ = _run(tmp_path, {"n.ipynb": json.dumps(nb)})
     assert {(e.path, e.cell, e.line_start, e.line_end) for e in f.evidence} == {
         ("n.ipynb", 2, 1, 11), ("n.ipynb", 4, 1, 11)}
+
+
+# Two VBA modules whose code runs on from one into the other: 9 lines, then 3.
+VBA_MODULE1 = 'Attribute VB_Name = "Module1"\n' + "".join(
+    f"    Range(\"A{i}\").Value = Range(\"B{i}\").Value * {i} + Total{i}\n" for i in range(1, 10))
+VBA_THIS = ('Attribute VB_Name = "ThisWorkbook"\n'
+            "    Totals.Refresh Sheet1, Sheet2, Sheet3\n"
+            "    Application.StatusBar = \"Totals refreshed\"\n"
+            "    ActiveWorkbook.Save\n")
+
+
+def test_a_workbook_clone_is_cited_by_module_in_the_summary_and_the_evidence(tmp_path):
+    from tests.vba_fixtures import write_package, write_xls
+    from unvarnish.schemas.finding import evidence_location
+
+    modules = [("Module1", "std", VBA_MODULE1), ("ThisWorkbook", "doc", VBA_THIS)]
+    write_package(tmp_path / "Letter.docm", "word/vbaProject.bin", modules=modules)
+    write_xls(tmp_path / "old.xls", modules=modules)
+    (f,) = DuplicationScanner().run(_ctx(tmp_path, min_lines=10))
+    # The evidence and the summary use one location system: module and lines in it.
+    assert [(e.path, e.vba_module, e.line_start, e.line_end) for e in f.evidence] == [
+        ("Letter.docm", "Module1", 1, 9), ("old.xls", "Module1", 1, 9)]
+    # The clone runs on into ThisWorkbook: both say so, and 9 + 3 is the 12 lines stated.
+    for e in f.evidence:
+        assert "12 lines: these 9 and ThisWorkbook, lines 1-3" in e.note
+    assert ("the largest is 12 lines in 2 places: "
+            "`Letter.docm, Module1, lines 1-9, and ThisWorkbook, lines 1-3`, "
+            "`old.xls, Module1, lines 1-9, and ThisWorkbook, lines 1-3`.") in f.summary
+    assert "Letter.docm:1-12" not in f.summary
+    assert evidence_location(f.evidence[0]) == "Letter.docm, Module1, lines 1-9"
+
+
+def test_a_workbook_clone_within_one_module_names_no_other(tmp_path):
+    from tests.vba_fixtures import write_package
+
+    body = VBA_MODULE1 + "".join(f"    Cells({i}, 3).Value = Tax{i}\n" for i in range(1, 4))
+    other = 'Attribute VB_Name = "ThisWorkbook"\n    MsgBox "Ready"\n'
+    for name, this in (("a.xlsm", VBA_THIS), ("b.xlsm", other)):
+        write_package(tmp_path / name, modules=[("Module1", "std", body),
+                                                ("ThisWorkbook", "doc", this)])
+    (f,) = DuplicationScanner().run(_ctx(tmp_path, min_lines=10))
+    assert {(e.vba_module, e.line_start, e.line_end) for e in f.evidence} == {
+        ("Module1", 1, 12)}
+    assert all(e.note.endswith(": 12 lines; compared by normalised lines")
+               for e in f.evidence)
+    assert "`a.xlsm, Module1, lines 1-12`, `b.xlsm, Module1, lines 1-12`." in f.summary
 
 
 def test_html_inline_scripts_are_compared_as_javascript(tmp_path):

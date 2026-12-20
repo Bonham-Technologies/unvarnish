@@ -356,7 +356,7 @@ def test_runs_inside_hidden_text_and_scans_rerun():
     assert "agent_setup" not in DEFAULT_SCANNER_OPTIONS
     assert {"max_evidence", "include_tests"} <= set(DEFAULT_SCANNER_OPTIONS[NAME])
     assert set(RULES) <= set(HiddenTextScanner().rules)
-    assert SCANNER_TEXT_VERSION == "2026-12-19.3"
+    assert SCANNER_TEXT_VERSION == "2026-12-20.1"
 
 
 def test_tests_are_skipped_unless_asked(tmp_path: Path):
