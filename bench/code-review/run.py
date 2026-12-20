@@ -168,7 +168,7 @@ class Scored:
     entries: list[str] = field(default_factory=list)  # recalled (or decoy) entry ids
     evidence_right: list[bool] = field(default_factory=list)  # per recalled entry
     label: str | None = None  # the grader's, for a judgment case
-    decoys: list[str] = field(default_factory=list)  # decoys a recalled finding also cites
+    decoys: list[str] = field(default_factory=list)  # decoys a recalled or duplicate one cites
 
     @property
     def truth(self) -> bool | None:

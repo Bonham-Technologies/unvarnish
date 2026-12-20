@@ -103,7 +103,7 @@ finding, in a JSON file beside it.
   `cost_usd` what was really spent, `cost_per_unit` and `unit` blank, and `notes` starting
   `failed:` or `capped:` with the reason; the counts after it are partial. The shared
   ledger's test (bonham-ops `tests/test_model_results.py`) does not accept a blank score
-  yet, so such a row is not copied there until it does (docs/known-issues.md).
+  yet, so such a row is not copied there until it does (BORG-362, docs/known-issues.md).
 - `--append` never rewrites a row, and refuses a second row for the same model, effort,
   suite version and day.
 

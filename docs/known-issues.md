@@ -977,7 +977,7 @@ Fixed in the known-issues burn-down (see the CHANGELOG for details):
 - [UNVAR-206] Code-review bake-off: a failed or capped run's row has a blank `score`,
   which the shared ledger's test (bonham-ops `tests/test_model_results.py`) rejects today;
   such rows stay in `bench/code-review/results/` until that test accepts a blank score
-  when `notes` starts `failed:` or `capped:`. A row's cost is the list price given times the
+  when `notes` starts `failed:` or `capped:` (BORG-362). A row's cost is the list price given times the
   real token counts, not what the provider charged, so it can differ from earlier ledger
   rows taken from OpenRouter's bill. A real problem the answer key does not list counts as
   a false finding unless it sits near a key entry or hits one of its patterns.
