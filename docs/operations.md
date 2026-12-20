@@ -266,8 +266,13 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    becomes `expense-bot`. Each line says what happened: `Added expense-bot (repo) ...,
    renamed from 'Expense Bot' to fit the tool-name rule`; `renamed ... to avoid a clash with
    another folder` when two folders come to one name (the later gets `-2`); `Skipped NAME:
-   hidden`, `a symlink`, `not a folder`, `already registered`, `no usable tool name` or `holds this
-   engagement`. A rerun adds only the folders not yet registered. A folder that cannot be added
+   hidden`, `a symlink`, `not a folder`, `already registered`, `no usable tool name`, `holds this
+   engagement`, or `its .git points outside the folder given` (a `.git` file, link,
+   `commondir`, alternates entry or symlink that leads out of the folder, other than to a
+   sibling's or the folder's own `.git`: add such a repo with `--repo` if you mean it, UNVAR-242),
+   or `its .git fetches missing objects from a remote (a partial clone)`.
+   A rerun adds only the folders not yet registered, known by the folder name or linked path
+   each tool recorded, then by tool name. A folder that cannot be added
    (a repo with no commits, a file it cannot read) is an error line; the rest are added and
    the command exits 1.
    `DIR` may not be the engagement folder or inside its `tools/` (exit 2).
@@ -287,6 +292,8 @@ model, and reaches the network only where a plain run would (grammars, advisorie
 `run --no-model` on a tool that already had its model review re-renders its documents without
 the prose (its model findings stay) until a plain `run` re-renders them from the response
 cache, so run it on the new tools only; a warning names each such tool before the run.
+`compare --no-model` over a comparison a model wrote warns the same way before it drops the
+grouping, the proposal and the prose.
 
 ## JSON outputs (schema v1)
 
