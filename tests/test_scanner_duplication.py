@@ -153,7 +153,7 @@ ONE_LINE_JS = "".join(f"var v{i} = g({i}, 'k{i}'); " for i in range(20))
 
 
 @pytest.mark.parametrize("files", [
-    {"a.py": "x = [" + ", ".join(["0"] * 300) + "]\n"},  # a line that repeats itself
+    {"a.py": "x = [" + ", ".join(["f(0)"] * 300) + "]\n"},  # a line that repeats itself
     {"a.py": "f(1); g(2); " * 60 + "\n"},  # a block repeated back to back on one line
     {"a.html": f"<p>\n<script>{ONE_LINE_JS}</script><script>{ONE_LINE_JS}</script>\n"},
 ], ids=["list", "back to back", "two scripts on one line"])
@@ -241,7 +241,7 @@ def test_registered_and_the_scan_reruns():
 
     assert "duplication" in [s.name for s in builtin_scanners()]
     assert INVENTORIES["duplication"] == "duplication"
-    assert SCANNER_TEXT_VERSION == "2026-12-20.2"
+    assert SCANNER_TEXT_VERSION == "2026-12-21.2"
 
 
 # --- the hash set: hashes, never code ---
@@ -557,3 +557,43 @@ def test_hash_sets_made_with_other_thresholds_are_not_compared(tmp_path):
     a.tool, b.tool = "a", "b"
     (row,) = dup.shared_code([a, b])
     assert row.lines is None and row.share is None
+
+
+# --- UNVAR-213: literal data is not duplicated code; copies on one line are counted ----------
+
+ROW = '    ("alpha-{0}", 12, 3.5, True, None, -1, {{"k": "v", "n": [1, 2]}}),\n'
+TABLE = "ROWS = [\n" + "".join(ROW.format(i % 3) for i in range(60)) + "]\n"
+JS_TABLE = "export const ROWS = [\n" + "".join(
+    f'  ["beta", {i % 2}, 0.25, false, null, "x"],\n' for i in range(60)) + "];\n"
+
+
+@pytest.mark.parametrize("files", [
+    {"data.py": TABLE},                                    # rows repeating inside one file
+    {"a.py": TABLE, "b.py": TABLE.replace("ROWS", "MORE")},  # one table in two files
+    {"a.py": "x = [" + ", ".join(['"a", 0, None'] * 300) + "]\n"},  # a long one-line array
+    {"rows.js": JS_TABLE, "copy.js": JS_TABLE},
+], ids=["rows", "two files", "one line", "javascript"])
+def test_literal_data_gives_no_duplication_finding(tmp_path, files):
+    findings, inv = _run(tmp_path, files)
+    assert findings == []
+    assert inv.duplicated_lines == 0 and inv.clone_groups == 0
+
+
+def test_real_code_beside_a_literal_table_is_still_reported(tmp_path):
+    (f,), inv = _run(tmp_path, {"data.py": TABLE, "a.py": CLONE,
+                                "b.py": CLONE.replace("summarise_", "sum_")})
+    assert {e.path for e in f.evidence} == {"a.py", "b.py"}
+    assert inv.clone_groups == 1
+
+
+def test_literal_lines_are_marked_for_languages_without_a_grammar():
+    seg = dup.Segment(path="t.txt", cell=None, language=None, method="lines")
+    dup.line_segment(seg, '"a", 1, 2.5, true, null,\n  [3, -4],\nfoo(1)\nx = 2\n', {})
+    assert list(seg.literal) == [1, 1, 0, 0]
+
+
+def test_two_copies_on_one_line_say_so(tmp_path):
+    files = {"a.html": f"<p>\n<script>{ONE_LINE_JS}</script><script>{ONE_LINE_JS}</script>\n"}
+    (f,), _ = _run(tmp_path, files)
+    assert all("2 copies in 1 place:" in e.note for e in f.evidence), [e.note for e in f.evidence]
+    assert "the largest is 1 line, 2 copies in 1 place: `a.html:2`." in f.summary

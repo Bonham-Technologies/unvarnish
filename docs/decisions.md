@@ -5284,3 +5284,24 @@ buried.
   obvious `<...>` placeholder, and ruff skips `bench/code-review/tools`. *Cost if wrong:* a
   code scanner that learns the pattern raises an alert on a fixture; the fixture changes, no
   scanner setting does.
+
+## Duplication: literal data is not duplicated code, and copies on one line are counted (UNVAR-213)
+
+- **A clone that is 95% literal data is dropped.** A unit is literal when its tree-sitter
+  leaf kind names a string (or a part of one), a number, a boolean or null, or when its text
+  is only brackets, separators, quotes or a sign; for a language compared by lines, when the
+  normalised line is made only of those. A clone group whose units are at least 95% literal
+  (`LITERAL_SHARE`) is a table of data, rarely something to consolidate into a function, so
+  it gives no evidence and its lines do not count as duplicated. 95% rather than all: the
+  table's own name and `=` (`ROWS = [`) come with it. Code made mostly of string arguments
+  (`print("...")`, a quarter of its tokens a name) stays well under. *Cost if wrong:* a
+  copied lookup table that should have been one shared module is not reported; a
+  consultant still sees it in the inventory's line count, and `compare` still joins its
+  fingerprints across tools, which are unchanged.
+- **Copies on one line are counted.** Two inline scripts on one line are one `file:line`
+  to cite (UNVAR-169) but two copies to fix, so the note and the summary say "2 copies in
+  1 place" when a group has more copies than places, and "N places" otherwise. *Cost if
+  wrong:* none known.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
+  (deterministic, no model calls); a tool with literal tables loses those clone groups and
+  its duplicated share drops.

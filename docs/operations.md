@@ -968,6 +968,10 @@ cannot be read.
   ranges, at most `max_evidence` (default 25) places, largest first; never the code. It is
   medium from `medium_share` (default 0.05, 5%) of the lines, low below, effort M
   (`scanners.duplication.effort.clones` changes the band). No clone, no finding.
+- A clone that is at least 95% literal data (strings, numbers, booleans, null, brackets and
+  separators: a table of rows, a long one-line array) is not duplicated code and is left
+  out, with its lines (UNVAR-213). Copies that share one line (two inline scripts) are one
+  place to cite, so the note says "2 copies in 1 place".
 - The scan writes `inventory/duplication.json`: the lines compared, the duplicated lines and,
   per file, the winnowed fingerprints as `<hash>:<first line>-<last line>` (about one in 16
   token positions at the defaults) and the line numbers between its first and last line of

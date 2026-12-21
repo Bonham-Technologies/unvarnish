@@ -25,6 +25,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import heapq
+import re
 from array import array
 from collections import deque
 from collections.abc import Sequence
@@ -41,6 +42,21 @@ MAX_WINDOW = 32
 CHUNK = 256  # units compared per slice while extending a clone
 LOOKBACK = 8  # earlier matches, nearest by start, a pair is checked against
 Method = Literal["tokens", "lines"]
+
+# Literal data (UNVAR-213): a clone made (almost) only of these units is a table, not code
+# to consolidate. A token is a literal when its leaf kind names one (strings and their parts,
+# numbers, booleans, null) or when its text is only brackets, separators, quotes or a sign.
+LITERAL_KIND_RE = re.compile(
+    r"string|number|integer|float|decimal|char|escape_sequence|boolean|rune|imaginary"
+    r"|^(?:true|false|null|none|nil|undefined)$", re.IGNORECASE)
+# The share of a clone's units that makes it data: a table's own name and `=` (`ROWS = [`)
+# come with it, while code made mostly of string arguments (`print("...")`) stays under.
+LITERAL_SHARE = 0.95
+SEPARATOR_CHARS = frozenset(b",;:[](){}\"'`+-")
+# A normalised line made only of literals and separators, for languages compared by lines.
+LITERAL_LINE_RE = re.compile(
+    r"""(?:\s|[,;:\[\](){}+-]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"""
+    r"""|\d[\w.]*|(?:true|false|null|none|nil|undefined)\b)+""", re.IGNORECASE)
 
 
 def window_sizes(threshold: int) -> tuple[int, int]:
@@ -59,6 +75,7 @@ class Segment:
     method: Method
     values: array = field(default_factory=lambda: array("q"))
     lines: array = field(default_factory=lambda: array("l"))  # each unit's line
+    literal: bytearray = field(default_factory=bytearray)  # each unit: 1 when literal data
 
     @property
     def code_lines(self) -> int:
@@ -101,8 +118,11 @@ def token_segment(seg: Segment, source: bytes, parser: Any, memo: dict[bytes, in
                 continue
             start, end = node.start_byte, node.end_byte
             if end > start:
-                values.append(_value(b"t", source[start:end], memo))
+                text = source[start:end]
+                values.append(_value(b"t", text, memo))
                 lines.append(node.start_point.row + 1 + line_offset)
+                seg.literal.append(LITERAL_KIND_RE.search(node.type) is not None
+                                   or all(c in SEPARATOR_CHARS for c in text))
         while not cursor.goto_next_sibling():
             if not cursor.goto_parent():
                 return seg
@@ -116,6 +136,7 @@ def line_segment(seg: Segment, text: str, memo: dict[bytes, int],
         if norm:
             seg.values.append(_value(b"l", norm.encode("utf-8"), memo))
             seg.lines.append(n)
+            seg.literal.append(LITERAL_LINE_RE.fullmatch(norm) is not None)
     return seg
 
 
@@ -169,6 +190,7 @@ class CloneGroup:
     units: int  # identical units in each place
     places: list[Place]
     method: Method
+    copies: int = 0  # copies found; more than places when copies share a line (UNVAR-213)
 
     @property
     def span(self) -> int:
@@ -208,6 +230,7 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
     # One array of every segment's values, a unique negative sentinel before and after each,
     # so no comparison runs across a segment's ends.
     vals = array("q", [-1])
+    literal = bytearray(1)  # parallel to vals: 1 for a unit of literal data, 0 at sentinels
     starts: list[int] = []
     buckets: dict[int, list[int]] = {}
     fingerprints: list[str] = []
@@ -216,6 +239,9 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
         starts.append(start)
         vals.extend(seg.values)
         vals.append(-2 - n)
+        literal.extend(seg.literal if len(seg.literal) == len(seg.values)
+                       else bytes(len(seg.values)))
+        literal.append(0)
         gram, window = window_sizes(thresholds[seg.method])
         hashes = gram_hashes(seg.values, gram)
         entries = []
@@ -264,6 +290,8 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
         seg = bisect.bisect_right(starts, a0) - 1
         if length < thresholds[segments[seg].method]:
             continue
+        if literal.count(1, a0, a0 + length) >= LITERAL_SHARE * length:
+            continue  # literal data: a table, not code to consolidate (UNVAR-213)
         key = (length, hashlib.blake2b(vals[a0:a0 + length].tobytes(),
                                        digest_size=16).digest())
         groups.setdefault(key, set()).update((a0, b0))
@@ -286,7 +314,8 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
                 cited.add(key)
                 places.append(place)
         n0 = places[0].segment
-        out.append(CloneGroup(units=length, places=places, method=segments[n0].method))
+        out.append(CloneGroup(units=length, places=places, method=segments[n0].method,
+                              copies=len(positions)))
     out.sort(key=lambda g: (-g.span, -len(g.places), g.places[0].segment,
                             g.places[0].line_start))
     return Clones(groups=out, duplicated_lines=sum(len(s) for s in duplicated.values()),

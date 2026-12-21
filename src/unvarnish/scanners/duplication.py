@@ -170,17 +170,19 @@ class DuplicationScanner:
                     here = (ev.line_end or 0) - (ev.line_start or 0) + 1
                     size += (f": {'this one' if here == 1 else f'these {here}'} and "
                              + ", and ".join(rest))
-                ev.note = (f"clone group {n} of {len(groups)}, {plural(len(g.places), 'place')}: "
+                ev.note = (f"clone group {n} of {len(groups)}, {_where(g)}: "
                            f"{size}" + (f"; {LINES_NOTE}" if g.method == "lines" else ""))
                 rows.append(ev)
         top = groups[0]
         shown = ", ".join(code_span(location(p)) for p in top.places[:3])
         more = len(top.places) - 3
+        top_lines = plural(top.places[0].line_end - top.places[0].line_start + 1, "line")
+        largest = (f"{top_lines}, {_where(top)}" if top.copies > len(top.places)
+                   else f"{top_lines} in {_where(top)}")
         summary = (f"{share:.1%} of the {clones.lines:,} lines of code compared "
                    f"({clones.duplicated_lines:,} lines) are duplicated, in "
                    f"{plural(len(groups), 'clone group')} of at least {min_tokens} tokens; "
-                   f"the largest is {plural(top.places[0].line_end - top.places[0].line_start
-                                            + 1, 'line')} in {plural(len(top.places), 'place')}: "
+                   f"the largest is {largest}: "
                    f"{shown}{f' and {more} more' if more > 0 else ''}.")
         if line_langs:
             summary += (f" Files in {', '.join(line_langs)} have no grammar here, so they "
@@ -202,3 +204,9 @@ class DuplicationScanner:
             **rule_effort(ctx, self.name, "clones"),
         )
 
+
+def _where(g: dup.CloneGroup) -> str:
+    """`3 places`, or `2 copies in 1 place` when copies share a line (UNVAR-213): two inline
+    scripts on one line are one place to cite but two copies to fix."""
+    places = plural(len(g.places), "place")
+    return f"{g.copies} copies in {places}" if g.copies > len(g.places) else places
