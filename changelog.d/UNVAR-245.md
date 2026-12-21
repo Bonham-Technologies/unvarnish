@@ -1,0 +1,1 @@
+- Ingest: every git call runs with lazy fetches from a partial clone's remote off (git 2.44 or later), `add --repo` warns about a partial clone by its remote's kind without naming the URL, and an `add --from-dir` copy is checked again before it is added, so a folder changed after the check is discarded and reported (UNVAR-245).

@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from unvarnish.analysis import duplication as dup
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.metrics import SCRIPT_RE
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
@@ -67,7 +68,8 @@ class DuplicationScanner:
         self._cached: dict[str, bool] = {}
         segments: list[dup.Segment] = []
         for rec in sorted(ctx.census.files, key=lambda r: r.path):
-            if rec.excluded or rec.classification not in classes:
+            if (rec.excluded or rec.classification not in classes
+                    or skipped_as_records(rec.path)):
                 continue
             segments += self._segments(ctx.source_root, rec.path, rec.language)
         clones = dup.find_clones(segments, {"tokens": min_tokens, "lines": min_lines})
