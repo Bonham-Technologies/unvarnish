@@ -4,6 +4,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 ## Open
 
+- [UNVAR-245] Git ingest: with `add --from-dir --link`, the folder's git data is checked only
+  when it is added; a `.git` swapped afterwards is read in place by later runs. The copy's
+  recheck narrows the window for a copied folder but cannot close it: a `.git` file swapped
+  between git naming the git directory and the copy reading it is copied. Git before 2.44
+  ignores `GIT_NO_LAZY_FETCH`, so a partial clone added with `--repo` still fetches missing
+  objects there (the warning says so).
 - [UNVAR-231] Data files: a semicolon-delimited CSV (common in European locales) and a
   header with non-ASCII names (`Straße`, `Teléfono`) fall to "no header row recognised", so
   their names are not matched. The headers of files only in git history are not read. A

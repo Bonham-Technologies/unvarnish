@@ -91,8 +91,10 @@ from unvarnish.phases.ingest import (
     IngestError,
     ingest_tool,
     load_tool_meta,
+    partial_clone_remote,
     plan_from_dir,
     registered_origins,
+    resolve_source_root,
 )
 from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
@@ -112,6 +114,7 @@ from unvarnish.schemas.rollup import ModulesIndex
 from unvarnish.schemas.usage_report import PhaseEstimate, estimate_report, usage_report
 from unvarnish.schemas.verify import ModelFindings
 from unvarnish.util.env import env_flag
+from unvarnish.util.gitcmd import GitError
 from unvarnish.util.logging import setup_run_logging
 from unvarnish.util.plural import plural, pluralize
 
@@ -291,6 +294,23 @@ def add(
     console.print(f"Added [bold]{escape(name)}[/bold] ({kind}) at {escape(str(where))}")
     if meta.commit:
         console.print(f"  commit {meta.commit[:12]} on {meta.branch}")
+    if kind != "files":
+        _warn_partial_clone(resolve_source_root(eng, meta), name)
+
+
+def _warn_partial_clone(source: Path, name: str) -> None:
+    """One warning line when the tool's repository is a partial clone (UNVAR-245): every git
+    call runs with lazy fetches off, which git before 2.44 ignores. The remote's kind only,
+    never its URL."""
+    try:
+        remote = partial_clone_remote(source)
+    except GitError:  # UntrustedRepoError included: the scan says what it can't read
+        return
+    if remote is not None:
+        err_console.print(f"[yellow]warning:[/yellow] {escape(name)} is a partial clone: it "
+                          f"fetches missing objects from {remote}. Unvarnish turns those "
+                          "fetches off (git 2.44 or later; older git still fetches)",
+                          soft_wrap=True, highlight=False)
 
 
 def _add_from_dir(eng: Engagement, src: Path, *, link: bool) -> None:
@@ -320,7 +340,8 @@ def _add_from_dir(eng: Engagement, src: Path, *, link: bool) -> None:
             continue
         assert plan.name is not None and plan.kind is not None
         try:
-            meta = ingest_tool(eng, plan.name, str(plan.folder), plan.kind)
+            meta = ingest_tool(eng, plan.name, str(plan.folder), plan.kind,
+                               confine=resolved)
         # OSError: a copy the file system refused (an unreadable file) costs this folder only
         except (IngestError, ValueError, OSError) as exc:
             failed += 1
