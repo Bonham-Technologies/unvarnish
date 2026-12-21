@@ -1,0 +1,1 @@
+- Architecture document: a scanners-only run's header now says no prose was written instead of claiming model-written prose, and an AI tool definition's path and name go through the code-span helper, so a backtick in either no longer breaks the span (UNVAR-210).
