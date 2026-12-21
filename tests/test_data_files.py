@@ -726,3 +726,93 @@ def test_docs_say_exactly_what_is_read_from_data_files(text):
 
 def test_operations_names_the_grep_source_narrowing():
     assert "grep_source" in _ops_section()
+
+
+# --- UNVAR-244: with include_tests, no other scanner reads a data file's rows -------------------
+
+ROW_EMAIL = "row.person@clientcorp.example"
+ROW_HOST = "db-row-host.internal.clientcorp.com"
+ROW_IP = "10.42.17.99"
+ROW_HIDDEN = "Zero\u200bWidthRowValue"
+ROW_KEY = "sk-ant-api03-RowValueNotAKey0000000000000000000000000000"
+ROW_DUP = "".join(f"repeated,row,value,{i},DupRowMarker\n" for i in range(40))
+TEST_ROW_VALUES = [ROW_EMAIL, ROW_HOST, ROW_IP, "WidthRowValue", "RowValueNotAKey",
+                   "DupRowMarker"]
+INCLUDE_TESTS = ("hardcoded_infra", "hidden_text", "ai_usage", "client_exposure",
+                 "duplication", "deployment_exposure", "sensitive_data")
+
+
+def test_include_tests_never_reads_a_data_files_rows_in_any_scanner(engagement, tmp_path):
+    rows = (f"name,email,host,ip,note,key\nJane,{ROW_EMAIL},{ROW_HOST},{ROW_IP},"
+            f"{ROW_HIDDEN},{ROW_KEY}\n")
+    src = _write(tmp_path / "crm-src", {
+        "app.py": "import csv\n\ndef load(path):\n    return list(csv.reader(open(path)))\n",
+        "tests/test_app.py": "from app import load\n\ndef test_load():\n    assert load\n",
+        "tests/customers.csv": rows,
+        "tests/fixtures/a.csv": ROW_DUP, "tests/fixtures/b.csv": ROW_DUP,
+        "tests/rows.jsonl": f'{{"email": "{ROW_EMAIL}", "host": "{ROW_HOST}"}}\n',
+    })
+    for name in INCLUDE_TESTS:
+        engagement.config.scanners.setdefault(name, {})["include_tests"] = True
+    ingest_tool(engagement, "crm", str(src), "files")
+    stub = StubBackend({"UnitExtraction": _unit_reply, "ModuleRollup": MODULE,
+                        "ToolRollup": TOOL, "DirectoryRollup": DIRECTORY, "Verdict": _verdict,
+                        "prose": lambda req: "PROSE"})
+    ctx = build_context(engagement, "crm", budget=BudgetTracker(None))
+    assert all(ctx.config.scanners[n]["include_tests"] for n in INCLUDE_TESTS)
+    results = PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), SplitPhase(),
+                           ExtractPhase(backend=stub), RollupModulesPhase(backend=stub),
+                           RollupToolPhase(backend=stub), VerifyPhase(backend=stub),
+                           RenderPhase(backend=stub)]).run(ctx)
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    # the test file itself is read: include_tests still counts its code
+    sd = read_artifact(ctx.paths.root / "inventory" / "sensitive-data.json", SensitiveData).data
+    assert "tests/customers.csv" in {d.path for d in sd.data_files}
+    prompts = [m.content for r in stub.requests for m in r.messages] + \
+              [r.system or "" for r in stub.requests]
+    for value in TEST_ROW_VALUES:
+        assert not any(value in p for p in prompts), value
+    for path in ctx.paths.root.rglob("*"):
+        if path.is_file() and ctx.paths.source not in path.parents:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for value in TEST_ROW_VALUES:
+                assert value not in text, (path, value)
+    exported = json.dumps(sarif_documents("crm", load_findings(ctx.paths)))
+    for value in TEST_ROW_VALUES:
+        assert value not in exported, value
+
+
+def test_operations_states_the_data_file_rule_for_every_scanner():
+    ops = (ROOT / "docs" / "operations.md").read_text(encoding="utf-8")
+    assert ops.count("no scanner reads a data file's rows") == 1
+
+
+DATA_ROW = ("host,ip,note\n"
+            "db-row-host.internal.clientcorp.com,10.42.17.99,\u202eRowBidiValue\u202c "
+            "Zero\u200bWidthRowValue\n" + ROW_DUP)
+
+
+@pytest.mark.parametrize("name", ["hardcoded_infra", "hidden_text", "ai_usage",
+                                  "client_exposure", "duplication"])
+def test_include_tests_scanner_never_opens_a_data_file(tmp_path, monkeypatch, name):
+    from unvarnish.scanners import load_scanners
+
+    root = _write(tmp_path, {"src/tests/customers.csv": DATA_ROW, "tests/rows.csv": DATA_ROW,
+                             "tests/test_app.py": "def test_x():\n    assert 1\n"})
+    scanner = next(s for s in load_scanners() if s.name == name)
+    ctx = _ctx(root)
+    ctx.options = {**DEFAULT_SCANNER_OPTIONS[name], "include_tests": True}
+    assert {r.path: r.classification for r in ctx.census.files}["tests/rows.csv"] == "test"
+    opened: list[str] = []
+    real_open = Path.open
+
+    def spy(self, *a, **k):
+        opened.append(self.as_posix())
+        return real_open(self, *a, **k)
+
+    monkeypatch.setattr(Path, "open", spy)
+    findings = scanner.run(ctx)
+    dump = "".join(f.model_dump_json() for f in findings) + (
+        ctx.inventory.model_dump_json() if ctx.inventory is not None else "")
+    assert not any(p.endswith(".csv") for p in opened), opened
+    assert ".csv" not in dump

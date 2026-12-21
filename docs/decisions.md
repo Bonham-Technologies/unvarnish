@@ -5284,3 +5284,21 @@ buried.
   obvious `<...>` placeholder, and ruff skips `bench/code-review/tools`. *Cost if wrong:* a
   code scanner that learns the pattern raises an alert on a fixture; the fixture changes, no
   scanner setting does.
+
+## No scanner reads a data file's rows, with include_tests too (UNVAR-244)
+
+- **The built-in scanners skip the data suffixes.** With `include_tests` on, `hardcoded_infra`,
+  `hidden_text`, `ai_usage`, `client_exposure` and `duplication` read test-class files, and a
+  CSV under `tests/` is test-class, so a row's email or hostname could become evidence. They
+  now skip every file `skipped_as_records` names, the set UNVAR-231 keeps out of extract units
+  and `grep_source`, so the two cannot drift. A macro workbook is still read as its VBA
+  modules. *Cost if wrong:* a hostname or key written into a CSV fixture by hand is not
+  reported by those scanners; the data-file pass still lists the file.
+- **Raw-file tools keep the finding, lose the excerpt.** gitleaks, Opengrep and a SARIF import
+  read every file whatever `include_tests` says, so a credential in a committed export is a
+  real finding and stays one; its evidence keeps the path, line and note, and its excerpt
+  goes, because the rest of that line is a row. *Cost if wrong:* the reader opens the file to
+  see the line.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.1, so stored scans rerun once
+  (deterministic, no model calls); a tool with data files under `tests/` and `include_tests`
+  on may lose findings, and a raw-file finding in a data file loses its excerpt.

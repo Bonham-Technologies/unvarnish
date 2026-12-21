@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.workbooks import read_file_text
@@ -451,7 +452,8 @@ class HardcodedInfraScanner:
         # value -> occurrences: (path, cell, line, line text, in a stored output)
         hits: dict[str, dict[str, list[_Place]]] = defaultdict(lambda: defaultdict(list))
         for rec in ctx.census.files:
-            if rec.excluded or rec.classification not in classes:
+            if (rec.excluded or rec.classification not in classes
+                    or skipped_as_records(rec.path)):
                 continue
             # A notebook is read cell by cell, its stored outputs as text (UNVAR-133).
             nb = load_notebook(ctx.source_root / rec.path) if is_notebook(rec.path) else None

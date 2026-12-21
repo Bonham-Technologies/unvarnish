@@ -18,6 +18,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.base import ScanContext
@@ -684,7 +685,7 @@ class AIUsageScanner:
             classes.add(Classification.test)
         allowed = {r.path for r in ctx.census.files
                    if not r.excluded and r.classification in classes
-                   and r.bytes <= MAX_FILE_BYTES}
+                   and r.bytes <= MAX_FILE_BYTES and not skipped_as_records(r.path)}
         usage = AIUsage(tool=ctx.tool)
         injections: list[Evidence] = []
         sinks: list[Evidence] = []

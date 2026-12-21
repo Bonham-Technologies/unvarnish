@@ -1,0 +1,1 @@
+- Scanners: with `include_tests` on, no built-in scanner reads a data file (CSV, JSON Lines, SQLite and the other data suffixes) under `tests/`, and evidence gitleaks, Opengrep or a SARIF import cites in a data file keeps its path and line but drops the row's text, so no row value reaches a finding, document or prompt (UNVAR-244).

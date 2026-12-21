@@ -4,6 +4,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.workbooks import Workbook, is_workbook, load_workbook
 from unvarnish.analysis.workflows import Workflow, is_workflow_name, load_workflow
@@ -41,8 +42,8 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182, UNVAR-168, UNVAR-152,
 # UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215, UNVAR-230, UNVAR-232, UNVAR-236,
 # UNVAR-235, UNVAR-238, UNVAR-231, UNVAR-234, UNVAR-240,
-# UNVAR-243).
-SCANNER_TEXT_VERSION = "2026-12-20.2"
+# UNVAR-243, UNVAR-244).
+SCANNER_TEXT_VERSION = "2026-12-21.1"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
@@ -76,6 +77,21 @@ def hide_notebook_json_excerpts(findings: list[Finding], source_root: Path) -> N
             if e.path not in parsed:
                 parsed[e.path] = load_notebook(source_root / e.path) is not None
             if parsed[e.path]:
+                e.excerpt = None
+
+
+def hide_data_file_excerpts(findings: list[Finding]) -> None:
+    """Drop the excerpt of evidence that cites a data file (UNVAR-244).
+
+    No built-in scanner reads a data file's rows (`skipped_as_records`, the set UNVAR-231 keeps
+    out of extract units and `grep_source`), but gitleaks and Opengrep read every file, and a
+    SARIF import cites what its own tool read, so their evidence can cite a line of a CSV: a
+    row. The path, line and note stay, so a credential committed in an export is still
+    reported; the row's text goes, so no other cell of it reaches a document, an export or
+    a model. A macro workbook is not a data file here: `place_workbook_evidence` handles it."""
+    for f in findings:
+        for e in f.evidence:
+            if e.excerpt is not None and skipped_as_records(e.path):
                 e.excerpt = None
 
 
@@ -348,6 +364,7 @@ class ScanPhase:
             else:
                 path.unlink(missing_ok=True)
         hide_notebook_json_excerpts(findings, ctx.source_root)
+        hide_data_file_excerpts(findings)
         place_workbook_evidence(findings, ctx.source_root)
         place_workflow_evidence(findings, ctx.source_root)
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,
