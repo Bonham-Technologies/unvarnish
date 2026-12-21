@@ -734,7 +734,7 @@ ROW_EMAIL = "row.person@clientcorp.example"
 ROW_HOST = "db-row-host.internal.clientcorp.com"
 ROW_IP = "10.42.17.99"
 ROW_HIDDEN = "Zero\u200bWidthRowValue"
-ROW_KEY = "sk-ant-api03-RowValueNotAKey0000000000000000000000000000"
+ROW_KEY = "sk-ant-" + "api03-RowValueNotAKey0000000000000000000000000000"  # fragments: a fixture
 ROW_DUP = "".join(f"repeated,row,value,{i},DupRowMarker\n" for i in range(40))
 TEST_ROW_VALUES = [ROW_EMAIL, ROW_HOST, ROW_IP, "WidthRowValue", "RowValueNotAKey",
                    "DupRowMarker"]
