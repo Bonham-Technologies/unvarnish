@@ -34,6 +34,10 @@ GIT_ENV = {
     "GIT_ASKPASS": "",            # nor through a GUI helper (a helper the user set is kept)
     "SSH_ASKPASS": "",
     "GCM_INTERACTIVE": "never",   # Git Credential Manager
+    # A partial clone's promisor remote would fetch each missing object, from any path or URL
+    # the consultant's credentials open, the first time a phase reads it (UNVAR-245). Git
+    # 2.44 and later refuse instead; older git ignores the variable.
+    "GIT_NO_LAZY_FETCH": "1",
 }
 BATCH_MODE = "-o BatchMode=yes"
 

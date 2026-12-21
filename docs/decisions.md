@@ -5284,3 +5284,31 @@ buried.
   obvious `<...>` placeholder, and ruff skips `bench/code-review/tools`. *Cost if wrong:* a
   code scanner that learns the pattern raises an alert on a fixture; the fixture changes, no
   scanner setting does.
+
+## Git ingest: lazy fetch off everywhere, the `--from-dir` copy checked again (UNVAR-245)
+
+- **Lazy fetches are off for every git call.** The shared git environment sets
+  `GIT_NO_LAZY_FETCH=1`, so a partial clone's promisor remote fetches nothing when a phase
+  reads an object the repository lacks (git 2.44 and later; older git ignores it). The
+  missing object is then an error the phase already handles as unreadable history. *Cost if
+  wrong:* a blobless clone's history reads as partial instead of being completed over the
+  network.
+- **`--repo` warns, it does not refuse.** The consultant names that repository, and a
+  blobless or treeless clone of a large client repository is common; refusing it would push
+  them to a full clone for no gain. One warning line names the remote's kind ("a URL" or "a
+  local path", or "a remote with no URL"), never the URL, which can name another client or
+  carry credentials. `--from-dir` still skips a partial clone (UNVAR-242), and a URL clone
+  Unvarnish makes itself is a full clone with no promisor remote. *Cost if wrong:* on old
+  git the warning is the only guard.
+- **A `--from-dir` copy is checked again before it is registered.** The folder can change
+  between the plan's check and the copy (a mounted share someone is writing to). The child
+  must still be a real folder directly in the folder given, not a symlink, before the copy
+  and with the same device and inode after it (with `--link` too); the copy of a repository
+  refuses a git or common directory git now names outside the folder; and the staged copy
+  of any child is checked with the plan's own rules (its `.git`, symlinks, alternates,
+  promisor remotes, includes that hold only in the copy; a sibling's or the folder's own
+  `.git` stays allowed) before any git call reads it. One that fails is discarded and
+  reported as an error line, `its copy failed the check again: ...`, and the command exits
+  1. *Cost if wrong:* a folder that legitimately changes during the add is
+  refused; rerunning adds it. `--link` copies nothing, so its check holds only at add time
+  (known issue).
