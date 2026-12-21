@@ -151,3 +151,13 @@ def test_git_ignores_a_hooks_path_passed_down_by_the_operators_environment(tmp_p
     monkeypatch.setenv("GIT_CONFIG_PARAMETERS", f"'core.hooksPath'='{copy / '.git' / 'hooks'}'")
     git(["--work-tree", str(copy), "checkout", "--quiet", "feature"], cwd=copy)
     assert not (markers / "HOOK_RAN").exists()
+
+
+def test_every_git_call_runs_with_lazy_fetch_off(tmp_path):
+    """UNVAR-245: a partial clone's promisor remote never fetches (git 2.44 and later)."""
+    from unvarnish.util import gitcmd
+
+    assert gitcmd.GIT_ENV["GIT_NO_LAZY_FETCH"] == "1"
+    _, env = gitcmd._command(["status"], tmp_path)
+    assert env["GIT_NO_LAZY_FETCH"] == "1"
+    assert gitcmd._lookup_env()["GIT_NO_LAZY_FETCH"] == "1"

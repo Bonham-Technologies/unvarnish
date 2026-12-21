@@ -274,8 +274,9 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    A rerun adds only the folders not yet registered, known by the folder name or linked path
    each tool recorded, then by tool name. A folder that cannot be added
    (a repo with no commits, a file it cannot read) is an error line; the rest are added and
-   the command exits 1. So is a folder that changed between the check and the copy: each copy
-   is checked again with the same rules before it is added, and one that fails is discarded
+   the command exits 1. So is a folder that changed between the check and the copy (a folder
+   swapped for a symlink, or its `.git` changed): each copy is checked again with the same
+   rules before it is added, and one that fails is discarded
    (`its copy failed the check again: ...`, UNVAR-245). Every git call runs with lazy fetches
    from a promisor remote off (`GIT_NO_LAZY_FETCH`, git 2.44 or later); `add NAME --repo`
    still takes a partial clone you name and prints one warning line with the remote's kind (a

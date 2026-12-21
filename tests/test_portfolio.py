@@ -760,7 +760,13 @@ def _plain_folder(child: Path) -> None:
     (child / "app.py").write_text("x = 1\n", encoding="utf-8")
 
 
+def _swapped_for_a_symlink(child: Path, other: Path) -> None:
+    child.symlink_to(other, target_is_directory=True)
+
+
 @pytest.mark.parametrize("planned, make", [
+    (_repo, _swapped_for_a_symlink),       # the child itself now leads to another repo
+    (_plain_folder, _swapped_for_a_symlink),
     (_repo, _escape_absolute),            # a repo whose .git file now names another repo
     (_repo, _escape_symlink_in_git_dir),  # a symlink out of the git dir, copied as is
     (_repo, _escape_alternates),          # objects borrowed from another repo
@@ -793,7 +799,8 @@ def test_from_dir_rechecks_a_child_swapped_after_planning(tmp_path, monkeypatch,
     r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
                       env={"COLUMNS": "200"})
     assert r.exit_code == 1, r.output
-    assert re.search(r"error: sneaky: its copy failed the check again: its \.git", r.output)
+    assert re.search(r"error: sneaky: its copy failed the check again: (its \.git|a symlink)",
+                     r.output)
     assert re.search(r"Added 1 tool, skipped 0, 1 failed", r.output)
     assert Engagement.load(eng).tool_names() == ["good"]
     assert not (eng / "tools" / "sneaky").exists()
@@ -801,12 +808,44 @@ def test_from_dir_rechecks_a_child_swapped_after_planning(tmp_path, monkeypatch,
     assert not _leaked(eng)
 
 
-def test_every_git_call_runs_with_lazy_fetch_off(tmp_path):
-    from unvarnish.util import gitcmd
+def test_from_dir_link_rechecks_a_child_swapped_for_a_symlink(tmp_path, monkeypatch):
+    import unvarnish.cli as cli
 
-    assert gitcmd.GIT_ENV["GIT_NO_LAZY_FETCH"] == "1"
-    _, env = gitcmd._command(["status"], tmp_path)
-    assert env["GIT_NO_LAZY_FETCH"] == "1"
+    eng = _init(tmp_path)
+    other = _other_client(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    _repo(portfolio / "good")
+    _repo(portfolio / "sneaky")
+    real_plan = cli.plan_from_dir
+
+    def plan_then_swap(*a, **k):
+        plans = real_plan(*a, **k)
+        import shutil
+        shutil.rmtree(portfolio / "sneaky")
+        _swapped_for_a_symlink(portfolio / "sneaky", other)
+        return plans
+
+    monkeypatch.setattr(cli, "plan_from_dir", plan_then_swap)
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "--link", "-e", str(eng)],
+                      env={"COLUMNS": "200"})
+    assert r.exit_code == 1, r.output
+    assert "error: sneaky: its copy failed the check again: a symlink" in r.output
+    assert Engagement.load(eng).tool_names() == ["good"]
+    assert str(other) not in (eng / "engagement.yaml").read_text(encoding="utf-8")
+
+
+def test_from_dir_recheck_keeps_what_the_plan_allows(tmp_path):
+    """The copy's check uses the plan's rules: a clone made with `--reference` to a sibling
+    borrows objects from that sibling's `.git`, inside the folder given, and is still added."""
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    base = _repo(portfolio / "base")
+    _git(portfolio, "clone", "-q", "--reference", str(base), str(base), "ref")
+    assert (portfolio / "ref" / ".git" / "objects" / "info" / "alternates").exists()
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                      env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["base", "ref"]
 
 
 @pytest.mark.parametrize("url, kind", [

@@ -114,7 +114,7 @@ from unvarnish.schemas.rollup import ModulesIndex
 from unvarnish.schemas.usage_report import PhaseEstimate, estimate_report, usage_report
 from unvarnish.schemas.verify import ModelFindings
 from unvarnish.util.env import env_flag
-from unvarnish.util.gitcmd import GitError
+from unvarnish.util.gitcmd import GitError, is_git_repo
 from unvarnish.util.logging import setup_run_logging
 from unvarnish.util.plural import plural, pluralize
 
@@ -303,7 +303,8 @@ def _warn_partial_clone(source: Path, name: str) -> None:
     call runs with lazy fetches off, which git before 2.44 ignores. The remote's kind only,
     never its URL."""
     try:
-        remote = partial_clone_remote(source)
+        # a linked folder with no .git of its own would name the repository around it
+        remote = partial_clone_remote(source) if is_git_repo(source) else None
     except GitError:  # UntrustedRepoError included: the scan says what it can't read
         return
     if remote is not None:

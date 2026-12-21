@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -186,6 +187,7 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
 
 
 RECHECK_FAILED = "its copy failed the check again"
+CHILD_SYMLINK = "a symlink; add its target by name if meant"
 _URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://|[^/\\]*@[^/\\]+:|[^/\\:]{2,}:")
 
 
@@ -197,7 +199,7 @@ def partial_clone_remote(repo: Path) -> str | None:
     entries = list(repo_config_entries(repo))
     names = {key[len("remote."):-len(".promisor")] for key, value in entries
              if key.startswith("remote.") and key.endswith(".promisor")
-             and value.strip().lower() in ("true", "yes", "on", "1", "")}
+             and value.strip().lower() not in ("false", "no", "off", "0")}
     names |= {value for key, value in entries if key == "extensions.partialclone" and value}
     if not names:
         return None
@@ -250,7 +252,7 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
         # A symlink can lead anywhere on this machine (~/.ssh, another client's checkout, /):
         # the client's folder must not choose what is copied, so only real folders are added.
         if child.is_symlink():
-            plans.append(FolderPlan(child, skip="a symlink; add its target by name if meant"))
+            plans.append(FolderPlan(child, skip=CHILD_SYMLINK))
             continue
         if not child.is_dir():
             plans.append(FolderPlan(child, skip="not a folder"))
@@ -317,6 +319,8 @@ def ingest_tool(
     meta = ToolMeta(name=name, origin_kind=kind, origin=display, ingested_at=datetime.now(UTC))
 
     try:
+        # The child itself may have been swapped for a symlink since the plan (UNVAR-245).
+        entry = _check_entry(Path(origin), confine) if confine is not None else None
         if kind == "repo":
             try:
                 _ingest_repo(origin, display, branch, staging, meta, confine)
@@ -326,9 +330,9 @@ def ingest_tool(
             src = Path(origin)
             _require_folder(src)
             shutil.copytree(src, staging.source, symlinks=True)
-        if confine is not None and kind != "link":
-            _recheck_copy(staging.source)
-        elif kind == "link":
+            if confine is not None:
+                _recheck_copy(staging.source, confine)
+        if kind == "link":
             target = Path(origin).resolve()
             _require_folder(target)
             rel = os.path.relpath(target, eng.root)
@@ -338,6 +342,8 @@ def ingest_tool(
             else:
                 meta.source_path = Path(rel).as_posix()
                 meta.external = False
+        if confine is not None and _check_entry(Path(origin), confine) != entry:
+            raise IngestError(f"{RECHECK_FAILED}: it changed while it was added")
         staging.meta_file.write_text(
             yaml.safe_dump(meta.model_dump(mode="json"), sort_keys=False)
         , encoding="utf-8")
@@ -453,12 +459,29 @@ def _dependency_dir_filter(src: Path, skipped: list[str]) -> Callable[[str, list
     return ignore
 
 
-def _recheck_copy(copy: Path) -> None:
-    """The staged copy of a `--from-dir` child, checked with _git_dir_escape's rules before it
-    is moved into tools/ (UNVAR-245): no git data, symlink, alternate or promisor remote of
-    the copy may lead out of it. A copy that fails raises, and ingest_tool discards it."""
+def _check_entry(child: Path, confine: Path) -> tuple[int, int]:
+    """The `--from-dir` child as plan_from_dir took it (UNVAR-245): still a real folder directly
+    in the folder given, not a symlink to anywhere else on the machine. Its device and inode,
+    so ingest_tool can tell whether it was replaced during the copy."""
     try:
-        reason = _git_dir_escape(copy, copy.resolve())
+        st = os.lstat(child)
+    except OSError as exc:
+        raise IngestError(f"{RECHECK_FAILED}: it can no longer be read") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise IngestError(f"{RECHECK_FAILED}: {CHILD_SYMLINK}")
+    if not stat.S_ISDIR(st.st_mode) or child.resolve().parent != confine:
+        raise IngestError(f"{RECHECK_FAILED}: it is no longer a folder in the folder given")
+    return st.st_dev, st.st_ino
+
+
+def _recheck_copy(copy: Path, confine: Path) -> None:
+    """The staged copy of a `--from-dir` child, checked with plan_from_dir's rules before any
+    git call reads it or it is moved into tools/ (UNVAR-245): its git data, symlinks,
+    alternates and promisor remotes may lead only into the copy itself or where the plan
+    allows (a sibling's or the folder's own `.git`). A copy that fails raises, and
+    ingest_tool discards it."""
+    try:
+        reason = _git_dir_escape(copy, confine)
     except (OSError, ValueError):
         reason = GIT_DIR_UNREADABLE
     if reason is not None:
@@ -506,6 +529,8 @@ def _copy_local_repo(src: Path, display: str, dest: Path,
         for name in ("HEAD", "index") if linked else ():
             if (git_dir / name).is_file():
                 shutil.copy2(git_dir / name, dest / ".git" / name)
+    if confine is not None:  # before any git call reads the copy
+        _recheck_copy(dest, confine)
     # A copied core.worktree (a submodule's gitdir always has one) points at the client's
     # files; the copy's work tree is the copy itself. Only .git/config is cleaned: one set in
     # config.worktree or an included file stays, and the checkout's --work-tree outranks it.
