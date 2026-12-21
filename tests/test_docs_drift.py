@@ -1,6 +1,7 @@
 """The contributor docs keep up with the code (UNVAR-120): every built-in scanner has a row in
 the README's scanner table, and the docs describe the changelog fragment rule."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,31 @@ def test_fragment_check_passes_when_directory_is_absent_or_empty(tmp_path):
 def test_every_changelog_fragment_is_one_list_line():
     bad = _bad_fragments(ROOT / "changelog.d")
     assert not bad, f"changelog.d fragments must be exactly one '- ' line: {bad}"
+
+
+def _layout_block() -> str:
+    readme = _read("README.md")
+    start = readme.index("## Layout of an engagement")
+    return readme[start:readme.index("\n## ", start + 1)]
+
+
+def test_readme_layout_names_every_folder_init_creates(tmp_path):
+    from unvarnish.engagement import Engagement
+
+    eng = Engagement.create(tmp_path / "eng", client="Acme")
+    created = sorted(p.name for p in eng.root.iterdir() if p.is_dir())
+    assert created, "init created no folders"
+    block = _layout_block()
+    missing = [n for n in created if f"{n}/" not in block]
+    assert not missing, f"README layout block lacks folders init creates: {missing}"
+    # run and add-results create these later, so they cannot be read from a fresh engagement
+    for later in (".unvarnish/", "tools/<name>/results/"):
+        assert later in block, f"README layout block lacks {later}"
+
+
+def test_readme_intro_says_deterministic_scanners_without_a_count():
+    intro = _read("README.md").split("## Install")[0]
+    assert "deterministic scanners" in intro
+    assert not re.search(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+                         r"twelve|thirteen|fourteen|fifteen|sixteen)\s+(deterministic |built-in )?"
+                         r"scanners\b", intro, re.IGNORECASE)

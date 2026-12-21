@@ -80,14 +80,29 @@ open tools/expense-bot/docs/findings.md
 phase. On a follow-up engagement, <code>unvarnish run --baseline ../acme-2026-04</code> compares with the
 previous review (see <a href="https://github.com/Bonham-Technologies/unvarnish/blob/main/README.md#follow-up-reviews">Follow-up reviews</a>). <code>unvarnish scanners list</code> shows scanners and their thresholds, which you can change under
 <code>scanners:</code> in <code>engagement.yaml</code>.</p>
+<p>Unattended runs: a script, a CI job or a hosted runner can review one checked-out folder with no
+prompts, quote it before spending and bill it after. <code>unvarnish run --dry-run --json</code> prints the
+quote and <code>unvarnish cost --json</code> the bill. <code>UNVARNISH_MODEL</code> sets the default model and
+<code>UNVARNISH_MAX_TOKENS</code> caps the run. <code>examples/one-repo.sh</code> is the sequence, ready to adapt; see
+&quot;Unattended one-repo review&quot; in <code>docs/operations.md</code>.</p>
 <h2 id="layout-of-an-engagement">Layout of an engagement</h2>
 <pre><code>engagement.yaml            client, tools, scanner thresholds, model config
+cost.json                  token and price totals for the engagement (`unvarnish cost`)
+model-selftest.json        latest result of `unvarnish model selftest`
+.unvarnish/                last-run record, the run lock and the cost-ledger lock
 tools/&lt;name&gt;/source/       the ingested code
 tools/&lt;name&gt;/inventory/    census, metrics, dependencies, git stats, scanner findings, AI
                            services used (JSON)
 tools/&lt;name&gt;/analysis/     units and modules, tool.json, capabilities.json, findings.json,
                            failures, phase state, baseline.json and delta.json (JSON)
 tools/&lt;name&gt;/docs/         architecture.md, findings.md, requirements.md
+tools/&lt;name&gt;/results/      SARIF from the client's own scanners: copies made by
+                           `add-results` and mirrors of `scanners.external.sarif`
+comparison/                cross-tool comparison, brief and verdict (`compare`)
+exports/                   DOCX, HTML, PDF, SARIF, CSV and SBOM files (`export`)
+cache/                     cached model responses and the search index
+logs/                      one log per run, compare and ask
+ask-sessions/              saved `ask` sessions
 templates/                 optional overrides for the bundled Jinja templates
 </code></pre>
 <p>JSON is the source of truth; Markdown is rendered from it.</p>
