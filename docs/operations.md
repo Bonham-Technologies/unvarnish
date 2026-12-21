@@ -930,9 +930,13 @@ cannot be read.
   `include_tests`; they are listed either way.
 - A data file is never an extract unit, whatever its class, and `ask`'s `grep_source` never
   searches one (a macro workbook is still searched as its VBA modules), so no row reaches a
-  model prompt. With `include_tests` too, no scanner reads a data file's rows: the built-in
-  scanners skip the same data suffixes, and evidence that gitleaks, Opengrep or a SARIF import
-  cites in a data file keeps its path, line and note but not its excerpt (UNVAR-244).
+  model prompt. With `include_tests` too, no scanner puts a data file's rows in a finding:
+  `hardcoded_infra`, `hidden_text`, `ai_usage`, `client_exposure` and `duplication` skip the
+  same data suffixes, and the credential readers that read every text file (the built-in
+  `secrets` rules, gitleaks, Opengrep and its `nosem` check, a SARIF import) keep the path,
+  line and note of evidence in a data file but not its excerpt (UNVAR-244). An imported
+  SARIF message is kept as written, so a client's own tool that quotes a value in its
+  message carries it.
 - Of a notebook it reads only the column headers of stored HTML table outputs, for the one
   finding it reports, "Notebook committed with outputs" (count, size, and the outputs whose
   column names match the pattern set). Clear outputs with

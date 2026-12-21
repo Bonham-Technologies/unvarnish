@@ -784,7 +784,7 @@ def test_include_tests_never_reads_a_data_files_rows_in_any_scanner(engagement, 
 
 def test_operations_states_the_data_file_rule_for_every_scanner():
     ops = (ROOT / "docs" / "operations.md").read_text(encoding="utf-8")
-    assert ops.count("no scanner reads a data file's rows") == 1
+    assert ops.count("no scanner puts a data file's rows in a finding") == 1
 
 
 DATA_ROW = ("host,ip,note\n"
@@ -816,3 +816,20 @@ def test_include_tests_scanner_never_opens_a_data_file(tmp_path, monkeypatch, na
         ctx.inventory.model_dump_json() if ctx.inventory is not None else "")
     assert not any(p.endswith(".csv") for p in opened), opened
     assert ".csv" not in dump
+
+
+def test_hide_data_file_excerpts_keeps_workbooks_notebooks_and_code():
+    from unvarnish.phases.scan import hide_data_file_excerpts
+    from unvarnish.schemas.finding import Category, Evidence, Source
+
+    paths = ["tests/rows.csv", "x.jsonl", "Book.xlsm", "legacy.xls", "nb.ipynb", "app.py"]
+    f = Finding(tool="t", category=Category.security, severity="high", title="Key",
+                summary="s", impact="i", remediation="r", source=Source.scanner,
+                scanner="secrets", evidence=[Evidence(path=p, line_start=2, line_end=2,
+                                                      excerpt="row text", note="n")
+                                             for p in paths])
+    hide_data_file_excerpts([f])
+    kept = {e.path: e.excerpt for e in f.evidence}
+    assert kept == {"tests/rows.csv": None, "x.jsonl": None, "Book.xlsm": "row text",
+                    "legacy.xls": "row text", "nb.ipynb": "row text", "app.py": "row text"}
+    assert all(e.note == "n" and e.line_start == 2 for e in f.evidence)
