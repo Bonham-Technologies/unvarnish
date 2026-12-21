@@ -4,8 +4,13 @@
 **Source:** {{ tool.origin_kind }} {{ tool.origin | code_span }}{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
 
 {{ "" }}
+{% if analysis_mode == "scanners only" %}
+> Rendered from Unvarnish's analysis artifacts. No prose was written: no model ran (scanners only);
+> every table, list, and diagram is generated directly from the data.
+{% else %}
 > Rendered from Unvarnish's analysis artifacts. Prose sections are model-written from those artifacts
 > ({{ analysis_mode }}); every table, list, and diagram is generated directly from the data.
+{% endif %}
 
 ## 1. Purpose and users
 
