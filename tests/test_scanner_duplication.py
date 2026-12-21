@@ -597,3 +597,33 @@ def test_two_copies_on_one_line_say_so(tmp_path):
     (f,), _ = _run(tmp_path, files)
     assert all("2 copies in 1 place:" in e.note for e in f.evidence), [e.note for e in f.evidence]
     assert "the largest is 1 line, 2 copies in 1 place: `a.html:2`." in f.summary
+
+
+def test_a_function_copied_with_a_table_is_still_reported(tmp_path):
+    # the table's share must not hide the code copied with it (review of UNVAR-213)
+    big = "ROWS = [\n" + "".join(ROW.format(i % 3) for i in range(400)) + "]\n\n\n"
+    (f,), inv = _run(tmp_path, {"a.py": big + CLONE, "b.py": big + CLONE})
+    assert inv.clone_groups == 1
+    clone_start = big.count("\n") + 1
+    assert {e.path for e in f.evidence} == {"a.py", "b.py"}
+    assert all(e.line_start >= clone_start - 2 for e in f.evidence), [
+        (e.path, e.line_start, e.line_end) for e in f.evidence]
+
+
+@pytest.mark.parametrize("files", [
+    {"a.py": "x = [" + ", ".join(["f(0)"] * 300) + "]\n"},
+    {"a.py": "f(1); g(2); " * 60 + "\n"},
+], ids=["list", "back to back"])
+def test_a_line_that_repeats_itself_is_one_copy(tmp_path, files):
+    (f,), _ = _run(tmp_path, files)
+    assert not any("copies" in e.note for e in f.evidence), [e.note for e in f.evidence]
+    assert "copies" not in f.summary
+
+
+def test_a_long_numeric_line_is_marked_quickly():
+    seg = dup.Segment(path="t.txt", cell=None, language=None, method="lines")
+    line = "    " + ", ".join(str(10 + i) for i in range(40)) + ", MAX_VALUE,\n"
+    started = time.perf_counter()
+    dup.line_segment(seg, line + "x" * 64 + "\n" + "1" * 64 + "zz!\n", {})
+    assert time.perf_counter() - started < 1
+    assert list(seg.literal) == [0, 0, 0]

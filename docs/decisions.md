@@ -5298,6 +5298,18 @@ buried.
   copied lookup table that should have been one shared module is not reported; a
   consultant still sees it in the inventory's line count, and `compare` still joins its
   fingerprints across tools, which are unchanged.
+- **A table copied with code does not hide the code.** The share is judged on the stretches
+  between tables, not the whole clone: a run of literal units at least the clone threshold
+  long (`min_tokens` or `min_lines`) is a table and is left out, and each stretch between
+  tables is kept when it still reaches the threshold and is under 95% literal. So a file
+  copied whole, a 400-row table and a function, reports the function. *Cost if wrong:* a
+  short table inside a copied function stays in the clone (it is shorter than the
+  threshold), which only lengthens the cited range.
+- **A line that repeats itself is one copy.** `f(1); g(2); f(1); g(2)` matches itself
+  shifted; the copies counted are the places that do not overlap, so it reads "1 place",
+  while two inline scripts on one line read "2 copies". The line regex for languages
+  without a grammar repeats possessively, so a long run of numbers before a name cannot
+  backtrack exponentially.
 - **Copies on one line are counted.** Two inline scripts on one line are one `file:line`
   to cite (UNVAR-169) but two copies to fix, so the note and the summary say "2 copies in
   1 place" when a group has more copies than places, and "N places" otherwise. *Cost if

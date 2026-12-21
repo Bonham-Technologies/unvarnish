@@ -1,1 +1,1 @@
-- Duplication: a clone group made almost only of literal data (a table of strings, numbers and separators) is no longer reported as duplicated code, and a group whose copies share one line says "2 copies in 1 place" instead of hiding the count (UNVAR-213).
+- Duplication: a clone group made almost only of literal data (a table of strings, numbers and separators) is no longer reported as duplicated code (code copied with a table still is), and a group whose copies share one line says "2 copies in 1 place" instead of hiding the count (UNVAR-213).

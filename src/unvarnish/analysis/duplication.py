@@ -54,9 +54,12 @@ LITERAL_KIND_RE = re.compile(
 LITERAL_SHARE = 0.95
 SEPARATOR_CHARS = frozenset(b",;:[](){}\"'`+-")
 # A normalised line made only of literals and separators, for languages compared by lines.
+# The repetition is possessive: each alternative is deterministic (a quote opens only a
+# string, a digit only a number), and a backtracking `+` splits a run of digits in
+# exponentially many ways before a failing fullmatch gives up.
 LITERAL_LINE_RE = re.compile(
     r"""(?:\s|[,;:\[\](){}+-]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"""
-    r"""|\d[\w.]*|(?:true|false|null|none|nil|undefined)\b)+""", re.IGNORECASE)
+    r"""|\d[\w.]*|(?:true|false|null|none|nil|undefined)\b)++""", re.IGNORECASE)
 
 
 def window_sizes(threshold: int) -> tuple[int, int]:
@@ -223,6 +226,40 @@ def _backward(vals: array, a: int, b: int) -> int:
     return k
 
 
+def code_stretches(literal: bytearray, a0: int, length: int,
+                   threshold: int) -> list[tuple[int, int]]:
+    """The (offset, units) stretches of a clone at `a0` that are code, not literal data
+    (UNVAR-213). A run of at least `threshold` literal units is a table and is left out; each
+    stretch between tables counts when it still has `threshold` units and is not itself
+    almost all literal (a list of string arguments, `ROWS = [` with short rows)."""
+    out: list[tuple[int, int]] = []
+    start = run = 0
+    for i in range(length + 1):
+        if i < length and literal[a0 + i]:
+            run += 1
+            continue
+        if run >= threshold:
+            end = i - run  # the table starts here
+            if end - start >= threshold:
+                out.append((start, end - start))
+            start = i
+        run = 0
+    if length - start >= threshold:
+        out.append((start, length - start))
+    return [(off, n) for off, n in out
+            if literal.count(1, a0 + off, a0 + off + n) < LITERAL_SHARE * n]
+
+
+def separate_copies(positions: set[int], length: int) -> int:
+    """How many of a clone's places do not overlap: a line that repeats itself matches itself
+    shifted, which is one copy, not two (UNVAR-169, UNVAR-213)."""
+    copies, end = 0, -1
+    for p in sorted(positions):
+        if p >= end:
+            copies, end = copies + 1, p + length
+    return copies
+
+
 def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clones:
     """Clone groups within `segments` and each segment's fingerprints.
 
@@ -290,11 +327,12 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
         seg = bisect.bisect_right(starts, a0) - 1
         if length < thresholds[segments[seg].method]:
             continue
-        if literal.count(1, a0, a0 + length) >= LITERAL_SHARE * length:
-            continue  # literal data: a table, not code to consolidate (UNVAR-213)
-        key = (length, hashlib.blake2b(vals[a0:a0 + length].tobytes(),
-                                       digest_size=16).digest())
-        groups.setdefault(key, set()).update((a0, b0))
+        # Literal data is a table, not code to consolidate (UNVAR-213): only the stretches
+        # between tables are kept, so a function copied with a table is still reported.
+        for off, n in code_stretches(literal, a0, length, thresholds[segments[seg].method]):
+            key = (n, hashlib.blake2b(vals[a0 + off:a0 + off + n].tobytes(),
+                                      digest_size=16).digest())
+            groups.setdefault(key, set()).update((a0 + off, b0 + off))
 
     out: list[CloneGroup] = []
     duplicated: dict[int, set[int]] = {}
@@ -315,7 +353,7 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
                 places.append(place)
         n0 = places[0].segment
         out.append(CloneGroup(units=length, places=places, method=segments[n0].method,
-                              copies=len(positions)))
+                              copies=separate_copies(positions, length)))
     out.sort(key=lambda g: (-g.span, -len(g.places), g.places[0].segment,
                             g.places[0].line_start))
     return Clones(groups=out, duplicated_lines=sum(len(s) for s in duplicated.values()),
