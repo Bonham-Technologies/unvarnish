@@ -226,28 +226,45 @@ def _backward(vals: array, a: int, b: int) -> int:
     return k
 
 
-def code_stretches(literal: bytearray, a0: int, length: int,
-                   threshold: int) -> list[tuple[int, int]]:
-    """The (offset, units) stretches of a clone at `a0` that are code, not literal data
-    (UNVAR-213). A run of at least `threshold` literal units is a table and is left out; each
-    stretch between tables counts when it still has `threshold` units and is not itself
-    almost all literal (a list of string arguments, `ROWS = [` with short rows)."""
-    out: list[tuple[int, int]] = []
+def code_span(literal: bytearray, a0: int, length: int,
+              threshold: int) -> tuple[int, int] | None:
+    """The (offset, units) of a clone at `a0` that is code, not literal data, or None
+    (UNVAR-213). A run of at least `threshold` literal units is a table. A piece between
+    tables shorter than a quarter of `threshold` is trimmed off either end (the `ROWS = [`
+    header of a table copied with a function). What remains, inner tables included (a
+    function holds its list), counts when its units outside tables reach `threshold` and are
+    under 95% literal."""
+    if literal.count(1, a0, a0 + length) < threshold:  # no room for a table
+        if literal.count(1, a0, a0 + length) >= LITERAL_SHARE * length:
+            return None
+        return 0, length
+    pieces: list[tuple[int, int]] = []  # (start, end) between tables
     start = run = 0
     for i in range(length + 1):
         if i < length and literal[a0 + i]:
             run += 1
             continue
         if run >= threshold:
-            end = i - run  # the table starts here
-            if end - start >= threshold:
-                out.append((start, end - start))
+            if i - run > start:
+                pieces.append((start, i - run))
             start = i
         run = 0
-    if length - start >= threshold:
-        out.append((start, length - start))
-    return [(off, n) for off, n in out
-            if literal.count(1, a0 + off, a0 + off + n) < LITERAL_SHARE * n]
+    if length > start:
+        pieces.append((start, length))
+    # A table's own header (`ROWS = [`, `export const ROWS = [`) or closing `]` is a few units;
+    # code beside a list inside a function is more, and stays.
+    stub = max(1, threshold // 4)
+    while len(pieces) > 1 and pieces[0][1] - pieces[0][0] < stub:
+        pieces.pop(0)
+    while len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < stub:
+        pieces.pop()
+    code = sum(e - s for s, e in pieces)
+    if code < threshold:
+        return None
+    lit = sum(literal.count(1, a0 + s, a0 + e) for s, e in pieces)
+    if lit >= LITERAL_SHARE * code:
+        return None
+    return pieces[0][0], pieces[-1][1] - pieces[0][0]
 
 
 def separate_copies(positions: set[int], length: int) -> int:
@@ -327,12 +344,15 @@ def find_clones(segments: Sequence[Segment], thresholds: dict[str, int]) -> Clon
         seg = bisect.bisect_right(starts, a0) - 1
         if length < thresholds[segments[seg].method]:
             continue
-        # Literal data is a table, not code to consolidate (UNVAR-213): only the stretches
-        # between tables are kept, so a function copied with a table is still reported.
-        for off, n in code_stretches(literal, a0, length, thresholds[segments[seg].method]):
-            key = (n, hashlib.blake2b(vals[a0 + off:a0 + off + n].tobytes(),
-                                      digest_size=16).digest())
-            groups.setdefault(key, set()).update((a0 + off, b0 + off))
+        # Literal data is a table, not code to consolidate (UNVAR-213): tables at the ends
+        # are trimmed off, so a function copied with a table is still reported.
+        span = code_span(literal, a0, length, thresholds[segments[seg].method])
+        if span is None:
+            continue
+        off, n = span
+        key = (n, hashlib.blake2b(vals[a0 + off:a0 + off + n].tobytes(),
+                                  digest_size=16).digest())
+        groups.setdefault(key, set()).update((a0 + off, b0 + off))
 
     out: list[CloneGroup] = []
     duplicated: dict[int, set[int]] = {}

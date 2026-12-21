@@ -5298,13 +5298,15 @@ buried.
   copied lookup table that should have been one shared module is not reported; a
   consultant still sees it in the inventory's line count, and `compare` still joins its
   fingerprints across tools, which are unchanged.
-- **A table copied with code does not hide the code.** The share is judged on the stretches
-  between tables, not the whole clone: a run of literal units at least the clone threshold
-  long (`min_tokens` or `min_lines`) is a table and is left out, and each stretch between
-  tables is kept when it still reaches the threshold and is under 95% literal. So a file
-  copied whole, a 400-row table and a function, reports the function. *Cost if wrong:* a
-  short table inside a copied function stays in the clone (it is shorter than the
-  threshold), which only lengthens the cited range.
+- **A table copied with code does not hide the code.** The share is judged on what is not
+  a table, not the whole clone: a run of literal units at least the clone threshold long
+  (`min_tokens` or `min_lines`) is a table. A piece shorter than a quarter of the threshold
+  at either end (a table's `ROWS = [` header or closing `]`) is trimmed off, and the rest,
+  inner tables included, counts when its units outside tables reach the threshold and are
+  under 95% literal. So a file copied whole, a 400-row table and a function, reports the
+  function, and a function holding a 40-item list reports its full range. *Cost if wrong:*
+  a copied function whose code beside a long list is under the threshold is not reported;
+  a longer header than a quarter of the threshold stays in the cited range.
 - **A line that repeats itself is one copy.** `f(1); g(2); f(1); g(2)` matches itself
   shifted; the copies counted are the places that do not overlap, so it reads "1 place",
   while two inline scripts on one line read "2 copies". The line regex for languages

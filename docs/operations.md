@@ -970,9 +970,9 @@ cannot be read.
   (`scanners.duplication.effort.clones` changes the band). No clone, no finding.
 - Literal data (strings, numbers, booleans, null, brackets and separators: a table of rows,
   a long one-line array) is not duplicated code and is left out, with its lines (UNVAR-213):
-  a run of literal units at least the clone threshold long is a table, and what is left of a
-  clone counts only when it still reaches the threshold and is under 95% literal, so code
-  copied with a table is still reported. Copies that share one line (two inline scripts) are
+  a run of literal units at least the clone threshold long is a table, and a clone counts
+  only when its units outside tables still reach the threshold and are under 95% literal,
+  so code copied with a table, or holding a long list, is still reported. Copies that share one line (two inline scripts) are
   one place to cite, so the note says "2 copies in 1 place"; a line that repeats itself is
   one copy. `compare` still joins a table's fingerprints across tools.
 - The scan writes `inventory/duplication.json`: the lines compared, the duplicated lines and,

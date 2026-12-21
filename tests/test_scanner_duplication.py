@@ -627,3 +627,34 @@ def test_a_long_numeric_line_is_marked_quickly():
     dup.line_segment(seg, line + "x" * 64 + "\n" + "1" * 64 + "zz!\n", {})
     assert time.perf_counter() - started < 1
     assert list(seg.literal) == [0, 0, 0]
+
+
+VALIDATE = (
+    "def validate_code(record, strict=True):\n"
+    "    code = record.get(\"code\", \"\").strip().upper()\n"
+    "    if not code and strict:\n"
+    "        raise ValueError(record)\n"
+    "    region = lookup_region(record.get(\"site\"), default=record.get(\"owner\"))\n"
+    "    allowed = [" + ", ".join(f'"C{i:03d}"' for i in range(40)) + "]\n"
+    "    if code not in allowed:\n"
+    "        record[\"warnings\"].append((code, len(allowed)))\n"
+    "        return False\n"
+    "    record[\"checked\"] = True\n"
+    "    record[\"region\"] = normalise(region, strict=strict)\n"
+    "    return code in allowed and strict\n")
+
+
+def test_a_function_copied_with_a_list_inside_is_reported_whole(tmp_path):
+    # the list splits the function in two pieces each under the threshold (review of UNVAR-213)
+    (f,), _ = _run(tmp_path, {"a.py": VALIDATE, "b.py": VALIDATE})
+    assert sorted((e.path, e.line_start, e.line_end) for e in f.evidence) == [
+        ("a.py", 1, 12), ("b.py", 1, 12)]
+
+
+def test_a_clone_with_a_list_inside_keeps_its_full_range(tmp_path):
+    lst = "    allowed = [" + ", ".join(f'"C{i:03d}"' for i in range(40)) + "]\n"
+    body = CLONE.replace("    flagged = []\n", "    flagged = []\n" + lst)
+    (f,), _ = _run(tmp_path, {"a.py": body, "b.py": body})
+    n = body.count("\n")
+    assert sorted((e.path, e.line_start, e.line_end) for e in f.evidence) == [
+        ("a.py", 1, n), ("b.py", 1, n)]
