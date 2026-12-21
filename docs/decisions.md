@@ -5291,7 +5291,7 @@ buried.
   leaf kind names a string (or a part of one), a number, a boolean or null, or when its text
   is only brackets, separators, quotes or a sign; for a language compared by lines, when the
   normalised line is made only of those. A clone group whose units are at least 95% literal
-  (`LITERAL_SHARE`) is a table of data, rarely something to consolidate into a function, so
+  (`LITERAL_SHARE`, judged outside tables as the next bullet says) is a table of data, rarely something to consolidate into a function, so
   it gives no evidence and its lines do not count as duplicated. 95% rather than all: the
   table's own name and `=` (`ROWS = [`) come with it. Code made mostly of string arguments
   (`print("...")`, a quarter of its tokens a name) stays well under. *Cost if wrong:* a
@@ -5306,7 +5306,8 @@ buried.
   under 95% literal. So a file copied whole, a 400-row table and a function, reports the
   function, and a function holding a 40-item list reports its full range. *Cost if wrong:*
   a copied function whose code beside a long list is under the threshold is not reported;
-  a longer header than a quarter of the threshold stays in the cited range.
+  a longer header than a quarter of the threshold stays in the cited range, and a function
+  that opens with a long list is cited from the line after it.
 - **A line that repeats itself is one copy.** `f(1); g(2); f(1); g(2)` matches itself
   shifted; the copies counted are the places that do not overlap, so it reads "1 place",
   while two inline scripts on one line read "2 copies". The line regex for languages
