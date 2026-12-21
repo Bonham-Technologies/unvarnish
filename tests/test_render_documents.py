@@ -457,3 +457,32 @@ def test_compact_table_names_the_files_that_hold_its_rows(ingested):
     assert "`inventory/scanner-findings.json`" in high
     assert "`analysis/findings.json`" in high
     assert "unvarnish ask" in high
+
+
+def test_scanners_only_architecture_does_not_claim_model_written_prose(ingested):
+    """UNVAR-210: with no model analysis, the header read "Prose sections are model-written
+    from those artifacts (scanners only)", which contradicts itself."""
+    eng, tool = ingested
+    ctx, results = _run_all(eng, tool, _stub())
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    ctx.paths.extract_state.unlink()  # a tool model left from a run whose extraction is gone
+    results = PhaseRunner([RenderPhase()]).run(build_context(eng, tool))
+    assert all(r.status == PhaseStatus.ok for r in results), [r.model_dump() for r in results]
+    arch = ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    assert "model-written" not in arch.split("## 1.", 1)[0]
+    assert "No prose was written: no model ran (scanners only)" in arch
+
+
+def test_tool_definition_with_backtick_is_one_code_span():
+    """UNVAR-210: the AI tool-definitions list wrapped a path and a tool name in raw
+    backticks, so a backtick in either ended the span early."""
+    from types import SimpleNamespace
+
+    from unvarnish.render.architecture import _ai_services
+    from unvarnish.schemas.ai_usage import AIToolDefinition, AIUsage
+
+    usage = AIUsage(tool="t", tool_definitions=[
+        AIToolDefinition(path="we`ird.py", line=3, kind="tool", name="get`x")])
+    tools = _ai_services(SimpleNamespace(ai_usage=usage))["tools"]
+    assert tools == ["`we'ird.py:3` (tool `get'x`)"]
+    assert all(t.count("`") == 4 for t in tools)

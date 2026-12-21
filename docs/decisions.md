@@ -5284,3 +5284,88 @@ buried.
   obvious `<...>` placeholder, and ruff skips `bench/code-review/tools`. *Cost if wrong:* a
   code scanner that learns the pattern raises an alert on a fixture; the fixture changes, no
   scanner setting does.
+
+## Git ingest: lazy fetch off everywhere, the `--from-dir` copy checked again (UNVAR-245)
+
+- **Lazy fetches are off for every git call.** The shared git environment sets
+  `GIT_NO_LAZY_FETCH=1`, so a partial clone's promisor remote fetches nothing when a phase
+  reads an object the repository lacks (git 2.44 and later; older git ignores it). The
+  missing object is then an error the phase already handles as unreadable history. *Cost if
+  wrong:* a blobless clone's history reads as partial instead of being completed over the
+  network.
+- **`--repo` warns, it does not refuse.** The consultant names that repository, and a
+  blobless or treeless clone of a large client repository is common; refusing it would push
+  them to a full clone for no gain. One warning line names the remote's kind ("a URL" or "a
+  local path", or "a remote with no URL"), never the URL, which can name another client or
+  carry credentials. `--from-dir` still skips a partial clone (UNVAR-242), and a URL clone
+  Unvarnish makes itself is a full clone with no promisor remote. *Cost if wrong:* on old
+  git the warning is the only guard.
+- **A `--from-dir` copy is checked again before it is registered.** The folder can change
+  between the plan's check and the copy (a mounted share someone is writing to). The child
+  must still be a real folder directly in the folder given, not a symlink, before the copy
+  and with the same device and inode after it (with `--link` too); the copy of a repository
+  refuses a git or common directory git now names outside the folder; and the staged copy
+  of any child is checked with the plan's own rules (its `.git`, symlinks, alternates,
+  promisor remotes, includes that hold only in the copy; a sibling's or the folder's own
+  `.git` stays allowed) before any git call reads it. One that fails is discarded and
+  reported as an error line, `its copy failed the check again: ...`, and the command exits
+  1. *Cost if wrong:* a folder that legitimately changes during the add is
+  refused; rerunning adds it. `--link` copies nothing, so its check holds only at add time
+  (known issue).
+
+## No scanner puts a data file's rows in a finding, with include_tests too (UNVAR-244)
+
+- **The built-in scanners skip the data suffixes.** With `include_tests` on, `hardcoded_infra`,
+  `hidden_text`, `ai_usage`, `client_exposure` and `duplication` read test-class files, and a
+  CSV under `tests/` is test-class, so a row's email or hostname could become evidence. They
+  now skip every file `skipped_as_records` names, the set UNVAR-231 keeps out of extract units
+  and `grep_source`, so the two cannot drift. A macro workbook is still read as its VBA
+  modules. *Cost if wrong:* a hostname or key written into a CSV fixture by hand is not
+  reported by those scanners; the data-file pass still lists the file.
+- **Credential readers keep the finding, lose the excerpt.** The built-in `secrets` rules,
+  gitleaks, Opengrep (and its `nosem` check) and a SARIF import read every text file whatever
+  `include_tests` says, so a credential in a committed export is a real finding and stays
+  one; its evidence keeps the path, line and note, and its excerpt goes, because the rest of
+  that line is a row. An Opengrep rule's message can quote what it matched, so a message
+  from a data file is not used: the rule id stands in when no code file gave one. An imported
+  SARIF message is the client's tool's own text and is kept.
+  *Cost if wrong:* the reader opens the file to see the line.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.1, so stored scans rerun once
+  (deterministic, no model calls); a tool with data files under `tests/` and `include_tests`
+  on may lose findings, and a raw-file finding in a data file loses its excerpt.
+
+## Duplication: literal data is not duplicated code, and copies on one line are counted (UNVAR-213)
+
+- **A clone that is 95% literal data is dropped.** A unit is literal when its tree-sitter
+  leaf kind names a string (or a part of one), a number, a boolean or null, or when its text
+  is only brackets, separators, quotes or a sign; for a language compared by lines, when the
+  normalised line is made only of those. A clone group whose units are at least 95% literal
+  (`LITERAL_SHARE`, judged outside tables as the next bullet says) is a table of data, rarely something to consolidate into a function, so
+  it gives no evidence and its lines do not count as duplicated. 95% rather than all: the
+  table's own name and `=` (`ROWS = [`) come with it. Code made mostly of string arguments
+  (`print("...")`, a quarter of its tokens a name) stays well under. *Cost if wrong:* a
+  copied lookup table that should have been one shared module is not reported; a
+  consultant still sees it in the inventory's line count, and `compare` still joins its
+  fingerprints across tools, which are unchanged.
+- **A table copied with code does not hide the code.** The share is judged on what is not
+  a table, not the whole clone: a run of literal units at least the clone threshold long
+  (`min_tokens` or `min_lines`) is a table. A piece shorter than a quarter of the threshold
+  at either end (a table's `ROWS = [` header or closing `]`) is trimmed off, and the rest,
+  inner tables included, counts when its units outside tables reach the threshold and are
+  under 95% literal. So a file copied whole, a 400-row table and a function, reports the
+  function, and a function holding a 40-item list reports its full range. *Cost if wrong:*
+  a copied function whose code beside a long list is under the threshold is not reported;
+  a longer header than a quarter of the threshold stays in the cited range, and a function
+  that opens with a long list is cited from the line after it.
+- **A line that repeats itself is one copy.** `f(1); g(2); f(1); g(2)` matches itself
+  shifted; the copies counted are the places that do not overlap, so it reads "1 place",
+  while two inline scripts on one line read "2 copies". The line regex for languages
+  without a grammar repeats possessively, so a long run of numbers before a name cannot
+  backtrack exponentially.
+- **Copies on one line are counted.** Two inline scripts on one line are one `file:line`
+  to cite (UNVAR-169) but two copies to fix, so the note and the summary say "2 copies in
+  1 place" when a group has more copies than places, and "N places" otherwise. *Cost if
+  wrong:* none known.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
+  (deterministic, no model calls); a tool with literal tables loses those clone groups and
+  its duplicated share drops.

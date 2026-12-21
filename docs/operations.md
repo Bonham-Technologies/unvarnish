@@ -274,7 +274,13 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    A rerun adds only the folders not yet registered, known by the folder name or linked path
    each tool recorded, then by tool name. A folder that cannot be added
    (a repo with no commits, a file it cannot read) is an error line; the rest are added and
-   the command exits 1.
+   the command exits 1. So is a folder that changed between the check and the copy (a folder
+   swapped for a symlink, or its `.git` changed): each copy is checked again with the same
+   rules before it is added, and one that fails is discarded
+   (`its copy failed the check again: ...`, UNVAR-245). Every git call runs with lazy fetches
+   from a promisor remote off (`GIT_NO_LAZY_FETCH`, git 2.44 or later); `add NAME --repo`
+   still takes a partial clone you name and prints one warning line with the remote's kind (a
+   URL or a local path), never its URL.
    `DIR` may not be the engagement folder or inside its `tools/` (exit 2).
 2. `unvarnish run --no-model` runs `inventory`, `git`, `scan`, `split` and `render` for every
    tool, even when a model is configured: `extract`, `rollup_modules`, `rollup_tool` and
@@ -930,7 +936,14 @@ cannot be read.
   `include_tests`; they are listed either way.
 - A data file is never an extract unit, whatever its class, and `ask`'s `grep_source` never
   searches one (a macro workbook is still searched as its VBA modules), so no row reaches a
-  model prompt.
+  model prompt. With `include_tests` too, no scanner puts a data file's rows in a finding:
+  `hardcoded_infra`, `hidden_text`, `ai_usage`, `client_exposure` and `duplication` skip the
+  same data suffixes, and the credential readers that read every text file (the built-in
+  `secrets` rules, gitleaks, Opengrep and its `nosem` check, a SARIF import) keep the path,
+  line and note of evidence in a data file but not its excerpt, and an Opengrep rule's
+  message from a data file gives way to the rule id (UNVAR-244). An imported
+  SARIF message is kept as written, so a client's own tool that quotes a value in its
+  message carries it.
 - Of a notebook it reads only the column headers of stored HTML table outputs, for the one
   finding it reports, "Notebook committed with outputs" (count, size, and the outputs whose
   column names match the pattern set). Clear outputs with
@@ -968,6 +981,13 @@ cannot be read.
   ranges, at most `max_evidence` (default 25) places, largest first; never the code. It is
   medium from `medium_share` (default 0.05, 5%) of the lines, low below, effort M
   (`scanners.duplication.effort.clones` changes the band). No clone, no finding.
+- Literal data (strings, numbers, booleans, null, brackets and separators: a table of rows,
+  a long one-line array) is not duplicated code and is left out, with its lines (UNVAR-213):
+  a run of literal units at least the clone threshold long is a table, and a clone counts
+  only when its units outside tables still reach the threshold and are under 95% literal,
+  so code copied with a table, or holding a long list, is still reported. Copies that share one line (two inline scripts) are
+  one place to cite, so the note says "2 copies in 1 place"; a line that repeats itself is
+  one copy. `compare` still joins a table's fingerprints across tools.
 - The scan writes `inventory/duplication.json`: the lines compared, the duplicated lines and,
   per file, the winnowed fingerprints as `<hash>:<first line>-<last line>` (about one in 16
   token positions at the defaults) and the line numbers between its first and last line of

@@ -12,6 +12,7 @@ import hashlib
 import re
 from pathlib import Path, PurePosixPath
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.base import ScanContext
@@ -116,7 +117,10 @@ class SastScanner:
         # from the first result's metadata like the category: one rule has one metadata block.
         # Any well-formed id is kept; the model's closed list does not apply to a rule set.
         cwe = normalise_cwe(meta.get("cwe"))[:MAX_SAST_CWE]
-        message = next((str(e["message"]) for e in extras if e.get("message")), rule)
+        # A rule's message can quote what it matched, so one from a data file (a row) is never
+        # used: the rule id stands in when every message came from one (UNVAR-244).
+        message = next((str(e["message"]) for r, e in zip(items, extras, strict=True)
+                        if e.get("message") and not skipped_as_records(str(r["path"]))), rule)
         message = redact_text(" ".join(message.split()))[:MESSAGE_CHARS].rstrip(".")
         fp = hashlib.sha256(f"sast:{rule}".encode()).hexdigest()[:12]
         evidence = []

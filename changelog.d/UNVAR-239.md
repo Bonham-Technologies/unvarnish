@@ -1,0 +1,1 @@
+- README now points to the unattended one-repo review and its JSON outputs and environment variables, and its engagement layout lists every folder init, run, compare and export create; the intro no longer reads as a complete scanner list (UNVAR-239).

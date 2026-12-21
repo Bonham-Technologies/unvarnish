@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
@@ -269,7 +270,7 @@ class ClientExposureScanner:
                                  for d in ctx.dependencies.dependencies)
         for rec in ctx.census.files:
             if (tree_skip_reason(rec) or rec.exclusion_reason == "gitignore"
-                    or rec.classification not in classes):
+                    or rec.classification not in classes or skipped_as_records(rec.path)):
                 continue
             try:
                 text = read_file_text(ctx.source_root / rec.path)

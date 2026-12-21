@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
+from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification, tool_cache_dir
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
@@ -220,6 +221,8 @@ class HiddenTextScanner:
                 continue
             rule_file, mcp = is_rule_file(rec.path), is_mcp_config(rec.path)
             if not (rule_file or mcp or rec.classification in classes):
+                continue
+            if skipped_as_records(rec.path):
                 continue
             try:
                 text = read_file_text(ctx.source_root / rec.path)
