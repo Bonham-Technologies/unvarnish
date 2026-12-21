@@ -934,7 +934,8 @@ cannot be read.
   `hardcoded_infra`, `hidden_text`, `ai_usage`, `client_exposure` and `duplication` skip the
   same data suffixes, and the credential readers that read every text file (the built-in
   `secrets` rules, gitleaks, Opengrep and its `nosem` check, a SARIF import) keep the path,
-  line and note of evidence in a data file but not its excerpt (UNVAR-244). An imported
+  line and note of evidence in a data file but not its excerpt, and an Opengrep rule's
+  message from a data file gives way to the rule id (UNVAR-244). An imported
   SARIF message is kept as written, so a client's own tool that quotes a value in its
   message carries it.
 - Of a notebook it reads only the column headers of stored HTML table outputs, for the one

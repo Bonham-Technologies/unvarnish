@@ -389,3 +389,29 @@ def test_an_unusable_rules_path_is_not_checked_and_never_raises(tmp_path, value)
     assert rules is None and note
     assert rules_digest(value, tmp_path) == ""
 
+
+
+def test_a_message_from_a_data_file_never_reaches_the_finding(tmp_path, monkeypatch):
+    # UNVAR-244: a rule's message can quote what it matched, and in a data file that is a row
+    src = tmp_path / "vuln"
+    src.mkdir()
+    (src / "rows.csv").write_text("name,email\nalice,alice@client.example\n", encoding="utf-8")
+    only_csv = _result("rules.email-in-data", "rows.csv", 2, "alice,alice@client.example",
+                       "WARNING")
+    only_csv["extra"]["message"] = "found alice@client.example"
+    mixed_csv = _result(SQL_RULE, "rows.csv", 2, "alice,alice@client.example", "ERROR")
+    mixed_csv["extra"]["message"] = "row alice@client.example"
+    output = dict(CANNED, results=[only_csv, mixed_csv,
+                                   _result(SQL_RULE, "db.py", 3, DB_PY.splitlines()[2],
+                                           "ERROR")])
+    eng = _engagement(tmp_path, {"rules": str(_rules(tmp_path))})
+    monkeypatch.setenv("PATH",
+                       f"{fake_opengrep(tmp_path, output)}{os.pathsep}{os.environ['PATH']}")
+    found = {f.tags[1]: f for f in _sast(_scan(eng)) if "opengrep" in f.tags}
+    dumped = json.dumps([f.model_dump(mode="json") for f in found.values()])
+    assert "alice@client.example" not in dumped
+    # every message came from the data file: the rule id stands in
+    assert "rules.email-in-data" in found["group:rules.email-in-data"].summary
+    assert [e.path for e in found["group:rules.email-in-data"].evidence] == ["rows.csv"]
+    # a message from a code file is still used
+    assert "untrusted input reaches a dangerous call" in found[f"group:{SQL_RULE}"].summary

@@ -86,9 +86,10 @@ def hide_data_file_excerpts(findings: list[Finding]) -> None:
     The scanners that read code skip data files (`skipped_as_records`, the set UNVAR-231 keeps
     out of extract units and `grep_source`), but the credential readers read every text file
     (the built-in `secrets` rules, gitleaks, Opengrep) and a SARIF import cites what its own
-    tool read, so their evidence can cite a line of a CSV: a row. The path, line and note stay, so a credential committed in an export is still
-    reported; the row's text goes, so no other cell of it reaches a document, an export or
-    a model. A macro workbook is not a data file here: `place_workbook_evidence` handles it."""
+    tool read, so their evidence can cite a line of a CSV: a row. The path, line and note
+    stay, so a credential committed in an export is still reported; the row's text goes, so
+    no other cell of it reaches a document, an export or a model. A macro workbook is not a
+    data file here: `place_workbook_evidence` handles it."""
     for f in findings:
         for e in f.evidence:
             if e.excerpt is not None and skipped_as_records(e.path):

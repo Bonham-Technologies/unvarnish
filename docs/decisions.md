@@ -5298,7 +5298,9 @@ buried.
   gitleaks, Opengrep (and its `nosem` check) and a SARIF import read every text file whatever
   `include_tests` says, so a credential in a committed export is a real finding and stays
   one; its evidence keeps the path, line and note, and its excerpt goes, because the rest of
-  that line is a row. An imported SARIF message is the client's tool's own text and is kept.
+  that line is a row. An Opengrep rule's message can quote what it matched, so a message
+  from a data file is not used: the rule id stands in when no code file gave one. An imported
+  SARIF message is the client's tool's own text and is kept.
   *Cost if wrong:* the reader opens the file to see the line.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.1, so stored scans rerun once
   (deterministic, no model calls); a tool with data files under `tests/` and `include_tests`
