@@ -5333,3 +5333,39 @@ buried.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.1, so stored scans rerun once
   (deterministic, no model calls); a tool with data files under `tests/` and `include_tests`
   on may lose findings, and a raw-file finding in a data file loses its excerpt.
+
+## Duplication: literal data is not duplicated code, and copies on one line are counted (UNVAR-213)
+
+- **A clone that is 95% literal data is dropped.** A unit is literal when its tree-sitter
+  leaf kind names a string (or a part of one), a number, a boolean or null, or when its text
+  is only brackets, separators, quotes or a sign; for a language compared by lines, when the
+  normalised line is made only of those. A clone group whose units are at least 95% literal
+  (`LITERAL_SHARE`, judged outside tables as the next bullet says) is a table of data, rarely something to consolidate into a function, so
+  it gives no evidence and its lines do not count as duplicated. 95% rather than all: the
+  table's own name and `=` (`ROWS = [`) come with it. Code made mostly of string arguments
+  (`print("...")`, a quarter of its tokens a name) stays well under. *Cost if wrong:* a
+  copied lookup table that should have been one shared module is not reported; a
+  consultant still sees it in the inventory's line count, and `compare` still joins its
+  fingerprints across tools, which are unchanged.
+- **A table copied with code does not hide the code.** The share is judged on what is not
+  a table, not the whole clone: a run of literal units at least the clone threshold long
+  (`min_tokens` or `min_lines`) is a table. A piece shorter than a quarter of the threshold
+  at either end (a table's `ROWS = [` header or closing `]`) is trimmed off, and the rest,
+  inner tables included, counts when its units outside tables reach the threshold and are
+  under 95% literal. So a file copied whole, a 400-row table and a function, reports the
+  function, and a function holding a 40-item list reports its full range. *Cost if wrong:*
+  a copied function whose code beside a long list is under the threshold is not reported;
+  a longer header than a quarter of the threshold stays in the cited range, and a function
+  that opens with a long list is cited from the line after it.
+- **A line that repeats itself is one copy.** `f(1); g(2); f(1); g(2)` matches itself
+  shifted; the copies counted are the places that do not overlap, so it reads "1 place",
+  while two inline scripts on one line read "2 copies". The line regex for languages
+  without a grammar repeats possessively, so a long run of numbers before a name cannot
+  backtrack exponentially.
+- **Copies on one line are counted.** Two inline scripts on one line are one `file:line`
+  to cite (UNVAR-169) but two copies to fix, so the note and the summary say "2 copies in
+  1 place" when a group has more copies than places, and "N places" otherwise. *Cost if
+  wrong:* none known.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
+  (deterministic, no model calls); a tool with literal tables loses those clone groups and
+  its duplicated share drops.
