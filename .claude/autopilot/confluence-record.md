@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v95. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: the Confluence record (steward and scout)
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -67,7 +67,7 @@ after the entry is in, or before a **Fallback** rewrite. Local sessions follow t
 
 Never edit an archive page after step 3. Rotation moves entries: it never deletes, reorders or reformats one.
 
-**Never** add or edit a `## Memory` section on any page: those sync into local memory and
+**Never** add or edit a `## Memory` section on any page except for the bonham-ops curator's **Memory corrections** (`curator.md`): those sync into local memory and
 belong to local sessions. Never rewrite the human-written pages, such as Architecture,
 Charter & Scope and their children. If one looks stale against what merged, file a P3
 `ap-auto` ticket "Refresh <page title> for <changes>" that names each stale statement

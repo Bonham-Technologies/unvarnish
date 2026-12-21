@@ -9,7 +9,8 @@ tests and CI, single-author risk, and how the tool was built. Every finding is t
 file and line.
 
 It runs deterministic scanners (secrets, dependency advisories, end-of-life runtimes, hardcoded
-infrastructure, hygiene, bus factor, hidden text) and model-assisted analysis against Anthropic or any
+infrastructure, hygiene, bus factor, hidden text and more; `unvarnish scanners list` shows them
+all) and model-assisted analysis against Anthropic or any
 OpenAI-compatible endpoint, online or air-gapped, and writes three documents per tool
 (architecture, findings, requirements) plus a cross-tool comparison. It answers questions over
 the analysis and exports to DOCX, HTML, and PDF (findings also to SARIF and CSV, dependencies
@@ -82,6 +83,12 @@ unless `--probe-backend` asks it to check the model servers answer.
 phase. On a follow-up engagement, `unvarnish run --baseline ../acme-2026-04` compares with the
 previous review (see [Follow-up reviews](#follow-up-reviews)). `unvarnish scanners list` shows scanners and their thresholds, which you can change under
 `scanners:` in `engagement.yaml`.
+
+Unattended runs: a script, a CI job or a hosted runner can review one checked-out folder with no
+prompts, quote it before spending and bill it after. `unvarnish run --dry-run --json` prints the
+quote and `unvarnish cost --json` the bill. `UNVARNISH_MODEL` sets the default model and
+`UNVARNISH_MAX_TOKENS` caps the run. `examples/one-repo.sh` is the sequence, ready to adapt; see
+"Unattended one-repo review" in `docs/operations.md`.
 
 ## Many tools at once
 
@@ -538,12 +545,22 @@ and resumes on the next `run`.
 ## Layout of an engagement
 
     engagement.yaml            client, tools, scanner thresholds, model config
+    cost.json                  token and price totals for the engagement (`unvarnish cost`)
+    model-selftest.json        latest result of `unvarnish model selftest`
+    .unvarnish/                last-run record, the run lock and the cost-ledger lock
     tools/<name>/source/       the ingested code
     tools/<name>/inventory/    census, metrics, dependencies, git stats, scanner findings, AI
                                services used (JSON)
     tools/<name>/analysis/     units and modules, tool.json, capabilities.json, findings.json,
                                failures, phase state, baseline.json and delta.json (JSON)
     tools/<name>/docs/         architecture.md, findings.md, requirements.md
+    tools/<name>/results/      SARIF from the client's own scanners: copies made by
+                               `add-results` and mirrors of `scanners.external.sarif`
+    comparison/                cross-tool comparison, brief and verdict (`compare`)
+    exports/                   DOCX, HTML, PDF, SARIF, CSV and SBOM files (`export`)
+    cache/                     cached model responses and the search index
+    logs/                      one log per run, compare and ask
+    ask-sessions/              saved `ask` sessions
     templates/                 optional overrides for the bundled Jinja templates
 
 JSON is the source of truth; Markdown is rendered from it.
