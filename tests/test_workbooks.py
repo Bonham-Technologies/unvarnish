@@ -10,6 +10,7 @@ import re
 import socket
 import struct
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from tests.vba_fixtures import (
     THIS_WORKBOOK,
     cfb,
     compress,
+    vba_bin,
     write_encrypted,
     write_package,
     write_xls,
@@ -593,8 +595,7 @@ RAW_READS_ALLOWED = {
     # a CSV or TSV file's first line and a SQLite file's signature, by suffix; a spreadsheet
     # is listed, never read (UNVAR-231)
     "analysis/datafiles.py": 2,
-    # test files its grammars parse; runner files by name, never a workbook
-    "analysis/testquality.py": 2,
+    "analysis/testquality.py": 1,  # runner files by name, never a workbook
     "scanners/dependencies.py": 2,  # manifests by name
     "scanners/opengrep.py": 1,  # rule files
     "phases/base.py": 2,  # artifacts
@@ -845,3 +846,98 @@ def test_stream_reads_count_toward_a_budget_no_larger_than_the_container(tmp_pat
     monkeypatch.setattr(workbooks, "MAX_STREAM_READ_BYTES", 60)
     path2 = write_package(tmp_path / "budget2.xlsm", modules=mods)
     assert "VBA project streams over 60 bytes" in workbook_problem(path2)
+
+
+# --- edge cases from QC (UNVAR-216) ------------------------------------------------------------
+
+def test_a_script_named_as_a_workbook_is_never_read_as_code(tmp_path):
+    """A shebang script named `*.xls` in a test folder is read as nothing by every reader, the
+    test-function measure included, so the census gives it no language: it is not a Python
+    suite with no tests in it."""
+    from unvarnish.analysis.testquality import _read_suite_file, measure_test_functions
+    from unvarnish.phases.inventory import census_files
+    from unvarnish.schemas.inventory import CensusTotals
+
+    script = "#!/usr/bin/env python3\ndef test_a():\n    assert True\n"
+    (tmp_path / "tests").mkdir()
+    for name in ("run.xls", "test_real.py"):
+        (tmp_path / "tests" / name).write_text(script, encoding="utf-8")
+    assert _read_suite_file(tmp_path, "tests/run.xls") == b""
+    assert _read_suite_file(tmp_path, "tests/test_real.py") == script.encode()
+    files = census_files(tmp_path)
+    assert {f.path: f.language for f in files} == {"tests/run.xls": None,
+                                                   "tests/test_real.py": "python"}
+    suite = measure_test_functions(
+        Census(tool="t", totals=CensusTotals(), files=files), tmp_path)
+    assert {f.path for f in suite.functions} == {"tests/test_real.py"}
+
+
+MISNAMED = {
+    "html.xls": f"<html><table><td>{CELL_KEY}</td></table></html>".encode(),
+    "csv.xls": f"name,key\nx,{CELL_KEY}\n".encode(),
+    "unicode.xls": f"name\tkey\nx\t{CELL_KEY}\n".encode("utf-16"),  # Excel's Unicode text
+    # a bare BIFF stream, as Excel 4 and some exporters write: a real workbook, no VBA in it
+    "biff.xls": b"\x09\x08\x08\x00\x00\x05\x10\x00" + CELL_KEY.encode() * 20,
+    "junk.XLSB": b"\x00\xff\x07" * 5000,
+    "script.xlsm": b"#!/usr/bin/env python3\nprint(1)\n",
+}
+
+
+def test_another_format_saved_as_a_workbook_is_listed_as_not_analysed(engagement, tmp_path):
+    """HTML, CSV or anything else saved under a workbook's name is read as nothing, so the
+    document says so, without a byte of what the file holds. The note speaks for Unvarnish's
+    own readers only: gitleaks reads the file itself and can report a secret in it."""
+    src = tmp_path / "src"
+    src.mkdir()
+    for name, data in MISNAMED.items():
+        (src / name).write_bytes(data)
+    (src / "empty.xls").write_bytes(b"")
+    write_xls(src / "plain.xls", vba=False)
+    write_package(src / "plain.xlsm", None)
+    write_package(src / BOOK)
+    (src / "vendor").mkdir()
+    (src / "vendor" / "html.xls").write_bytes(MISNAMED["html.xls"])
+    ingest_tool(engagement, "t", str(src), "files")
+    ctx = _scan(engagement, "t")
+    census = read_artifact(ctx.paths.census, Census).data
+    assert sorted(census.notes) == sorted(
+        f"{name}: not in a format that holds VBA macros (for example HTML or CSV saved under a "
+        f"workbook's name), so the built-in scanners and the models did not read the file."
+        for name in MISNAMED)
+    assert CELL_KEY not in ctx.paths.census.read_text(encoding="utf-8")
+    for name in MISNAMED:
+        assert read_file_text(ctx.source_root / name) == ""
+
+
+def test_a_misnamed_file_costs_only_its_signature(tmp_path, monkeypatch):
+    """However large the file, telling it from a workbook reads its first eight bytes, and one
+    over the workbook limit is not opened at all."""
+    path = tmp_path / "huge.xls"
+    path.write_bytes(b"<table>" + b"x" * 5_000_000)
+    assert _peak_bytes(lambda: workbooks.misnamed_workbook(path)) < 200_000
+    assert workbooks.misnamed_workbook(path) and workbook_problem(path) is None
+    monkeypatch.setattr(workbooks, "MAX_WORKBOOK_BYTES", 100)
+    assert not workbooks.misnamed_workbook(path)
+    assert "larger than 100 bytes" in workbook_problem(path)
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+@pytest.mark.parametrize("second", [
+    "xl/vbaProject.bin", "XL/VBAPROJECT.BIN", "xl\\vbaProject.bin", "/xl/vbaProject.bin",
+    "xl/macros/vbaProject.bin"])
+@pytest.mark.parametrize("first", [True, False])
+def test_a_package_with_two_vba_parts_is_refused(engagement, tmp_path, second, first):
+    """Excel and this reader could each pick a different one, so neither is read."""
+    src = tmp_path / "src"
+    path = write_package(src / BOOK, second if first else "xl/vbaProject.bin")
+    other = vba_bin([("Module9", "std", "Sub Hidden()\nEnd Sub\n")])
+    with zipfile.ZipFile(path, "a") as z:
+        z.writestr("xl/vbaProject.bin" if first else second, other)
+    assert load_workbook(path) is None
+    assert workbook_problem(path) == "more than one VBA project part"
+    assert read_file_text(path) == "" and read_file_bytes(path) == b""
+    ingest_tool(engagement, "t", str(src), "files")
+    ctx = _scan(engagement, "t")
+    assert read_artifact(ctx.paths.census, Census).data.notes == [
+        f"{BOOK}: VBA macros not read (more than one VBA project part), so its modules were "
+        "not analysed."]

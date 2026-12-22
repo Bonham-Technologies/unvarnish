@@ -38,7 +38,7 @@ from unvarnish.analysis.treesitter import (
     get_parser,
     grammar_cached,
 )
-from unvarnish.analysis.workbooks import is_workbook
+from unvarnish.analysis.workbooks import is_workbook, read_file_bytes
 from unvarnish.schemas.inventory import Census, FileRecord
 
 MEASURED = ("python", "javascript", "typescript", "tsx", "go", "java", "c_sharp", "rust")
@@ -650,12 +650,13 @@ def _suite_files(census: Census) -> Iterator[tuple[FileRecord, bool]]:
 
 
 def _read_suite_file(root: Path, rel: str) -> bytes | None:
-    """The file's bytes, or None when it is over MAX_PARSE_BYTES or unreadable."""
+    """The file's bytes (a workbook's macros, never its cells), or None when it is over
+    MAX_PARSE_BYTES or unreadable."""
     try:
         path = root / rel
         if path.stat().st_size > MAX_PARSE_BYTES:
             return None
-        return path.read_bytes()
+        return read_file_bytes(path)
     except OSError:
         return None
 

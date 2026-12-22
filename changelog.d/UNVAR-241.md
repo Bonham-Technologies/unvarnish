@@ -1,0 +1,1 @@
+- Doctor: `unvarnish doctor` also repeats the refresh or install command of a stale item, or of an absent one the engagement does not need, whole on its own line below the table, so it can be copied at 80 columns (UNVAR-241).

@@ -1284,6 +1284,38 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   about half of the inventory's remaining time; it is not worth the coupling yet. *Cost if
   wrong:* the split phase pays one more parse per file (about 3.7 s per 144,000 dense lines).
 
+## Grammars: fetch and status agree on a corrupt grammar file (UNVAR-219)
+
+- **Fetch counts with `grammar_status`.** It used the pack's `downloaded_languages()`, which
+  lists any file with a grammar's name, so a file that does not load was present to fetch and
+  missing to status. Both now ask whether each grammar loads from the cache. *Cost if wrong:*
+  a fetch reads and hashes the 43 grammars again at the end, under a tenth of a second.
+- **Fetch replaces a file that does not load from a scratch cache.** Pack 2.2 removes a file
+  that fails its digest and downloads it again, but takes any other file with a digest beside
+  it as downloaded. A file that passes its digest and does not load (a cache from another CPU),
+  or whose `.sha256` file is unreadable, therefore failed every fetch. Fetch now downloads such
+  grammars into a temporary `fetch-...` folder inside the pack's own, then moves the files over
+  the old ones. The cache is not touched until the download is complete, so a failed one needs
+  nothing put back, and a fetch stopped between a library and its digest leaves a mismatch the
+  next fetch repairs. The scratch cache also shows which file is whose (`python` is stored as
+  `..._python_orchard`, and the Python API has no lookup). A file that cannot be replaced stops
+  the fetch with that reason instead of four attempts. When the pack refuses the whole cache (a
+  folder other users can write to), no file is at fault and none is replaced. *Cost if wrong:*
+  the release bundle (about 22 MB) is downloaded even if the cache still holds it, so an
+  offline fetch cannot repair such a file; two machines with different CPUs that share one
+  cache folder replace each other's grammars at each fetch; a fetch killed outright leaves its
+  `fetch-...` folder, which the pack ignores.
+- **Grammars are probed in this process, behind the pack's digest check.** Loading a file that
+  is not a library raises an exception, but loading a truncated one kills the process (SIGBUS
+  or SIGSEGV, seen on Linux). The digest check stops that: a file damaged after the download no
+  longer matches and is removed without being loaded. A subprocess for each probe was not
+  worth its cost. The pack also keeps a loaded library for the life of the process, by path, so
+  a file replaced after it was loaded is used only by the next process. *Cost if wrong:* a
+  truncated file whose `.sha256` was rewritten to match it crashes `grammars status`, `doctor`
+  and `grammars fetch`; delete the version folder and fetch again. A file that is a valid
+  library for another grammar, with a matching digest, fails the fetch that replaces it, and
+  the next command loads the new file.
+
 ## Login guards (UNVAR-67)
 
 - **`AUTH_RE` gains `logged_?in` and `require_?login`, not `login`.** `auth` already matches
@@ -2010,6 +2042,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   absent by default fails a unit test first. *Cost if wrong:* a consultant who has not set
   `rules` is not told Opengrep exists; the run's "Not analysed" note still says
   `sast: not checked`, and README's scanner table names it.
+
+## Doctor repeats the command of every item that is not simply present (UNVAR-241)
+
+- **Stale items, and absent or unreadable ones the engagement does not need, get their command
+  on a line of its own below the table.** UNVAR-147 did this only for items that stop a run,
+  so at 80 columns a stale OSV database still showed its refresh command only in the table,
+  broken inside its flags. An item that is present repeats no command there, only its note
+  when it has one. *Cost if wrong:* someone who turned a scanner off on purpose reads one more
+  line per absent item.
 
 ## Leadership brief (UNVAR-99)
 
@@ -4338,6 +4379,42 @@ buried.
   workbook from before this change cannot exist, since workbooks were binary and never
   extracted.
 
+## Macro workbooks: misnamed files, two VBA parts and double reports (UNVAR-216)
+
+- **Another format under a workbook's name is listed, not read.** A `.xls`, `.xlsm`, `.xlsb`
+  or `.docm` file that starts with neither the zip nor the OLE signature (an HTML or CSV
+  export, Excel's UTF-16 text, a script, junk) still reads as nothing, and the inventory now
+  says so under "Not analysed". The reader already read those first eight bytes and cached
+  the answer, so nothing more is read, and the note never quotes the file or guesses its
+  format. It says that the built-in scanners and the models did not read the file, not that
+  nothing did, since gitleaks and the git history check can still report a secret in one. An
+  empty file and a real workbook without macros get no note. Reading the HTML or CSV as text
+  was not chosen: it is usually an export of records, which UNVAR-231 keeps away from the
+  models. *Cost if wrong:* a tool with many such exports has a line for each in its
+  "Not analysed" list.
+- **Such a file has no language.** A shebang line in a file named `tests/run.xls` made it a
+  Python test file, whose raw text the test-function measure parsed. That measure now reads
+  through the same seam as every other reader, and the inventory gives a language to a file
+  with a workbook's name only when its macros read. *Cost if wrong:* a real script under such
+  a name is not analysed; the note names it.
+- **Two VBA parts refuse the workbook.** A package with more than one entry whose name ends
+  in `vbaProject.bin`, in any case, was read at the first canonical one. Python lists both
+  copies of a duplicate name, and Excel may open the other, or follow a name that differs in
+  its case or slashes, so the macros shown might not be the ones that run. Neither is read,
+  and the note says "more than one VBA project part". *Cost if wrong:* a package that carries
+  a stray second part, which Office does not write, is not analysed until it is saved again.
+- **A gitleaks hit beside a built-in one is kept.** It is rare, because gitleaks' default
+  rules skip `.xls` by name and it does not open a zip package. Where it happens, gitleaks
+  reads the raw file and redacts the value, and its line numbers mean nothing in a module, so
+  the two reports of one secret cannot be matched without risking a second secret, such as one
+  in a cell. The double report is a known issue instead. *Cost if wrong:* a reviewer dismisses a duplicate by hand.
+- **Reruns.** The inventory of a tool that holds a workbook reruns once (`WORKBOOK_READER` is
+  `vba-modules.2`), and its scan follows when the census changed: a new note, or a script that
+  lost its language. No scanner's text or rule changed, so `SCANNER_TEXT_VERSION` stays
+  2026-12-21.2 and other tools keep their fresh artifacts. *Cost if wrong:* a gitignored
+  workbook with two VBA parts, which only the secrets scanner reads and no note lists, keeps
+  its stored findings until the scan next reruns.
+
 ## A reviewer note without a dismissal or re-rating (UNVAR-187)
 
 - **`status: accepted`, not a bare `note:`.** A triage entry with `status: accepted` and a
@@ -4564,8 +4641,10 @@ buried.
 ## unvarnish.tech sitemap: a computed `lastmod` (UNVAR-170, UNVAR-204)
 
 - **Each sitemap page has a `<lastmod>`, computed, not typed.** This amends UNVAR-160's "no
-  `lastmod`": the dates it removed were typed by hand and went stale, and Search Console
-  then listed six pages as unknown to Google. `scripts/build_site_docs.py` now writes
+  `lastmod`": the dates it removed were typed by hand and went stale. Search Console listed six
+  pages as unknown to Google when this was written, but nothing shows that the missing dates
+  were why: those pages were days old, and a `<lastmod>` is a hint about when to crawl a page
+  again, not a way into the index (corrected by UNVAR-217). `scripts/build_site_docs.py` now writes
   `site/sitemap.xml` too, and a page's date is the UTC day the script first saw its current
   `<main>` content, kept with a sha256 of that content in `scripts/site_lastmod.json` (one
   page per line, sorted, outside `site/` so it is never served). Git dates at build time were
@@ -5388,3 +5467,30 @@ buried.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
   (deterministic, no model calls); a tool with literal tables loses those clone groups and
   its duplicated share drops.
+
+## Site checks: the 404, footer and generated-docs checks tightened (UNVAR-217)
+
+- **The sitemap check looks for the not-found page, not for "404".** It fails when a `<loc>`'s
+  last path segment is `404.html`, so a page about an HTTP 404 may be listed. *Cost if
+  wrong:* the not-found page listed under another name passes this check; the page's missing
+  canonical then fails `test_search_pages_stand_alone`.
+- **The footer check parses the page.** An HTML parser settles quotes, case, spacing and
+  character references, where the regex saw only a double-quoted absolute `href`. A link is
+  external when it has a scheme or a host, `//host` and `/\host` included, and the footer
+  holds exactly one `foot-more` element. *Cost if wrong:* a `mailto:` link in the footer now
+  counts as external and needs adding to `FOOTER_HOSTS`.
+- **The post-deploy check reads the body.** A status of 404 is also what Vercel's own plain
+  page answers, so `docs/operations.md` (Site not-found page) greps the body for the heading
+  of `site/404.html`, and a test keeps the two the same. *Cost if wrong:* none known.
+- **The generator fails in one line, before it writes.** A hand-written page without `<main>`
+  or not in UTF-8, or a source section or link that cannot be published, exits 1 with one line
+  on stderr naming the file, with and without `--check`. *Cost if wrong:* a bug in the script
+  that raises `ValueError` shows its message without a traceback.
+- **A malformed lock date is named as one, and a plain run dates that page today.** A date is
+  well formed only if it is a real day written YYYY-MM-DD; `2026-13-45` used to pass and reach
+  the sitemap. The script wrote every date itself, so a malformed one is a hand edit or a bad
+  merge and the lock no longer holds the right one. Today's date is what the script gives any
+  page it has no date for, and it leaves the sitemap valid, where refusing to run would leave
+  the person to edit by hand a file they are told not to. *Cost if wrong:* that page's
+  `<lastmod>` is later than its last change until it next changes; restoring the lock's line
+  from git before the run keeps the old date.

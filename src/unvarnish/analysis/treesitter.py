@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -217,11 +218,13 @@ def fetch_grammars(cache_dir: str | Path | None = None, attempts: int = 4,
                    backoff: float = 5.0,
                    sleep: Callable[[float], None] = time.sleep) -> tuple[str, list[str]]:
     """Download every grammar in `grammar_languages()` into the pack's cache, retrying with
-    exponential backoff. Returns the cache directory and the grammars still missing.
+    exponential backoff. Returns the cache directory and the grammars still missing, counted
+    as `grammar_status` counts them: a grammar is there only if it loads.
 
     `cache_dir` is the base directory (the pack's TREE_SITTER_LANGUAGE_PACK_CACHE_DIR): the
     variable is set to it for the fetch and restored after, so the grammars land where a run
-    that sets the variable loads them from. Grammars already on disk are not downloaded again."""
+    that sets the variable loads them from. Grammars that load are not downloaded again; a
+    file that does not load is replaced once a fresh one is downloaded (UNVAR-219)."""
     if cache_dir is None:
         return _fetch(attempts, backoff, sleep)
     before = os.environ.get(CACHE_DIR_VAR)
@@ -235,14 +238,51 @@ def fetch_grammars(cache_dir: str | Path | None = None, attempts: int = 4,
             os.environ[CACHE_DIR_VAR] = before
 
 
+def _unloadable(pack: Any) -> list[str]:
+    """Grammars whose file stays in the cache though it does not load.
+
+    The pack removes a file that fails its digest and downloads it again, but takes any other
+    file with a digest beside it as downloaded, loadable or not, and never replaces it."""
+    missing = {n for n in grammar_languages() if not _loads_from_cache(pack, n)}
+    return sorted(missing.intersection(pack.downloaded_languages()))
+
+
+def _replace_unloadable(pack: Any, names: list[str]) -> None:
+    """Download `names` into a scratch cache and move the files over the ones that don't load.
+
+    The scratch cache holds only the files of `names`, whatever the pack calls them (`python`
+    is `..._python_orchard`). Until they are all there the cache is not touched."""
+    import tree_sitter_language_pack as tslp
+
+    pack.prefetch([])  # downloads nothing; raises when the pack refuses the whole cache
+    log.warning("grammars in the cache that do not load are downloaded again: %s",
+                ", ".join(names))
+    libs = Path(pack.cache_dir())
+    try:
+        with tempfile.TemporaryDirectory(dir=libs, prefix="fetch-") as tmp:
+            scratch = tslp.pack_with_config(tslp.PackConfig(cache_dir=tmp))
+            scratch.download(names)
+            for file in Path(scratch.cache_dir()).iterdir():
+                file.replace(libs / file.name)
+    except OSError as exc:
+        raise GrammarFetchError(
+            f"cannot replace grammars that do not load ({', '.join(names)}): {exc}") from exc
+
+
 def _fetch(attempts: int, backoff: float,
            sleep: Callable[[float], None]) -> tuple[str, list[str]]:
     pack = _default_pack()
     names = grammar_languages()
+    unloadable = _unloadable(pack)
     for attempt in range(1, attempts + 1):
         try:
+            if unloadable:
+                _replace_unloadable(pack, unloadable)
+                unloadable = []  # a fresh file that does not load either is not fetched again
             pack.prefetch(names)
             break
+        except GrammarFetchError:
+            raise
         except Exception as exc:
             if attempt >= attempts:
                 raise GrammarFetchError(
@@ -251,8 +291,8 @@ def _fetch(attempts: int, backoff: float,
             log.warning("grammar download failed (attempt %d of %d, retrying in %gs): %s",
                         attempt, attempts, delay, exc)
             sleep(delay)
-    have = set(pack.downloaded_languages())
-    return str(pack.cache_dir()), [n for n in names if n not in have]
+    where, missing, _ = grammar_status()
+    return where, missing
 
 
 def _node_name(node: Any, source: bytes) -> str:

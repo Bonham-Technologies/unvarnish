@@ -622,6 +622,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-45] The Docker build fetches grammars after the source is copied, so every source
   change downloads them again (about 22 MB). Fetching before `COPY src` would need the
   grammar list outside the package.
+- [UNVAR-219] A truncated grammar file whose `.sha256` was rewritten to match it kills the
+  process that loads it (`grammars status`, `doctor`, `grammars fetch`, a run). Damage after
+  the download never matches the digest, so this needs a hand-edited cache; delete the pack's
+  version folder and run `grammars fetch`.
 - [UNVAR-40] Model findings are not deterministic between runs: one reworded or moved more
   than `baseline.line_drift` lines shows in the delta as one resolved and one new. Scanner
   findings match by id, title and path, or fingerprint; a grouped scanner finding (oversized
@@ -908,13 +912,27 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   differs from it ("VBA stomping": the source is what is analysed), UserForm layouts
   (`.frx`), loose exported `.bas`/`.cls`/`.frm` files (not recognised as VBA), and add-ins and templates (`.xlam`, `.xltm`, `.dotm`), PowerPoint
   (`.pptm`) and legacy `.doc`/`.xla` files. A text-format file saved as `.xls` (HTML or CSV
-  that Excel opens) was read as text before and is now read as nothing, as is any workbook
-  without a VBA project; neither is listed under "Not analysed". gitleaks, opengrep,
+  that Excel opens) is read as nothing and listed under "Not analysed" (UNVAR-216); a
+  workbook without a VBA project is read as nothing and not listed. gitleaks, opengrep,
   external SARIF and history findings in a workbook keep only the file name. There are no
   macro-specific rules yet (auto-run procedures, `Shell`, `CreateObject`, downloads); the
   model reads the code as any other. A reviewer's `triage.added` evidence in a workbook
   cannot name a module and is checked against the census's line count of all modules
   together.
+- [UNVAR-216] A secret in a workbook's VBA can be reported twice: once by the built-in rules,
+  with its module and line, and once by gitleaks, which reads the raw file and so names the
+  file only. With gitleaks 8.30.1 this is rare: its default rules skip every `.xls` by name,
+  and it does not look inside a zip package, so it takes a legacy workbook saved under
+  `.xlsm`, `.xlsb` or `.docm`, whose compiled macros can hold strings in clear. gitleaks
+  redacts the value, and a raw line can hold cells beside macro text, so Unvarnish cannot tell
+  the same secret from a second one in a cell, and keeps both. When both appear for one
+  workbook, check the module line first, then search the workbook for another value.
+- [UNVAR-216] The VBA part of a package is found by its usual name, not by following the
+  package's relationships. A crafted workbook with a harmless `vbaProject.bin` at the usual
+  place, whose relationships name a part called something else as its VBA project, is read at
+  the usual place, with no note.
+- [UNVAR-216] A secret that git history shows in a workbook or misnamed file whose text is not
+  read is noted as "removed from the working tree", although the file may still hold it.
 
 ## Fixed
 

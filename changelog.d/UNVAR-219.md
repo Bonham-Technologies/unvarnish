@@ -1,0 +1,1 @@
+- Grammars: `unvarnish grammars fetch` now counts a grammar only when it loads, as `grammars status` does, and downloads a corrupt grammar file again instead of failing on it at every attempt; if the download fails, the cache is left as it was (UNVAR-219).

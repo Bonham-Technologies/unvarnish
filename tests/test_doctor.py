@@ -604,7 +604,22 @@ def test_a_command_prints_unwrapped_at_80_columns(env: FakeEnv):
     assert "https://github.com/gitleaks/gitleaks/releases" in text
 
 
-def test_a_ready_row_prints_no_command_line(env: FakeEnv):
+@pytest.mark.parametrize("state", ["stale", "absent but not needed"])
+def test_an_item_that_does_not_block_a_run_still_prints_its_command_whole(
+        env: FakeEnv, monkeypatch: pytest.MonkeyPatch, state: str):
+    # UNVAR-241: a run goes on without these, but at 80 columns the table breaks the command
+    # inside its flags, so the line below is the only copy that can be pasted.
+    if state == "stale":
+        env.data("OSV databases", "stale")
+    else:
+        monkeypatch.setenv("UNVARNISH_DISABLE_OSV", "1")
+        env.data("OSV databases", "absent")
+    out = runner.invoke(app, ["doctor"], env={"COLUMNS": "80"})
+    assert out.exit_code == 0, out.output
+    assert f"OSV databases: {OSV_COMMAND}" in _no_ansi(out.output).splitlines()
+
+
+def test_a_present_row_prints_no_command_line(env: FakeEnv):
     env.data("exploit data", "absent")
     out = runner.invoke(app, ["doctor"], env={"COLUMNS": "80"})
     text = _no_ansi(out.output)
