@@ -1797,6 +1797,19 @@ them). A bump of `resvg-py` or `pillow` (pinned exactly in the dev group) leaves
 alone; if `test_generator_renders_what_is_committed` then fails, regenerate and commit
 `site/`, which makes the pull request `ap-owner-merge`.
 
+## Site not-found page
+
+A path unvarnish.tech does not have answers with status 404 and our own page,
+`site/404.html`. The status alone does not show which page was sent, since Vercel's plain
+NOT_FOUND page answers 404 too, so after a deploy that touches the page or `vercel.json`
+check both (UNVAR-161, UNVAR-217):
+
+    curl -s -o /dev/null -w '%{http_code}\n' https://unvarnish.tech/no-such-page/   # 404
+    curl -s https://unvarnish.tech/no-such-page/ | grep -c "<h1>This page isn't here</h1>"   # 1
+
+A 0 from the second means Vercel's page came back, or the heading changed.
+`tests/test_site.py` keeps the heading here the same as the page's.
+
 ## Reports
 
 Engagement reports are kept outside the repository, for example

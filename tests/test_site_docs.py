@@ -436,3 +436,81 @@ def test_an_unreadable_lock_says_how_to_fix_it(gen, tmp_path, capsys, text):
         err = capsys.readouterr().err
         assert "lock.json" in err and "merge conflict" in err, err
     assert lock.read_text(encoding="utf-8") == text
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes()
+            for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("args", [["--check"], ["--today", "2027-01-02"]])
+def test_a_page_without_main_is_named_in_one_line_and_nothing_is_written(gen, tmp_path, capsys,
+                                                                         args):
+    # UNVAR-217: it was a traceback.
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    (tmp_path / "docs" / "faq" / "index.html").write_text("stale", encoding="utf-8")
+    (tmp_path / "demo" / "index.html").write_text("<p>No landmark</p>", encoding="utf-8")
+    before = _files(tmp_path)
+    capsys.readouterr()
+    assert _run(gen, tmp_path, lock, *args) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and len(err.splitlines()) == 1, err
+    assert "demo/index.html" in err and "no <main>" in err
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("args", [["--check"], ["--today", "2027-01-02"]])
+def test_a_page_that_is_not_utf8_is_named_in_one_line(gen, tmp_path, capsys, args):
+    _written_site(tmp_path)
+    (tmp_path / "demo" / "index.html").write_bytes(b"<main>caf\xe9</main>")
+    before = _files(tmp_path)
+    assert _run(gen, tmp_path, tmp_path / "lock.json", *args) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and len(err.splitlines()) == 1, err
+    assert "demo/index.html" in err and "UTF-8" in err
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("args", [["--check"], ["--today", "2027-01-02"]])
+def test_a_source_that_cannot_be_published_is_named_in_one_line(gen, tmp_path, monkeypatch,
+                                                                capsys, args):
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    page = dataclasses.replace(gen.PAGES[0], sections=(gen.Section("README.md", "Not there"),))
+    monkeypatch.setattr(gen, "PAGES", (page, *gen.PAGES[1:]))
+    monkeypatch.setattr(gen, "_SITE", None)
+    before = _files(tmp_path)
+    assert _run(gen, tmp_path, lock, *args) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and len(err.splitlines()) == 1, err
+    assert "README.md" in err and "'Not there'" in err
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("bad", ["2026-13-45", "2026-02-30", "20261201", "yesterday", "", None])
+def test_a_malformed_lock_date_is_reported_as_one_and_a_run_dates_the_page_again(
+        gen, tmp_path, capsys, bad):
+    # UNVAR-217: a malformed date read as new <main> content, and an impossible one passed.
+    _written_site(tmp_path)
+    lock = tmp_path / "lock.json"
+    assert _run(gen, tmp_path, lock, "--today", "2026-12-01") == 0
+    entries = gen.json.loads(lock.read_text(encoding="utf-8"))
+    entries["/demo/"]["date"] = bad
+    lock.write_text(gen.render_lock(entries), encoding="utf-8")
+    # The sitemap agrees with the lock, so only the date itself can fail the check.
+    sitemap = tmp_path / "sitemap.xml"
+    sitemap.write_text(gen.render_sitemap({p: e["date"] for p, e in entries.items()}),
+                       encoding="utf-8")
+    capsys.readouterr()
+    assert _run(gen, tmp_path, lock, "--check") == 1
+    err = capsys.readouterr().err
+    line = next(x for x in err.splitlines() if "lock.json: /demo/" in x)
+    assert repr(bad) in line and "not a real YYYY-MM-DD date" in line and "rerun" in line
+    assert "new <main> content" not in err
+    assert _run(gen, tmp_path, lock, "--today", "2027-01-02") == 0
+    after = _lastmods(tmp_path)
+    assert after.pop(f"{SITE_URL}/demo/") == "2027-01-02"
+    assert set(after.values()) == {"2026-12-01"}
+    assert _run(gen, tmp_path, lock, "--check") == 0
