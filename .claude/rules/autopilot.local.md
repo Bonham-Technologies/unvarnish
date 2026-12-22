@@ -22,7 +22,9 @@ and the builder's **Site copy without a new claim**:
 
 - No visible text added or changed, or copy where QC reports `Claims: none`: it merges once
   the reviewer and QC pass. A change to how a page looks still needs the screenshots and QC's
-  finding of no brand or visual-identity change.
+  finding of no brand or visual-identity change. This lifts only the `site/` reason: a diff
+  that touches any other `ap-owner-merge` line, such as our hosting config in
+  `site/vercel.json` (**Shipped files**, below), still waits for the owner.
 - A new or changed claim, brand or visual identity, pricing, legal or privacy terms, and
   removals: it waits for the owner.
 

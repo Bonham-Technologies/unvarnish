@@ -86,8 +86,9 @@ drawing (out of scope for UNVAR-205).
 
 - A change under `site/` merges once the reviewer and QC pass when it changes no visible text,
   or when QC reports `Claims: none`. A new or changed claim, brand or visual identity, pricing,
-  legal or privacy terms and removals wait for the owner. Autopilot never merges a PR from a
-  fork or from anyone but the owner or Dependabot (`.claude/rules/autopilot.local.md`).
+  legal or privacy terms and removals wait for the owner, and so does `vercel.json`, our
+  hosting config. Autopilot never merges a PR from a fork or from anyone but the owner or
+  Dependabot (`.claude/rules/autopilot.local.md`).
 - `vercel.json` skips a deploy unless `site/` changed
   (`ignoreCommand: git diff --quiet HEAD^ HEAD -- .`, run from the project root `site/`).
 - The Vercel project holds no secrets or environment variables, and the site needs none.
