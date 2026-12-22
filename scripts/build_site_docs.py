@@ -20,7 +20,8 @@ its current <main> content, kept with a sha256 of that content in scripts/site_l
 (the lock, outside site/): a run gives a page today's UTC date only where its hash changed,
 so the head, the header and the footer move no date, and neither does the docs nav, which
 sits inside <main> but changes on every docs page when one is added. `--check` never reads
-the clock: it fails when a hash in the lock is stale or the sitemap differs from the lock.
+the clock: it fails when a hash in the lock is stale, a date in it is not a real day or the
+sitemap differs from the lock. A run dates a page whose lock date is malformed today.
 """
 
 from __future__ import annotations
@@ -189,10 +190,17 @@ def _heading_text(inline: Token) -> str:
 _FILES: dict[str, tuple[list[str], _Node]] = {}
 
 
+def _read(root: Path, rel: str) -> str:
+    try:
+        return (root / rel).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{rel}: not valid UTF-8 (byte {exc.start})") from None
+
+
 def _outline(file: str) -> tuple[list[str], _Node]:
     """A source file's lines and its heading tree; the root is the file under its title."""
     if file not in _FILES:
-        text = (REPO / file).read_text(encoding="utf-8")
+        text = _read(REPO, file)
         lines = text.splitlines(keepends=True)
         tokens = _markdown().parse(text)
         slug = Slugger()
@@ -551,7 +559,7 @@ def sitemap_pages(site: Path, docs: dict[str, str]) -> dict[str, tuple[str, str]
     pages = {}
     for rel in WRITTEN:
         if (site / rel).is_file():
-            pages[_url_path(rel)] = (rel, (site / rel).read_text(encoding="utf-8"))
+            pages[_url_path(rel)] = (rel, _read(site, rel))
     for rel, text in docs.items():
         pages[_url_path(rel)] = (rel, text)
     return pages
@@ -586,6 +594,15 @@ def _read_lock(path: Path) -> dict[str, dict[str, str]]:
     return lock
 
 
+def _is_day(value: object) -> bool:
+    """A real calendar day written YYYY-MM-DD: 2026-13-45 is not one, and neither is 20261201,
+    which date.fromisoformat also reads."""
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
 def _hashes(pages: dict[str, tuple[str, str]]) -> dict[str, str]:
     out = {}
     for path, (rel, text) in pages.items():
@@ -618,10 +635,16 @@ def main(argv: list[str] | None = None) -> int:
     site: Path = args.site
     lock_path: Path = args.lock or (
         LOCK if site.resolve() == SITE_DIR else site / "site_lastmod.json")
-    expected = build()
+    # The sources, the hand-written pages and the lock are all read before the first write, so
+    # one that is wrong leaves the site and the lock as they were. Each message names its file.
+    try:
+        expected = build()
+        pages = sitemap_pages(site, expected)
+        hashes = _hashes(pages)
+    except ValueError as exc:
+        print(f"build_site_docs.py: {exc}", file=sys.stderr)
+        return 1
     present = {p.relative_to(site).as_posix() for p in (site / "docs").rglob("*") if p.is_file()}
-    pages = sitemap_pages(site, expected)
-    hashes = _hashes(pages)
     try:
         lock = _read_lock(lock_path)
     except ValueError as exc:
@@ -631,7 +654,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     fresh = {path: lock[path] for path, digest in hashes.items()
              if path in lock and lock[path].get("sha256") == digest
-             and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(lock[path].get("date", "")))}
+             and _is_day(lock[path].get("date"))}
     if args.check:
         stale = sorted(
             [rel for rel, text in expected.items()
@@ -643,8 +666,11 @@ def main(argv: list[str] | None = None) -> int:
                 or sitemap.read_text(encoding="utf-8") != render_sitemap(dates)):
             stale.append("sitemap.xml")
         shown = _shown(lock_path)
-        for path in pages:
-            if path not in fresh:
+        for path, digest in hashes.items():
+            if path in lock and not _is_day(lock[path].get("date")):
+                stale.append(f"{shown}: {path} has the date {lock[path].get('date')!r}, not a "
+                             "real YYYY-MM-DD date; rerun the script, which dates it today")
+            if path not in lock or lock[path].get("sha256") != digest:
                 stale.append(f"{shown}: {pages[path][0]} ({path}) has new <main> content "
                              "and needs its <lastmod> date")
         for path in sorted(set(lock) - set(pages)):

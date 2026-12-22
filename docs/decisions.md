@@ -4545,8 +4545,10 @@ buried.
 ## unvarnish.tech sitemap: a computed `lastmod` (UNVAR-170, UNVAR-204)
 
 - **Each sitemap page has a `<lastmod>`, computed, not typed.** This amends UNVAR-160's "no
-  `lastmod`": the dates it removed were typed by hand and went stale, and Search Console
-  then listed six pages as unknown to Google. `scripts/build_site_docs.py` now writes
+  `lastmod`": the dates it removed were typed by hand and went stale. Search Console listed six
+  pages as unknown to Google when this was written, but nothing shows that the missing dates
+  were why: those pages were days old, and a `<lastmod>` is a hint about when to crawl a page
+  again, not a way into the index (corrected by UNVAR-217). `scripts/build_site_docs.py` now writes
   `site/sitemap.xml` too, and a page's date is the UTC day the script first saw its current
   `<main>` content, kept with a sha256 of that content in `scripts/site_lastmod.json` (one
   page per line, sorted, outside `site/` so it is never served). Git dates at build time were
@@ -5369,3 +5371,30 @@ buried.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
   (deterministic, no model calls); a tool with literal tables loses those clone groups and
   its duplicated share drops.
+
+## Site checks: the 404, footer and generated-docs checks tightened (UNVAR-217)
+
+- **The sitemap check looks for the not-found page, not for "404".** It fails when a `<loc>`'s
+  last path segment is `404.html`, so a page about an HTTP 404 may be listed. *Cost if
+  wrong:* the not-found page listed under another name passes this check; the page's missing
+  canonical then fails `test_search_pages_stand_alone`.
+- **The footer check parses the page.** An HTML parser settles quotes, case, spacing and
+  character references, where the regex saw only a double-quoted absolute `href`. A link is
+  external when it has a scheme or a host, `//host` and `/\host` included, and the footer
+  holds exactly one `foot-more` element. *Cost if wrong:* a `mailto:` link in the footer now
+  counts as external and needs adding to `FOOTER_HOSTS`.
+- **The post-deploy check reads the body.** A status of 404 is also what Vercel's own plain
+  page answers, so `docs/operations.md` (Site not-found page) greps the body for the heading
+  of `site/404.html`, and a test keeps the two the same. *Cost if wrong:* none known.
+- **The generator fails in one line, before it writes.** A hand-written page without `<main>`
+  or not in UTF-8, or a source section or link that cannot be published, exits 1 with one line
+  on stderr naming the file, with and without `--check`. *Cost if wrong:* a bug in the script
+  that raises `ValueError` shows its message without a traceback.
+- **A malformed lock date is named as one, and a plain run dates that page today.** A date is
+  well formed only if it is a real day written YYYY-MM-DD; `2026-13-45` used to pass and reach
+  the sitemap. The script wrote every date itself, so a malformed one is a hand edit or a bad
+  merge and the lock no longer holds the right one. Today's date is what the script gives any
+  page it has no date for, and it leaves the sitemap valid, where refusing to run would leave
+  the person to edit by hand a file they are told not to. *Cost if wrong:* that page's
+  `<lastmod>` is later than its last change until it next changes; restoring the lock's line
+  from git before the run keeps the old date.
