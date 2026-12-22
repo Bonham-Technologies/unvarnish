@@ -18,8 +18,9 @@ and a line within it, which evidence records (`Evidence.vba_module`).
 Cell contents never reach a reader: for the four suffixes, `read_file_text` and
 `read_file_bytes` return the view, or nothing at all, never the file's own bytes (a raw
 `.xls` holds its cell strings in clear). A workbook whose VBA project cannot be read stays
-binary, and the inventory lists it under "Not analysed" with the reason. Nothing is
-executed and nothing is fetched."""
+binary, and the inventory lists it under "Not analysed" with the reason; so is a file of
+another format (HTML, CSV) saved under one of the suffixes. Nothing is executed and nothing
+is fetched."""
 
 from __future__ import annotations
 
@@ -87,6 +88,10 @@ MODULENAME_UNICODE = 0x0047
 
 class WorkbookError(ValueError):
     """Why a workbook's VBA project is not read."""
+
+
+class MisnamedError(WorkbookError):
+    """The file has a workbook's name but neither container a workbook comes in."""
 
 
 @dataclass(frozen=True)
@@ -434,15 +439,19 @@ def _from_zip(path: Path) -> list[tuple[str, str, str]] | None:
     canonical = OOXML_PARTS.get(path.suffix.lower(), DEFAULT_OOXML_PART)
     with zipfile.ZipFile(path) as z:
         infos = z.infolist()
-        part = next((i for i in infos if i.filename.lower() == canonical.lower()), None)
+        # Office writes one VBA part. With two, whatever the case or slashes of their names,
+        # Excel may run one and this reader show the other, so neither is read (UNVAR-216).
+        projects = [i for i in infos if i.filename.lower().endswith("vbaproject.bin")]
+        if len(projects) > 1:
+            raise WorkbookError("more than one VBA project part")
+        part = next((i for i in projects if i.filename.lower() == canonical.lower()), None)
         if part is None:
-            others = any(i.filename.lower().endswith("vbaproject.bin") for i in infos)
             types = next((i for i in infos if i.filename == "[Content_Types].xml"), None)
             declared = False
             if types is not None:
                 with z.open(types) as fh:
                     declared = b"vbaproject" in fh.read(MAX_CONTENT_TYPES_BYTES).lower()
-            if others or declared:
+            if projects or declared:
                 raise WorkbookError("a VBA project at a place this reader does not read")
             return None
         if part.file_size > MAX_VBA_PART_BYTES:
@@ -459,8 +468,9 @@ def _from_zip(path: Path) -> list[tuple[str, str, str]] | None:
 
 def parse_workbook(path: Path) -> Workbook | None:
     """The workbook at `path`, or None when it holds no VBA project. Raises WorkbookError
-    when it holds one that cannot be read, and OSError when the file cannot be opened at
-    all; any error while its container is parsed is a WorkbookError."""
+    when it holds one that cannot be read (MisnamedError when the file is neither a zip nor
+    an OLE file), and OSError when the file cannot be opened at all; any error while its
+    container is parsed is a WorkbookError."""
     with path.open("rb") as fh:
         head = fh.read(8)
     try:
@@ -470,7 +480,9 @@ def parse_workbook(path: Path) -> Workbook | None:
             with open_ole(path) as ole:
                 modules = _from_ole(ole, [OLE_ROOT])
         else:
-            return None  # neither a package nor an OLE file: no VBA project to read
+            if not head:
+                return None  # an empty file holds nothing to miss
+            raise MisnamedError("not an Excel or Word file")
     except WorkbookError:
         raise
     except Exception as exc:  # olefile, zipfile and struct on a corrupt file, a deep tree;
@@ -548,9 +560,18 @@ def load_workbook(path: Path) -> Workbook | None:
 
 def workbook_problem(path: Path) -> str | None:
     """Why a macro workbook's VBA project is not read; None when it is read, when it holds
-    none, or when the path is not a macro workbook."""
+    none (`misnamed_workbook` tells a file that is no workbook), or when the path is not a
+    macro workbook."""
     result = _load(path)
+    if isinstance(result, MisnamedError):
+        return None
     return str(result) if isinstance(result, WorkbookError) else None
+
+
+def misnamed_workbook(path: Path) -> bool:
+    """Whether a file with a macro workbook's suffix is another format (HTML, CSV, a script)
+    saved under that name, judged by its first bytes alone. It is read as nothing."""
+    return isinstance(_load(path), MisnamedError)
 
 
 # --- the read seam --------------------------------------------------------------------------

@@ -1045,14 +1045,20 @@ cannot be read.
   5 MB of macro source) stays binary, and the document lists it under "Not analysed" with
   the reason, for example `book.xlsm: VBA macros not read (encrypted), so its modules were
   not analysed.` Save an unencrypted, macro-enabled copy (File > Save As) to have it read.
+  A package that holds more than one `vbaProject.bin` is refused the same way.
+- A file of another format saved under one of these names (an HTML or CSV export called
+  `report.xls`, a script) is read as nothing and listed under "Not analysed" as `report.xls:
+  not an Excel or Word file (HTML, CSV or another format saved under that name), so its
+  contents were not analysed.` Rename HTML or a script to its real suffix to have it read; a
+  CSV is listed as a data file and only its header line is read (UNVAR-216).
 - The built-in scanners read the macro source and cite module lines. gitleaks, opengrep,
   external SARIF reports and git history read the file itself, so their findings in a
   workbook name the file only, with no line and no excerpt. The AI usage and sensitive-data
   inventories cite module lines too (`book.xlsm, Module1, line 4`). In the findings CSV the
   Lines column reads `Module1, line 4`; in SARIF the location carries `vbaModule`,
   `moduleLineStart` and `moduleLineEnd` properties instead of a region.
-- Inventories written before this change are rerun once, since the census hash names the
-  reader whenever a tool holds a workbook; tools without one keep their fresh artifacts.
+- Inventories written before a change to this reader are rerun once, since the census hash
+  names the reader whenever a tool holds a workbook; tools without one keep their fresh artifacts.
 
 ## n8n workflows
 

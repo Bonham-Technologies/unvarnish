@@ -5369,3 +5369,34 @@ buried.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
   (deterministic, no model calls); a tool with literal tables loses those clone groups and
   its duplicated share drops.
+
+## Macro workbooks: misnamed files, two VBA parts and double reports (UNVAR-216)
+
+- **Another format under a workbook's name is listed, not read.** A `.xls`, `.xlsm`, `.xlsb`
+  or `.docm` file that starts with neither the zip nor the OLE signature (an HTML or CSV
+  export, Excel's UTF-16 text, a script, junk) still reads as nothing, and the inventory now
+  says so under "Not analysed". The reader already read those first eight bytes and cached
+  the answer, so nothing more is read, and the note never quotes the file or guesses its
+  format. An empty file and a real workbook without macros get no note. Reading the HTML or
+  CSV as text was not chosen: it is usually an export of records, which UNVAR-231 keeps away
+  from the models. *Cost if wrong:* a tool with many such exports has a line for each in its
+  "Not analysed" list.
+- **Such a file has no language.** A shebang line in a file named `tests/run.xls` made it a
+  Python test file, whose raw text the test-function measure parsed. That measure now reads
+  through the same seam as every other reader, and the inventory gives a language to a file
+  with a workbook's name only when its macros read. *Cost if wrong:* a real script under such
+  a name is not analysed; the note names it.
+- **Two VBA parts refuse the workbook.** A package with more than one entry whose name ends
+  in `vbaProject.bin`, in any case, was read at the first canonical one. Python lists both
+  copies of a duplicate name, and Excel may open the other, or follow a name that differs in
+  its case or slashes, so the macros shown might not be the ones that run. Neither is read,
+  and the note says "more than one VBA project part". *Cost if wrong:* a package that carries
+  a stray second part, which Office does not write, is not analysed until it is saved again.
+- **A gitleaks hit beside a built-in one is kept.** gitleaks reads the raw file and redacts
+  the value, and its line numbers mean nothing in a module, so the two reports of one secret
+  cannot be matched without risking a second secret, such as one in a cell. The double report
+  is a known issue instead. *Cost if wrong:* a reviewer dismisses a duplicate by hand.
+- **Reruns.** The inventory of a tool that holds a workbook reruns once (`WORKBOOK_READER` is
+  `vba-modules.2`), and its scan follows. No scanner's text or rule changed, so
+  `SCANNER_TEXT_VERSION` stays 2026-12-21.2 and other tools keep their fresh artifacts.
+  *Cost if wrong:* none known.

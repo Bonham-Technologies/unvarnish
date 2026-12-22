@@ -908,13 +908,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   differs from it ("VBA stomping": the source is what is analysed), UserForm layouts
   (`.frx`), loose exported `.bas`/`.cls`/`.frm` files (not recognised as VBA), and add-ins and templates (`.xlam`, `.xltm`, `.dotm`), PowerPoint
   (`.pptm`) and legacy `.doc`/`.xla` files. A text-format file saved as `.xls` (HTML or CSV
-  that Excel opens) was read as text before and is now read as nothing, as is any workbook
-  without a VBA project; neither is listed under "Not analysed". gitleaks, opengrep,
+  that Excel opens) is read as nothing and listed under "Not analysed" (UNVAR-216); a
+  workbook without a VBA project is read as nothing and not listed. gitleaks, opengrep,
   external SARIF and history findings in a workbook keep only the file name. There are no
   macro-specific rules yet (auto-run procedures, `Shell`, `CreateObject`, downloads); the
   model reads the code as any other. A reviewer's `triage.added` evidence in a workbook
   cannot name a module and is checked against the census's line count of all modules
   together.
+- [UNVAR-216] A secret in a workbook's VBA can be reported twice: once by the built-in rules,
+  with its module and line, and once by gitleaks, which reads the raw file (an `.xls` can
+  hold a macro's strings uncompressed) and so names the file only. gitleaks redacts the value,
+  and a raw line of an `.xls` can hold cells beside macro text, so Unvarnish cannot tell the
+  same secret from a second one in a cell, and keeps both. When both appear for one workbook,
+  check the module line first, then search the workbook for another value.
 
 ## Fixed
 

@@ -22,7 +22,12 @@ from unvarnish.analysis.lockfiles import apply_lockfiles
 from unvarnish.analysis.metrics import compute_metrics, count_lines, count_lines_in_file
 from unvarnish.analysis.notebooks import is_notebook, load_notebook, notebook_problem
 from unvarnish.analysis.workbooks import LANGUAGE as VBA
-from unvarnish.analysis.workbooks import is_workbook, load_workbook, workbook_problem
+from unvarnish.analysis.workbooks import (
+    is_workbook,
+    load_workbook,
+    misnamed_workbook,
+    workbook_problem,
+)
 from unvarnish.analysis.workflows import LANGUAGE as N8N
 from unvarnish.analysis.workflows import (
     is_workflow_candidate,
@@ -72,8 +77,8 @@ DEPENDENCY_RECORDS = (
 # changes (UNVAR-133).
 NOTEBOOK_READER = "notebook-cells.1"
 # Mixed into the inputs hash of a tool that holds macro workbooks; bump when how they are
-# read changes (UNVAR-181).
-WORKBOOK_READER = "vba-modules.1"
+# read, or which of them the notes list, changes (UNVAR-181, UNVAR-216).
+WORKBOOK_READER = "vba-modules.2"
 # The classes a workbook with a readable VBA project may be promoted from: what `classify`
 # makes of a binary file or a spreadsheet. Vendored, generated, test and docs rules still win.
 WORKBOOK_PROMOTED_FROM = {Classification.binary, Classification.data}
@@ -118,7 +123,9 @@ def file_record(path: Path, rel_str: str, excluder: Excluder) -> tuple[FileRecor
     lines = 0 if binary else count_lines_in_file(path)
     if not binary and is_notebook(rel) and (nb := load_notebook(path)) is not None:
         lines = count_lines(nb.view_bytes)  # its cells' lines, not its outputs' (UNVAR-133)
-    language = None if binary else detect_language(rel, sample)
+    # No reader sees the text of a file with a macro workbook's name, so a shebang line does
+    # not make it code (UNVAR-216).
+    language = None if binary or is_workbook(rel) else detect_language(rel, sample)
     reason = excluder.reason(rel)
     classification = classify(rel, language, sample)
     # A macro workbook with a VBA project that reads is source in VBA (UNVAR-181): its census
@@ -301,13 +308,9 @@ class InventoryPhase:
             if is_notebook(rec.path) and not rec.excluded
             and rec.classification != Classification.binary
             and (problem := notebook_problem(root / rec.path))]
-        # A macro workbook whose VBA project cannot be read stays binary; the findings
-        # document lists it under "Not analysed" with the reason (UNVAR-181).
         workbook_notes = [
-            f"{rec.path}: VBA macros not read ({problem}), so its modules were not analysed."
-            for rec in records
-            if is_workbook(rec.path) and not rec.excluded
-            and (problem := workbook_problem(root / rec.path))]
+            note for rec in records if is_workbook(rec.path) and not rec.excluded
+            and (note := workbook_note(root / rec.path, rec.path))]
         # An n8n export that cannot be read stays JSON configuration; the findings document
         # lists it under "Not analysed" with the reason (UNVAR-232).
         workflow_notes = [
@@ -369,6 +372,18 @@ def _under_dependency_or_build(rel: str) -> bool:
     parts = PurePosixPath(rel).parts[:-1]
     return any(is_dependency_or_build_dir(PurePosixPath(*parts[:i + 1]))
                for i in range(len(parts)))
+
+
+def workbook_note(path: Path, rel: str) -> str | None:
+    """The findings document's "Not analysed" line for a macro workbook whose VBA project
+    cannot be read, which stays binary (UNVAR-181), or for HTML, CSV or another format saved
+    under a workbook's name, which reads as nothing (UNVAR-216); None when nothing is missed."""
+    if misnamed_workbook(path):
+        return (f"{rel}: not an Excel or Word file (HTML, CSV or another format saved under "
+                f"that name), so its contents were not analysed.")
+    if problem := workbook_problem(path):
+        return f"{rel}: VBA macros not read ({problem}), so its modules were not analysed."
+    return None
 
 
 def grammar_note(language: str, files: int) -> str:
