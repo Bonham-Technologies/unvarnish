@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v97. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: knowledge curator role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and

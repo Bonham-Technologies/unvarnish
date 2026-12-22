@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v97. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward's security sweep
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -133,7 +133,7 @@ later command that uses `$SCAN`.
 `--redact` keeps secret values out of the report. Gitleaks reads a repo
 `.gitleaks.toml` and `.gitleaksignore` from the directory it runs in; both are respected.
 
-- **History since the last run.** The last digest's **Security scan** line records the
+- **History since the last run.** Find the last digest by paging past claims and `[record-resync]` comments. The last digest's **Security scan** line records the
   commit scanned up to, `main@<sha>`. Record this run's `HEAD` there only when the
   history scan succeeded and every real finding from it has a ticket. If the scan
   failed, or the ticket cap stopped filing, repeat the previous sha (or "none"), so the
@@ -171,13 +171,13 @@ later command that uses `$SCAN`.
   finding's own line: it holds the value. These are false positives, not leaks:
   - a test fixture for a scanner;
   - a documented dummy key or a placeholder;
-  - a match that is plainly not a credential, such as an identifier.
+  - a match that is plainly not a credential, such as an identifier; and, though real, a key that is public by design (builder, **Public key**).
 
-  Put all but test fixtures in one P3 `ap-owner-merge` ticket, "Allowlist gitleaks false
+  Put all but test fixtures and public keys in one P3 `ap-owner-merge` ticket, "Allowlist gitleaks false
   positives". It lists each fingerprint and why it's fake, never a value, so the owner
-  can confirm before the builder adds them to `.gitleaksignore`. Test fixtures alone go in
+  can confirm before the builder adds them to `.gitleaksignore`. Test fixtures and public keys (with the URL that serves each, never its value) go in
   a separate P3 `ap-auto` ticket, "Allowlist gitleaks test fixtures": the builder adds one only
-  once QC confirms it is fake (builder, **Formerly owner-merge**, BORG-254). Search Jira for an
+  once QC confirms it is fake, or public by design (builder, **Formerly owner-merge**, BORG-254, BORG-332). Search Jira for an
   open one of each first, and add only the fingerprints it doesn't already list. A fingerprint
   that a Done allowlist ticket lists but `.gitleaksignore` lacks was rejected by the
   owner or QC: treat it as real. When unsure, treat the finding as real.

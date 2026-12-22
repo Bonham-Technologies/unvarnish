@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v97. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: dependabot role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and `.claude/rules/autopilot.local.md` load in every session and apply here too.
@@ -14,7 +14,7 @@ tickets instead: a PR that bumps a ticket's package to at least its fixed versio
 fixes it. Find them with
 `project = UNVAR AND labels = ap-security AND statusCategory != Done`. The PRs
 the latest digest's **Security scan** line lists as "fixed by PR #<n>" are security
-updates too.
+updates too. To find that digest, page past claims and `[record-resync]` comments.
 
 **Find them:**
 
@@ -57,7 +57,7 @@ For each untriaged PR:
    head (a flaky red gets builder **Flaky red**). Anything the cloud can't check, such as a docker build or a deploy, is listed
    as "not checked", never as passing. For a major bump, or a PR you pushed commits to,
    then hand its whole diff to the `reviewer` (opus) and `qc` (fable) subagents (builder,
-   **Formerly owner-merge**) before step 5.
+   **Formerly owner-merge**) before step 5. If either can't run (builder, **Review pending**), post no triage comment and add no label: the next sweep takes the PR again.
 5. Comment the triage (`gh api repos/{owner}/{repo}/issues/{n}/comments -f body=…`). The
    **first line is exactly** `<!-- autopilot:dependabot-triage -->`, the second
    `Head: <sha>` (the PR's head commit you checked). Then give the verdict (`merge` or

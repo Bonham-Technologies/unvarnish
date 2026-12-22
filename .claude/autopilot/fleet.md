@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v97. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -90,7 +90,7 @@ statusCategory != Done`.
    command timeout. File one ticket per site and ERROR id, the id in its summary, unless an
    open `ap-seo` ticket there has that id, in the site's Jira key with the output as
    evidence, labels `ap-site-review`, `ap-seo` and the class the product's rules give
-   (`site/` is always `ap-owner-merge`; if unsure, the stricter). Warnings go in the digest
+   (a `site/` fix that adds or changes a claim is `ap-owner-merge`; if unsure, the stricter). Warnings go in the digest
    only; exit 2, a timeout or a crash is "not checked". Add `--psi` when the previous fleet
    digest is from an earlier calendar month (America/Denver): an SEO-18 ticket names the
    metric, its p75, the threshold and the PageSpeed report link. On bonham.tech add
@@ -121,7 +121,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 
 - **Waiting on you**, every lane, grouped by project, every item linked. It opens with one line from `bin/fleet merge-rate` (BORG-255, run after input 6 attached the repos),
   `Merged without you: N of M (x%), goal 90%`, a line "by the needs-owner label", and under 90% its top two reasons; repos `not read` are named. Then each project's waiting
-  tickets, merged-off-main PRs and `needs-owner` PRs with its **mergeable now** count (from its digest, else
+  tickets, merged-off-main PRs, stuck reviews (BORG-331) and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
   policy ticket under the project it concerns, and this repo's external
   PRs (**Weekly digest**). This is the owner's inbox.

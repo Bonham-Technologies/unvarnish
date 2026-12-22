@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v97. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: control panel
 
 ## Control panel
@@ -21,6 +21,7 @@ column name still counts (`Paused` is `Builder paused`).
 - **Paused:** `no`, `yes`, or `until YYYY-MM-DD` (paused through that date).
 - **Numbers:** any whole number from 0, no upper limit. A run stops early when ready work
   or its session runs out, and says which.
+- For fallback dates and catch-up traces, page past claims and `[record-resync]` comments. Neither counts as a digest or trace.
 - **Fallbacks** (paused: `no`) apply per cell, only when the page, row or cell is missing
   or blank or doesn't parse. Never guess. The summary (a steward's digest) names each
   fallback, its column and the value read. `bin/fleet check-panel` applies these rules.
@@ -38,3 +39,4 @@ column name still counts (`Paused` is `Builder paused`).
   on a catch-up), and stop with the line it prints, such as `stale: started <t0>, resumed <t1>, superseded by <trace>`, when a newer trace the run didn't write itself exists or the due day is out of the window; otherwise go on as that due day's run.
   **Claim:** just before a repo's sweep, research or fleet run, and again on resuming, a steward or scout comments `<!-- autopilot:claim <role> <repo> <due date> <UTC time> -->` on that repo's steward log ticket (the fleet run claims bonham-ops),
   where `<UTC time>` is its own start, then re-reads, now and again before each write phase, that ticket's claims for the same role and repo posted in the last 24 hours (by comment time); each start time stands for one run, dated by its oldest such claim. It stops with "claimed by another run" when another run's claim names a later due day, or the same due day with an older claim than its own. The summary names either stop.
+  Before returning on either a stale or claim stop, check for an unfinished **Draft recovery** where the record role defines one, even before recovery resumes. If this run's first restore may have been sent, issue only the **Draft recovery** step 5 notices still due. No further page write is allowed. For this reporting only, do not reapply the stop to those notices. Then return with the original stop reason.
