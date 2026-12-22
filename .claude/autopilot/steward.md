@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v98. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -133,6 +133,7 @@ The digest is a comment on the **steward log**, a Jira ticket:
 - **If it's missing, create it once:** a Task in UNVAR, summary
   "Autopilot steward log", label `ap-steward-log`.
 - **Never close it.** It carries no class label, and the builder never takes it.
+- For the last digest and every "since" window, page back to the latest actual digest. Skip claims and `[record-resync]` comments, including closures and alerts.
 
 The digest covers:
 - what shipped;
@@ -143,14 +144,14 @@ The digest covers:
   keeping those merged since the last digest; a Dependabot PR's line is in its triage comment);
 - **Merged on approved scope** (BORG-254): each PR merged since the last digest whose body has an
   `Approved scope:` line, linked, with its ticket and how the owner approved it, or "none", so the owner can read and revert;
-- what's in flight, with each open feature (`ap-feature-<slug>`) and its PRs in merge order;
-- **Waiting on you**, with links:
+- what's in flight, with each open feature (`ap-feature-<slug>`) and its PRs in merge order, and, as "review pending: #n" and "re-arm refused: #n", each open PR whose newest `<!-- autopilot:review-pending -->` or `<!-- autopilot:rearm-refused -->` comment still stands (for the second, while its `auto_merge` is null);
+- **Waiting on you**, with links (and, as "review stuck: #n", each open PR with three or more `<!-- autopilot:review-pending -->` comments on its current head and no later review of it):
   - `ap-decision` tickets;
   - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>"; room `blocked` posts older than 48 hours with no later `done` or `released` for their keys, read from the whole open room, not only **Read first**'s 72 hours (BORG-212);
   - PRs labelled `needs-owner`, split into **mergeable now** (base `main`, `behind_by` 0
     and `ci-status` passed on the head), with its count, and **needs attention** (every
     other: behind, pending, failing, stacked, or a `keep-fresh-conflict` comment naming
-    its head), and any closed without merging;
+    its head), and any waiting ticket's PR closed without merging;
   - open PRs whose merge was refused (a `<!-- autopilot:merge-refused -->` comment),
     each as "merge refused: #n"; each open ticket with a `<!-- autopilot:merged-off-main -->` comment and no merged carry PR, as "merged off main: #n";
   - watch triggers that fired, and watch pages that couldn't be reached;
