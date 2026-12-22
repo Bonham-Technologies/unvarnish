@@ -2011,6 +2011,15 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `rules` is not told Opengrep exists; the run's "Not analysed" note still says
   `sast: not checked`, and README's scanner table names it.
 
+## Doctor repeats the command of every item that is not simply present (UNVAR-241)
+
+- **Stale items, and absent or unreadable ones the engagement does not need, get their command
+  on a line of its own below the table.** UNVAR-147 did this only for items that stop a run,
+  so at 80 columns a stale OSV database still showed its refresh command only in the table,
+  broken inside its flags. An item that is present repeats no command there, only its note
+  when it has one. *Cost if wrong:* someone who turned a scanner off on purpose reads one more
+  line per absent item.
+
 ## Leadership brief (UNVAR-99)
 
 - **A separate `comparison/brief.md`, not a section of comparison.md (owner's choice, option
@@ -5369,12 +5378,3 @@ buried.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
   (deterministic, no model calls); a tool with literal tables loses those clone groups and
   its duplicated share drops.
-
-## Doctor repeats the command of every item that is not simply present (UNVAR-241)
-
-- **Stale items, and absent or unreadable ones the engagement does not need, get their command
-  on a line of its own below the table.** UNVAR-147 did this only for items that stop a run,
-  so at 80 columns a stale OSV database still showed its refresh command only in the table,
-  broken inside its flags. An item that is present repeats no command there, only its note
-  when it has one. *Cost if wrong:* someone who turned a scanner off on purpose reads one more
-  line per absent item.
