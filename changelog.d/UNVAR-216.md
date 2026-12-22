@@ -1,0 +1,1 @@
+- Macro workbooks: an HTML, CSV or other file saved under a workbook's name (`report.xls`) is now listed under "Not analysed" instead of being skipped in silence, a script with such a name no longer counts as test code, and a workbook that holds two VBA projects is refused with a note, since Excel might run the one not shown (UNVAR-216).
