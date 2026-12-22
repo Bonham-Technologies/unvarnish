@@ -1804,7 +1804,7 @@ when a manifest icon is missing or not its declared size, or when a page under `
 lacks one of the four icon links in its head (a new page, or a refreshed demo report, needs
 them). A bump of `resvg-py` or `pillow` (pinned exactly in the dev group) leaves `--check`
 alone; if `test_generator_renders_what_is_committed` then fails, regenerate and commit
-`site/`, which makes the pull request `ap-owner-merge`.
+`site/`; the pull request then follows the Guardrails in `site/README.md`.
 
 ## Site not-found page
 

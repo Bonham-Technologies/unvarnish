@@ -82,11 +82,13 @@ The tile stays graphite in both themes; in Night it gets a 1 px outline in `--li
 since graphite on the Night ground is below 3:1. `og-image.png` still shows the older motif
 drawing (out of scope for UNVAR-205).
 
-## Guardrails (BORG-70)
+## Guardrails (BORG-70, BORG-328)
 
-- Every change under `site/` is `ap-owner-merge`, whoever wrote it, and autopilot never
-  merges a PR from a fork or from anyone but the owner or Dependabot
-  (`.claude/rules/autopilot.local.md`).
+- A change under `site/` merges once the reviewer and QC pass when it changes no visible text,
+  or when QC reports `Claims: none`. A new or changed claim, brand or visual identity, pricing,
+  legal or privacy terms and removals wait for the owner, and so does `vercel.json`, our
+  hosting config. Autopilot never merges a PR from a fork or from anyone but the owner or
+  Dependabot (`.claude/rules/autopilot.local.md`).
 - `vercel.json` skips a deploy unless `site/` changed
   (`ignoreCommand: git diff --quiet HEAD^ HEAD -- .`, run from the project root `site/`).
 - The Vercel project holds no secrets or environment variables, and the site needs none.
@@ -180,7 +182,7 @@ carry. The site still has no build step: the output is committed.
 
 `tests/test_site_docs.py` fails while the committed pages differ from what the sources
 produce, so an edit to a published section of those files must regenerate `docs/` in the
-same pull request; that pull request then changes `site/` and is `ap-owner-merge`. A
+same pull request; that pull request then changes `site/` and follows Guardrails above. A
 markdown-it-py bump (pinned exactly in the dev group) also means regenerating. Internal
 docs (`decisions.md`, `known-issues.md`, plans, research, autopilot rules) are never
 sources; a published sentence that links one, or a section the site does not publish, links

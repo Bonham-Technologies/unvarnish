@@ -3863,6 +3863,25 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   *Cost if wrong:* GitHub's slugs for non-ASCII headings may differ; none of the sources has
   one.
 
+## Site changes without a new claim, and shipped files, merge after review (UNVAR-249)
+
+- **`site/` follows the shared policy** (BORG-328). This replaces "every `site/` change is
+  `ap-owner-merge`" (BORG-70), which UNVAR-165's entry above repeats for published docs
+  sections. A change that adds or changes no visible text, or copy where QC reports
+  `Claims: none`, merges once the reviewer and QC pass; a new or changed claim, brand or visual
+  identity, pricing, legal or privacy terms and removals still wait for the owner. The other
+  BORG-70 guardrails (no fork PR, no secrets in the Vercel project, a build only when `site/`
+  changed) stand. *Cost if wrong:* a claim QC misses goes live before the owner reads it; a
+  revert takes it down.
+- **The image's build files are shipped files** (BORG-329): `Dockerfile`, `.dockerignore`,
+  `docker/weasyprint.in` and `docker/weasyprint.txt`. Merging one publishes no image and
+  changes nothing we host, since anything of ours that runs the image builds it at a pinned
+  commit outside this repository. `site/vercel.json` is our hosting, and so is any path the
+  rule does not name; hosting changes wait for the owner even when no visible text changes.
+  *Cost if wrong:* a bad image change reaches `main` after review and CI's `docker` job
+  without the owner, and anyone who builds the image from a clone of `main`, as the README
+  shows, gets it before a release does.
+
 ## Encrypted, one-line and headerless private keys are masked (UNVAR-201)
 
 - **`ENCRYPTED PRIVATE KEY` is a private key header.** The rule now matches PKCS#8's
