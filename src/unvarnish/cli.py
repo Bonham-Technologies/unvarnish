@@ -1650,10 +1650,11 @@ def doctor(
                       escape(when), needed,
                       escape(r.refresh) if show_refresh else "")
     console.print(table)
-    # The table folds a long command across lines; each one that is not ready is repeated
-    # here whole, on one line, so it can be copied (UNVAR-147).
+    # The table folds a long command across lines; the command of each item that is not simply
+    # present, a stale one or one this engagement can do without included, is repeated here
+    # whole, on one line, so it can be copied (UNVAR-147, UNVAR-241).
     for r in rows:
-        if not r.ready and r.refresh:
+        if r.status != "present" and r.refresh:
             console.print(f"{escape(r.name)}: {escape(r.refresh)}", soft_wrap=True,
                           highlight=False)
     for r in rows:
