@@ -635,8 +635,8 @@ def main(argv: list[str] | None = None) -> int:
     site: Path = args.site
     lock_path: Path = args.lock or (
         LOCK if site.resolve() == SITE_DIR else site / "site_lastmod.json")
-    # Everything that can fail does so before the first write, so a failed run leaves the site
-    # and the lock as they were. Each message names the page or source file it is about.
+    # The sources, the hand-written pages and the lock are all read before the first write, so
+    # one that is wrong leaves the site and the lock as they were. Each message names its file.
     try:
         expected = build()
         pages = sitemap_pages(site, expected)

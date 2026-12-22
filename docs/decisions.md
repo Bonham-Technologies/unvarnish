@@ -5386,9 +5386,9 @@ buried.
 - **The post-deploy check reads the body.** A status of 404 is also what Vercel's own plain
   page answers, so `docs/operations.md` (Site not-found page) greps the body for the heading
   of `site/404.html`, and a test keeps the two the same. *Cost if wrong:* none known.
-- **The generator fails in one line, before it writes.** A page without `<main>`, one that is
-  not UTF-8, or a source section or link that cannot be published exits 1 with one line on
-  stderr naming the file, with and without `--check`. *Cost if wrong:* a bug in the script
+- **The generator fails in one line, before it writes.** A hand-written page without `<main>`
+  or not in UTF-8, or a source section or link that cannot be published, exits 1 with one line
+  on stderr naming the file, with and without `--check`. *Cost if wrong:* a bug in the script
   that raises `ValueError` shows its message without a traceback.
 - **A malformed lock date is named as one, and a plain run dates that page today.** A date is
   well formed only if it is a real day written YYYY-MM-DD; `2026-13-45` used to pass and reach

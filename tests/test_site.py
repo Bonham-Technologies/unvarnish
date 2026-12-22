@@ -193,7 +193,7 @@ class _Footer(HTMLParser):
         self.hrefs: list[str] = []
         self.lines: list[tuple[str, list[str]]] = []  # each foot-more's tag and classes
         self.line_text = ""
-        self.line_links: list[list[tuple[str, str | None]]] = []
+        self.line_tags: list[tuple[str, list[tuple[str, str | None]]]] = []
         self._in_footer = False
         self._line_tag: str | None = None
 
@@ -201,16 +201,17 @@ class _Footer(HTMLParser):
         if tag == "footer":
             self._in_footer = True
         # Not dict(attrs): of two hrefs on one tag a browser follows the first, dict the last.
+        # The suffix takes in an SVG link's xlink:href.
         if self._in_footer:
-            self.hrefs += [value or "" for name, value in attrs if name == "href"]
+            self.hrefs += [value or "" for name, value in attrs if name.endswith("href")]
         classes = (dict(attrs).get("class") or "").split()
         if tag == "footer":
             self.footers.append(classes)
         if "foot-more" in classes:
             self.lines.append((tag, classes))
             self._line_tag = tag
-        elif self._line_tag and tag == "a":
-            self.line_links.append(attrs)
+        elif self._line_tag:
+            self.line_tags.append((tag, attrs))
 
     def handle_endtag(self, tag):
         if tag == "footer":
@@ -236,8 +237,8 @@ def _check_footer(text: str) -> None:
     assert footer.footers == [["foot"]]
     assert footer.lines == [("p", ["container", "foot-more"])]
     assert footer.line_text.startswith("More from Bonham Technologies: ")
-    # Exactly one attribute each, so no rel and no target.
-    assert footer.line_links == [[("href", url)] for url in SIBLINGS]
+    # Only these links, with one attribute each, so no rel and no target.
+    assert footer.line_tags == [("a", [("href", url)]) for url in SIBLINGS]
     assert {href for href in footer.hrefs if _is_external(href)} == FOOTER_HOSTS
 
 
@@ -259,6 +260,7 @@ def test_footer_links_the_other_bonham_products(rel):
     '<p><a href = "https://other.example/">x</a></p>',
     '<p><a href="&#104;ttps://other.example/">x</a></p>',
     '<p><a href="https://other.example/" href="/">x</a></p>',
+    '<svg><a xlink:href="https://other.example/">x</a></svg>',
     '<p class="container foot-more">More: <a href="/docs/">Docs</a></p>',
     "<p class='foot-more'>More: <a href='https://corelata.tech/'>Corelata</a></p>",
 ])
@@ -278,6 +280,9 @@ def test_the_footer_check_sees_rel_and_target_however_they_are_written(attribute
     assert text.count(link) == 1
     with pytest.raises(AssertionError):
         _check_footer(text.replace(link, f"{link} {attribute}"))
+    # On any element of the line, as before UNVAR-217, not only on its links.
+    with pytest.raises(AssertionError):
+        _check_footer(text.replace(link, f"<span {attribute}></span>{link}"))
 
 
 def test_demo_numbers_match_the_published_report():
@@ -442,11 +447,12 @@ def test_not_found_page_is_branded_and_noindex():
 def _lists_not_found(sitemap: str) -> bool:
     paths = [unquote(urlparse(loc.strip()).path)
              for loc in re.findall(r"<loc>([^<]+)</loc>", sitemap)]
-    return any(path.rsplit("/", 1)[-1] == NOT_FOUND for path in paths)
+    return any(path.rstrip("/").rsplit("/", 1)[-1] == NOT_FOUND for path in paths)
 
 
 @pytest.mark.parametrize("path, listed", [
     ("/404.html", True), ("/docs/404.html", True), ("/%3404.html", True),
+    ("/404.html/", True),
     ("/docs/http-404/", False), ("/docs/error-404.html", False), ("/case-study/404/", False),
 ])
 def test_the_sitemap_check_looks_for_the_not_found_page_itself(path, listed):
