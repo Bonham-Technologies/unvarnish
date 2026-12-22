@@ -1,9 +1,14 @@
 """UNVAR-45: tree-sitter grammars are fetched ahead of time, and a missing one is reported."""
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import logging
 import os
+import platform
 import sys
+import tarfile
 import threading
 from pathlib import Path
 
@@ -185,7 +190,8 @@ def test_inventory_hash_unchanged_when_nothing_was_missing(engagement: Engagemen
     assert phase._hash(ctx, []) != hash_inputs([])
 
 
-def test_fetch_retries_with_backoff_then_succeeds(monkeypatch: pytest.MonkeyPatch):
+def test_fetch_retries_with_backoff_then_succeeds(monkeypatch: pytest.MonkeyPatch,
+                                                  tmp_path: Path):
     attempts: list[list[str]] = []
     sleeps: list[float] = []
 
@@ -194,17 +200,20 @@ def test_fetch_retries_with_backoff_then_succeeds(monkeypatch: pytest.MonkeyPatc
         if len(attempts) < 3:
             raise pack.DownloadError("Download error: HTTP 504")
 
+    monkeypatch.setenv(CACHE_VAR, str(tmp_path))
     monkeypatch.setattr(pack.Pack, "prefetch", flaky)
-    monkeypatch.setattr(pack.Pack, "downloaded_languages",
-                        lambda self: treesitter.grammar_languages())
+    monkeypatch.setattr(pack.Pack, "language_cache_only",
+                        _cache_only(treesitter.grammar_languages()))
     cache, missing = treesitter.fetch_grammars(attempts=4, backoff=1.5, sleep=sleeps.append)
     assert len(attempts) == 3 and attempts[0] == treesitter.grammar_languages()
     assert sleeps == [1.5, 3.0]
     assert missing == [] and cache
 
 
-def test_fetch_gives_up_after_the_last_attempt(monkeypatch: pytest.MonkeyPatch):
+def test_fetch_gives_up_after_the_last_attempt(monkeypatch: pytest.MonkeyPatch,
+                                               tmp_path: Path):
     sleeps: list[float] = []
+    monkeypatch.setenv(CACHE_VAR, str(tmp_path))
 
     def down(self, languages: list[str]) -> None:
         raise pack.DownloadError("Download error: HTTP 504")
@@ -222,7 +231,7 @@ def test_fetch_into_a_chosen_directory(monkeypatch: pytest.MonkeyPatch, tmp_path
     monkeypatch.setenv(CACHE_VAR, str(tmp_path / "elsewhere"))
     monkeypatch.setattr(pack.Pack, "prefetch",
                         lambda self, languages: seen.append(os.environ.get(CACHE_VAR)))
-    monkeypatch.setattr(pack.Pack, "downloaded_languages", lambda self: ["python"])
+    monkeypatch.setattr(pack.Pack, "language_cache_only", _cache_only(["python"]))
     where, missing = treesitter.fetch_grammars(tmp_path / "ts", sleep=lambda s: None)
     assert seen == [str(tmp_path / "ts")]
     assert where.startswith(str(tmp_path / "ts"))
@@ -324,6 +333,167 @@ def test_an_untrusted_grammar_file_counts_as_missing(monkeypatch: pytest.MonkeyP
     where, missing, total = treesitter.grammar_status()
     assert where == str(pack.Pack.default().cache_dir())
     assert "go" in missing and len(missing) == total
+
+
+def test_fetch_counts_a_grammar_file_that_does_not_load_as_status_does(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    # UNVAR-219: 2.x lists any file with a grammar's name as downloaded; fetch used that list.
+    monkeypatch.setenv(CACHE_VAR, str(tmp_path))
+    monkeypatch.setattr(pack.Pack, "prefetch",
+                        lambda self, languages: _plant_untrusted("go") and None)
+    _, missing = treesitter.fetch_grammars(sleep=lambda s: None)
+    assert "go" in missing
+    assert missing == treesitter.grammar_status()[1]
+
+
+def _zstd(data: bytes) -> bytes:
+    """`data` as a zstd frame of raw blocks: Python 3.13 has no zstd module."""
+    size = 100_000
+    blocks = [data[i:i + size] for i in range(0, len(data), size)]
+    frame = b"\x28\xb5\x2f\xfd" + b"\xa0" + len(data).to_bytes(4, "little")
+    for i, block in enumerate(blocks):
+        last = i == len(blocks) - 1
+        frame += (len(block) << 3 | last).to_bytes(3, "little") + block
+    return frame
+
+
+class _Mirror:
+    """A temporary pack cache holding the real `go` and `python` grammars, and a release on
+    disk the pack downloads them from, so these tests use no network and no real cache."""
+
+    def __init__(self, tmp: Path, files: dict[str, bytes]) -> None:
+        self.files = files  # library file name -> bytes
+        self.release = tmp / "release"
+        self.release.mkdir()
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w") as archive:
+            for name, data in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        bundle = _zstd(tar.getvalue())
+        (self.release / "bundle.tar.zst").write_bytes(bundle)
+        system = "macos" if sys.platform == "darwin" else "linux"
+        entry = {"url": f"file://{self.release / 'bundle.tar.zst'}", "size": len(bundle),
+                 "sha256": hashlib.sha256(bundle).hexdigest()}
+        (self.release / "parsers.json").write_text(json.dumps({
+            "version": pack.__version__, "groups": {},
+            "platforms": {f"{system}-{platform.machine()}": entry},
+            "languages": {n: {"group": "all", "size": 1} for n in ("go", "python")},
+        }), encoding="utf-8")
+        self.libs = Path(str(pack.Pack.default().cache_dir()))
+
+    def path(self, language: str) -> Path:
+        # `python` is kept as libtree_sitter_python_orchard: the names differ.
+        return self.libs / next(n for n in self.files if f"tree_sitter_{language}" in n)
+
+    def go_offline(self) -> None:
+        """No release to reach, and no bundle or manifest kept from the last fetch."""
+        for file in [*self.release.iterdir(), *(self.libs.parent / "bundles").iterdir(),
+                     self.libs.parent / "manifest.json"]:
+            file.unlink()
+
+    def corrupt(self, language: str, how: str) -> None:
+        library = self.path(language)
+        digest = library.with_name(library.name + ".sha256")
+        whole = library.read_bytes()
+        bad = {"truncated": whole[: len(whole) // 2], "digest matches": b"not a grammar",
+               "digest unreadable": whole}[how]
+        library.write_bytes(bad)
+        if how == "digest matches":
+            digest.write_text(hashlib.sha256(bad).hexdigest() + "\n", encoding="utf-8")
+        elif how == "digest unreadable":
+            digest.write_bytes(b"\xff\xfe\x00")
+
+    def snapshot(self) -> dict[str, bytes]:
+        return {p.name: p.read_bytes() for p in self.libs.iterdir()}
+
+
+@pytest.fixture
+def mirror(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Mirror:
+    files: dict[str, bytes] = {}
+    for name in ("go", "python"):
+        real = pack.Pack.default()
+        real.language(name)
+        found = [p for p in Path(str(real.cache_dir())).glob(f"*tree_sitter_{name}*")
+                 if p.suffix in {".so", ".dylib"}]
+        assert len(found) == 1, found
+        files[found[0].name] = found[0].read_bytes()
+    monkeypatch.setenv(CACHE_VAR, str(tmp_path / "cache"))
+    made = _Mirror(tmp_path, files)
+    monkeypatch.setenv("TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL",
+                       f"file://{made.release / 'parsers.json'}")
+    monkeypatch.setattr(treesitter, "grammar_languages", lambda: ["go", "python"])
+    # `download` does not load what it installs. The pack keeps a loaded library for the life of
+    # the process, by path, so one loaded here would hide the corrupt file that replaces it.
+    pack.Pack.default().download(["go", "python"])
+    assert set(files) < set(made.snapshot())
+    return made
+
+
+@pytest.mark.parametrize("how", ["truncated", "digest matches", "digest unreadable"])
+def test_fetch_downloads_a_corrupt_grammar_again(mirror: _Mirror, how: str):
+    # UNVAR-219: the pack downloads again only a file it has removed itself, one that fails its
+    # digest. One that passes and does not load (a cache from another CPU), or whose digest file
+    # is unreadable, stayed: every fetch failed on it.
+    good = mirror.snapshot()
+    mirror.corrupt("python", how)
+    where, missing = treesitter.fetch_grammars(attempts=1)
+    assert missing == [] and treesitter.grammar_status() == (where, [], 2)
+    assert mirror.snapshot() == good  # the good file is back, and nothing is left beside it
+
+
+@pytest.mark.parametrize("how", ["truncated", "digest matches", "digest unreadable"])
+def test_status_then_fetch_agree_on_a_corrupt_grammar(mirror: _Mirror, how: str):
+    mirror.corrupt("python", how)
+    assert treesitter.grammar_status()[1] == ["python"]
+    assert treesitter.fetch_grammars(attempts=1)[1] == treesitter.grammar_status()[1] == []
+
+
+@pytest.mark.parametrize("how", ["digest matches", "digest unreadable"])
+def test_offline_fetch_puts_a_corrupt_grammar_back(mirror: _Mirror, how: str):
+    # Air-gapped: the fetch says why it failed, and the cache is as it was.
+    mirror.corrupt("python", how)
+    mirror.go_offline()
+    before = mirror.snapshot()
+    with pytest.raises(treesitter.GrammarFetchError, match="2 attempts.*read manifest"):
+        treesitter.fetch_grammars(attempts=2, sleep=lambda s: None)
+    assert mirror.snapshot() == before
+    assert treesitter.grammar_status()[1] == ["python"]
+
+
+def test_offline_fetch_keeps_the_grammars_that_work(mirror: _Mirror):
+    mirror.corrupt("python", "truncated")  # the pack removes this one: it fails its digest
+    mirror.go_offline()
+    with pytest.raises(treesitter.GrammarFetchError, match="1 attempts.*read manifest"):
+        treesitter.fetch_grammars(attempts=1)
+    assert treesitter.grammar_status()[1] == ["python"]
+
+
+def test_fetch_that_cannot_replace_a_corrupt_grammar_says_so(mirror: _Mirror,
+                                                            monkeypatch: pytest.MonkeyPatch):
+    mirror.corrupt("python", "digest matches")
+    before = mirror.snapshot()
+
+    def refuse(self: Path, target: Path) -> None:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(treesitter.GrammarFetchError, match="python.*Permission denied"):
+        treesitter.fetch_grammars(attempts=4, sleep=_refuse)
+    assert mirror.snapshot() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+def test_fetch_moves_nothing_when_the_pack_refuses_the_whole_cache(
+        mirror: _Mirror, monkeypatch: pytest.MonkeyPatch):
+    # A group-writable cache: every grammar fails to load, and none of the files is at fault.
+    mirror.libs.chmod(0o770)
+    monkeypatch.setattr(Path, "replace", _refuse)
+    with pytest.raises(treesitter.GrammarFetchError, match="writable"):
+        treesitter.fetch_grammars(attempts=1)
+    mirror.libs.chmod(0o700)
+    assert treesitter.grammar_status()[1] == []
 
 
 def test_real_grammar_is_a_py_tree_sitter_parser():

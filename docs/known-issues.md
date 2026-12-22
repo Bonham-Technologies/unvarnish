@@ -622,6 +622,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 - [UNVAR-45] The Docker build fetches grammars after the source is copied, so every source
   change downloads them again (about 22 MB). Fetching before `COPY src` would need the
   grammar list outside the package.
+- [UNVAR-219] A truncated grammar file whose `.sha256` was rewritten to match it kills the
+  process that loads it (`grammars status`, `doctor`, `grammars fetch`, a run). Damage after
+  the download never matches the digest, so this needs a hand-edited cache; delete the pack's
+  version folder and run `grammars fetch`.
 - [UNVAR-40] Model findings are not deterministic between runs: one reworded or moved more
   than `baseline.line_drift` lines shows in the delta as one resolved and one new. Scanner
   findings match by id, title and path, or fingerprint; a grouped scanner finding (oversized

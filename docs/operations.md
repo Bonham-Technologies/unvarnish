@@ -396,6 +396,12 @@ cannot be read.
 - `unvarnish grammars status` (and `doctor`) count a grammar only when it loads from the
   cache past its digest check, and exit 1 when any is missing. They never download; they
   remove a grammar file that fails its digest, so `grammars fetch` downloads it again.
+- `grammars fetch` counts the same way, and replaces a grammar file that does not load even
+  when its digest matches (a cache copied from a machine with another CPU) or its `.sha256`
+  file is unreadable. It moves the file aside in the cache folder as `<file>.unloadable`,
+  downloads a fresh one, and puts the old one back if the download fails, so a fetch without a
+  network costs no working grammar (UNVAR-219). Machines with different CPUs need a cache
+  folder each: in a shared one, each fetch replaces the other's grammars.
 - The Docker image fetches them at build time into `/opt/tree-sitter`, so `--network none`
   and the site kit need nothing more; `scripts/site-kit.sh` checks them in its image check.
 - CI caches `~/.cache/tree-sitter-language-pack` and runs `unvarnish grammars fetch` before the

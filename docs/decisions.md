@@ -5369,3 +5369,35 @@ buried.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-21.2, so stored scans rerun once
   (deterministic, no model calls); a tool with literal tables loses those clone groups and
   its duplicated share drops.
+
+## Grammars: fetch and status agree on a corrupt grammar file (UNVAR-219)
+
+- **Fetch counts with `grammar_status`.** It used the pack's `downloaded_languages()`, which
+  lists any file with a grammar's name, so a file that does not load was present to fetch and
+  missing to status. Both now ask whether each grammar loads from the cache. *Cost if wrong:*
+  a fetch reads and hashes the 43 grammars again at the end, under a tenth of a second.
+- **Fetch moves a file that does not load out of the pack's way.** Pack 2.2 removes a file
+  that fails its digest and downloads it again, but takes any other file with a digest beside
+  it as downloaded. A file that passes its digest and does not load (a cache from another CPU),
+  or whose `.sha256` file is unreadable, therefore failed every fetch. Fetch now renames such a
+  file and its digest to `<file>.unloadable` inside the pack's own folder, downloads, then
+  deletes them, or puts them back when no fresh copy arrived. A file that cannot be renamed
+  stops the fetch with that reason instead of four attempts. When the pack refuses the whole
+  cache (a folder other users can write to), no file is at fault and none is moved. *Cost if
+  wrong:* two machines with different CPUs that share one cache folder replace each other's
+  grammars at each fetch; a fetch killed outright between the move and the download leaves the
+  `.unloadable` file, which was not working, and the next fetch downloads the grammar.
+- **The pack is asked which file is whose.** `python` is stored as `..._python_orchard` and
+  the Python API has no lookup, so fetch lists an empty file of each name in a scratch cache
+  rather than keep a table that a pack update would make wrong. *Cost if wrong:* a pack that
+  stops listing by file name finds no file to move, and the fetch fails as it did before.
+- **Grammars are probed in this process, behind the pack's digest check.** Loading a file that
+  is not a library raises an exception, but loading a truncated one kills the process (SIGBUS
+  or SIGSEGV, seen on Linux). The digest check stops that: a file damaged after the download no
+  longer matches and is removed without being loaded. A subprocess for each probe was not
+  worth its cost. The pack also keeps a loaded library for the life of the process, by path, so
+  a file replaced after it was loaded is used only by the next process. *Cost if wrong:* a
+  truncated file whose `.sha256` was rewritten to match it crashes `grammars status`, `doctor`
+  and `grammars fetch`; delete the version folder and fetch again. A file that is a valid
+  library for another grammar, with a matching digest, fails the fetch that replaces it, and
+  the next command loads the new file.
