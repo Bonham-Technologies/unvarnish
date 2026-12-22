@@ -1,0 +1,1 @@
+- Autopilot: a change under `site/` waits for the owner only when it adds or changes a claim, the brand, pricing, legal or privacy terms, or removes something, and the image's `Dockerfile`, `.dockerignore` and `docker/weasyprint` pins are named as shipped files (UNVAR-249).
