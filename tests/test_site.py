@@ -191,7 +191,7 @@ class _Footer(HTMLParser):
         super().__init__()
         self.footers: list[list[str]] = []  # each footer's classes
         self.hrefs: list[str] = []
-        self.lines: list[tuple[str, list[str]]] = []  # each foot-more's tag and classes
+        self.lines: list[tuple[str, list[str], bool]] = []  # each foot-more, in the footer?
         self.line_text = ""
         self.line_tags: list[tuple[str, list[tuple[str, str | None]]]] = []
         self._in_footer = False
@@ -208,7 +208,7 @@ class _Footer(HTMLParser):
         if tag == "footer":
             self.footers.append(classes)
         if "foot-more" in classes:
-            self.lines.append((tag, classes))
+            self.lines.append((tag, classes, self._in_footer))
             self._line_tag = tag
         elif self._line_tag:
             self.line_tags.append((tag, attrs))
@@ -235,7 +235,7 @@ def _check_footer(text: str) -> None:
     footer.feed(text)
     footer.close()
     assert footer.footers == [["foot"]]
-    assert footer.lines == [("p", ["container", "foot-more"])]
+    assert footer.lines == [("p", ["container", "foot-more"], True)]
     assert footer.line_text.startswith("More from Bonham Technologies: ")
     # Only these links, with one attribute each, so no rel and no target.
     assert footer.line_tags == [("a", [("href", url)]) for url in SIBLINGS]
@@ -271,6 +271,15 @@ def test_the_footer_check_sees_every_link_and_every_foot_more_line(extra):
     _check_footer(text)
     with pytest.raises(AssertionError):
         _check_footer(text.replace("</footer>", f"    {extra}\n</footer>"))
+
+
+def test_the_footer_check_wants_the_line_inside_the_footer():
+    text = (SITE / "index.html").read_text(encoding="utf-8")
+    line = re.search(r'<p class="container foot-more">.*?</p>', text, re.S)[0]
+    links = "".join(f'<a href="{url}">x</a>' for url in SIBLINGS)
+    moved = text.replace(line, f"<p>{links}</p>").replace("<footer", f"{line}\n<footer")
+    with pytest.raises(AssertionError):
+        _check_footer(moved)
 
 
 @pytest.mark.parametrize("attribute", ["rel='nofollow'", "TARGET=_blank"])
