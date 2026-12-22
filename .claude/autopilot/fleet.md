@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v98. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -90,7 +90,7 @@ statusCategory != Done`.
    command timeout. File one ticket per site and ERROR id, the id in its summary, unless an
    open `ap-seo` ticket there has that id, in the site's Jira key with the output as
    evidence, labels `ap-site-review`, `ap-seo` and the class the product's rules give
-   (`site/` is always `ap-owner-merge`; if unsure, the stricter). Warnings go in the digest
+   (a `site/` fix that adds or changes a claim is `ap-owner-merge`; if unsure, the stricter). Warnings go in the digest
    only; exit 2, a timeout or a crash is "not checked". Add `--psi` when the previous fleet
    digest is from an earlier calendar month (America/Denver): an SEO-18 ticket names the
    metric, its p75, the threshold and the PageSpeed report link. On bonham.tech add
@@ -120,8 +120,8 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 **Prototypes**), then **Policy findings filed this run**, linked, or "none".
 
 - **Waiting on you**, every lane, grouped by project, every item linked. It opens with one line from `bin/fleet merge-rate` (BORG-255, run after input 6 attached the repos),
-  `Merged without you: N of M (x%), goal 90%`, a line "by the needs-owner label", and under 90% its top two reasons; repos `not read` are named. Then each project's waiting
-  tickets, merged-off-main PRs and `needs-owner` PRs with its **mergeable now** count (from its digest, else
+  `Merged without you: N of M off the owner floor (x%), goal 90%; floor-held F`, a line "by the needs-owner label and changed files", and under 90% its top two reasons; repos `not read` are named. Then each project's waiting
+  tickets, merged-off-main PRs, stuck reviews (BORG-331) and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
   policy ticket under the project it concerns, and this repo's external
   PRs (**Weekly digest**). This is the owner's inbox.
@@ -220,7 +220,7 @@ problem. The list is closed: a signal not in it files nothing.
 | The owner answered the same `ap-decision` question the same way in two or more projects | P3: propose promoting the answer to a rule |
 | The `scanner-releases` issue's tag, minus its leading `v`, is newer than the pin (`OSV=` or `GL=` in `security-sweep.md`) | P3 `ap-owner-merge`: bump the pin |
 | A missed run in two consecutive weeks | P2: the schedule, prompt or environment needs the owner; file `ap-decision` |
-| `Merged without you` under 90% in two digests running (this and the previous one; a missing or `not read` line doesn't count) | P2 `ap-decision` + `ap-asked`: the reason that cost most and a proposed rule change; skip if one filed in the last 4 weeks, closed included, names that reason |
+| `Merged without you` under 90% off the owner floor in two digests running (this and the previous one; a line missing, `not read` or without `floor-held` doesn't count) | P2 `ap-decision` + `ap-asked`: the reason that cost most and a proposed rule change; skip if one filed in the last 4 weeks, closed included, names that reason |
 
 Cap 10 per run, highest priority first. Before filing, search this project's open
 tickets for the same signal and project, and skip a duplicate. Each ticket cites the

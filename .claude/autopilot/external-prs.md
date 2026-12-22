@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v96. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v98. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: external PRs
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -72,7 +72,7 @@ outside `Builder budget`. While `Builder paused`, only step 1 runs.
    a scratch worktree (`git fetch origin pull/<n>/head && git worktree add --detach
    <scratch>/pr-<n> FETCH_HEAD`), run the prep command if any and verify there, then remove it.
    Then builder step 4 with the whole diff against `main` and the ticket: `reviewer` (opus) and
-   `qc` (fable) on every external PR, whatever its size or class. The reviewer also checks that
+   `qc` (fable) on every external PR, whatever its size or class; if either can't run, post no review comment, and the PR stays held for the next run. The reviewer also checks that
    the class fits what the diff touches (**Ticket classes**; a stricter one wins) and that the
    repo's rules were followed: a failing test first, no skipped or deleted test, coverage floors,
    the size budget, DCO sign-off and `changelog.d/` where the repo uses them. Autopilot never
