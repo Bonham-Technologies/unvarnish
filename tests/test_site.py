@@ -8,7 +8,7 @@ import tomllib
 from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import pytest
 
@@ -180,21 +180,118 @@ def test_every_page_links_the_public_repository():
 SIBLINGS = ["https://corelata.tech/", "https://coglossa.tech/", "https://escapesuite.tech/"]
 
 
+FOOTER_HOSTS = {REPO_URL, "https://bonham.tech/", *SIBLINGS}
+
+
+class _Footer(HTMLParser):
+    """Every href in the page's footers, and every element of class foot-more, however the
+    markup is written: the parser settles quotes, case, spacing and character references."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.footers: list[list[str]] = []  # each footer's classes
+        self.hrefs: list[str] = []
+        self.lines: list[tuple[str, list[str], bool]] = []  # each foot-more, in the footer?
+        self.line_text = ""
+        self.line_tags: list[tuple[str, list[tuple[str, str | None]]]] = []
+        self._in_footer = False
+        self._line_tag: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "footer":
+            self._in_footer = True
+        # Not dict(attrs): of two hrefs on one tag a browser follows the first, dict the last.
+        # The suffix takes in an SVG link's xlink:href.
+        if self._in_footer:
+            self.hrefs += [value or "" for name, value in attrs if name.endswith("href")]
+        classes = (dict(attrs).get("class") or "").split()
+        if tag == "footer":
+            self.footers.append(classes)
+        if "foot-more" in classes:
+            self.lines.append((tag, classes, self._in_footer))
+            self._line_tag = tag
+        elif self._line_tag:
+            self.line_tags.append((tag, attrs))
+
+    def handle_endtag(self, tag):
+        if tag == "footer":
+            self._in_footer = False
+        if tag == self._line_tag:
+            self._line_tag = None
+
+    def handle_data(self, data):
+        if self._line_tag:
+            self.line_text += data
+
+
+def _is_external(href: str) -> bool:
+    """A scheme or a host: //host leaves the site too, and so does /\\host in a browser."""
+    parsed = urlparse(href.replace("\\", "/"))
+    return bool(parsed.scheme or parsed.netloc)
+
+
+def _check_footer(text: str) -> None:
+    footer = _Footer()
+    footer.feed(text)
+    footer.close()
+    assert footer.footers == [["foot"]]
+    assert footer.lines == [("p", ["container", "foot-more"], True)]
+    assert footer.line_text.startswith("More from Bonham Technologies: ")
+    # Only these links, with one attribute each, so no rel and no target.
+    assert footer.line_tags == [("a", [("href", url)]) for url in SIBLINGS]
+    assert {href for href in footer.hrefs if _is_external(href)} == FOOTER_HOSTS
+
+
 @pytest.mark.parametrize("rel", PAGES)
 def test_footer_links_the_other_bonham_products(rel):
     # UNVAR-164: every page's footer points to the sibling Bonham Technologies products, in
     # this order, and the footer's external links are exactly the repository, bonham.tech and
     # those siblings.
-    text = (SITE / rel).read_text(encoding="utf-8")
-    footer = text[text.index('<footer class="foot">'):text.index("</footer>")]
-    line = re.search(r'<p class="container foot-more">(.*?)</p>', footer, re.S)
-    assert line, rel
-    assert line.group(1).startswith("More from Bonham Technologies: "), rel
-    assert re.findall(r'href="([^"]*)"', line.group(1)) == SIBLINGS, rel
-    external = set(re.findall(r'href="(https?://[^"]*)"', footer))
-    assert external == {"https://github.com/Bonham-Technologies/unvarnish",
-                        "https://bonham.tech/", *SIBLINGS}, rel
-    assert "rel=" not in line.group(1) and "target=" not in line.group(1), rel
+    _check_footer((SITE / rel).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("extra", [
+    "<p><a href='https://other.example/'>x</a></p>",
+    "<p><a href=https://other.example/>x</a></p>",
+    '<p><a href="//other.example/">x</a></p>',
+    '<p><a href="/\\other.example/">x</a></p>',
+    '<p><a HREF="https://other.example/">x</a></p>',
+    '<p><a href="HTTPS://other.example/">x</a></p>',
+    '<p><a href = "https://other.example/">x</a></p>',
+    '<p><a href="&#104;ttps://other.example/">x</a></p>',
+    '<p><a href="https://other.example/" href="/">x</a></p>',
+    '<svg><a xlink:href="https://other.example/">x</a></svg>',
+    '<p class="container foot-more">More: <a href="/docs/">Docs</a></p>',
+    "<p class='foot-more'>More: <a href='https://corelata.tech/'>Corelata</a></p>",
+])
+def test_the_footer_check_sees_every_link_and_every_foot_more_line(extra):
+    # UNVAR-217: the check read only double-quoted, lower-case, absolute hrefs, and only the
+    # first foot-more paragraph.
+    text = (SITE / "index.html").read_text(encoding="utf-8")
+    _check_footer(text)
+    with pytest.raises(AssertionError):
+        _check_footer(text.replace("</footer>", f"    {extra}\n</footer>"))
+
+
+def test_the_footer_check_wants_the_line_inside_the_footer():
+    text = (SITE / "index.html").read_text(encoding="utf-8")
+    line = re.search(r'<p class="container foot-more">.*?</p>', text, re.S)[0]
+    links = "".join(f'<a href="{url}">x</a>' for url in SIBLINGS)
+    moved = text.replace(line, f"<p>{links}</p>").replace("<footer", f"{line}\n<footer")
+    with pytest.raises(AssertionError):
+        _check_footer(moved)
+
+
+@pytest.mark.parametrize("attribute", ["rel='nofollow'", "TARGET=_blank"])
+def test_the_footer_check_sees_rel_and_target_however_they_are_written(attribute):
+    text = (SITE / "index.html").read_text(encoding="utf-8")
+    link = '<a href="https://corelata.tech/"'
+    assert text.count(link) == 1
+    with pytest.raises(AssertionError):
+        _check_footer(text.replace(link, f"{link} {attribute}"))
+    # On any element of the line, as before UNVAR-217, not only on its links.
+    with pytest.raises(AssertionError):
+        _check_footer(text.replace(link, f"<span {attribute}></span>{link}"))
 
 
 def test_demo_numbers_match_the_published_report():
@@ -353,7 +450,32 @@ def test_not_found_page_is_branded_and_noindex():
         assert icon in text, icon
     assert '<link rel="stylesheet" href="/site.css">' in text
     assert NOT_FOUND not in (SITE / ".vercelignore").read_text(encoding="utf-8").split()
-    assert "404" not in (SITE / "sitemap.xml").read_text(encoding="utf-8")
+    assert not _lists_not_found((SITE / "sitemap.xml").read_text(encoding="utf-8"))
+
+
+def _lists_not_found(sitemap: str) -> bool:
+    paths = [unquote(urlparse(loc.strip()).path)
+             for loc in re.findall(r"<loc>([^<]+)</loc>", sitemap)]
+    return any(path.rstrip("/").rsplit("/", 1)[-1] == NOT_FOUND for path in paths)
+
+
+@pytest.mark.parametrize("path, listed", [
+    ("/404.html", True), ("/docs/404.html", True), ("/%3404.html", True),
+    ("/404.html/", True),
+    ("/docs/http-404/", False), ("/docs/error-404.html", False), ("/case-study/404/", False),
+])
+def test_the_sitemap_check_looks_for_the_not_found_page_itself(path, listed):
+    # UNVAR-217: any "404" anywhere in the sitemap failed the check, a page about one included.
+    sitemap = (SITE / "sitemap.xml").read_text(encoding="utf-8")
+    entry = f"<url><loc>{SITE_URL}{path}</loc></url>"
+    assert _lists_not_found(sitemap.replace("</urlset>", f"{entry}</urlset>")) is listed
+
+
+def test_the_post_deploy_check_reads_the_not_found_pages_own_heading():
+    # UNVAR-217: a status of 404 alone does not tell our page from Vercel's plain NOT_FOUND.
+    heading = re.search(r"<h1>.*?</h1>", (SITE / NOT_FOUND).read_text(encoding="utf-8"))[0]
+    operations = (ROOT / "docs" / "operations.md").read_text(encoding="utf-8")
+    assert f'curl -s {SITE_URL}/no-such-page/ | grep -c "{heading}"' in operations
 
 
 def test_raw_demo_report_files_are_kept_out_of_search():

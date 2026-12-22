@@ -396,6 +396,13 @@ cannot be read.
 - `unvarnish grammars status` (and `doctor`) count a grammar only when it loads from the
   cache past its digest check, and exit 1 when any is missing. They never download; they
   remove a grammar file that fails its digest, so `grammars fetch` downloads it again.
+- `grammars fetch` counts the same way, and replaces a grammar file that does not load even
+  when its digest matches (a cache copied from a machine with another CPU) or its `.sha256`
+  file is unreadable. It downloads the fresh file into a temporary `fetch-...` folder in the
+  cache folder first and only then replaces the old one, so a failed download leaves the cache
+  as it was (UNVAR-219). A `fetch-...` folder left by a killed fetch is safe to delete.
+  Machines with different CPUs need a cache folder each: in a shared one, each fetch replaces
+  the other's grammars.
 - The Docker image fetches them at build time into `/opt/tree-sitter`, so `--network none`
   and the site kit need nothing more; `scripts/site-kit.sh` checks them in its image check.
 - CI caches `~/.cache/tree-sitter-language-pack` and runs `unvarnish grammars fetch` before the
@@ -1798,6 +1805,19 @@ lacks one of the four icon links in its head (a new page, or a refreshed demo re
 them). A bump of `resvg-py` or `pillow` (pinned exactly in the dev group) leaves `--check`
 alone; if `test_generator_renders_what_is_committed` then fails, regenerate and commit
 `site/`, which makes the pull request `ap-owner-merge`.
+
+## Site not-found page
+
+A path unvarnish.tech does not have answers with status 404 and our own page,
+`site/404.html`. The status alone does not show which page was sent, since Vercel's plain
+NOT_FOUND page answers 404 too, so after a deploy that touches the page or `vercel.json`
+check both (UNVAR-161, UNVAR-217):
+
+    curl -s -o /dev/null -w '%{http_code}\n' https://unvarnish.tech/no-such-page/   # 404
+    curl -s https://unvarnish.tech/no-such-page/ | grep -c "<h1>This page isn't here</h1>"   # 1
+
+A 0 from the second means Vercel's page came back, or the heading changed.
+`tests/test_site.py` keeps the heading here the same as the page's.
 
 ## Reports
 
