@@ -5372,8 +5372,9 @@ buried.
 
 ## Doctor repeats the command of every item that is not simply present (UNVAR-241)
 
-- **Stale items, and absent ones the engagement does not need, get their command on a line of
-  its own below the table.** UNVAR-147 did this only for items that stop a run, so at 80
-  columns a stale OSV database still showed its refresh command only in the table, broken
-  inside its flags. An item that is present prints nothing below the table. *Cost if wrong:*
-  someone who turned a scanner off on purpose reads one more line per absent tool.
+- **Stale items, and absent or unreadable ones the engagement does not need, get their command
+  on a line of its own below the table.** UNVAR-147 did this only for items that stop a run,
+  so at 80 columns a stale OSV database still showed its refresh command only in the table,
+  broken inside its flags. An item that is present repeats no command there, only its note
+  when it has one. *Cost if wrong:* someone who turned a scanner off on purpose reads one more
+  line per absent item.
