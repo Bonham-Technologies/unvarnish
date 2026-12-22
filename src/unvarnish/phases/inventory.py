@@ -379,8 +379,10 @@ def workbook_note(path: Path, rel: str) -> str | None:
     cannot be read, which stays binary (UNVAR-181), or for HTML, CSV or another format saved
     under a workbook's name, which reads as nothing (UNVAR-216); None when nothing is missed."""
     if misnamed_workbook(path):
-        return (f"{rel}: not an Excel or Word file (HTML, CSV or another format saved under "
-                f"that name), so its contents were not analysed.")
+        # gitleaks, Opengrep, a SARIF import and git history may still cite the path
+        return (f"{rel}: not in a format that holds VBA macros (for example HTML or CSV saved "
+                f"under a workbook's name), so the built-in scanners and the models did not "
+                f"read the file.")
     if problem := workbook_problem(path):
         return f"{rel}: VBA macros not read ({problem}), so its modules were not analysed."
     return None

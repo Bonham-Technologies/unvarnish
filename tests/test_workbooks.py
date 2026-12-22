@@ -876,6 +876,8 @@ MISNAMED = {
     "html.xls": f"<html><table><td>{CELL_KEY}</td></table></html>".encode(),
     "csv.xls": f"name,key\nx,{CELL_KEY}\n".encode(),
     "unicode.xls": f"name\tkey\nx\t{CELL_KEY}\n".encode("utf-16"),  # Excel's Unicode text
+    # a bare BIFF stream, as Excel 4 and some exporters write: a real workbook, no VBA in it
+    "biff.xls": b"\x09\x08\x08\x00\x00\x05\x10\x00" + CELL_KEY.encode() * 20,
     "junk.XLSB": b"\x00\xff\x07" * 5000,
     "script.xlsm": b"#!/usr/bin/env python3\nprint(1)\n",
 }
@@ -883,7 +885,8 @@ MISNAMED = {
 
 def test_another_format_saved_as_a_workbook_is_listed_as_not_analysed(engagement, tmp_path):
     """HTML, CSV or anything else saved under a workbook's name is read as nothing, so the
-    document says so, without a byte of what the file holds."""
+    document says so, without a byte of what the file holds. The note speaks for Unvarnish's
+    own readers only: gitleaks reads the file itself and can report a secret in it."""
     src = tmp_path / "src"
     src.mkdir()
     for name, data in MISNAMED.items():
@@ -898,8 +901,9 @@ def test_another_format_saved_as_a_workbook_is_listed_as_not_analysed(engagement
     ctx = _scan(engagement, "t")
     census = read_artifact(ctx.paths.census, Census).data
     assert sorted(census.notes) == sorted(
-        f"{name}: not an Excel or Word file (HTML, CSV or another format saved under that "
-        f"name), so its contents were not analysed." for name in MISNAMED)
+        f"{name}: not in a format that holds VBA macros (for example HTML or CSV saved under a "
+        f"workbook's name), so the built-in scanners and the models did not read the file."
+        for name in MISNAMED)
     assert CELL_KEY not in ctx.paths.census.read_text(encoding="utf-8")
     for name in MISNAMED:
         assert read_file_text(ctx.source_root / name) == ""

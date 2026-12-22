@@ -482,7 +482,7 @@ def parse_workbook(path: Path) -> Workbook | None:
         else:
             if not head:
                 return None  # an empty file holds nothing to miss
-            raise MisnamedError("not an Excel or Word file")
+            raise MisnamedError("neither a zip package nor an OLE file")
     except WorkbookError:
         raise
     except Exception as exc:  # olefile, zipfile and struct on a corrupt file, a deep tree;

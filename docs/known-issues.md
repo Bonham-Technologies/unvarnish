@@ -916,11 +916,19 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   cannot name a module and is checked against the census's line count of all modules
   together.
 - [UNVAR-216] A secret in a workbook's VBA can be reported twice: once by the built-in rules,
-  with its module and line, and once by gitleaks, which reads the raw file (an `.xls` can
-  hold a macro's strings uncompressed) and so names the file only. gitleaks redacts the value,
-  and a raw line of an `.xls` can hold cells beside macro text, so Unvarnish cannot tell the
-  same secret from a second one in a cell, and keeps both. When both appear for one workbook,
-  check the module line first, then search the workbook for another value.
+  with its module and line, and once by gitleaks, which reads the raw file and so names the
+  file only. With gitleaks 8.30.1 this is rare: its default rules skip every `.xls` by name,
+  and it does not look inside a zip package, so it takes a legacy workbook saved under
+  `.xlsm`, `.xlsb` or `.docm`, whose compiled macros can hold strings in clear. gitleaks
+  redacts the value, and a raw line can hold cells beside macro text, so Unvarnish cannot tell
+  the same secret from a second one in a cell, and keeps both. When both appear for one
+  workbook, check the module line first, then search the workbook for another value.
+- [UNVAR-216] The VBA part of a package is found by its usual name, not by following the
+  package's relationships. A crafted workbook with a harmless `vbaProject.bin` at the usual
+  place, whose relationships name a part called something else as its VBA project, is read at
+  the usual place, with no note.
+- [UNVAR-216] A secret that git history shows in a workbook or misnamed file whose text is not
+  read is noted as "removed from the working tree", although the file may still hold it.
 
 ## Fixed
 

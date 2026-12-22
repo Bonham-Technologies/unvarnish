@@ -1048,9 +1048,12 @@ cannot be read.
   A package that holds more than one `vbaProject.bin` is refused the same way.
 - A file of another format saved under one of these names (an HTML or CSV export called
   `report.xls`, a script) is read as nothing and listed under "Not analysed" as `report.xls:
-  not an Excel or Word file (HTML, CSV or another format saved under that name), so its
-  contents were not analysed.` Rename HTML or a script to its real suffix to have it read; a
-  CSV is listed as a data file and only its header line is read (UNVAR-216).
+  not in a format that holds VBA macros (for example HTML or CSV saved under a workbook's
+  name), so the built-in scanners and the models did not read the file.` gitleaks can still
+  report a secret in one, but its default rules skip every `.xls` by name, so a secret in a
+  misnamed `.xls` is found only if the git history was copied too. Rename HTML or a script to
+  its real suffix to have it read; a CSV is listed as a data file, its header line is read and
+  its text is checked for secrets (UNVAR-216).
 - The built-in scanners read the macro source and cite module lines. gitleaks, opengrep,
   external SARIF reports and git history read the file itself, so their findings in a
   workbook name the file only, with no line and no excerpt. The AI usage and sensitive-data
