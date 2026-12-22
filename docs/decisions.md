@@ -5384,6 +5384,7 @@ buried.
   `docker/weasyprint.in` and `docker/weasyprint.txt`. Merging one publishes no image and
   changes nothing we host, since anything of ours that runs the image builds it at a pinned
   commit outside this repository. `site/vercel.json` is our hosting, and so is any path the
-  rule does not name; hosting changes wait for the owner even when no visible text changes. *Cost if wrong:* a bad image change reaches `main` after review and CI's
-  `docker` job without the owner, and anyone who builds the image from a clone of `main`, as
-  the README shows, gets it before a release does.
+  rule does not name; hosting changes wait for the owner even when no visible text changes.
+  *Cost if wrong:* a bad image change reaches `main` after review and CI's `docker` job
+  without the owner, and anyone who builds the image from a clone of `main`, as the README
+  shows, gets it before a release does.
