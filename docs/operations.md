@@ -398,10 +398,11 @@ cannot be read.
   remove a grammar file that fails its digest, so `grammars fetch` downloads it again.
 - `grammars fetch` counts the same way, and replaces a grammar file that does not load even
   when its digest matches (a cache copied from a machine with another CPU) or its `.sha256`
-  file is unreadable. It moves the file aside in the cache folder as `<file>.unloadable`,
-  downloads a fresh one, and puts the old one back if the download fails, so a fetch without a
-  network costs no working grammar (UNVAR-219). Machines with different CPUs need a cache
-  folder each: in a shared one, each fetch replaces the other's grammars.
+  file is unreadable. It downloads the fresh file into a temporary `fetch-...` folder in the
+  cache folder first and only then replaces the old one, so a failed download leaves the cache
+  as it was (UNVAR-219). A `fetch-...` folder left by a killed fetch is safe to delete.
+  Machines with different CPUs need a cache folder each: in a shared one, each fetch replaces
+  the other's grammars.
 - The Docker image fetches them at build time into `/opt/tree-sitter`, so `--network none`
   and the site kit need nothing more; `scripts/site-kit.sh` checks them in its image check.
 - CI caches `~/.cache/tree-sitter-language-pack` and runs `unvarnish grammars fetch` before the

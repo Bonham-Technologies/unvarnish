@@ -451,7 +451,7 @@ def test_status_then_fetch_agree_on_a_corrupt_grammar(mirror: _Mirror, how: str)
 
 
 @pytest.mark.parametrize("how", ["digest matches", "digest unreadable"])
-def test_offline_fetch_puts_a_corrupt_grammar_back(mirror: _Mirror, how: str):
+def test_offline_fetch_leaves_the_cache_as_it_was(mirror: _Mirror, how: str):
     # Air-gapped: the fetch says why it failed, and the cache is as it was.
     mirror.corrupt("python", how)
     mirror.go_offline()
@@ -460,6 +460,37 @@ def test_offline_fetch_puts_a_corrupt_grammar_back(mirror: _Mirror, how: str):
         treesitter.fetch_grammars(attempts=2, sleep=lambda s: None)
     assert mirror.snapshot() == before
     assert treesitter.grammar_status()[1] == ["python"]
+
+
+def test_fetch_replaces_only_the_grammar_that_does_not_load(mirror: _Mirror):
+    go = mirror.path("go").stat().st_ino
+    mirror.corrupt("python", "digest matches")
+    assert treesitter.fetch_grammars(attempts=1)[1] == []
+    assert mirror.path("go").stat().st_ino == go
+    mirror.go_offline()  # everything loads now: another fetch downloads nothing
+    assert treesitter.fetch_grammars(attempts=1)[1] == []
+
+
+def test_fetch_stopped_between_a_library_and_its_digest_is_repaired_by_the_next(
+        mirror: _Mirror, monkeypatch: pytest.MonkeyPatch):
+    good = mirror.snapshot()
+    mirror.corrupt("python", "digest matches")
+    moves: list[Path] = []
+    replace = Path.replace
+
+    def stop_after_one(self: Path, target: Path) -> Path:
+        if moves:
+            raise KeyboardInterrupt
+        moves.append(target)
+        return replace(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", stop_after_one)
+        with pytest.raises(KeyboardInterrupt):
+            treesitter.fetch_grammars(attempts=1)
+    assert set(mirror.snapshot()) == set(good)  # no scratch folder left behind
+    assert treesitter.fetch_grammars(attempts=1)[1] == []
+    assert mirror.snapshot() == good
 
 
 def test_offline_fetch_keeps_the_grammars_that_work(mirror: _Mirror):
@@ -485,7 +516,7 @@ def test_fetch_that_cannot_replace_a_corrupt_grammar_says_so(mirror: _Mirror,
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
-def test_fetch_moves_nothing_when_the_pack_refuses_the_whole_cache(
+def test_fetch_replaces_nothing_when_the_pack_refuses_the_whole_cache(
         mirror: _Mirror, monkeypatch: pytest.MonkeyPatch):
     # A group-writable cache: every grammar fails to load, and none of the files is at fault.
     mirror.libs.chmod(0o770)

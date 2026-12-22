@@ -5,8 +5,7 @@ import os
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -225,7 +224,7 @@ def fetch_grammars(cache_dir: str | Path | None = None, attempts: int = 4,
     `cache_dir` is the base directory (the pack's TREE_SITTER_LANGUAGE_PACK_CACHE_DIR): the
     variable is set to it for the fetch and restored after, so the grammars land where a run
     that sets the variable loads them from. Grammars that load are not downloaded again; a
-    file that does not load is replaced, and put back when the download fails (UNVAR-219)."""
+    file that does not load is replaced once a fresh one is downloaded (UNVAR-219)."""
     if cache_dir is None:
         return _fetch(attempts, backoff, sleep)
     before = os.environ.get(CACHE_DIR_VAR)
@@ -239,90 +238,51 @@ def fetch_grammars(cache_dir: str | Path | None = None, attempts: int = 4,
             os.environ[CACHE_DIR_VAR] = before
 
 
-def _library_files(cache: Path, names: Iterable[str]) -> dict[str, Path]:
-    """The library file in `cache` of each grammar in `names`.
+def _unloadable(pack: Any) -> list[str]:
+    """Grammars whose file stays in the cache though it does not load.
 
-    The file is not always named after the grammar (`python` is `..._python_orchard`) and the
-    pack's Python API has no lookup, so this asks the pack which grammar it lists for an empty
-    file of the same name in a scratch cache."""
+    The pack removes a file that fails its digest and downloads it again, but takes any other
+    file with a digest beside it as downloaded, loadable or not, and never replaces it."""
+    missing = {n for n in grammar_languages() if not _loads_from_cache(pack, n)}
+    return sorted(missing.intersection(pack.downloaded_languages()))
+
+
+def _replace_unloadable(pack: Any, names: list[str]) -> None:
+    """Download `names` into a scratch cache and move the files over the ones that don't load.
+
+    The scratch cache holds only the files of `names`, whatever the pack calls them (`python`
+    is `..._python_orchard`). Until they are all there the cache is not touched."""
     import tree_sitter_language_pack as tslp
 
-    wanted = set(names)
-    files: dict[str, Path] = {}
-    with tempfile.TemporaryDirectory() as tmp:
-        scratch = tslp.pack_with_config(tslp.PackConfig(cache_dir=tmp))
-        libs = Path(scratch.cache_dir())
-        libs.mkdir(parents=True)
-        for file in cache.iterdir():
-            empty = libs / file.name
-            empty.touch()
-            for name in wanted.intersection(scratch.downloaded_languages()):
-                files[name] = file
-            empty.unlink()
-    return files
-
-
-@contextmanager
-def _unloadable_set_aside(pack: Any) -> Iterator[None]:
-    """Move grammar files that don't load out of the pack's way, so it downloads them again.
-
-    The pack removes a file that fails its digest, but takes any other file with a digest
-    beside it as downloaded, loadable or not, and never replaces it. On the way out a file with
-    no fresh copy is put back, so a failed download leaves the cache as it was."""
-    missing = [n for n in grammar_languages() if not _loads_from_cache(pack, n)]
-    stuck = sorted(set(missing) & set(pack.downloaded_languages()))
-    if stuck:
-        try:
-            pack.prefetch([])  # downloads nothing; raises when the pack refuses the whole cache
-        except Exception:
-            stuck = []  # no file is at fault: the download reports the refusal
-    libraries = _library_files(Path(pack.cache_dir()), stuck) if stuck else {}
-    moved: list[tuple[Path, list[tuple[Path, Path]]]] = []
+    pack.prefetch([])  # downloads nothing; raises when the pack refuses the whole cache
+    log.warning("grammars in the cache that do not load are downloaded again: %s",
+                ", ".join(names))
+    libs = Path(pack.cache_dir())
     try:
-        for name, library in libraries.items():
-            log.warning("the %s grammar in the cache does not load: downloading it again", name)
-            pairs: list[tuple[Path, Path]] = []
-            moved.append((library, pairs))
-            for file in (library, library.with_name(library.name + ".sha256")):
-                aside = file.with_name(file.name + ".unloadable")
-                try:
-                    file.replace(aside)
-                except FileNotFoundError:
-                    continue
-                except OSError as exc:
-                    raise GrammarFetchError(
-                        f"the {name} grammar does not load and cannot be replaced: {exc}"
-                    ) from exc
-                pairs.append((file, aside))
-        yield
-    finally:
-        for library, pairs in moved:
-            fresh = library.exists()
-            for file, aside in reversed(pairs):
-                try:
-                    if fresh:
-                        aside.unlink()
-                    else:
-                        aside.replace(file)
-                except OSError as exc:
-                    log.warning("could not tidy up %s: %s", aside, exc)
+        with tempfile.TemporaryDirectory(dir=libs, prefix="fetch-") as tmp:
+            scratch = tslp.pack_with_config(tslp.PackConfig(cache_dir=tmp))
+            scratch.download(names)
+            for file in Path(scratch.cache_dir()).iterdir():
+                file.replace(libs / file.name)
+    except OSError as exc:
+        raise GrammarFetchError(
+            f"cannot replace grammars that do not load ({', '.join(names)}): {exc}") from exc
 
 
 def _fetch(attempts: int, backoff: float,
            sleep: Callable[[float], None]) -> tuple[str, list[str]]:
     pack = _default_pack()
-    with _unloadable_set_aside(pack):
-        _prefetch(pack, attempts, backoff, sleep)
-    where, missing, _ = grammar_status()
-    return where, missing
-
-
-def _prefetch(pack: Any, attempts: int, backoff: float, sleep: Callable[[float], None]) -> None:
     names = grammar_languages()
+    unloadable = _unloadable(pack)
     for attempt in range(1, attempts + 1):
         try:
+            if unloadable:
+                _replace_unloadable(pack, unloadable)
+                unloadable = []  # a fresh file that does not load either is not fetched again
             pack.prefetch(names)
-            return
+            break
+        except GrammarFetchError:
+            raise
         except Exception as exc:
             if attempt >= attempts:
                 raise GrammarFetchError(
@@ -331,6 +291,8 @@ def _prefetch(pack: Any, attempts: int, backoff: float, sleep: Callable[[float],
             log.warning("grammar download failed (attempt %d of %d, retrying in %gs): %s",
                         attempt, attempts, delay, exc)
             sleep(delay)
+    where, missing, _ = grammar_status()
+    return where, missing
 
 
 def _node_name(node: Any, source: bytes) -> str:
