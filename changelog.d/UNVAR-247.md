@@ -1,0 +1,1 @@
+- unvarnish.tech: the home page now links the offline install, export formats and FAQ pages directly, on words already there, and a test keeps it linking every page Google had discovered but not indexed. (UNVAR-247)
