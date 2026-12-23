@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from unvarnish.analysis.workbooks import SUFFIXES as WORKBOOK_SUFFIXES
 from unvarnish.scanners import builtin_scanners
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,3 +97,21 @@ def test_readme_intro_says_deterministic_scanners_without_a_count():
     assert not re.search(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
                          r"twelve|thirteen|fourteen|fifteen|sixteen)\s+(deterministic |built-in )?"
                          r"scanners\b", intro, re.IGNORECASE)
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/faq.md"])
+def test_docs_say_what_is_read_in_a_macro_workbook(name):
+    """UNVAR-218: every workbook type the code opens is named, with the limits the UNVAR-181
+    known issue lists."""
+    paragraphs = [" ".join(p.split()) for p in _read(name).split("\n\n")]
+    about = [p for p in paragraphs if all(f"`{s}`" in p for s in WORKBOOK_SUFFIXES)]
+    assert len(about) == 1, f"{name}: no paragraph names {WORKBOOK_SUFFIXES}"
+    for words in ("VBA source only", "Excel 4.0", "formulas", "cell contents", "known-issues.md"):
+        assert words in about[0], f"{name}: {words}"
+
+
+def test_readme_names_the_keychain_extra_where_keys_are_introduced():
+    models = _read("README.md").split("## Model configuration", 1)[1].split("### ", 1)[0]
+    keys = next(p for p in models.split("\n\n") if "`api_key_keychain: <service>`" in p)
+    assert "`keychain` extra" in keys and "(#keychain-keys)" in keys
+    assert "`keyring` package" not in keys

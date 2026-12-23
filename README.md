@@ -27,6 +27,13 @@ that `secrets` and `hardcoded_infra` report from outputs appear in the findings 
 redacted), which `ask` can read. A notebook that cannot be read that way is analysed as text
 and listed under "Not analysed".
 
+Macro workbooks and documents (`.xlsm`, `.xlsb`, `.xls` and `.docm`) are read for their VBA
+source only: each module is a unit, and evidence reads `book.xlsm, Module1, line 4`. Excel 4.0
+(XLM) macro sheets, formulas, cell contents and a document's own text are not analysed, so the
+built-in scanners do not report a secret typed into a cell. A file whose macros cannot be read
+(encrypted, corrupt or too large) is listed under "Not analysed";
+[docs/known-issues.md](docs/known-issues.md) has the other limits.
+
 n8n workflow exports (one workflow per `.json` file, as `n8n export:workflow --separate` or
 the editor's download writes them) are read node by node: each node is a unit, Code nodes
 as their JavaScript or Python, evidence reads `flow.json, node "Fetch orders", line 3`, and
@@ -223,8 +230,9 @@ optional; edit them and run `unvarnish compare` again:
 
 comparison.md lists the constraints and every place they conflict with what the tools do.
 
-Keys come from the named environment variable (or `api_key_keychain: <service>` with the
-`keyring` package). They are never written into the engagement.
+Keys come from the named environment variable, or from the system keychain with
+`api_key_keychain: <service>` and the `keychain` extra ([Keychain keys](#keychain-keys)).
+They are never written into the engagement.
 
     unvarnish config check          # validates config and probes each backend
     unvarnish model selftest        # scores the model on a bundled fixture: pass, weak or unfit

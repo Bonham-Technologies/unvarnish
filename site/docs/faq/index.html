@@ -106,6 +106,10 @@ SARIF and CSV, and dependencies into a CycloneDX SBOM (<a href="/docs/export/#ex
 the model, and Jupyter notebooks are read cell by cell. If a grammar cannot be loaded, the run
 still finishes and the findings document notes it under &quot;Not analysed&quot;; after
 <code>unvarnish grammars fetch</code>, a plain <code>unvarnish run</code> measures those files again.</p>
+<p>Macro workbooks and documents (<code>.xlsm</code>, <code>.xlsb</code>, <code>.xls</code> and <code>.docm</code>) are read for their VBA
+source only, module by module. Excel 4.0 (XLM) macro sheets, formulas, cell contents and a
+document's own text are not analysed, so the built-in scanners do not report a secret typed
+into a cell. <a href="https://github.com/Bonham-Technologies/unvarnish/blob/main/docs/known-issues.md">known-issues.md</a> lists the other limits.</p>
 <h2 id="does-it-run-the-code-it-reviews">Does it run the code it reviews?</h2>
 <p>Its scanners read the files and the git history, and the model phases read code as text. A
 vetted repository's own git filter drivers never run, so a repository encrypted with
