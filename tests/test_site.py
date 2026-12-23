@@ -548,7 +548,10 @@ def test_search_pages_stand_alone():
             assert _main_words(rel) >= 200, f"{loc}: {_main_words(rel)} words in <main>"
     assert len(set(titles)) == len(titles), titles
     assert len(set(descriptions)) == len(descriptions), descriptions
-    assert {"/demo/", "/docs/", "/case-study/escapesuite/"} <= _hrefs("index.html")
+    # The home page links these six itself (UNVAR-247): Google had discovered but not indexed
+    # them, the last three being reached only through /docs/.
+    assert {"/demo/", "/docs/", "/case-study/escapesuite/",
+            "/docs/offline/", "/docs/export/", "/docs/faq/"} <= _hrefs("index.html")
     assert "/demo/nodegoat-findings.html" in _hrefs("demo/index.html")
     assert {f"/docs/{slug}/" for slug in DOCS} <= _hrefs("docs/index.html")
     # And a crawler that starts at the home page and follows <a href> links reaches every
