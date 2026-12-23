@@ -5425,11 +5425,13 @@ buried.
   copy; otherwise later phases would read the client's live repository in place. The error
   names that and suggests `--link`, without "failed the check again", since a folder that
   never changed can be built so. *Cost if wrong:* a `git-new-workdir` checkout (its `.git`
-  holds symlinks to the original's) was added before and is now an error line; `add NAME
-  --link --repo PATH` adds it.
+  holds symlinks to the original's), or a `.git` with an absolute symlink to its own files,
+  was added before and is now an error line; `add NAME --link --repo PATH` adds it.
 - **A linked `.git/config` is never written through.** Dropping `core.worktree` used to follow
   a symlinked `config` and could edit the client's own file. With `--repo` the link becomes a
-  file of the copy's own; with `--from-dir` it is left for the check above.
+  file of the copy's own; with `--from-dir` only one that leads to a file inside the copy
+  does, and any other is left for the check above. A `.git` directory swapped for a symlink
+  during the copy is not written either, since the setting is dropped before that check.
 
 ## No scanner puts a data file's rows in a finding, with include_tests too (UNVAR-244)
 

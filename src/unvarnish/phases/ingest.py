@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -85,7 +86,7 @@ GIT_DIR_OUTSIDE = "its .git points outside the folder given; add it by name if m
 GIT_DIR_UNREADABLE = "its .git cannot be read as a git directory"
 GIT_LAZY_FETCH = ("its .git fetches missing objects from a remote (a partial clone); add it by "
                   "name if meant")
-GIT_DIR_SHARED = ("its .git leads into another repository in the folder given, which a copy would "
+GIT_DIR_SHARED = ("its .git leads into a live repository in the folder given, which a copy would "
                   "read in place; add it by name with --link if meant")
 _PROMISOR_KEY = re.compile(r"extensions\.partialclone|remote\..*\.promisor", re.DOTALL)
 MAX_ALTERNATES = 5  # git's own limit on how deep alternates chain
@@ -506,22 +507,30 @@ def _recheck_copy(copy: Path, confine: Path) -> None:
 def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
     """Drop core.worktree from a copied git directory's own config, so that the copy's work
     tree is the copy itself. A submodule's always has one, relative to where its git directory
-    was, and git fails on the copy until it is gone (UNVAR-246), so git runs outside it here.
+    was, and git fails on the copy until it is gone (UNVAR-246), so git runs outside it here,
+    in the temporary folder: a repository around the engagement folder plays no part.
 
-    A config that is a symlink is never written through: it can lead to the client's live
-    repository. With `follow` (`--repo`) it becomes a file of the copy's own; without
-    (`--from-dir`) it stays, for _recheck_copy to judge. A core.worktree in a file the config
-    includes stays, and the checkout's --work-tree outranks it."""
+    This runs before _recheck_copy, so nothing is written through a symlink, which can lead to
+    a live repository. A git directory that is one (swapped in during the copy) is left alone.
+    A config that is one becomes a file of the copy's own when it leads to a file in the copy,
+    or anywhere with `follow` (`--repo`); otherwise it stays, for _recheck_copy to refuse. A
+    core.worktree in a file the config includes stays, and the checkout's --work-tree outranks
+    it."""
+    if git_dir.is_symlink():
+        return
+    copy = git_dir.parent.resolve()
     for name in ("config", "config.worktree"):
         config = git_dir / name
-        if not config.is_file() or (config.is_symlink() and not follow):
+        if not config.is_file():
             continue
         if config.is_symlink():
-            text = config.read_bytes()
+            if not follow and not config.resolve().is_relative_to(copy):
+                continue
+            data = config.read_bytes()
             config.unlink()
-            config.write_bytes(text)
+            config.write_bytes(data)
         git(["config", "--file", str(config.resolve()), "--unset-all", "core.worktree"],
-            cwd=git_dir.parent.parent, check=False)
+            cwd=Path(tempfile.gettempdir()), check=False)
 
 
 def _copy_local_repo(src: Path, display: str, dest: Path,

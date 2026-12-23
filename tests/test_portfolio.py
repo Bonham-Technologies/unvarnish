@@ -976,7 +976,7 @@ def test_from_dir_refuses_a_copy_that_would_read_a_live_sibling(tmp_path, monkey
     r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
                       env={"COLUMNS": "300"})
     assert r.exit_code == 1, r.output
-    assert re.search(r"error: sneaky: its \.git leads into another repository in the folder given"
+    assert re.search(r"error: sneaky: its \.git leads into a live repository in the folder given"
                      r".*--link", r.output)
     assert Engagement.load(eng).tool_names() == ["good"]
     assert not (eng / "tools" / "sneaky").exists()
@@ -1006,3 +1006,66 @@ def test_a_copy_never_writes_through_a_linked_config(tmp_path, from_dir):
         assert r.exit_code == 0, r.output
         copy = eng / "tools" / "workdir" / "source"
         assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+
+
+@pytest.mark.parametrize("from_dir", [False, True])
+def test_a_git_directory_swapped_for_a_link_during_the_copy_is_not_written(
+        tmp_path, monkeypatch, from_dir):
+    """A `.git` directory swapped for a symlink just before it is copied leaves a link to a live
+    repository in the copy: dropping core.worktree runs before the copy is checked, so it must
+    not write through that link."""
+    import unvarnish.phases.ingest as ingest
+
+    eng = _init(tmp_path)
+    other = _repo(tmp_path / "other")
+    _git(other, "config", "core.worktree", str(other))
+    config = (other / ".git" / "config").read_bytes()
+    child = _repo(tmp_path / "portfolio" / "sneaky")
+    real = ingest.shutil.copytree
+
+    def swap_then_copy(src, dst, *args, **kwargs):
+        if Path(src) == child and not (child / ".git").is_symlink():
+            (child / ".git").rename(tmp_path / "old-git")
+            (child / ".git").symlink_to(other / ".git", target_is_directory=True)
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(ingest.shutil, "copytree", swap_then_copy)
+    where = (["--from-dir", str(child.parent)] if from_dir
+             else ["sneaky", "--repo", str(child)])
+    r = runner.invoke(app, ["add", *where, "-e", str(eng)], env={"COLUMNS": "300"})
+    assert (child / ".git").is_symlink()
+    assert (other / ".git" / "config").read_bytes() == config
+    if from_dir:
+        assert r.exit_code == 1, r.output
+        assert "error: sneaky: its copy failed the check again: its .git points" in r.output
+        assert Engagement.load(eng).tool_names() == []
+
+
+def test_from_dir_drops_the_work_tree_from_a_config_linked_inside_the_copy(tmp_path):
+    """A `.git/config` that links to another file of the same repository passes the copy's
+    check, so its core.worktree must go too, or later phases read the client's live files."""
+    eng = _init(tmp_path)
+    child = _repo(tmp_path / "portfolio" / "tool")
+    _git(child, "config", "core.worktree", str(child))
+    (child / ".git" / "config").rename(child / ".git" / "config.shared")
+    (child / ".git" / "config").symlink_to("config.shared")
+    r = runner.invoke(app, ["add", "--from-dir", str(child.parent), "-e", str(eng)],
+                      env={"COLUMNS": "300"})
+    assert r.exit_code == 0, r.output
+    copy = eng / "tools" / "tool" / "source"
+    assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+    assert _out(child, "config", "core.worktree") == str(child)
+
+
+def test_repo_is_added_to_an_engagement_inside_a_repository_git_cannot_read(tmp_path):
+    """Dropping core.worktree reads no repository but the copy: one around the engagement
+    folder that git refuses (a bad config, another owner's) must not fail the add."""
+    eng = _init(tmp_path)
+    (tmp_path / ".git" / "objects").mkdir(parents=True)
+    (tmp_path / ".git" / "refs").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (tmp_path / ".git" / "config").write_text("not a config\n", encoding="utf-8")
+    tool = _repo(tmp_path / "tool")
+    r = runner.invoke(app, ["add", "tool", "--repo", str(tool), "-e", str(eng)],
+                      env={"COLUMNS": "300"})
+    assert r.exit_code == 0, r.output
