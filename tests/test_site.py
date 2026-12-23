@@ -297,7 +297,7 @@ def test_the_footer_check_sees_rel_and_target_however_they_are_written(attribute
 def test_demo_numbers_match_the_published_report():
     report = (SITE / "demo/nodegoat-findings.md").read_text(encoding="utf-8")
     total, critical = re.search(r"(\d+) findings?: (\d+) critical", report).groups()
-    history = re.search(r"\| Secrets \(current / history only\) \| \d+ / (\d+) \|", report)[1]
+    history = re.search(r"history only\) \| \d+ / (\d+) \|", report)[1]
     commits = re.search(r"\| Commits · authors · active days \| (\d+) ·", report)[1]
     index = (SITE / "index.html").read_text(encoding="utf-8")
     stats = dict(re.findall(r"<dt>([^<]+)</dt><dd>(\d+)</dd>", index))

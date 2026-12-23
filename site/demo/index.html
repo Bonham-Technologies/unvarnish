@@ -47,7 +47,7 @@
 <main id="main">
     <section class="page-head">
         <div class="container">
-            <p class="eyebrow">Demo · recorded 22 November 2026</p>
+            <p class="eyebrow">Demo · recorded 23 December 2026</p>
             <h1>Unvarnish on <em>OWASP NodeGoat</em></h1>
             <p class="lede"><a href="https://github.com/OWASP/NodeGoat">NodeGoat</a> is an
                 OWASP training application that is insecure on purpose, so a review should find
@@ -95,9 +95,9 @@
                     <h3>Run it</h3>
                     <p>This run had no model configured, so the four model phases were
                         skipped and the findings document comes from the deterministic scanners
-                        alone. The whole run took about ten seconds.</p>
+                        alone. The whole run took about 26 seconds.</p>
                     <pre class="term" tabindex="0"><code><span class="prompt">$</span> unvarnish run
-<span class="out">[11/22/26 10:06:34] INFO     split nodegoat: 106 units across 85 files (0 skipped)</span>
+<span class="out">[12/23/26 19:17:22] INFO     split nodegoat: 106 units across 85 files (0 skipped)</span>
 <span class="out">                    INFO     render nodegoat: wrote findings.md</span>
 <span class="out">                                            run</span>
 <span class="out">┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓</span>
@@ -105,7 +105,7 @@
 <span class="out">┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩</span>
 <span class="out">│ nodegoat │ inventory      │ ok      │ 111 files, 73 measured                            │</span>
 <span class="out">│ nodegoat │ git            │ ok      │ 499 commits                                       │</span>
-<span class="out">│ nodegoat │ scan           │ ok      │ 164 findings from 10 scanners                     │</span>
+<span class="out">│ nodegoat │ scan           │ ok      │ 173 findings from 17 scanners                     │</span>
 <span class="out">│ nodegoat │ split          │ ok      │ 106 units in 85 files, 0 skipped                  │</span>
 <span class="out">│ nodegoat │ extract        │ skipped │ skipped: no model configured (set models.default) │</span>
 <span class="out">│ nodegoat │ rollup_modules │ skipped │ skipped: no model configured (set models.default) │</span>
@@ -113,7 +113,7 @@
 <span class="out">│ nodegoat │ verify         │ skipped │ skipped: no model configured (set models.default) │</span>
 <span class="out">│ nodegoat │ render         │ ok      │ wrote findings.md                                 │</span>
 <span class="out">└──────────┴────────────────┴─────────┴───────────────────────────────────────────────────┘</span>
-<span class="out">Log: logs/run-20261122-100624.log</span></code></pre>
+<span class="out">Log: logs/run-20261223-191657.log</span></code></pre>
                 </li>
                 <li>
                     <h3>Check where it stands</h3>
@@ -132,11 +132,12 @@
 <span class="out">│ nodegoat     │ rollup_modules    │ missing │</span>
 <span class="out">│ nodegoat     │ rollup_tool       │ missing │</span>
 <span class="out">│ nodegoat     │ verify            │ missing │</span>
-<span class="out">│ nodegoat     │ render            │ 1 docs  │</span>
+<span class="out">│ nodegoat     │ render            │ 1 doc   │</span>
 <span class="out">│ nodegoat     │ last run          │ clean   │</span>
 <span class="out">├──────────────┼───────────────────┼─────────┤</span>
 <span class="out">│ (engagement) │ compare           │ missing │</span>
 <span class="out">│ (engagement) │ render_comparison │ missing │</span>
+<span class="out">│ (engagement) │ render_brief      │ missing │</span>
 <span class="out">└──────────────┴───────────────────┴─────────┘</span></code></pre>
                 </li>
                 <li>
@@ -144,9 +145,9 @@
                     <p>The summary at the top of <code>findings.md</code>:</p>
                     <pre class="term md" tabindex="0"><code>## Summary
 
-164 findings: 34 critical, 86 high, 37 medium, 7 low.
+173 findings: 40 critical, 82 high, 40 medium, 11 low.
 
-**120 findings are critical or high severity and need action before this tool is relied on further.**
+**122 findings are critical or high severity and need action before this tool is relied on further.**
 
 ## By the numbers
 
@@ -159,16 +160,20 @@
 | Languages (source lines) | html 2,933; javascript 2,005; dockerfile 18 |
 | Frameworks | Express |
 | Automated tests | present |
-| Secrets (current / history only) | 6 / 19 |
+| Test lines / source lines | 1,079 / 4,956 (0.22) |
+| Test functions (tree-sitter) | 67; 7 with no assertion; 0 skipped |
+| Credential-like values (secrets scanner; current / history only) | 6 / 18 |
 | Client-exposed credentials / open tables | 0 / 0 |
-| Dependencies declared | 36 |
-| Dependency vulnerabilities | 311 (33 critical, 170 high, 94 medium, 14 low) |
-| End-of-life runtimes and frameworks | 1 past end of life, 0 near it; endoflife.date data dated 2026-11-22 |
+| Dependencies declared | 36; 1091 packages resolved from 1 lockfile (36 direct, 1055 transitive) |
+| Dependency vulnerabilities | 364 (40 critical, 211 high, 99 medium, 14 low) |
+| Known exploited | 0 of 364 advisories in the CISA KEV catalog; exploit data dated 2026-12-23 |
+| End-of-life runtimes and frameworks | 1 past end of life, 0 near it; endoflife.date data dated 2026-12-23 |
 | Hardcoded infrastructure | 33 URLs · 0 internal hosts · 1 IP · 0 paths · 0 emails |
 | Commits · authors · active days | 499 · 40 · 204 |
 | History span | 2013-10-21 to 2023-06-21 |
 | Top author share · bus factor | 49% · 2 |
 | Commits over 2,000 lines | 7 |
+| Review trail | 78 of 160 landings reviewed (49%): 78 through a pull request, 59 with a second person; no AI-co-authored landings; from history alone; reviews done on the hosting platform leave no trace here |
 | AI tooling indicators | none found |</code></pre>
                     <p>Then the remediation outlook: every finding carries an effort band, and
                         the bands are an input to your judgment, not a quote:</p>
@@ -178,29 +183,30 @@ Findings by remediation effort: S up to half a day, M up to two days, L up to a 
 
 | Severity | S | M | L | XL | Not estimated | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| critical | 34 | 0 | 0 | 0 | 0 | 34 |
-| high | 66 | 19 | 1 | 0 | 0 | 86 |
-| medium | 31 | 4 | 2 | 0 | 0 | 37 |
-| low | 7 | 0 | 0 | 0 | 0 | 7 |
-| **Total** | 138 | 23 | 3 | 0 | 0 | 164 |</code></pre>
-                    <p>And the first critical finding. Secret values are always redacted and
-                        identified by fingerprint:</p>
-                    <pre class="term md" tabindex="0"><code>#### Private key material
+| critical | 39 | 1 | 0 | 0 | 0 | 40 |
+| high | 63 | 18 | 1 | 0 | 0 | 82 |
+| medium | 33 | 5 | 2 | 0 | 0 | 40 |
+| low | 9 | 2 | 0 | 0 | 0 | 11 |
+| **Total** | 144 | 26 | 3 | 0 | 0 | 173 |</code></pre>
+                    <p>And the first critical finding: a locked package version that OpenSSF's
+                        Malicious Packages database lists as malicious. Further down, secret
+                        values are always redacted and identified by fingerprint:</p>
+                    <pre class="term md" tabindex="0"><code>#### Known malicious package: `fsevents` `1.2.9`
 
-`security` · source: scanner (secrets) · effort: S · id `7a8c5a682b3ae372`
+`security` · source: scanner (dependencies) · effort: M · CWE-506 · id `3f450ba6fc88b98e`
 
-Private key material found in artifacts/cert/server.key. The value is redacted here and identified by fingerprint.
+OpenSSF's Malicious Packages database lists `fsevents` `1.2.9` (npm), declared in `package-lock.json`, as malicious: MAL-2023-462 (also GHSA-xv2f-5jw4-v95m): Malicious code in fsevents (npm).
 
-**Impact.** Anyone who can read this code or its history holds a working credential. Rotation is required regardless of whether the file is still present.
+**Impact.** This is not a vulnerability that may be exploited later: the package was published to attack whoever installs it. Such packages typically run code when installed or loaded that steals credentials, tokens and keys or opens a way in, so every developer machine, build server and deployment that installed this version must be treated as compromised.
 
-**Remediation.** Rotate the credential now. Move it to a secret manager or environment variable. Purge it from git history (git filter-repo) before the repository moves anywhere.
+**Remediation.** Remove `fsevents` `1.2.9` from the tool, its manifest and its lockfile now; do not move to another release of it until its maintainers have shown the package is clean. Treat every host that installed it (developer machines, CI runners, servers, containers) as compromised: rotate every credential the host held (cloud keys, tokens, SSH keys, registry and CI secrets), rebuild it from a clean image, and check what the credentials were used for since it was installed.
 
-**Effort.** S: rotate one credential and move it to configuration (scanner rule secrets.credential)
+**Effort.** M: remove the package, rebuild the hosts that installed it and rotate every credential they held (scanner rule dependencies.malicious)
 
 **Evidence.**
-- `artifacts/cert/server.key:1` — `…[redacted 31 chars]` (fingerprint 71960cee9226; also appears in 1 commit in git history)</code></pre>
+- `package-lock.json:1080` (malicious: MAL-2023-462, GHSA-xv2f-5jw4-v95m)</code></pre>
                     <p><a href="/demo/nodegoat-findings.html">The full document</a> lists all
-                        164 findings with their evidence, then what was not analysed and
+                        173 findings with their evidence, then what was not analysed and
                         why.</p>
                 </li>
             </ol>
@@ -218,9 +224,9 @@ Private key material found in artifacts/cert/server.key. The value is redacted h
                 <li>A first review, so there is no "Since the previous review" section; a
                     follow-up run with <code>--baseline</code> adds one.</li>
                 <li>The run used gitleaks 8.30.1 and osv-scanner 2.7.1 from their release pages,
-                    and end-of-life dates fetched with <code>unvarnish eol refresh</code> before
-                    the run; without that data the end-of-life check is reported as not run. The
-                    Docker image bundles all three.</li>
+                    with end-of-life dates and exploit data (CISA KEV and EPSS) fetched by
+                    <code>unvarnish eol refresh</code> and <code>unvarnish vulndata
+                    refresh</code> before the run. The Docker image bundles all four.</li>
                 <li>One medium finding is a heuristic: it lists route handlers with no
                     authentication identifier nearby, here the two routes that serve NodeGoat's
                     tutorial pages. With a model configured, extraction is asked to confirm
