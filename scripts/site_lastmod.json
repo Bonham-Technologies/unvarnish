@@ -1,7 +1,7 @@
 {
-  "/": {"date": "2026-12-23", "sha256": "5747ec9b0835ce6e6f387757f0ca0f7255fcef65aa69b59c2baae2a08a245eb9"},
+  "/": {"date": "2026-12-23", "sha256": "8809229536f9c080b27ec05e839012ba44a1722bf6f11dde789082a7aaaa2414"},
   "/case-study/escapesuite/": {"date": "2026-12-10", "sha256": "b1929950dc2543463dabf410e8ab96794f77e0c7f2b291dcf7720886a6b658c5"},
-  "/demo/": {"date": "2026-11-24", "sha256": "ba002ed9cc25ca3caa741b6e9f0016e338a84864c602c9e7c5dbfb3028b9cb98"},
+  "/demo/": {"date": "2026-12-23", "sha256": "a44a88f67344991a21aa1cff2e7e0d623f6788733cb455d186d82d649195b971"},
   "/docs/": {"date": "2026-12-12", "sha256": "2984f15a5bbb67a9439e822b0b1fa524821cc3eefd52f9880572c7259e4014a2"},
   "/docs/configuration/": {"date": "2026-12-23", "sha256": "f6d0b83df4dfd9cff05cf116a65d402c7f1bdec4b5f07265a92d4856f751562d"},
   "/docs/export/": {"date": "2026-12-12", "sha256": "2a351367096bdd592ff0e94eec498ac9de90572f633d01c1435617577572bdbb"},

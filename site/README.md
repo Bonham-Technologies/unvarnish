@@ -202,12 +202,14 @@ is manual; expect "valid" but no rich result, which also wants a rating or revie
 
 ## Refreshing the demo
 
-The demo was recorded on 2026-11-22 with Unvarnish at `main`, gitleaks 8.30.1 and
+The demo was recorded on 2026-12-23 with Unvarnish at `main` (45b1716), gitleaks 8.30.1 and
 osv-scanner 2.7.1 on PATH (the versions the Dockerfile pins), pandoc 3.1.3 and WeasyPrint 70.0
 from `docker/weasyprint.txt` (the image's, so the PDF is tagged) for the exports,
-`UNVARNISH_EOL_DIR` pointing at a bundle `unvarnish eol refresh` wrote that day, no model configured, and `scanners.dependencies.offline: false`:
+`UNVARNISH_EOL_DIR` pointing at a folder `unvarnish eol refresh` and `unvarnish vulndata refresh`
+wrote that day, no model configured, and `scanners.dependencies.offline: false`:
 
     unvarnish eol refresh --dir "$UNVARNISH_EOL_DIR"
+    unvarnish vulndata refresh --dir "$UNVARNISH_EOL_DIR"
     unvarnish init nodegoat-review --client "Demo client" --consultant "Unvarnish demo"
     cd nodegoat-review     # set scanners.dependencies.offline: false in engagement.yaml
     unvarnish add nodegoat --repo https://github.com/OWASP/NodeGoat.git
