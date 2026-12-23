@@ -49,6 +49,11 @@ the model, and Jupyter notebooks are read cell by cell. If a grammar cannot be l
 still finishes and the findings document notes it under "Not analysed"; after
 `unvarnish grammars fetch`, a plain `unvarnish run` measures those files again.
 
+Macro workbooks and documents (`.xlsm`, `.xlsb`, `.xls` and `.docm`) are read for their VBA
+source only, module by module. Excel 4.0 (XLM) macro sheets, formulas, cell contents and a
+document's own text are not analysed, so the built-in scanners do not report a secret typed
+into a cell. [known-issues.md](known-issues.md) lists the other limits.
+
 ## Does it run the code it reviews?
 
 Its scanners read the files and the git history, and the model phases read code as text. A
