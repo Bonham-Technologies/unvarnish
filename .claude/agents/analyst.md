@@ -1,7 +1,8 @@
 ---
 name: analyst
-description: Read-only analysis with web research - sweeps a codebase, researches a product's market, and ranks findings or proposals with evidence. Use for the autopilot steward's sweep and the scout's research when the session itself is not on Fable.
-model: fable
+description: Read-only analysis with web research - sweeps a codebase, researches a product's market, and ranks findings or proposals with evidence. Use for the autopilot steward's sweep and the scout's research when the session itself is not on the deep model slot.
+model: claude-fable-5-2
+effort: high
 tools: Read, Grep, Glob, Bash, WebSearch, WebFetch
 ---
 

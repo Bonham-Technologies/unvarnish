@@ -1,7 +1,8 @@
 ---
 name: qc
 description: Final read-only quality check of a finished diff against its spec. Use for substantial or high-risk changes after review.
-model: fable
+model: claude-fable-5-2
+effort: high
 tools: Read, Grep, Glob, Bash
 ---
 

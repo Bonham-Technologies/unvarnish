@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v98. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v99. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: dependabot role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and `.claude/rules/autopilot.local.md` load in every session and apply here too.
@@ -56,7 +56,7 @@ For each untriaged PR:
 4. **Regression checks.** Run the prep command, if any, and verify, then wait for `ci-status` to be green on the new
    head (a flaky red gets builder **Flaky red**). Anything the cloud can't check, such as a docker build or a deploy, is listed
    as "not checked", never as passing. For a major bump, or a PR you pushed commits to,
-   then hand its whole diff to the `reviewer` (opus) and `qc` (fable) subagents (builder,
+   then hand its whole diff to the `reviewer` (`standard`) and `qc` (`deep`) subagents (builder,
    **Formerly owner-merge**) before step 5. If either can't run (builder, **Review pending**), post no triage comment and add no label: the next sweep takes the PR again.
 5. Comment the triage (`gh api repos/{owner}/{repo}/issues/{n}/comments -f body=…`). The
    **first line is exactly** `<!-- autopilot:dependabot-triage -->`, the second
@@ -83,8 +83,8 @@ For each untriaged PR:
      minor (an action's tag, an image tag) and an alignment commit of yours that only moves
      the same package to that version in a CI pin or a Dockerfile, never a runtime line
      (BORG-254; say `Formerly owner-merge: alignment pin`);
-   - for a major bump, or a PR you pushed commits to, the `reviewer` (opus) and `qc`
-     (fable) subagents passed on its whole diff with nothing left open (step 4), and the
+   - for a major bump, or a PR you pushed commits to, the `reviewer` (`standard`) and `qc`
+     (`deep`) subagents passed on its whole diff with nothing left open (step 4), and the
      triage comment carries `Review: reviewer pass, qc pass` and says `Formerly
      owner-merge: dependency major` or `Formerly owner-merge: pushed alignment`.
 
