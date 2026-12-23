@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import stat
-import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -24,6 +23,7 @@ from unvarnish.util.gitcmd import (
     git,
     is_git_repo,
     repo_config_entries,
+    unset_config,
 )
 
 
@@ -507,15 +507,14 @@ def _recheck_copy(copy: Path, confine: Path) -> None:
 def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
     """Drop core.worktree from a copied git directory's own config, so that the copy's work
     tree is the copy itself. A submodule's always has one, relative to where its git directory
-    was, and git fails on the copy until it is gone (UNVAR-246), so git runs outside it here,
-    in the temporary folder: a repository around the engagement folder plays no part.
+    was, and git fails on the copy until it is gone (UNVAR-246), so no git call here reads the
+    copy as a repository.
 
     This runs before _recheck_copy, so nothing is written through a symlink, which can lead to
     a live repository. A git directory that is one (swapped in during the copy) is left alone.
     A config that is one becomes a file of the copy's own when it leads to a file in the copy,
     or anywhere with `follow` (`--repo`); otherwise it stays, for _recheck_copy to refuse. A
-    core.worktree in a file the config includes stays, and the checkout's --work-tree outranks
-    it."""
+    core.worktree in a file the config includes stays: git ignores one there."""
     if git_dir.is_symlink():
         return
     copy = git_dir.parent.resolve()
@@ -529,8 +528,7 @@ def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
             data = config.read_bytes()
             config.unlink()
             config.write_bytes(data)
-        git(["config", "--file", str(config.resolve()), "--unset-all", "core.worktree"],
-            cwd=Path(tempfile.gettempdir()), check=False)
+        unset_config(config.resolve(), "core.worktree")
 
 
 def _copy_local_repo(src: Path, display: str, dest: Path,

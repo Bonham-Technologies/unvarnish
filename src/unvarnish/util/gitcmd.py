@@ -298,6 +298,16 @@ def git(args: Sequence[str], cwd: Path, check: bool = True) -> str:
     return proc.stdout
 
 
+def unset_config(config: Path, key: str) -> None:
+    """Drop a key from one config file, if it is there. git reads no repository for this: it
+    runs in an empty folder and may not look above it, so one around the caller's folder or
+    the temporary folder that git refuses (a bad config, another owner's) plays no part."""
+    cwd = _empty_hooks_dir()
+    env = {**_lookup_env(), "GIT_CEILING_DIRECTORIES": str(Path(cwd).parent)}
+    subprocess.run(["git", *_safe_args(), "config", "--file", str(config), "--unset-all", key],
+                   cwd=cwd, capture_output=True, env=env)
+
+
 def git_lines(args: Sequence[str], cwd: Path) -> Iterator[str]:
     """Stream stdout lines from a git command without buffering the whole output."""
     argv, env = _command(args, cwd)

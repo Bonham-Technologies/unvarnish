@@ -5415,10 +5415,10 @@ buried.
 
 - **A submodule is copied, not refused.** Its git directory has a `core.worktree` relative to
   where that directory was, so git failed on the copy (with `--repo` too) before the setting
-  could be dropped. It is now dropped first, by a git call that runs outside the copy, from
+  could be dropped. It is now dropped first, by a git call that reads no repository, from
   the copy's `config` and its `config.worktree` (where sparse checkout moves it). One in a
-  file the config includes stays, as before. *Cost if wrong:* a repository that keeps it
-  there is still refused by `--from-dir`; `--link` adds it.
+  file the config includes stays, since git ignores it there. *Cost if wrong:* a git that
+  honours one there makes the add fail with an error line; `--link` adds it.
 - **Only alternates may lead a copy to a sibling.** The plan still allows a child whose git
   data is in a sibling's `.git`, because a worktree's is copied and made its own. The staged
   copy's git directory, common directory and every symlink in them must now stay inside the

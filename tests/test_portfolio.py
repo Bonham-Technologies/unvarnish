@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ from unvarnish.render.comparison import build_comparison_context, review_first_r
 from unvarnish.schemas.comparison import Comparison, RiskRow
 from unvarnish.schemas.finding import Evidence, Finding
 from unvarnish.schemas.verify import ModelFindings
+from unvarnish.util import gitcmd
 
 runner = CliRunner()
 KEY_ENV = "UNVARNISH_UNVAR233_KEY"
@@ -899,18 +901,24 @@ def _superproject(tmp_path: Path) -> Path:
     return portfolio
 
 
-@pytest.mark.parametrize("per_worktree", [False, True])
+@pytest.mark.parametrize("kept_in", ["config", "config.worktree", "an included file"])
 @pytest.mark.parametrize("by_name", [False, True])
-def test_a_submodule_is_copied_with_its_own_work_tree(tmp_path, per_worktree, by_name):
+def test_a_submodule_is_copied_with_its_own_work_tree(tmp_path, kept_in, by_name):
     """A submodule's gitdir has a relative core.worktree (in config.worktree once sparse
     checkout was used), which leads nowhere from the copy: it is dropped before git reads the
-    copy, and the client's own submodule is left as it was."""
+    copy, and the client's own submodule is left as it was. git ignores one in an included
+    file."""
     eng = _init(tmp_path)
     portfolio = _superproject(tmp_path)
     gitdir = portfolio / ".git" / "modules" / "sub"
-    if per_worktree:
+    if kept_in == "an included file":
+        _git(portfolio, "config", "--file", str(gitdir / "extra"), "core.worktree",
+             "../../../sub")
+        _git(portfolio, "config", "--file", str(gitdir / "config"), "include.path", "extra")
+    if kept_in == "config.worktree":
         _git(portfolio / "sub", "config", "extensions.worktreeConfig", "true")
         _git(portfolio / "sub", "config", "--worktree", "core.worktree", "../../../sub")
+    if kept_in != "config":
         _git(portfolio, "config", "--file", str(gitdir / "config"), "--unset", "core.worktree")
     before = {n: (gitdir / n).read_bytes() for n in ("config", "config.worktree")
               if (gitdir / n).exists()}
@@ -1057,15 +1065,30 @@ def test_from_dir_drops_the_work_tree_from_a_config_linked_inside_the_copy(tmp_p
     assert _out(child, "config", "core.worktree") == str(child)
 
 
-def test_repo_is_added_to_an_engagement_inside_a_repository_git_cannot_read(tmp_path):
-    """Dropping core.worktree reads no repository but the copy: one around the engagement
-    folder that git refuses (a bad config, another owner's) must not fail the add."""
+def _unreadable_repo(folder: Path) -> None:
+    (folder / ".git" / "objects").mkdir(parents=True)
+    (folder / ".git" / "refs").mkdir()
+    (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (folder / ".git" / "config").write_text("not a config\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("around", ["engagement", "temporary folder"])
+def test_repo_is_added_inside_a_repository_git_cannot_read(tmp_path, monkeypatch, around):
+    """Dropping core.worktree reads no repository: one around the engagement folder or the
+    temporary folder that git refuses (a bad config, another owner's) must not fail the add."""
     eng = _init(tmp_path)
-    (tmp_path / ".git" / "objects").mkdir(parents=True)
-    (tmp_path / ".git" / "refs").mkdir()
-    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-    (tmp_path / ".git" / "config").write_text("not a config\n", encoding="utf-8")
     tool = _repo(tmp_path / "tool")
-    r = runner.invoke(app, ["add", "tool", "--repo", str(tool), "-e", str(eng)],
-                      env={"COLUMNS": "300"})
+    if around == "engagement":
+        _unreadable_repo(tmp_path)
+    else:
+        temp = tmp_path / "outer" / "tmp"
+        temp.mkdir(parents=True)
+        _unreadable_repo(tmp_path / "outer")
+        monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    gitcmd._empty_hooks_dir.cache_clear()
+    try:
+        r = runner.invoke(app, ["add", "tool", "--repo", str(tool), "-e", str(eng)],
+                          env={"COLUMNS": "300"})
+    finally:
+        gitcmd._empty_hooks_dir.cache_clear()
     assert r.exit_code == 0, r.output
