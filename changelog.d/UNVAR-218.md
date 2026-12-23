@@ -1,0 +1,1 @@
+- The README and the FAQ (and the site's FAQ page) now say that macro workbooks and documents are read for their VBA source only, and what is not analysed in them, and the README's model configuration names the `keychain` extra. (UNVAR-218)
