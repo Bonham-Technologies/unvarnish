@@ -277,7 +277,10 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    the command exits 1. So is a folder that changed between the check and the copy (a folder
    swapped for a symlink, or its `.git` changed): each copy is checked again with the same
    rules before it is added, and one that fails is discarded
-   (`its copy failed the check again: ...`, UNVAR-245). Every git call runs with lazy fetches
+   (`its copy failed the check again: ...`, UNVAR-245). So is a copy that would read a live
+   repository in the folder in place (`its .git leads into a live repository in the folder
+   given`, a `git-new-workdir` checkout for one): add that one with `add NAME --link --repo
+   PATH` (UNVAR-246). Every git call runs with lazy fetches
    from a promisor remote off (`GIT_NO_LAZY_FETCH`, git 2.44 or later); `add NAME --repo`
    still takes a partial clone you name and prints one warning line with the remote's kind (a
    URL or a local path), never its URL.

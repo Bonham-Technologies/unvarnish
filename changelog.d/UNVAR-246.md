@@ -1,0 +1,1 @@
+- `add` now copies a git submodule checkout correctly (with `--from-dir` and `--repo`) instead of failing, `--from-dir` refuses a copy whose `.git` would read another repository in the folder in place (only borrowed objects may), and dropping `core.worktree` from a copy never edits the client's own config through a symlink. (UNVAR-246)
