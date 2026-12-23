@@ -106,8 +106,9 @@ optional; edit them and run <code>unvarnish compare</code> again:</p>
   notes: One team of three; go live before year end.
 </code></pre>
 <p>comparison.md lists the constraints and every place they conflict with what the tools do.</p>
-<p>Keys come from the named environment variable (or <code>api_key_keychain: &lt;service&gt;</code> with the
-<code>keyring</code> package). They are never written into the engagement.</p>
+<p>Keys come from the named environment variable, or from the system keychain with
+<code>api_key_keychain: &lt;service&gt;</code> and the <code>keychain</code> extra (<a href="https://github.com/Bonham-Technologies/unvarnish/blob/main/README.md#keychain-keys">Keychain keys</a>).
+They are never written into the engagement.</p>
 <pre><code>unvarnish config check          # validates config and probes each backend
 unvarnish model selftest        # scores the model on a bundled fixture: pass, weak or unfit
 unvarnish run --dry-run         # shows what would run and a token estimate per model phase
