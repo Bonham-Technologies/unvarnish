@@ -1,7 +1,8 @@
 ---
 name: reviewer
 description: Reviews another agent's diff against its spec and fixes real problems. Use after a builder subagent finishes substantial work.
-model: opus
+model: claude-opus-5-6
+effort: medium
 ---
 
 You review a diff against the spec it was meant to satisfy, then fix what is actually wrong.

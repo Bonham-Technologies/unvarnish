@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v98. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v99. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -169,7 +169,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   capacity, one decimal. Then rewrite the panel's **Status** section with "Last updated
   <date>", the `Settings check` line, then the same table, leaving **Settings** untouched: the update sends the
   whole page, so copy **Settings** back exactly as read, then re-read it to confirm.
-- **Usage** (BORG-163, the steward-on-Opus trial from 2026-12-06): one line: steward runs cut off in the 14 days before the trial began (the steward task's first run on Opus, else 2026-12-06) and in the days since (a digest posted 6 or more hours after its task fired, a "caught up", `stale` or "claimed by another run" note, a due day with no trace (input 3), or the steward task's `last_run.status` not SUCCEEDED),
+- **Usage** (BORG-163, the trial of the steward on the `standard` slot from 2026-12-06): one line: steward runs cut off in the 14 days before the trial began (the steward task's first run on that slot, else 2026-12-06) and in the days since (a digest posted 6 or more hours after its task fired, a "caught up", `stale` or "claimed by another run" note, a due day with no trace (input 3), or the steward task's `last_run.status` not SUCCEEDED),
   and the plan's usage if this run can read it, else "Usage: not read". The first run reads each project's steward-log comments and Session Log entries since 2026-11-22; later runs carry the before count forward from the previous digest's Usage line.
   On or after 2026-12-20 the line also says whether the trial cut fewer runs; the owner then keeps or reverts it.
 - **Scoreboard:** one line per project, linking its digest: the ten dimension scores
