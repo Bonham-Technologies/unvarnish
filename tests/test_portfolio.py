@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -878,3 +879,130 @@ def test_repo_gives_no_warning_for_a_full_clone(tmp_path):
                       env={"COLUMNS": "200"})
     assert r.exit_code == 0, r.output
     assert "warning" not in r.output
+
+
+# --- UNVAR-246: a submodule is copied, and a copy never reads a live sibling ------------------
+
+def _out(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True,
+                          text=True, encoding="utf-8").stdout.strip()
+
+
+def _superproject(tmp_path: Path) -> Path:
+    """A repository with a real submodule `sub`, made by `git submodule add`."""
+    lib = _repo(tmp_path / "lib")
+    portfolio = _repo(tmp_path / "portfolio")
+    _git(portfolio, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "sub")
+    _commit(portfolio, "add sub", "Alice", "alice@example.com", "2026-01-06T10:00:00+00:00")
+    config = (portfolio / ".git" / "modules" / "sub" / "config").read_text(encoding="utf-8")
+    assert re.search(r"worktree = \.\./\.\./\.\./sub", config)  # relative: broken in a copy
+    return portfolio
+
+
+@pytest.mark.parametrize("per_worktree", [False, True])
+@pytest.mark.parametrize("by_name", [False, True])
+def test_a_submodule_is_copied_with_its_own_work_tree(tmp_path, per_worktree, by_name):
+    """A submodule's gitdir has a relative core.worktree (in config.worktree once sparse
+    checkout was used), which leads nowhere from the copy: it is dropped before git reads the
+    copy, and the client's own submodule is left as it was."""
+    eng = _init(tmp_path)
+    portfolio = _superproject(tmp_path)
+    gitdir = portfolio / ".git" / "modules" / "sub"
+    if per_worktree:
+        _git(portfolio / "sub", "config", "extensions.worktreeConfig", "true")
+        _git(portfolio / "sub", "config", "--worktree", "core.worktree", "../../../sub")
+        _git(portfolio, "config", "--file", str(gitdir / "config"), "--unset", "core.worktree")
+    before = {n: (gitdir / n).read_bytes() for n in ("config", "config.worktree")
+              if (gitdir / n).exists()}
+    where = (["sub", "--repo", str(portfolio / "sub")] if by_name
+             else ["--from-dir", str(portfolio)])
+    r = runner.invoke(app, ["add", *where, "-e", str(eng)], env={"COLUMNS": "200"})
+    assert r.exit_code == 0, r.output
+    assert Engagement.load(eng).tool_names() == ["sub"]
+    copy = eng / "tools" / "sub" / "source"
+    assert _meta(eng, "sub")["origin_kind"] == "repo"
+    assert _meta(eng, "sub")["commit"] == _out(portfolio / "sub", "rev-parse", "HEAD")
+    assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+    assert Path(_out(copy, "rev-parse", "--absolute-git-dir")) == copy.resolve() / ".git"
+    assert _out(copy, "status", "--porcelain") == ""
+    assert {n: (gitdir / n).read_bytes() for n in before} == before
+
+
+def _names_the_sibling(child: Path, sibling: Path) -> None:
+    (child / ".git").write_text(f"gitdir: {sibling / '.git'}\n", encoding="utf-8")
+
+
+def _commondir_of_the_sibling(child: Path, sibling: Path) -> None:
+    (child / ".git").mkdir()
+    (child / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (child / ".git" / "commondir").write_text(f"{sibling / '.git'}\n", encoding="utf-8")
+
+
+def _objects_linked_to_the_sibling(child: Path, sibling: Path) -> None:
+    _git(child, "init", "-q", "-b", "main")
+    (child / ".git" / "objects").rename(child / "old-objects")
+    (child / ".git" / "objects").symlink_to(sibling / ".git" / "objects",
+                                            target_is_directory=True)
+
+
+def _config_linked_to_the_sibling(child: Path, sibling: Path) -> None:
+    _git(child, "init", "-q", "-b", "main")
+    (child / ".git" / "config").unlink()
+    (child / ".git" / "config").symlink_to(sibling / ".git" / "config")
+
+
+@pytest.mark.parametrize("make", [_names_the_sibling, _commondir_of_the_sibling,
+                                  _objects_linked_to_the_sibling, _config_linked_to_the_sibling])
+def test_from_dir_refuses_a_copy_that_would_read_a_live_sibling(tmp_path, monkeypatch, make):
+    """A plain folder that grows a `.git` leading to a sibling between the plan and the copy:
+    the copy would read the client's live repository in place, so it is refused. Only
+    alternates may lead to a sibling (test_from_dir_recheck_keeps_what_the_plan_allows)."""
+    import unvarnish.cli as cli
+
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    good = _repo(portfolio / "good")
+    _git(good, "config", "core.worktree", str(good))
+    _plain_folder(portfolio / "sneaky")
+    config = (good / ".git" / "config").read_bytes()
+    real_plan = cli.plan_from_dir
+
+    def plan_then_grow(*a, **k):
+        plans = real_plan(*a, **k)
+        make(portfolio / "sneaky", good)
+        return plans
+
+    monkeypatch.setattr(cli, "plan_from_dir", plan_then_grow)
+    r = runner.invoke(app, ["add", "--from-dir", str(portfolio), "-e", str(eng)],
+                      env={"COLUMNS": "300"})
+    assert r.exit_code == 1, r.output
+    assert re.search(r"error: sneaky: its \.git leads into another repository in the folder given"
+                     r".*--link", r.output)
+    assert Engagement.load(eng).tool_names() == ["good"]
+    assert not (eng / "tools" / "sneaky").exists()
+    assert (good / ".git" / "config").read_bytes() == config
+
+
+@pytest.mark.parametrize("from_dir", [False, True])
+def test_a_copy_never_writes_through_a_linked_config(tmp_path, from_dir):
+    """`.git/config` can be a symlink to a live repository's (git-new-workdir makes them):
+    dropping core.worktree from the copy must not edit the file it leads to."""
+    eng = _init(tmp_path)
+    portfolio = tmp_path / "portfolio"
+    good = _repo(portfolio / "good")
+    child = _repo(portfolio / "workdir")
+    _git(good, "config", "core.worktree", str(good))
+    config = (good / ".git" / "config").read_bytes()
+    (child / ".git" / "config").unlink()
+    (child / ".git" / "config").symlink_to(good / ".git" / "config")
+    where = (["--from-dir", str(portfolio)] if from_dir
+             else ["workdir", "--repo", str(child)])
+    r = runner.invoke(app, ["add", *where, "-e", str(eng)], env={"COLUMNS": "300"})
+    assert (good / ".git" / "config").read_bytes() == config
+    if from_dir:
+        assert r.exit_code == 1, r.output
+        assert "workdir" not in Engagement.load(eng).tool_names()
+    else:
+        assert r.exit_code == 0, r.output
+        copy = eng / "tools" / "workdir" / "source"
+        assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()

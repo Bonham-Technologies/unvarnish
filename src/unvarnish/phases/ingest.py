@@ -85,6 +85,8 @@ GIT_DIR_OUTSIDE = "its .git points outside the folder given; add it by name if m
 GIT_DIR_UNREADABLE = "its .git cannot be read as a git directory"
 GIT_LAZY_FETCH = ("its .git fetches missing objects from a remote (a partial clone); add it by "
                   "name if meant")
+GIT_DIR_SHARED = ("its .git leads into another repository in the folder given, which a copy would "
+                  "read in place; add it by name with --link if meant")
 _PROMISOR_KEY = re.compile(r"extensions\.partialclone|remote\..*\.promisor", re.DOTALL)
 MAX_ALTERNATES = 5  # git's own limit on how deep alternates chain
 
@@ -101,7 +103,7 @@ def _git_data_inside(path: Path, child_real: Path, src_real: Path) -> bool:
     return parts[:1] == (".git",) or parts[1:2] == (".git",)
 
 
-def _git_dir_escape(child: Path, src_real: Path) -> str | None:
+def _git_dir_escape(child: Path, src_real: Path, *, copied: bool = False) -> str | None:
     """Why `add --from-dir` must not take `child`'s git data (UNVAR-242), or None when it is
     all inside what the consultant was handed: in the child itself, in a sibling's `.git` (a
     worktree of a sibling repository) or in the folder's own `.git` (a submodule, the folder
@@ -115,7 +117,11 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
     an obviously outside `.git` file or link is refused before git reads anything there. A
     promisor remote in the repository's config (included files too, under any condition)
     would fetch what it lacks from anywhere, so it refuses the child as well. Any answer that
-    can't be checked refuses the child."""
+    can't be checked refuses the child.
+
+    With `copied`, `child` is the staged copy: its git and common directory and every symlink
+    in them must stay in the copy itself, or later phases would read the client's live
+    repository in place. Only alternates may still lead to a sibling's `.git` (UNVAR-246)."""
     dot = child / ".git"
     if not os.path.lexists(dot):
         return None
@@ -124,8 +130,15 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
     def inside(path: Path) -> bool:
         return _git_data_inside(path, child_real, src_real)
 
-    if dot.is_symlink() and not inside(dot):
-        return GIT_DIR_OUTSIDE
+    def refused(path: Path) -> str | None:
+        if not inside(path):
+            return GIT_DIR_OUTSIDE
+        if copied and not path.resolve().is_relative_to(child_real):
+            return GIT_DIR_SHARED
+        return None
+
+    if dot.is_symlink() and (reason := refused(dot)):
+        return reason
     if dot.is_file() and not dot.is_symlink():
         try:
             text = dot.read_text(encoding="utf-8", errors="surrogateescape")
@@ -133,8 +146,8 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
             return GIT_DIR_UNREADABLE
         if not text.startswith("gitdir: "):
             return GIT_DIR_UNREADABLE
-        if not inside(child_real / text[len("gitdir: "):].rstrip("\r\n")):
-            return GIT_DIR_OUTSIDE
+        if reason := refused(child_real / text[len("gitdir: "):].rstrip("\r\n")):
+            return reason
     try:
         out = git(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
                   cwd=child).splitlines()
@@ -144,8 +157,8 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
     # a `.git` directory git does not take as one sends it up to the parents' repositories
     if dot.is_dir() and git_dir.resolve() != dot.resolve():
         return GIT_DIR_UNREADABLE
-    if not (inside(git_dir) and inside(common_dir)):
-        return GIT_DIR_OUTSIDE
+    if reason := refused(git_dir) or refused(common_dir):
+        return reason
     # a promisor remote (a partial clone) has git fetch each object it lacks from that remote
     # the first time a later phase reads it: another repository's history, by any path or URL
     try:
@@ -181,8 +194,8 @@ def _git_dir_escape(child: Path, src_real: Path) -> str | None:
         for folder, dirs, files in os.walk(top):  # symlinks are listed, not followed
             for entry in (*dirs, *files):
                 path = Path(folder, entry)
-                if path.is_symlink() and not inside(path):
-                    return GIT_DIR_OUTSIDE
+                if path.is_symlink() and (reason := refused(path)):
+                    return reason
     return None
 
 
@@ -476,16 +489,39 @@ def _check_entry(child: Path, confine: Path) -> tuple[int, int]:
 
 def _recheck_copy(copy: Path, confine: Path) -> None:
     """The staged copy of a `--from-dir` child, checked with plan_from_dir's rules before any
-    git call reads it or it is moved into tools/ (UNVAR-245): its git data, symlinks,
-    alternates and promisor remotes may lead only into the copy itself or where the plan
-    allows (a sibling's or the folder's own `.git`). A copy that fails raises, and
+    phase reads it or it is moved into tools/ (UNVAR-245): its git data and symlinks may lead
+    only into the copy itself, its alternates also where the plan allows (a sibling's or the
+    folder's own `.git`), and it may have no promisor remote. A copy that fails raises, and
     ingest_tool discards it."""
     try:
-        reason = _git_dir_escape(copy, confine)
+        reason = _git_dir_escape(copy, confine, copied=True)
     except (OSError, ValueError):
         reason = GIT_DIR_UNREADABLE
+    if reason == GIT_DIR_SHARED:  # true of a folder that never changed too
+        raise IngestError(reason)
     if reason is not None:
         raise IngestError(f"{RECHECK_FAILED}: {reason}")
+
+
+def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
+    """Drop core.worktree from a copied git directory's own config, so that the copy's work
+    tree is the copy itself. A submodule's always has one, relative to where its git directory
+    was, and git fails on the copy until it is gone (UNVAR-246), so git runs outside it here.
+
+    A config that is a symlink is never written through: it can lead to the client's live
+    repository. With `follow` (`--repo`) it becomes a file of the copy's own; without
+    (`--from-dir`) it stays, for _recheck_copy to judge. A core.worktree in a file the config
+    includes stays, and the checkout's --work-tree outranks it."""
+    for name in ("config", "config.worktree"):
+        config = git_dir / name
+        if not config.is_file() or (config.is_symlink() and not follow):
+            continue
+        if config.is_symlink():
+            text = config.read_bytes()
+            config.unlink()
+            config.write_bytes(text)
+        git(["config", "--file", str(config.resolve()), "--unset-all", "core.worktree"],
+            cwd=git_dir.parent.parent, check=False)
 
 
 def _copy_local_repo(src: Path, display: str, dest: Path,
@@ -529,13 +565,9 @@ def _copy_local_repo(src: Path, display: str, dest: Path,
         for name in ("HEAD", "index") if linked else ():
             if (git_dir / name).is_file():
                 shutil.copy2(git_dir / name, dest / ".git" / name)
+    _drop_work_tree(dest / ".git", follow=confine is None)
     if confine is not None:  # before any git call reads the copy
         _recheck_copy(dest, confine)
-    # A copied core.worktree (a submodule's gitdir always has one) points at the client's
-    # files; the copy's work tree is the copy itself. Only .git/config is cleaned: one set in
-    # config.worktree or an included file stays, and the checkout's --work-tree outranks it.
-    git(["config", "--file", str(dest / ".git" / "config"), "--unset-all", "core.worktree"],
-        cwd=dest, check=False)
     return sorted(skipped)
 
 
