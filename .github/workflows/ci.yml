@@ -90,6 +90,7 @@ jobs:
           E="$RUNNER_TEMP/engagement"
           mkdir -p "$E"
           cp -r tests/data/docker-smoke "$E/fixture"
+          mv "$E/fixture/owner.py.txt" "$E/fixture/owner.py"
           # As the site kit runs it: the caller's uid, the engagement mounted, no network.
           u() { docker run --rm --network none --user "$(id -u):$(id -g)" -v "$E:/engagement" unvarnish:ci "$@"; }
           u --version

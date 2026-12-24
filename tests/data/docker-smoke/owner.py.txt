@@ -1,0 +1,17 @@
+"""One SQL injection for the bundled Opengrep rules to find in the image (UNVAR-254). It is kept
+as .txt so that code scanning doesn't take it for this repository's own; CI's `docker` job gives
+the copy it scans its real name."""
+
+import sqlite3
+
+from flask import Flask, request
+
+app = Flask(__name__)
+
+
+@app.route("/owner")
+def owner() -> list:
+    """Reports of one owner; the SQL is unsafe on purpose."""
+    name = request.args.get("name", "")
+    db = sqlite3.connect("reports.db")
+    return db.execute("SELECT id FROM reports WHERE owner = '" + name + "'").fetchall()

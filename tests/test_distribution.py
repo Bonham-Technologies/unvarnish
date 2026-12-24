@@ -282,6 +282,9 @@ def test_ci_builds_the_image_and_runs_it_on_a_fixture():
     assert "--network none" in script
     assert "--entrypoint gitleaks" in script and "--entrypoint osv-scanner" in script
     assert (ROOT / "tests/data/docker-smoke/app.py").is_file()
+    # The flaw the bundled rules must find is kept as .txt and renamed in the copy (UNVAR-254).
+    assert (ROOT / "tests/data/docker-smoke/owner.py.txt").is_file()
+    assert 'mv "$E/fixture/owner.py.txt" "$E/fixture/owner.py"' in script
     # It builds on every push to main, and on a pull request that touches the image's inputs.
     triggers = ci.get("on", ci.get(True))  # PyYAML reads a bare `on` key as true
     assert triggers["push"]["branches"] == ["main"] and "pull_request" in triggers
