@@ -228,7 +228,7 @@ FORMS = {
 
 
 @pytest.mark.parametrize("form", FORMS)
-@pytest.mark.parametrize("symbols", ["", "+/", "#!^*?_-.,:~+"])
+@pytest.mark.parametrize("symbols", ["", "+/", "#!^*?_-.,:~+", "!@#$%^&*="])
 def test_generated_values_go_whole_or_in_part(form, symbols):
     """docs/known-issues.md: a few read as words by chance, whatever the rule."""
     rng = random.Random(253)
@@ -238,19 +238,32 @@ def test_generated_values_go_whole_or_in_part(form, symbols):
     assert len(shown) <= (24 if form == "in a URL" else 12), shown
 
 
-@pytest.mark.parametrize("value", ["Xk9#mQ2!vL7pR4z", "kQzRtVbNmWpL", "8ZKpQFLc9:RMwOFl"])
+@pytest.mark.parametrize("value", ["Xk9#mQ2!vL7pR4z", "kQzRtVbNmWpL", "8ZKpQFLc9:RMwOFl",
+                                   "Xk9$QZRTVBNMK2", "kQ!z#Rw=tVbNmW", "GZhB8LU02=Z(BI2~",
+                                   "ssVq7Rp@Rp8$LOlSEYr", "SBOh1@&LliyD$sG"])
 def test_a_generated_value_goes_wherever_it_stands(value):
     for form in FORMS.values():
-        assert value[:6] not in mask_command(form(value))
+        shown = mask_command(form(value))
+        assert value[:6] not in shown and value[-6:] not in shown
 
 
 @pytest.mark.parametrize(("command", "expected"), [
     ("vercel env add STRIPE_KEY hunter production", "vercel env add STRIPE_KEY … production"),
     ("setx FOO hunter", "setx FOO …"), ("launchctl setenv FOO hunter", "launchctl setenv FOO …"),
     ("set -x TOKENS hunter", "set -x TOKENS …"),
+    ("setx /M FOO hunter", "setx /M FOO …"), ("setx FOO hunter /M", "setx FOO … /M"),
     ("kv put stripe_key hunter", "kv put stripe_key …"),
 ])
 def test_a_value_after_a_variable_s_name_goes(command, expected):
+    assert mask_command(command) == expected
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    (["./x.sh", "=hunter"], "./x.sh =…"), ("./x.sh CXXFLAGS=-O2", "./x.sh CXXFLAGS=…"),
+    ('./x.sh "$HOME/reports:$DB_BACKUP_DIR"', "./x.sh $HOME/reports:$DB_BACKUP_DIR"),
+    ("pip install flask==3.0.1", "pip install flask==3.0.1"),
+])
+def test_a_name_is_shown_and_its_value_is_not(command, expected):
     assert mask_command(command) == expected
 
 

@@ -72,9 +72,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   or a piece of a URL's path. An unmarked word of eight characters or more is shown only when it
   plainly reads as words, numbers, a path, a module, an image or a version, which also hides
   some harmless ones (a commit's short id, `MyApp-iOS`). A generated value can read as words by
-  chance: of random values with digits or symbols, about one in ten of eight characters, one in
-  thirty of twelve and one in a hundred of sixteen did; of random letters alone, about one in
-  eight of twelve and one in twelve of sixteen. A password holding an unquoted `;`, `&` or `|`
+  chance. Of random values of both cases with digits or symbols, up to one in eight of eight
+  characters, one in thirty of twelve and one in a hundred of sixteen did. Of lower-case letters
+  with digits it was about one in four, one in fifteen and one in fifty; of letters of both cases
+  alone, about one in nine, one in seven and one in fifteen; and of lower-case letters alone, about
+  one in two, one in three and one in five. What stands before a `=` in a value also shows when it
+  reads as a name. A password holding an unquoted `;`, `&` or `|`
   is read as two commands, as a shell would. Read the commands before you share a report.
   Programs that take credentials on their command line are a closed list (`CREDENTIAL_PROGRAMS`
   in `scanners/command_mask.py`).

@@ -331,6 +331,7 @@ def test_files_that_do_not_parse_are_named_in_a_note(tmp_path):
 
 def test_a_long_list_is_cut_with_a_note(tmp_path):
     scripts = {f"s{n}": "node a.js" for n in range(MAX_ITEMS + 3)}
+    scripts |= {"blank": " ", "comment": "# nothing runs"}  # not commands, so not counted
     _, inv, scanner = _scan(tmp_path, {"package.json": json.dumps({"scripts": scripts})})
     assert len(inv.commands) == MAX_ITEMS
     assert scanner.notes == ["runtime: only the first 500 of 503 commands are listed"]

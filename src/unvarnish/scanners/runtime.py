@@ -214,6 +214,13 @@ def _recipe(lines: list[str]) -> str:
     return shown if len(shown) <= 300 else shown[:299] + MASK
 
 
+def _runs_nothing(command: str | list[str]) -> bool:
+    """Whether a command is blank or a comment, which the masker shows as nothing."""
+    if isinstance(command, list):
+        return not any(command)
+    return all(not line or line[0] == "#" for line in map(str.strip, command.split("\n")))
+
+
 def _crontab_command(text: str) -> str:
     command, stdin, _ = _cut_stdin(text)
     shown = mask_command(command)
@@ -388,7 +395,8 @@ class RuntimeScanner:
 
     def _command(self, path: str, line: int, kind: str, name: str,
                  command: str | list[str]) -> None:
-        self._commands.append((path, line, name, kind, partial(mask_command, command)))
+        if not _runs_nothing(command):  # so that the note counts what the list would hold
+            self._commands.append((path, line, name, kind, partial(mask_command, command)))
 
     def _package_json(self, path: str, text: str, _: str) -> None:
         try:
@@ -438,7 +446,7 @@ class RuntimeScanner:
         recipe: list[str] = []
 
         def flush() -> None:
-            if target is not None and recipe:
+            if target is not None and not all(map(_runs_nothing, recipe)):
                 self._commands.append((path, target[0], target[1], "make target",
                                        partial(_recipe, recipe[:MAX_RECIPE_LINES + 1])))
             recipe.clear()

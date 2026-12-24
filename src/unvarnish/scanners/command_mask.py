@@ -96,6 +96,11 @@ CREDENTIAL_WORD_RE = re.compile(
 ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9]{0,40}(?:_[A-Z0-9]{1,40}){1,8}")
 # `setx NAME <value>`, `launchctl setenv NAME <value>`: any name, then its value.
 SETTERS = frozenset({"setx", "setenv", "set-env", "putenv"})
+SETTER_SWITCHES = frozenset({"/m", "/h", "/x"})  # setx's switches that take no value
+# The `NAME` of a `NAME=value` nothing else vouches for: the usual case, however it is spelled
+# (CXXFLAGS), or a plain one without the marks a generated value has.
+UPPER_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
+SYMBOLS_RE = re.compile(r"[!#^*?~%+,&;|=]")
 # `password = <value>`, `[ "$TOKEN" == <value> ]`: what follows is a value.
 COMPARISONS = frozenset({"=", "==", "!=", "=~", ":="})
 CODE_CLUSTER_RE = re.compile(r"-(?:[abd-zA-Z][a-zA-Z]{0,3})?[ceE]")  # `perl -pe`, `python -uc`
@@ -304,8 +309,15 @@ def _plain_piece(piece: str) -> bool:
 
 
 def _bare(text: str) -> str:
-    """`text` without the expansions shown by name and what is masked already."""
-    return RUN_RE.sub(lambda m: "" if m.group(0)[0] == "$" else m.group(0), text).replace(MASK, "")
+    """`text` without the expansions shown by name and what is masked already. The name of a
+    `$NAME` inside a longer word is judged too: in single quotes it is part of the value."""
+    def rest(m: re.Match[str]) -> str:
+        run = m.group(0)
+        if run[0] != "$":
+            return run
+        return "" if run[1] in "{(" or run == text else f".{run[1:]}"
+
+    return RUN_RE.sub(rest, text).replace(MASK, "")
 
 
 def _all_plain(text: str) -> bool:
@@ -326,6 +338,13 @@ def _plain_part(part: str) -> bool:
     """Whether one part of a path is plain. A short one counts too: a generated value can hold
     a `/`."""
     return plain(part) and (len(part) < 4 or _all_plain(part))
+
+
+def _plain_name(name: str) -> bool:
+    """Whether what stands before a `=` is a name, and not the start of a generated value."""
+    return not _opaque(name) and (
+        UPPER_NAME_RE.fullmatch(name) is not None
+        or _all_plain(name) and not SYMBOLS_RE.search(name.rstrip("+?:!~")))
 
 
 def _hide_unplain(text: str) -> str:
@@ -364,7 +383,12 @@ def _mask_url(scheme: str, rest: str) -> str:
     cut = min((i for i in (rest.find("?"), rest.find("#")) if i >= 0), default=len(rest))
     body, tail = rest[:cut], rest[cut:]
     if "@" in body:
-        body = f"{MASK}@{body.rpartition('@')[2]}"
+        user, _, rest = body.rpartition("@")
+        host, slash, path = rest.partition("/")
+        # Past a `/` the `@` may be a path's, or a generated value's: what follows is no host.
+        if SYMBOLS_RE.search(host) or "/" in user and not _all_plain(host):
+            host = MASK
+        body = f"{MASK}@{host}{slash}{path}"
     host, *path = body.split("/")
     parts = [MASK if _opaque(p) or _opaque(p.replace(":", "")) else p for p in [host, *path]]
     parts[1:] = [p if _plain_part(p) else MASK for p in parts[1:]]
@@ -414,9 +438,11 @@ def _mask_marked(value: str) -> str:
     name, sep, rest = value.partition("=")
     if rest and not rest.strip("="):  # base64's padding
         return MASK
+    if rest and not name:  # `=value`: no name says what it is
+        return f"={MASK}"
     if name and sep and (not VERSION_RE.fullmatch(rest[1:]) or not rest.startswith("=")
                          or CREDENTIAL_NAME_RE.search(name)):
-        return f"{MASK if _opaque(name) else name}={MASK}"
+        return f"{name if _plain_name(name) else MASK}={MASK}"
     before, _, host = value.rpartition("@")
     if ":" in before:
         return f"{MASK}@{host}"
@@ -551,7 +577,8 @@ def _mask_segment(tokens: Sequence[str], raws: Sequence[str], depth: int) -> lis
                    else _mask_value(_known(token, raws)))
         setter = setter or base in SETTERS or program == "set"
         if (CREDENTIAL_WORD_RE.fullmatch(token) or token in COMPARISONS
-                or ENV_NAME_RE.fullmatch(token) or setter and base not in (*SETTERS, "set")):
+                or ENV_NAME_RE.fullmatch(token) or setter and base not in (*SETTERS, "set")
+                and token.lower() not in SETTER_SWITCHES):
             hide = "value"
     return out
 
@@ -583,6 +610,8 @@ def _mask_flag(token: str, raws: Sequence[str], program: str) -> tuple[str, bool
         return f"{name[:2] if short else _shown_flag(name)}{sep}{MASK}", False
     if sep and re.match(r"-[A-Z][\w.]", name):  # `-Dname=value`, `-Pname=value`: rule 2
         return f"{_shown_flag(name)}={MASK}", False
+    if _shown_flag(name) != name:  # `-aXk9mQ2vL=7p`: the name is part of the value
+        return f"{_shown_flag(name)}{sep}{MASK}", False
     shown = _mask_value(_known(value, raws))
     if not sep and not name.startswith("--") and (MASK in shown or not plain(token[2:])):
         return f"{name[:2]}{MASK}", False  # `-a<value>`: where the value starts is not known
