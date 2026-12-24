@@ -199,7 +199,9 @@ def env_reads(text: str, language: str) -> list[EnvRead]:
     if not found:
         return []
     line_at = line_finder(code)
-    return [EnvRead(name if name is None or _is_name(name) else None, line_at(at), default)
+    # Once per name: the check is a secret scan, and a file can read one name on every line.
+    shown = {name for name in {name for _, name, _ in found} if name and _is_name(name)}
+    return [EnvRead(name if name in shown else None, line_at(at), default)
             for at, name, default in sorted(found, key=lambda r: r[0])]
 
 

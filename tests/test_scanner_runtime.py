@@ -24,7 +24,7 @@ from unvarnish.phases.inventory import census_files
 from unvarnish.phases.render import RenderPhase
 from unvarnish.render.comparison import build_comparison_context
 from unvarnish.render.markdown import make_env, prose_block_names
-from unvarnish.scanners import builtin_scanners, runtime
+from unvarnish.scanners import builtin_scanners, runtime, runtime_env
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.command_mask import mask_command
 from unvarnish.scanners.effort import EFFORT_RULES
@@ -153,6 +153,15 @@ def test_hostile_source_is_read_in_bounded_time(language, text):
     started = time.perf_counter()
     env_reads(text, language)
     assert time.perf_counter() - started < 10
+
+
+def test_a_name_read_many_times_is_checked_once(monkeypatch):
+    """The check is the whole secret scan: once per read, a hostile file costs seconds."""
+    checked = []
+    monkeypatch.setattr(runtime_env, "redact_text", lambda n: checked.append(n) or n)
+    reads = env_reads("a = process.env.A;\nb = process.env.B;\n" * 50, "typescript")
+    assert [r.name for r in reads] == ["A", "B"] * 50
+    assert sorted(checked) == ["A", "B"]
 
 
 def test_env_templates():
