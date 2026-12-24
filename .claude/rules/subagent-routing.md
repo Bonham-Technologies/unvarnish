@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v99. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v100. Edit there and re-run bin/vendor-claude-setup. -->
 ## Subagent model routing
 Always pass an explicit `model` when spawning a subagent, except a vendored agent called by its type, whose file already pins one. These rules name a **slot**, never a model. The model map says what fills each slot: read it before the first spawn and pass the slot's family alias. It is the repo's `.claude/autopilot/models.md`, or `~/.claude/autopilot/models.md` where the repo has none; with neither, a slot's family is the one on the `model:` line of the vendored agent it runs (`builder` is `fast`, `reviewer` `standard`, `qc` `deep`), and a critic takes another family than its author's. Choose the slot by how novel the task is, what a failure would cost, and whether success can be checked mechanically.
 
