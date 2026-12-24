@@ -475,13 +475,13 @@ def _shown_flag(name: str) -> str:
     """A flag's name; one that holds digits after a credential word may hold the value too
     (`-passhunter2`), so it is cut at the word, and one that is a token goes."""
     m = CREDENTIAL_NAME_RE.search(name)
+    hidden = f"--{MASK}" if name.startswith("--") else name[:2] + MASK
     if m is not None and re.search(r"\d", name[m.end():]):
-        return name[:m.end()] + MASK
+        # A generated value can hold `pw` or `key` by chance: then what precedes it is no word.
+        return name[:m.end()] + MASK if _all_plain(name[:m.end()].lstrip("-")) else hidden
     if len(name) >= LONG_TOKEN and not readable(name.lstrip("-")):
-        return f"--{MASK}"
-    if plain(name.lstrip("-")):
-        return _hide_runs(name)
-    return f"--{MASK}" if name.startswith("--") else name[:2] + MASK
+        return hidden
+    return _hide_runs(name) if plain(name.lstrip("-")) else hidden
 
 
 def _strict(tokens: Sequence[str], program: str) -> list[str]:

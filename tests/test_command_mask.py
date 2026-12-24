@@ -247,6 +247,18 @@ def test_a_generated_value_goes_wherever_it_stands(value):
         assert value[:6] not in shown and value[-6:] not in shown
 
 
+def test_a_credential_word_inside_a_generated_value_keeps_nothing_before_it():
+    """`-k<value>`: random letters hold `pw`, `key` or `auth` now and then."""
+    rng = random.Random(254)
+    for word in ("PW", "key", "Auth", "tok", "pass"):
+        for _ in range(200):
+            head, tail = ("".join(rng.choices(ALNUM, k=12)) for _ in range(2))
+            value = f"{head}7{word}{tail}9"
+            for flag in ("-k", "--"):
+                assert head[:6] not in mask_command(["./backup.sh", flag + value]), value
+    assert mask_command("./db.sh -passhunter2") == "./db.sh -pass…"
+
+
 @pytest.mark.parametrize(("command", "expected"), [
     ("vercel env add STRIPE_KEY hunter production", "vercel env add STRIPE_KEY … production"),
     ("setx FOO hunter", "setx FOO …"), ("launchctl setenv FOO hunter", "launchctl setenv FOO …"),
