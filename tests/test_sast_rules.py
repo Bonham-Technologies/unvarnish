@@ -67,7 +67,8 @@ def samples(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The fixtures under their real names. They are kept as .txt so that no scanner of this
     repository (GitHub's code scanning) takes their flaws for ours."""
     root = tmp_path_factory.mktemp("sast")
-    for kept in FIXTURES.rglob("*.txt"):
+    for kept in (p for p in FIXTURES.rglob("*") if p.is_file()):
+        assert kept.suffix == ".txt", f"{kept} must be kept as .txt"
         copy = root / kept.relative_to(FIXTURES).with_suffix("")
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(kept, copy)
@@ -168,6 +169,12 @@ def test_every_rule_has_a_positive_and_a_negative_fixture(language: str, samples
     assert {flaw for *_, flaw in marks["FLAW"]} == rules
     assert {flaw for *_, flaw in marks["SAFE"]} == rules
     assert not [m for m in marks["FLAW"] if m[0].lower().startswith("safe")]
+
+
+def test_the_typescript_samples_are_there_beside_the_javascript_ones(samples: Path):
+    """The .js files alone satisfy every rule, so nothing else would miss the .ts ones."""
+    assert {p.name for p in (samples / "javascript").iterdir()} == {
+        "flaws.js", "flaws.ts", "safe.js", "safe.ts"}
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
