@@ -1107,6 +1107,49 @@ def test_a_config_git_cannot_edit_refuses_the_copy(tmp_path, by_name):
     assert _files(child) == before
 
 
+@pytest.mark.parametrize("by_name", [False, True])
+def test_a_common_directory_in_the_copy_loses_its_work_tree_too(tmp_path, by_name):
+    """`.git/commondir` can name a directory of the same repository, and with worktreeConfig on
+    git honours a core.worktree in that directory's config, not in `.git/config` (UNVAR-251)."""
+    eng = _init(tmp_path)
+    child = _repo(tmp_path / "portfolio" / "tool")
+    _git(child, "config", "extensions.worktreeConfig", "true")
+    _git(child, "config", "core.worktree", str(child))
+    common = child / ".git" / "shared"
+    common.mkdir()
+    for name in ("config", "objects", "refs"):
+        (child / ".git" / name).rename(common / name)
+    (child / ".git" / "commondir").write_text("shared\n", encoding="utf-8")
+    (common / "config.lock").write_text("", encoding="utf-8")
+    before = _files(child)
+    where = (["tool", "--repo", str(child)] if by_name else ["--from-dir", str(child.parent)])
+    r = runner.invoke(app, ["add", *where, "-e", str(eng)], env={"COLUMNS": "300"})
+    assert r.exit_code == 0, r.output
+    copy = eng / "tools" / "tool" / "source"
+    assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+    assert _files(child) == before
+
+
+@pytest.mark.parametrize("by_name", [False, True])
+def test_a_read_only_git_directory_is_added_without_its_work_tree(tmp_path, by_name):
+    """A read-only client folder is copied read-only, where git can't write the lock it edits a
+    config through; the copy is made writable, the client's folder is not (UNVAR-251)."""
+    eng = _init(tmp_path)
+    child = _repo(tmp_path / "portfolio" / "tool")
+    _git(child, "config", "core.worktree", str(child))
+    (child / ".git" / "config.lock").write_text("", encoding="utf-8")
+    (child / ".git").chmod(0o555)
+    where = (["tool", "--repo", str(child)] if by_name else ["--from-dir", str(child.parent)])
+    try:
+        r = runner.invoke(app, ["add", *where, "-e", str(eng)], env={"COLUMNS": "300"})
+        assert (child / ".git").stat().st_mode & 0o777 == 0o555
+    finally:
+        (child / ".git").chmod(0o755)
+    assert r.exit_code == 0, r.output
+    copy = eng / "tools" / "tool" / "source"
+    assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+
+
 def _files(root: Path) -> dict[str, bytes | None]:
     return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None
             for p in root.rglob("*")}

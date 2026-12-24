@@ -504,6 +504,20 @@ def _recheck_copy(copy: Path, confine: Path) -> None:
         raise IngestError(f"{RECHECK_FAILED}: {reason}")
 
 
+def _config_dirs(git_dir: Path, copy: Path) -> list[Path]:
+    """The directories of a copied git directory's own config files: itself, and the common
+    directory its `commondir` file names when that is in the copy too. git honours a
+    core.worktree in the common directory's config once extensions.worktreeConfig is on."""
+    try:
+        named = (git_dir / "commondir").read_text(encoding="utf-8", errors="surrogateescape")
+        common = (git_dir / named.rstrip("\r\n")).resolve()
+    except (OSError, RuntimeError, ValueError):  # none, or one git can't read either
+        return [git_dir]
+    if common == git_dir.resolve() or not common.is_relative_to(copy) or not common.is_dir():
+        return [git_dir]
+    return [git_dir, common]
+
+
 def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
     """Drop core.worktree from a copied git directory's own config, so that the copy's work
     tree is the copy itself. A submodule's always has one, relative to where its git directory
@@ -522,27 +536,30 @@ def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
     if git_dir.is_symlink():
         return
     copy = git_dir.parent.resolve()
-    for name in ("config", "config.worktree"):
-        config = git_dir / name
-        if not config.is_file():
-            continue
-        if config.is_symlink():
-            if not follow and not config.resolve().is_relative_to(copy):
+    for folder in _config_dirs(git_dir, copy):
+        for name in ("config", "config.worktree"):
+            config = folder / name
+            if not config.is_file():
                 continue
-            data = config.read_bytes()
-            config.unlink()
-            config.write_bytes(data)
-        config = config.resolve()
-        lock = config.with_name(f"{config.name}.lock")
-        if lock.is_symlink() or lock.is_file():
-            lock.unlink()
-        try:
-            unset_config(config, "core.worktree")
-        except GitError as exc:
-            held = f" ({lock.name} is in the way)" if os.path.lexists(lock) else ""
-            raise IngestError(f"git could not drop core.worktree from its copy's .git/{name}"
-                              f"{held}, so the copy might read the folder it came from: {exc}"
-                              ) from exc
+            if config.is_symlink() and not follow and not config.resolve().is_relative_to(copy):
+                continue
+            lock = folder / f"{name}.lock"
+            try:
+                # a read-only client folder is copied read-only, and git edits a config by
+                # writing its lock beside it
+                folder.chmod(folder.stat().st_mode | stat.S_IRWXU)
+                if config.is_symlink():
+                    data = config.read_bytes()
+                    config.unlink()
+                    config.write_bytes(data)
+                if lock.is_symlink() or lock.is_file():
+                    lock.unlink()
+                unset_config(config.resolve(), "core.worktree")
+            except (GitError, OSError) as exc:
+                held = f" ({lock.name} is in the way)" if os.path.lexists(lock) else ""
+                raise IngestError(
+                    f"git could not drop core.worktree from its copy's {folder.name}/{name}"
+                    f"{held}, so the copy might read the folder it came from: {exc}") from exc
 
 
 def _copy_local_repo(src: Path, display: str, dest: Path,
