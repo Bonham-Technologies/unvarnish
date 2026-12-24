@@ -139,7 +139,8 @@ def test_documents_are_byte_identical_with_empty_context(engagement, synthetic_r
     UNVAR-177's churn hotspot finding, table and risk row, for UNVAR-185's root-cause
     groups, findings.md for UNVAR-184's README.md finding folded into a code finding, and
     comparison.md for UNVAR-233's review-first table, findings.md and comparison.md for
-    UNVAR-234's review trail rows),
+    UNVAR-234's review trail rows, both and brief.md for UNVAR-253's two low findings and two
+    risk rows),
     and nothing reruns when an empty context is added."""
     _freeze(monkeypatch)
     stub = _compare_stub()

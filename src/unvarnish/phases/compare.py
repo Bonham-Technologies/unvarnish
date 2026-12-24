@@ -58,6 +58,7 @@ from unvarnish.schemas.finding import Finding
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.render import RenderState
+from unvarnish.schemas.runtime import RuntimeInventory
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.toolmodel import ToolModel
 from unvarnish.schemas.verify import ModelFindings
@@ -89,6 +90,7 @@ class ToolInputs:
     model_findings: ModelFindings | None
     errors: list[str]  # optional artifacts that exist but could not be read
     ai_usage: AIUsage | None = None  # None when the ai_usage scanner did not run (UNVAR-91)
+    runtime: RuntimeInventory | None = None  # None when it was not read (UNVAR-253)
     triage: TriageConfig | None = None  # the reviewer's triage (UNVAR-132)
     # The duplication hash set; None when the scanner did not run (UNVAR-136)
     duplication: DuplicationInventory | None = None
@@ -125,6 +127,7 @@ def load_tool_inputs(eng: Engagement, tool: str) -> ToolInputs | None:
         model_findings=_optional(p.model_findings, ModelFindings, errors),
         errors=errors,
         ai_usage=_optional(p.ai_usage, AIUsage, errors),
+        runtime=_optional(p.runtime, RuntimeInventory, errors),
         triage=active_triage(eng.config),
         duplication=_optional(p.duplication, DuplicationInventory, errors),
         context=recorded_context(eng.config).get(tool),
@@ -163,7 +166,8 @@ class ComparePhase:
         for tool in eng.tool_names():
             p = eng.tool_paths(tool)
             out += [p.census, p.metrics, p.git, p.dependencies, p.scanner_findings,
-                    p.tool_model, p.model_findings, p.ai_usage, p.duplication]
+                    p.tool_model, p.model_findings, p.ai_usage, p.duplication,
+                    p.runtime]
         return out
 
     def inputs_hash(self, ectx: EngagementContext) -> str:
@@ -256,7 +260,7 @@ class ComparePhase:
         summaries = [tool_summary(i.tool, i.tool_model, i.census) for i in inputs]
         risk = [risk_row(i.tool, i.census, i.metrics, i.git, i.scan, i.model_findings, i.deps,
                          model_analysed=i.tool_model is not None, ai_usage=i.ai_usage,
-                         triage=i.triage, extra=i.extra)
+                         runtime=i.runtime, triage=i.triage, extra=i.extra)
                 for i in inputs]
 
         if len(models) >= 2 and backend is not None and not stopped:
@@ -267,7 +271,7 @@ class ComparePhase:
                           [risk_row(i.tool, i.census, i.metrics, i.git, i.scan,
                                     i.model_findings, i.deps,
                                     model_analysed=i.tool_model is not None,
-                                    ai_usage=i.ai_usage) for i in inputs])
+                                    ai_usage=i.ai_usage, runtime=i.runtime) for i in inputs])
             consolidation = call(
                 build_consolidate_request(summaries, matrix, integration, effort,
                                           constraints=eng.config.consolidation, risk=model_risk,

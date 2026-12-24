@@ -72,6 +72,8 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     "external": {"sarif": [], "max_evidence": 25},
     # Field-name patterns (UNVAR-100): engagement.yaml merges into the bundled set.
     "sensitive_data": {"patterns": bundled_sensitive_patterns(), "include_tests": False},
+    # What it takes to run the tool (UNVAR-253).
+    "runtime": {"ignore_rules": [], "max_evidence": 25, "include_tests": False},
 }
 
 

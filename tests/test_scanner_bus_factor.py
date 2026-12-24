@@ -63,6 +63,7 @@ def test_builtin_registry_order():
         "ai_usage",
         "deployment_exposure",
         "n8n",
+        "runtime",
         "sensitive_data",
     ]
 

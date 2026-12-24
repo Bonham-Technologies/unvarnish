@@ -88,6 +88,9 @@ NO_CWE: dict[tuple[str, str], str] = {
     ("ai_usage", "unbounded_calls"): "a missing cost and time limit on a model call; no CWE "
                                      "names it without overstating it",
     ("n8n", "external_http"): "lists where data goes; not a weakness by itself",
+    ("runtime", "undocumented_env"): "missing documentation, not a weakness in the code",
+    ("runtime", "no_error_tracking"): "CWE-778 names missing security logging; this is about "
+                                      "failures nobody sees",
     ("bus_factor", "unreviewed_history"): "a gap in how changes land, not a weakness in the "
                                           "code",
 }

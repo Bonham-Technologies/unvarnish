@@ -68,7 +68,8 @@ def test_no_cwe_is_pinned_with_reasons():
     assert set(NO_CWE) == {("secrets", "suppression"), ("sast", "suppression"),
                            ("sast", "rule"), ("dependencies", "licences"),
                            ("ai_usage", "unbounded_calls"), ("n8n", "external_http"),
-                           ("bus_factor", "unreviewed_history")}
+                           ("bus_factor", "unreviewed_history"),
+                           ("runtime", "undocumented_env"), ("runtime", "no_error_tracking")}
     assert all(reason.strip() and "\n" not in reason for reason in NO_CWE.values())
     assert NO_CWE["secrets", "suppression"] == "reports a suppression, not a weakness"
     assert NO_CWE["sast", "suppression"] == "reports a suppression, not a weakness"

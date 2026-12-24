@@ -78,6 +78,10 @@ def _review_cell(r: RiskRow) -> str:
     return f"{r.reviewed_share:.0%} ({r.pr_share:.0%} by pull request)"
 
 
+def _checked(count: int | None) -> str:
+    return "not checked" if count is None else str(count)
+
+
 def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict]:
     rows = cmp.risk_table
     severities = ("critical", "high", "medium", "low", "info")
@@ -100,6 +104,9 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
          ["not checked" if r.client_exposed_credentials is None
           else f"{r.client_exposed_credentials} / {r.open_tables}" for r in rows]),
         ("AI services used", [ai_services_cell(r.ai_services) for r in rows]),
+        # What it takes to run the tool (UNVAR-253).
+        ("Undocumented env vars", [_checked(r.undocumented_env) for r in rows]),
+        ("Schedules", [_checked(r.schedules) for r in rows]),
         ("Bus factor", ["—" if r.bus_factor is None else str(r.bus_factor) for r in rows]),
         ("Top author share", [_pct(r.top_author_share) for r in rows]),
         ("Reviewed (from history)", [_review_cell(r) for r in rows]),
@@ -118,7 +125,7 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
 
 REVIEW_FIRST_SEVERITIES = ("critical", "high", "medium", "low")
 PROSE_EXCLUDED_RISK_FIELDS = {"scanner_findings_by_severity", "reviewed_share", "pr_share",
-                              "review_history"}
+                              "review_history", "undocumented_env", "schedules"}
 
 
 def review_first_rows(cmp: Comparison) -> list[dict] | None:
@@ -190,9 +197,9 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
     tools_reviewed: dict = {
         "client": eng.config.client,
         "tools": [s.model_dump() for s in cmp.summaries],
-        # The review-first counts (UNVAR-233) and the review trail (UNVAR-234) stay out, so
-        # the prose request is the one it was before them and the response cache still
-        # answers it.
+        # The review-first counts (UNVAR-233), the review trail (UNVAR-234) and what it takes
+        # to run a tool (UNVAR-253) stay out, so the prose request is the one it was before
+        # them and the response cache still answers it.
         "risk": [r.model_dump(exclude=PROSE_EXCLUDED_RISK_FIELDS) for r in cmp.risk_table],
     }
     if contexts:  # facts only, and only when recorded: the payload is otherwise as before

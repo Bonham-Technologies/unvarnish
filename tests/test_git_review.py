@@ -451,7 +451,7 @@ def test_risk_row_fills_the_review_shares(engagement, tmp_path):
 def test_risk_row_version_is_bumped():
     from unvarnish.analysis.comparison import RISK_ROW_VERSION
 
-    assert RISK_ROW_VERSION == "2026-12-19.1"
+    assert RISK_ROW_VERSION == "2026-12-24.1"
 
 
 # --- rollup_tool hashes the git facts it reads, not the whole git.json -------------------------

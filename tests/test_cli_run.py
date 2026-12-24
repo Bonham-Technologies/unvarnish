@@ -72,7 +72,8 @@ def test_status(tmp_path: Path, synthetic_repo: Path):
     # inventory, git, scan, split are fresh; render shows its document count; model phases
     # never ran because no model is configured
     assert after.output.count("fresh") == 4
-    assert re.search(r"\b1 doc\b", after.output)  # singular since UNVAR-81
+    # findings.md and architecture.md's "Running it" (UNVAR-253)
+    assert re.search(r"\b2 docs\b", after.output)
 
 
 def test_scanners_list(tmp_path: Path):

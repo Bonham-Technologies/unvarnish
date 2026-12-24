@@ -51,6 +51,7 @@ class ToolPaths:
         self.ai_usage = self.inventory / "ai-usage.json"  # written by scan (UNVAR-91)
         # written by scan (UNVAR-100)
         self.sensitive_data = self.inventory / "sensitive-data.json"
+        self.runtime = self.inventory / "runtime.json"  # written by scan (UNVAR-253)
         self.duplication = self.inventory / "duplication.json"  # written by scan (UNVAR-136)
         # SARIF files to import (UNVAR-178): copies made by `add-results`, and the mirrors of
         # the files `scanners.external.sarif` lists.

@@ -18,6 +18,7 @@ from unvarnish.schemas.finding import Finding
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
 from unvarnish.schemas.rollup import ModulesIndex
+from unvarnish.schemas.runtime import RuntimeInventory
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.selftest import ModelSelftest
 from unvarnish.schemas.sensitive_data import SensitiveData
@@ -44,6 +45,7 @@ class RenderInputs:
     ai_usage: AIUsage | None = None  # None when the ai_usage scanner did not run (UNVAR-91)
     # None when the sensitive_data scanner did not run (UNVAR-100)
     sensitive_data: SensitiveData | None = None
+    runtime: RuntimeInventory | None = None  # None when it was not read (UNVAR-253)
     delta: Delta | None = None  # set by the render phase when there is a baseline (UNVAR-40)
     model_selftest: ModelSelftest | None = None  # the engagement's latest (UNVAR-103)
     triage: TriageConfig | None = None  # the reviewer's triage; None without any (UNVAR-132)
@@ -88,6 +90,7 @@ def load_render_inputs(ctx: ToolContext) -> RenderInputs:
         failures=_optional(p.failures, Failures),
         ai_usage=_optional(p.ai_usage, AIUsage),
         sensitive_data=_optional(p.sensitive_data, SensitiveData),
+        runtime=_optional(p.runtime, RuntimeInventory),
         model_selftest=_optional(ctx.engagement.model_selftest_file, ModelSelftest),
         triage=active_triage(ctx.config),
         extra_findings=context_findings(ctx.tool, ctx.config),

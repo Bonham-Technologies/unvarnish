@@ -16,12 +16,12 @@ PROSE Write a short summary for leadership acr
 |---|---|
 | Tools reviewed | 2 (`alpha`, `beta`) |
 | Files analysed | 14 |
-| Findings | 40 (20 high, 14 medium, 6 low) |
+| Findings | 44 (20 high, 14 medium, 10 low) |
 | Credential-like values (secrets scanner) | 0 in the working tree, 4 only in git history |
 | Credentials exposed to browsers | 0 |
 | End-of-life runtimes and frameworks | not checked |
 | Known-exploited dependency advisories (CISA KEV) | not checked |
-| Effort to fix (bands) | 8 S · 8 M · 8 L · 2 XL; 14 not estimated |
+| Effort to fix (bands) | 12 S · 8 M · 8 L · 2 XL; 14 not estimated |
 
 Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks. No engineer-day figures were configured for this engagement.
 
@@ -29,9 +29,9 @@ Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks. No
 
 | Tool | Files | Critical | High | Medium | Low | Info | Effort to fix |
 |---|---:|---:|---:|---:|---:|---:|---|
-| `alpha` | 7 | 0 | 10 | 7 | 3 | 0 | 4 S · 4 M · 4 L · 1 XL; 7 not estimated |
-| `beta` | 7 | 0 | 10 | 7 | 3 | 0 | 4 S · 4 M · 4 L · 1 XL; 7 not estimated |
-| **Total** | 14 | 0 | 20 | 14 | 6 | 0 | 8 S · 8 M · 8 L · 2 XL; 14 not estimated |
+| `alpha` | 7 | 0 | 10 | 7 | 5 | 0 | 6 S · 4 M · 4 L · 1 XL; 7 not estimated |
+| `beta` | 7 | 0 | 10 | 7 | 5 | 0 | 6 S · 4 M · 4 L · 1 XL; 7 not estimated |
+| **Total** | 14 | 0 | 20 | 14 | 10 | 0 | 12 S · 8 M · 8 L · 2 XL; 14 not estimated |
 
 ## Candidate verdicts
 
@@ -42,7 +42,7 @@ The consultant's starting point, not a decision: fixed rules over the findings, 
 
 ## Highest-severity findings
 
-The 10 most severe of 40 findings across all tools.
+The 10 most severe of 44 findings across all tools.
 
 | # | Severity | Finding | Tool | Location | Effort |
 |---|---|---|---|---|---|
@@ -65,4 +65,4 @@ Each finding goes into one bucket by its severity and effort band alone.
 |---|---|---:|---|---|
 | Fix now | Critical findings, whatever the effort; high findings with effort S or M, or not estimated | 14 | `alpha` 7, `beta` 7 | 4 M; 10 not estimated |
 | Fix before scaling | High findings with effort L or XL; medium findings, whatever the effort | 20 | `alpha` 10, `beta` 10 | 2 S · 4 M · 8 L · 2 XL; 4 not estimated |
-| Accept | Low and info findings: accept the risk on record, or fix them when the code is next changed | 6 | `alpha` 3, `beta` 3 | 6 S |
+| Accept | Low and info findings: accept the risk on record, or fix them when the code is next changed | 10 | `alpha` 5, `beta` 5 | 10 S |
