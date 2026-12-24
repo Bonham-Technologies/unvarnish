@@ -514,7 +514,11 @@ def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
     a live repository. A git directory that is one (swapped in during the copy) is left alone.
     A config that is one becomes a file of the copy's own when it leads to a file in the copy,
     or anywhere with `follow` (`--repo`); otherwise it stays, for _recheck_copy to refuse. A
-    core.worktree in a file the config includes stays: git ignores one there."""
+    core.worktree in a file the config includes stays: git ignores one there.
+
+    A lock copied along with the config belongs to a git that is not working on the copy, so
+    it goes too: git would refuse to edit the file (UNVAR-251). When git still cannot, the
+    copy is refused, never kept with the setting in it."""
     if git_dir.is_symlink():
         return
     copy = git_dir.parent.resolve()
@@ -528,7 +532,17 @@ def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
             data = config.read_bytes()
             config.unlink()
             config.write_bytes(data)
-        unset_config(config.resolve(), "core.worktree")
+        config = config.resolve()
+        lock = config.with_name(f"{config.name}.lock")
+        if lock.is_symlink() or lock.is_file():
+            lock.unlink()
+        try:
+            unset_config(config, "core.worktree")
+        except GitError as exc:
+            held = f" ({lock.name} is in the way)" if os.path.lexists(lock) else ""
+            raise IngestError(f"git could not drop core.worktree from its copy's .git/{name}"
+                              f"{held}, so the copy might read the folder it came from: {exc}"
+                              ) from exc
 
 
 def _copy_local_repo(src: Path, display: str, dest: Path,

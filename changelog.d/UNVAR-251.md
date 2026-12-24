@@ -1,0 +1,1 @@
+- `add` no longer keeps the client's folder as the work tree of its copy when an interrupted git left a `config.lock` behind: the copied lock is removed, and when git still can't drop `core.worktree` from the copy the add stops with an error that says why. (UNVAR-251)
