@@ -178,7 +178,7 @@ def test_odd_digits_never_fail_a_load(raw):
     assert parse_cwe(raw) is None
     c = CandidateFinding.model_validate(_cand(cwe=raw))
     assert c.cwe in ([], ["CWE-79"])
-    ctx = SimpleNamespace(tool="t", options={})
+    ctx = SimpleNamespace(tool="t", options={}, source_root=Path("."))
     assert SastScanner()._finding(ctx, "rules.x", [_sast_item("a.py", 1, raw)], 25).cwe == got
 
 
@@ -275,7 +275,7 @@ def _sast_item(path: str, line: int, cwe: object) -> dict:
     (None, []), ("no id here", []),
 ])
 def test_sast_reads_the_rules_cwe(cwe, expected):
-    ctx = SimpleNamespace(tool="t", options={})
+    ctx = SimpleNamespace(tool="t", options={}, source_root=Path("."))
     f = SastScanner()._finding(ctx, "rules.x", [_sast_item("a.py", 1, cwe)], 25)
     assert f.cwe == expected
 

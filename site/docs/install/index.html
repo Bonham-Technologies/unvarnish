@@ -116,6 +116,7 @@ gives the folder the SELinux label a container needs on RHEL and Fedora
 <code>--files</code> for engagements that will run in Docker. Inside the container the user-level config
 is <code>/engagement/.unvarnish/config.yaml</code>, not the laptop's <code>~/.config/unvarnish</code>.</p>
 <p>The image bundles Python, the tree-sitter grammars, git, pandoc, Graphviz, weasyprint 70,
+gitleaks, osv-scanner, Opengrep (an unmodified release under LGPL-2.1, see <a href="https://github.com/Bonham-Technologies/unvarnish/blob/main/NOTICE">NOTICE</a>),
 endoflife.date's end-of-life dates and the CISA KEV and EPSS exploit data, fetched at build
 time (<code>--build-arg EOL_DATA=skip</code> or <code>--build-arg EXPLOIT_DATA=skip</code> builds without one; runs
 then report it as &quot;not checked&quot;). <code>docker run --rm unvarnish doctor</code> shows what an image holds.

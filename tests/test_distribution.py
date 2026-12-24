@@ -1,3 +1,5 @@
+import hashlib
+import os
 import re
 import subprocess
 import zipfile
@@ -78,6 +80,10 @@ def test_wheel_contains_export_assets(tmp_path: Path):
     assert any(n.endswith("model/prompts/extract_system.md") for n in names)
     # The model selftest's fixture ships in the wheel: nothing is downloaded (UNVAR-103).
     assert any(n.endswith("model/selftest_fixture/refunds.py.txt") for n in names)
+    # The bundled Opengrep rules ship in the wheel (UNVAR-254).
+    rules = {p.name for p in (ROOT / "src/unvarnish/scanners/sast_rules").glob("*.yaml")}
+    assert len(rules) == 6
+    assert {f"unvarnish/scanners/sast_rules/{name}" for name in rules} <= set(names)
 
 
 @pytest.mark.skipif(not (ROOT / "Dockerfile").exists(), reason="needs the repository checkout")
@@ -86,6 +92,101 @@ def test_dockerfile_bundles_the_scanners():
     assert "zricethezav/gitleaks:v" in text and "ghcr.io/google/osv-scanner:v" in text
     assert "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/opt/osv" in text
     assert "ARG OSV_ECOSYSTEMS" in text
+
+
+PINS = ROOT / "docker" / "opengrep.txt"
+needs_repo = pytest.mark.skipif(not PINS.exists(), reason="needs the repository checkout")
+
+
+def _opengrep_pins() -> dict[str, list[str]]:
+    """docker/opengrep.txt by its first word: `version`, then one line per architecture."""
+    lines = [ln.split() for ln in PINS.read_text(encoding="utf-8").splitlines()
+             if ln.strip() and not ln.startswith("#")]
+    return {first: rest for first, *rest in lines}
+
+
+@needs_repo
+def test_opengrep_is_pinned_by_version_and_hash_for_both_architectures():
+    pins = _opengrep_pins()
+    assert set(pins) == {"version", "amd64", "arm64"}
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pins["version"][0])
+    for arch, asset in (("amd64", "opengrep_linux_x86"), ("arm64", "opengrep_linux_aarch64")):
+        name, digest = pins[arch]
+        assert name == asset and re.fullmatch(r"[0-9a-f]{64}", digest)
+
+
+@needs_repo
+def test_the_image_ci_and_the_site_kit_install_the_pinned_opengrep():
+    docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "install-opengrep.sh /usr/local/bin/opengrep" in docker
+    assert "/usr/local/share/licenses/opengrep/LICENSE" in docker
+    assert 'sh docker/install-opengrep.sh "$RUNNER_TEMP/opengrep/opengrep"' in ci
+    assert "UNVARNISH_REQUIRE_OPENGREP=1" in ci
+    for text in (docker, ci):  # one place holds the version and hashes
+        assert _opengrep_pins()["version"][0] not in re.sub(r"(?m)^.*(?:uses|FROM).*$", "", text)
+    assert "^src/unvarnish/scanners/sast_rules/" in ci  # a rule change rebuilds the image
+    assert '"bundled sast rules"' in ci and "docker/opengrep.txt" in ci
+    assert "opengrep --version" in (ROOT / "scripts/site-kit.sh").read_text(encoding="utf-8")
+
+
+@needs_repo
+def test_the_licence_notice_names_the_pinned_opengrep():
+    version = _opengrep_pins()["version"][0]
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert notice.startswith("Unvarnish\n")
+    assert "LGPL-2.1" in notice and "unmodified" in notice
+    assert f"https://github.com/opengrep/opengrep/tree/v{version}" in notice
+    licence = (ROOT / "docker" / "opengrep-LICENSE").read_text(encoding="utf-8")
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in licence and "Version 2.1" in licence
+
+
+def _install_opengrep(tmp_path: Path, content: str, arch: str = "amd64",
+                      digest: str | None = None) -> tuple[subprocess.CompletedProcess, Path]:
+    """docker/install-opengrep.sh with a stand-in download that writes `content`."""
+    folder, tools = tmp_path / "docker", tmp_path / "tools"
+    folder.mkdir()
+    tools.mkdir()
+    script = (ROOT / "docker" / "install-opengrep.sh").read_text(encoding="utf-8")
+    (folder / "install-opengrep.sh").write_text(script, encoding="utf-8")
+    pins = PINS.read_text(encoding="utf-8")
+    if digest is not None:
+        pins = pins.replace(_opengrep_pins()["amd64"][1], digest)
+    (folder / "opengrep.txt").write_text(pins, encoding="utf-8")
+    (tmp_path / "content").write_text(content, encoding="utf-8")
+    for name, body in (("dpkg", f"echo {arch}"),
+                       ("python3", f'echo "$3" > {tmp_path}/url; cp {tmp_path}/content "$4"')):
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (tools / name).chmod(0o755)
+    dest = tmp_path / "bin" / "opengrep"
+    done = subprocess.run(["sh", str(folder / "install-opengrep.sh"), str(dest)],
+                          env={"PATH": f"{tools}:/usr/bin:/bin"}, capture_output=True, text=True)
+    return done, dest
+
+
+@needs_repo
+def test_the_installer_refuses_an_opengrep_that_does_not_match_its_pin(tmp_path: Path):
+    done, dest = _install_opengrep(tmp_path, "#!/bin/sh\necho tampered\n")
+    assert done.returncode != 0 and "tampered" not in done.stdout
+    assert list(dest.parent.iterdir()) == []
+
+
+@needs_repo
+def test_the_installer_installs_a_file_that_matches_its_pin(tmp_path: Path):
+    content = "#!/bin/sh\necho 9.9.9\n"
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    done, dest = _install_opengrep(tmp_path, content, digest=digest)
+    assert done.returncode == 0 and done.stdout.endswith("9.9.9\n"), done.stderr
+    assert os.access(dest, os.X_OK) and [p.name for p in dest.parent.iterdir()] == ["opengrep"]
+    version = _opengrep_pins()["version"][0]
+    assert (tmp_path / "url").read_text(encoding="utf-8").strip() == (
+        f"https://github.com/opengrep/opengrep/releases/download/v{version}/opengrep_linux_x86")
+
+
+@needs_repo
+def test_the_installer_refuses_an_architecture_without_a_pin(tmp_path: Path):
+    done, dest = _install_opengrep(tmp_path, "", arch="riscv64")
+    assert done.returncode != 0 and "riscv64" in done.stderr and not dest.exists()
 
 
 def _dockerfile_images() -> tuple[list[str], list[str], set[str]]:
@@ -181,6 +282,9 @@ def test_ci_builds_the_image_and_runs_it_on_a_fixture():
     assert "--network none" in script
     assert "--entrypoint gitleaks" in script and "--entrypoint osv-scanner" in script
     assert (ROOT / "tests/data/docker-smoke/app.py").is_file()
+    # The flaw the bundled rules must find is kept as .txt and renamed in the copy (UNVAR-254).
+    assert (ROOT / "tests/data/docker-smoke/owner.py.txt").is_file()
+    assert 'mv "$E/fixture/owner.py.txt" "$E/fixture/owner.py"' in script
     # It builds on every push to main, and on a pull request that touches the image's inputs.
     triggers = ci.get("on", ci.get(True))  # PyYAML reads a bare `on` key as true
     assert triggers["push"]["branches"] == ["main"] and "pull_request" in triggers

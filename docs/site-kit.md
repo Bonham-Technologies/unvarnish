@@ -5,7 +5,7 @@ same user docs that unvarnish.tech/docs/ is built from:
 
 | File | What it is |
 |---|---|
-| `unvarnish-<version>.tar.gz` | The container image, for Docker or Podman: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores |
+| `unvarnish-<version>.tar.gz` | The container image, for Docker or Podman: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, Opengrep, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores |
 | `engagement-onprem.yaml` | Model settings for the client's own model server |
 | `RUNBOOK.md` | This page |
 | `README.md` | Installing, using and configuring Unvarnish, its documents and exports |

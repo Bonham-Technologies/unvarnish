@@ -1,0 +1,437 @@
+# Unvarnish's own Opengrep rules for PHP (UNVAR-254), written from the PHP manual and the
+# documentation of Laravel, Symfony HttpFoundation and Guzzle.
+# Conventions, and why nothing here comes from another rule set: docs/decisions.md.
+rules:
+  - id: unvarnish.php.sql-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Request input becomes part of an SQL statement, so a caller can read or change any data
+      the database account can. Keep the statement text constant with placeholders and pass the
+      values separately: prepare(...) then execute([value]), or the bindings argument in Laravel
+    metadata:
+      title: SQL built from request input in PHP
+      category: security
+      cwe: CWE-89
+    options: &taint
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_indexes: true
+      taint_assume_safe_numbers: true
+    pattern-sources: &request
+      - patterns:
+          - pattern-either:
+              - pattern: $_GET
+              - pattern: $_POST
+              - pattern: $_REQUEST
+              - pattern: $_COOKIE
+              - pattern: $_FILES
+              - pattern: $_SERVER["HTTP_USER_AGENT"]
+              - pattern: $_SERVER["HTTP_REFERER"]
+              - pattern: $_SERVER["HTTP_X_FORWARDED_FOR"]
+              - pattern: $_SERVER["QUERY_STRING"]
+              - pattern: $_SERVER["REQUEST_URI"]
+              - pattern: $_SERVER["PATH_INFO"]
+              - pattern: file_get_contents("php://input")
+              - pattern: filter_input(...)
+      # Laravel and Symfony request objects.
+      - patterns:
+          - pattern: $REQ->$READ(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(?:\$(?:this->)?request|request\(\))$
+          - metavariable-regex:
+              metavariable: $READ
+              regex: ^(?:input|get|post|query|all|only|json|cookie|header|route|string|file|getContent|validated|toArray)$
+      - patterns:
+          - pattern: $REQ->$BAG->$READ(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^\$(?:this->)?request$
+          - metavariable-regex:
+              metavariable: $BAG
+              regex: ^(?:query|request|cookies|headers|attributes|files)$
+      # Laravel's shorthand for input(): $request->name.
+      - patterns:
+          - pattern: $REQ->$FIELD
+          - pattern-not-inside: $REQ->$FIELD(...)
+          - pattern-not-inside: $REQ->$FIELD->$ANY
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^\$request$
+      - patterns:
+          - pattern: request($KEY, ...)
+      - pattern: Request::input(...)
+      - pattern: Request::get(...)
+    pattern-sanitizers:
+      # A number cannot carry a payload.
+      - &number
+        pattern-either:
+          - pattern: (int) $VALUE
+          - pattern: (float) $VALUE
+          - pattern: (bool) $VALUE
+          - pattern: intval(...)
+          - pattern: floatval(...)
+          - pattern: count(...)
+          - patterns:
+              - pattern: $BAG->$GET(...)
+              - metavariable-regex:
+                  metavariable: $GET
+                  regex: ^(?:getInt|getBoolean|integer|float|boolean)$
+          # Nor can a digest in hex.
+          - pattern: md5($VALUE)
+          - pattern: sha1($VALUE)
+          - pattern: hash($ALGORITHM, $VALUE)
+      # A value checked against a fixed set of allowed ones.
+      - &allow-list
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (in_array($VALUE, $ALLOWED, ...)) { ... }
+              - pattern-inside: |
+                  if (<... !in_array($VALUE, $ALLOWED, ...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !in_array($VALUE, $ALLOWED, ...) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !in_array($VALUE, $ALLOWED, ...) ...>) { ... exit(...); }
+                  ...
+              - pattern-inside: |
+                  if (<... !in_array($VALUE, $ALLOWED, ...) ...>) { ... abort(...); }
+                  ...
+          - pattern: $VALUE
+      - pattern: mysqli_real_escape_string(...)
+      - pattern: pg_escape_literal(...)
+      - pattern: pg_escape_identifier(...)
+      - pattern: $DB->real_escape_string(...)
+      - pattern: $DB->quote(...)
+      # WordPress binds the values; a statement tainted before prepare is still a sink.
+      - pattern: $wpdb->prepare(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: mysqli_query($LINK, $SQL, ...)
+              - pattern: mysqli_multi_query($LINK, $SQL)
+              - pattern: mysqli_prepare($LINK, $SQL)
+              - pattern: pg_query($LINK, $SQL)
+              - pattern: pg_query($SQL)
+              - pattern: sqlsrv_query($LINK, $SQL, ...)
+              - patterns:
+                  - pattern: $DB->$RUN($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:query|exec|prepare|multi_query|executeQuery|executeStatement|whereRaw|orWhereRaw|selectRaw|havingRaw|orderByRaw|groupByRaw|createQuery|get_results|get_row|get_var|get_col)$
+                  - metavariable-regex:
+                      metavariable: $DB
+                      regex: ^(?!\$(?:this->)?request\b|request\()
+              - patterns:
+                  - pattern: DB::$RUN($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:select|selectOne|insert|update|delete|statement|unprepared|raw)$
+              - pattern: $MODEL::whereRaw($SQL, ...)
+              - pattern: $MODEL::selectRaw($SQL, ...)
+          - focus-metavariable: $SQL
+
+  - id: unvarnish.php.command-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Request input reaches a shell command, so a caller can run programs on the server. Give
+      proc_open (or Symfony Process) a list of arguments, which uses no shell, or quote each
+      value with escapeshellarg
+    metadata:
+      title: Shell command built from request input in PHP
+      category: security
+      cwe: CWE-78
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      - pattern: escapeshellarg(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec($CMD, ...)
+              - pattern: shell_exec($CMD)
+              - pattern: system($CMD, ...)
+              - pattern: passthru($CMD, ...)
+              - pattern: popen($CMD, ...)
+              - patterns:
+                  - pattern: proc_open($CMD, ...)
+                  - pattern-not: proc_open([...], ...)
+              - pattern: Process::fromShellCommandline($CMD, ...)
+          - focus-metavariable: $CMD
+      - pattern: "`...`"
+
+  - id: unvarnish.php.code-injection
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Request input is run as PHP, so a caller can run code on the server. Parse the value
+      instead (json_decode for data), or look the operation up in a fixed table
+    metadata:
+      title: Request input run as code in PHP
+      category: security
+      cwe: CWE-94
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: eval($CODE)
+              - pattern: create_function($ARGS, $CODE)
+              - pattern: assert($CODE, ...)
+          - focus-metavariable: $CODE
+
+  - id: unvarnish.php.unsafe-deserialization
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Request input is passed to unserialize, which can build any class the application loads,
+      so a caller can run code on the server. Use json_decode, or pass
+      ['allowed_classes' => false]
+    metadata:
+      title: Request input deserialised unsafely in PHP
+      category: security
+      cwe: CWE-502
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern: unserialize($DATA, ...)
+          - pattern-not: "unserialize($DATA, [..., 'allowed_classes' => false, ...])"
+          - focus-metavariable: $DATA
+
+  - id: unvarnish.php.path-traversal
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Request input chooses the file that is opened or included, so "../" in it can reach any
+      file the process can. Keep only the last part of the name (basename), or take realpath
+      and check that it still starts with the intended folder
+    metadata:
+      title: File path taken from request input in PHP
+      category: security
+      cwe: CWE-22
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      - pattern: basename(...)
+      # Where PHP or Laravel itself saved the upload; the client's name is not in it.
+      - pattern: $_FILES[$FIELD]['tmp_name']
+      - patterns:
+          - pattern: $UPLOAD->$SAVED(...)
+          - metavariable-regex:
+              metavariable: $SAVED
+              regex: ^(?:store|getRealPath|getPathname|hashName)$
+      # A fixed host is a request to that host, not a path.
+      - patterns:
+          - pattern: $FILE
+          - metavariable-regex:
+              metavariable: $FILE
+              regex: ^["']https?://[^/$"'\s]{1,200}/
+      # A path checked to be inside a folder before it is used.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (str_starts_with($FILE, $FOLDER)) { ... }
+              - pattern-inside: |
+                  if (<... !str_starts_with($FILE, $FOLDER) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !str_starts_with($FILE, $FOLDER) ...>) { ... exit(...); }
+                  ...
+              - pattern-inside: |
+                  if (<... !str_starts_with($FILE, $FOLDER) ...>) { ... abort(...); }
+                  ...
+              - pattern-inside: |
+                  if (<... !str_starts_with($FILE, $FOLDER) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... strpos($FILE, $FOLDER) !== 0 ...>) { ... exit(...); }
+                  ...
+              - pattern-inside: |
+                  if (<... strpos($FILE, $FOLDER) !== 0 ...>) { ... return ...; }
+                  ...
+          - pattern: $FILE
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fopen($FILE, ...)
+              - pattern: file_get_contents($FILE, ...)
+              - pattern: file_put_contents($FILE, ...)
+              - pattern: readfile($FILE, ...)
+              - pattern: file($FILE, ...)
+              - pattern: unlink($FILE, ...)
+              - pattern: move_uploaded_file($TEMP, $FILE)
+              - pattern: include $FILE
+              - pattern: include_once $FILE
+              - pattern: require $FILE
+              - pattern: require_once $FILE
+              - pattern: response()->download($FILE, ...)
+              - pattern: response()->file($FILE, ...)
+              - pattern: new BinaryFileResponse($FILE, ...)
+          - focus-metavariable: $FILE
+
+  - id: unvarnish.php.ssrf
+    mode: taint
+    languages: [php]
+    severity: ERROR
+    message: >-
+      Request input chooses the address the server connects to, so a caller can reach internal
+      services and cloud metadata through it. Take the host from configuration, or compare
+      parse_url($url, PHP_URL_HOST) with a list of allowed hosts before the request
+    metadata:
+      title: Server-side request to a URL from request input in PHP
+      category: security
+      cwe: CWE-918
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      # The host is fixed: the text starts with a literal scheme, host and "/".
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^["']https?://[^/${"'\s]{1,200}/
+      # The host comes from a constant or a setting: $baseUrl . "/users/" . $name.
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?:"\{?)?(?:\$(?:this->)?\w{0,40}(?:[Bb]ase_?[Uu]rl|[Aa]pi_?[Uu]rl)|[A-Z][A-Z0-9_]{2,60}|config\([^()]{1,80}\)|env\([^()]{1,80}\))(?:\}?/|\s{0,4}\.)
+      # The parsed host is compared with an allow-list.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... !in_array(parse_url($URL, PHP_URL_HOST), $ALLOWED, ...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !in_array(parse_url($URL, PHP_URL_HOST), $ALLOWED, ...) ...>) { ... exit(...); }
+                  ...
+              - pattern-inside: |
+                  if (<... !in_array(parse_url($URL, PHP_URL_HOST), $ALLOWED, ...) ...>) { ... abort(...); }
+                  ...
+              - pattern-inside: |
+                  if (<... !in_array(parse_url($URL, PHP_URL_HOST), $ALLOWED, ...) ...>) { ... throw ...; }
+                  ...
+          - pattern: $URL
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: curl_init($URL)
+              - pattern: curl_setopt($CURL, CURLOPT_URL, $URL)
+              - pattern: fsockopen($URL, ...)
+              - patterns:
+                  - pattern: Http::$VERB($URL, ...)
+                  - metavariable-regex: &verb
+                      metavariable: $VERB
+                      regex: ^(?:get|post|put|patch|delete|head)$
+              - patterns:
+                  - pattern: $CLIENT->$VERB($URL, ...)
+                  - metavariable-regex: *verb
+                  - metavariable-regex: &http-client
+                      metavariable: $CLIENT
+                      regex: ^(?:\$(?:this->)?\w{0,40}(?:client|guzzle|http|Client|Http)|\(?new (?:\\?GuzzleHttp\\)?Client\([^()]{0,80}\)\)?)$
+              - patterns:
+                  - pattern: $CLIENT->request($METHOD, $URL, ...)
+                  - metavariable-regex: *http-client
+          - focus-metavariable: $URL
+
+  - id: unvarnish.php.tls-verification-off
+    languages: [php]
+    severity: WARNING
+    message: >-
+      The TLS certificate of the server is not checked, so anyone on the network path can read
+      and change the traffic. Remove the setting; for an internal certificate authority pass its
+      certificate file (CURLOPT_CAINFO, or Guzzle's verify option set to the path)
+    metadata:
+      title: TLS certificate check switched off in PHP
+      category: security
+      cwe: CWE-295
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: curl_setopt($CURL, $OPTION, false)
+              - pattern: curl_setopt($CURL, $OPTION, 0)
+              - patterns:
+                  - pattern-inside: curl_setopt_array($CURL, [...])
+                  - pattern-either:
+                      - pattern: "[..., $OPTION => false, ...]"
+                      - pattern: "[..., $OPTION => 0, ...]"
+          - metavariable-regex:
+              metavariable: $OPTION
+              regex: ^CURLOPT_SSL_VERIFY(?:PEER|HOST)$
+      - pattern: "['verify_peer' => false, ...]"
+      - pattern: "[..., 'verify_peer' => false, ...]"
+      - patterns:
+          - pattern-either:
+              - pattern-inside: new Client([...])
+              - pattern-inside: $CLIENT->$SEND($URL, [...])
+              - pattern-inside: $CLIENT->request($METHOD, $URL, [...])
+              - pattern-inside: Http::withOptions([...])
+          - pattern: "[..., 'verify' => false, ...]"
+      - pattern: Http::withoutVerifying()
+      - pattern: $CLIENT->withoutVerifying()
+
+  - id: unvarnish.php.weak-password-hash
+    mode: taint
+    languages: [php]
+    severity: WARNING
+    message: >-
+      A password is hashed with MD5 or SHA-1, which modern hardware tries by the billion each
+      second, so a leaked table gives the passwords away. Use password_hash to store it and
+      password_verify to check it
+    metadata:
+      title: Password hashed with MD5 or SHA-1 in PHP
+      category: security
+      cwe: CWE-916
+    options:
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - patterns:
+          - pattern: $NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^\$(?:\w{1,40}->){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+      - patterns:
+          - pattern: $FORM[$KEY]
+          - metavariable-regex: &password-key
+              metavariable: $KEY
+              regex: (?i)^["'](?:\w{0,40}[_-])?(?:password|passwd|passphrase|pwd)["']$
+      - patterns:
+          - pattern: $REQ->input($KEY)
+          - metavariable-regex: *password-key
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: md5($DATA, ...)
+              - pattern: sha1($DATA, ...)
+              - patterns:
+                  - pattern: hash($ALGORITHM, $DATA, ...)
+                  - metavariable-regex:
+                      metavariable: $ALGORITHM
+                      regex: (?i)^["'](?:md5|sha1)["']$
+          - focus-metavariable: $DATA

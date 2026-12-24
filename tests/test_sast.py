@@ -1,4 +1,5 @@
-"""The optional Opengrep `sast` scanner (UNVAR-89)."""
+"""The Opengrep `sast` scanner (UNVAR-89) with a stand-in binary. The bundled rules, on by
+default, are in tests/test_sast_rules.py; here they are off unless a test turns them on."""
 
 from __future__ import annotations
 
@@ -16,10 +17,18 @@ from typer.testing import CliRunner
 from tests.conftest import LEAKED_DB_URL
 from unvarnish.analysis.delta import group_of, match_findings
 from unvarnish.cli import app
+from unvarnish.scanners import opengrep
 from unvarnish.scanners.opengrep import opengrep_command, run_opengrep
 from unvarnish.schemas.scan import ScannerFindings
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def opengrep_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(opengrep.DISABLE_ENV, raising=False)  # set for every other test
+    opengrep._version_of.cache_clear()
+
 
 APP_PY = (
     "from flask import request\n"
@@ -68,16 +77,21 @@ CANNED = {
 }
 
 
-def fake_opengrep(tmp_path: Path, output: dict | None = None, code: int = 0) -> Path:
+def fake_opengrep(tmp_path: Path, output: dict | None = None, code: int = 0,
+                  version: str = "2.2.0", bundled: dict | None = None) -> Path:
     """An `opengrep` on PATH that logs its argv, working directory and environment and prints
-    canned Opengrep JSON with the scan root (its last argument) in place of __ROOT__."""
+    canned Opengrep JSON with the scan root (its last argument) in place of __ROOT__. It
+    answers `--version` without logging it, and prints `bundled` for the bundled rules."""
     bindir = tmp_path / "ogbin"
     bindir.mkdir(exist_ok=True)
     (tmp_path / "og-output.json").write_text(json.dumps(output or CANNED), encoding="utf-8")
+    (tmp_path / "og-bundled.json").write_text(json.dumps(bundled or {"results": []}),
+                                              encoding="utf-8")
     script = bindir / "opengrep"
     script.write_text(
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
+        f"if sys.argv[1:] == ['--version']:\n    print({version!r})\n    sys.exit()\n"
         f"log = {str(tmp_path / 'og-calls.jsonl')!r}\n"
         "with open(log, 'a', encoding='utf-8') as fh:\n"
         "    fh.write(json.dumps({'argv': sys.argv[1:], 'cwd': os.getcwd(),\n"
@@ -85,7 +99,10 @@ def fake_opengrep(tmp_path: Path, output: dict | None = None, code: int = 0) -> 
         "                         'env': sorted(k for k in os.environ\n"
         "                                       if k.startswith(('SEMGREP', 'OPENGREP')))})\n"
         "             + '\\n')\n"
-        f"text = open({str(tmp_path / 'og-output.json')!r}, encoding='utf-8').read()\n"
+        f"output = {str(tmp_path / 'og-output.json')!r}\n"
+        f"if {opengrep.BUNDLED_CONFIG!r} in sys.argv:\n"
+        f"    output = {str(tmp_path / 'og-bundled.json')!r}\n"
+        "text = open(output, encoding='utf-8').read()\n"
         "root = sys.argv[-1].rstrip('/')\n"
         "sys.stdout.write(text.replace('__ROOT__', root))\n"
         f"sys.exit({code})\n", encoding="utf-8")
@@ -124,7 +141,7 @@ def _engagement(tmp_path: Path, sast: dict | None) -> Path:
     if sast is not None:
         cfg_file = eng / "engagement.yaml"
         cfg = yaml.safe_load(cfg_file.read_text(encoding="utf-8"))
-        cfg.setdefault("scanners", {})["sast"] = sast
+        cfg.setdefault("scanners", {})["sast"] = {"bundled": False, **sast}
         cfg_file.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     return eng
 
@@ -185,12 +202,12 @@ def _findings_doc(eng: Path) -> str:
     return (eng / "tools" / "vuln" / "docs" / "findings.md").read_text(encoding="utf-8")
 
 
-def test_without_rules_the_run_succeeds_and_says_not_checked(tmp_path, monkeypatch):
-    eng = _engagement(tmp_path, None)
+def test_with_no_rule_set_the_run_succeeds_and_says_not_checked(tmp_path, monkeypatch):
+    eng = _engagement(tmp_path, {})
     monkeypatch.setenv("PATH", f"{fake_opengrep(tmp_path)}{os.pathsep}{os.environ['PATH']}")
     doc = _findings_doc(eng)
     not_analysed = doc.split("## Not analysed", 1)[1]
-    assert "sast: not checked (no rules directory configured" in not_analysed
+    assert "sast: not checked (the bundled rules are off and no rules directory" in not_analysed
     assert "scanners.sast.rules" in not_analysed
     assert _calls(tmp_path) == []  # never run without rules
 
@@ -225,10 +242,10 @@ def test_failed_or_garbled_opengrep_is_a_note(tmp_path, monkeypatch):
     rules = _rules(tmp_path)
     bad = subprocess.CompletedProcess([], 2, b'{"results": [], "errors": [{"message": "bad '
                                              b'rule"}]}', b"")
-    _, _, note = run_opengrep(tmp_path, rules, which=lambda t: t, run=lambda *a, **k: bad)
+    note = run_opengrep(tmp_path, rules, which=lambda t: t, run=lambda *a, **k: bad).note
     assert note == "opengrep failed: bad rule"
     garbled = subprocess.CompletedProcess([], 0, b"not json", b"")
-    _, _, note = run_opengrep(tmp_path, rules, which=lambda t: t, run=lambda *a, **k: garbled)
+    note = run_opengrep(tmp_path, rules, which=lambda t: t, run=lambda *a, **k: garbled).note
     assert note and note.startswith("opengrep output unreadable")
 
 
@@ -240,7 +257,7 @@ def test_command_uses_only_the_local_rules_and_stays_offline(tmp_path):
     assert cmd[:2] == ["opengrep", "scan"] and cmd[-1] == str(tmp_path / "src")
     assert cmd.count("--config") == 1 and cmd[cmd.index("--config") + 1] == str(rules)
     assert "--disable-version-check" in cmd and "--json" in cmd
-    joined = " ".join(cmd)
+    joined = " ".join(a for a in cmd if not a.startswith("--exclude="))
     for registry in ("auto", "p/", "r/", "s/", "://", "git+", "--metrics", "--pro"):
         assert registry not in joined.replace(str(tmp_path), "")
 
@@ -252,10 +269,10 @@ def test_registry_and_url_rules_are_rejected(tmp_path, monkeypatch, value):
     monkeypatch.chdir(tmp_path)  # a local folder named like the value must not count either
     Path(value.split(":", 1)[0]).mkdir(parents=True, exist_ok=True)
     calls = []
-    findings, _, note = run_opengrep(tmp_path, value, which=lambda t: t,
-                                  run=lambda *a, **k: calls.append(a))
-    assert findings == [] and calls == []
-    assert note and "not a local rules directory" in note
+    out = run_opengrep(tmp_path, value, which=lambda t: t,
+                       run=lambda *a, **k: calls.append(a))
+    assert out.results == [] and calls == []
+    assert out.note and "not a local rules directory" in out.note
 
 
 def test_opengrep_runs_in_its_own_empty_directory_without_rule_variables(tmp_path,
@@ -272,7 +289,7 @@ def test_opengrep_runs_in_its_own_empty_directory_without_rule_variables(tmp_pat
     (call,) = _calls(tmp_path)
     assert Path(call["cwd"]).resolve() != here.resolve() and call["cwd_files"] == []
     assert not Path(call["cwd"]).exists()
-    assert call["env"] == []
+    assert call["env"] == ["SEMGREP_LOG_FILE"]  # our own: in the run's folder
 
 
 # --- criterion 4: ignore files and nosem comments are suppressions --------------------------
@@ -292,6 +309,7 @@ def test_ignore_files_and_nosem_comments_are_reported_and_disregarded(tmp_path, 
 
 def test_suppressions_are_reported_even_when_opengrep_did_not_run(tmp_path, monkeypatch):
     eng = _engagement(tmp_path, None)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # no opengrep here
     scan = _scan(eng)
     assert [f.title for f in _sast(scan)] == ["Opengrep suppressions in the source"]
 
@@ -339,7 +357,7 @@ def test_scanners_list_shows_sast_and_its_options():
     r = runner.invoke(app, ["scanners", "list"], env={"COLUMNS": "400"})
     assert r.exit_code == 0, r.output
     line = next(line for line in r.output.splitlines() if " sast " in line)
-    assert "rules=" in line and "max_evidence=25" in line
+    assert "bundled=True" in line and "rules=" in line and "max_evidence=25" in line
 
 
 # --- review fixes ----------------------------------------------------------------------------
@@ -360,9 +378,8 @@ def test_malformed_errors_never_raise(tmp_path, errors):
     rules = _rules(tmp_path)
     out = json.dumps({"results": [], "errors": errors}).encode()
     proc = subprocess.CompletedProcess([], 1, out, b"")
-    results, errs, note = run_opengrep(tmp_path, rules, which=lambda t: t,
-                                       run=lambda *a, **k: proc)
-    assert results == [] and note is None and isinstance(errs, list)
+    out = run_opengrep(tmp_path, rules, which=lambda t: t, run=lambda *a, **k: proc)
+    assert out.results == [] and out.note is None and isinstance(out.errors, list)
 
 
 def test_unreadable_rule_file_does_not_break_the_inputs_hash(tmp_path, monkeypatch):

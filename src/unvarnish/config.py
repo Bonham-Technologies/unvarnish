@@ -59,8 +59,9 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     "end_of_life": {"warn_months": 6, "max_data_age_days": 90},
     # Also the agent setup files: settings, skills, MCP, Cursor and Codex (UNVAR-230).
     "hidden_text": {"long_run": 32, "max_evidence": 25, "include_tests": False},
-    # Opengrep with a local rules directory only (UNVAR-89); empty: not checked.
-    "sast": {"rules": "", "max_evidence": 25},
+    # Opengrep with the bundled rule pack (UNVAR-254), and a local rules directory beside it
+    # when one is set (UNVAR-89).
+    "sast": {"bundled": True, "rules": "", "max_evidence": 25},
     "ai_usage": {"max_evidence": 25, "include_tests": False},
     # Compose, Dockerfile, Kubernetes and Terraform rules, offline (UNVAR-98); GitHub
     # Actions workflows and .gitlab-ci.yml (UNVAR-137).

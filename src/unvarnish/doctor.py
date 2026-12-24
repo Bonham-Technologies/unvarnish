@@ -28,8 +28,10 @@ from unvarnish.model.base import display_url
 from unvarnish.scanners import gitleaks, opengrep
 from unvarnish.scanners.dependencies import DEFAULT_EXPLOIT_DATA_AGE_DAYS
 from unvarnish.scanners.end_of_life import max_data_age_days
+from unvarnish.scanners.sast import bundled_on
 from unvarnish.schemas.doctor import USABLE, BackendCheck, DoctorCheck, Status
 from unvarnish.util.env import env_flag
+from unvarnish.util.plural import plural
 
 VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 # gitleaks' git calls rely on GIT_CONFIG_COUNT, which git before 2.31 ignores (gitcmd).
@@ -175,24 +177,43 @@ def _weasyprint() -> DoctorCheck:
     return check
 
 
-def _sast(value: object, base: Path | None) -> list[DoctorCheck]:
-    """Opengrep and the folder `scanners.sast.rules` names, resolved and counted as the sast
-    scanner does. Nothing without `scanners.sast.rules`: the default config, and the image CI
-    checks, show only rows that are present (UNVAR-145)."""
-    rules, note = opengrep.resolve_rules(value, base)
-    if note == opengrep.NO_RULES:
+def _sast(options: dict, base: Path | None) -> list[DoctorCheck]:
+    """Opengrep, the rules bundled with Unvarnish (UNVAR-254) and the folder
+    `scanners.sast.rules` names, resolved and counted as the sast scanner does. Opengrep is
+    needed only when that folder is set (UNVAR-145): without it a run still succeeds and says
+    "not checked". Nothing when neither rule set is in force."""
+    bundled = bundled_on(options)
+    rules, note = opengrep.resolve_rules(options.get("rules"), base)
+    configured = note != opengrep.NO_RULES
+    if not bundled and not configured:
         return []
-    tool = _tool("opengrep", "opengrep", needed=True, needed_for="sast scanner",
-                 install=INSTALL["opengrep"],
-                 version=lambda: tool_version(["opengrep", "--version"]))
+    disabled = env_flag(opengrep.DISABLE_ENV)
+    found = opengrep.opengrep_version()
+    tool = _tool("opengrep", "opengrep", needed=configured and not disabled,
+                 needed_for=(f"nothing: disabled by {opengrep.DISABLE_ENV}" if disabled else
+                             "sast scanner" if configured else "sast scanner (optional)"),
+                 install=INSTALL["opengrep"], version=lambda: found)
+    if tool.status == "present" and not opengrep.has_interfile(found):
+        tool.note = (f"{found or 'an unknown version'} is not "
+                     f"{_dotted(opengrep.MIN_INTERFILE)} or later, so input is not tracked "
+                     "across files")
+    checks = [tool]
+    if bundled:
+        count = len(opengrep.bundled_rules())
+        checks.append(_check(
+            name="bundled sast rules", kind="data", status="present" if count else "absent",
+            detail=f"in {opengrep.BUNDLED_RULES}", note=plural(count, "rule"), needed=True,
+            needed_for="sast scanner", refresh="part of Unvarnish: install it again"))
+    if not configured:
+        return checks
     fields = {"name": "sast rules", "kind": "data", "needed": True,
               "needed_for": "sast scanner (scanners.sast.rules)"}
     if rules is not None:
         count = len(opengrep.rule_files(rules))
         # The table prints a present row's note, not its detail, so the count goes there.
-        return [tool, _check(status="present", detail=f"in {rules}",
-                             note=f"{count} rule {'file' if count == 1 else 'files'}",
-                             refresh=f"add or update {RULE_FILES} in {rules}", **fields)]
+        return [*checks, _check(status="present", detail=f"in {rules}",
+                                note=plural(count, "rule file"),
+                                refresh=f"add or update {RULE_FILES} in {rules}", **fields)]
     note = note or ""
     if note.startswith(opengrep.RULES_NOT_FOUND):
         status: Status = "absent"
@@ -203,7 +224,7 @@ def _sast(value: object, base: Path | None) -> list[DoctorCheck]:
     else:  # a registry name or URL, or a value that is not a usable path
         status = "unreadable"
         refresh = f"set scanners.sast.rules to a local folder of {RULE_FILES}"
-    return [tool, _check(status=status, detail=note, refresh=refresh, **fields)]
+    return [*checks, _check(status=status, detail=note, refresh=refresh, **fields)]
 
 
 def run_checks(config: EngagementConfig, *, today: date | None = None,
@@ -254,7 +275,7 @@ def run_checks(config: EngagementConfig, *, today: date | None = None,
                           f"nothing: disabled by {advisories.DISABLE_ENV}"),
               install=install_hint("osv-scanner"),
               version=lambda: tool_version(["osv-scanner", "--version"])),
-        *_sast(config.scanners.get("sast", {}).get("rules"), engagement_root),
+        *_sast(config.scanners.get("sast") or {}, engagement_root),
     ]
 
 

@@ -1,0 +1,334 @@
+# Unvarnish's own Opengrep rules for Go (UNVAR-254), written from the documentation of the
+# standard library, gin, echo, chi, gorilla/mux and gorm. Go has no eval and its decoders
+# (encoding/gob, encoding/json) build only the type they are given, so there is no
+# code-injection or unsafe-deserialization rule: docs/decisions.md.
+rules:
+  - id: unvarnish.go.sql-injection
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Request input becomes part of an SQL statement, so a caller can read or change any data
+      the database account can. Keep the statement text constant and pass the values
+      separately: db.Query("... WHERE name = ?", name)
+    metadata:
+      title: SQL built from request input in Go
+      category: security
+      cwe: CWE-89
+    options: &taint
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_indexes: true
+      taint_assume_safe_numbers: true
+    pattern-sources: &request
+      # net/http.
+      - patterns:
+          - pattern-either:
+              - pattern: "($REQ : *http.Request).$PART"
+              - pattern: "($REQ : http.Request).$PART"
+          - metavariable-regex:
+              metavariable: $PART
+              regex: ^(?:URL|Body|Form|PostForm|MultipartForm|Header|RequestURI|FormValue|PostFormValue|FormFile|PathValue|Cookie|Cookies|UserAgent|Referer)$
+      - pattern: mux.Vars(...)
+      - pattern: chi.URLParam(...)
+      # gin, echo and fiber: the context.
+      - patterns:
+          - pattern-either:
+              - pattern: "($CTX : *gin.Context).$READ(...)"
+              - pattern: "($CTX : echo.Context).$READ(...)"
+              - pattern: "($CTX : *fiber.Ctx).$READ(...)"
+          - metavariable-regex:
+              metavariable: $READ
+              regex: ^(?:Query|DefaultQuery|GetQuery|QueryArray|QueryMap|Param|Params|PostForm|DefaultPostForm|GetPostForm|GetHeader|GetRawData|Cookie|QueryParam|QueryParams|FormValue|FormFile|Body|Get|Cookies)$
+      # A struct filled from the request.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: "($CTX : *gin.Context).$BIND(&$INPUT)"
+              - pattern: "($CTX : echo.Context).$BIND(&$INPUT)"
+              - pattern: "($CTX : *fiber.Ctx).$BIND(&$INPUT)"
+          - metavariable-regex:
+              metavariable: $BIND
+              regex: ^(?:Bind|ShouldBind|BindJSON|ShouldBindJSON|BindQuery|ShouldBindQuery|BindUri|ShouldBindUri|BodyParser|QueryParser)$
+          - focus-metavariable: $INPUT
+      - by-side-effect: true
+        patterns:
+          - pattern: json.NewDecoder($REQ.Body).Decode(&$INPUT)
+          - focus-metavariable: $INPUT
+    pattern-sanitizers:
+      # A number cannot carry a payload.
+      - &number
+        patterns:
+          - pattern: strconv.$PARSE(...)
+          - metavariable-regex:
+              metavariable: $PARSE
+              regex: ^(?:Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)$
+      - &uuid
+        pattern: uuid.Parse(...)
+      # A value checked against a fixed set of allowed ones.
+      - &allow-list
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if slices.Contains($ALLOWED, $VALUE) { ... }
+              - pattern-inside: |
+                  if <... !slices.Contains($ALLOWED, $VALUE) ...> { ...; return ... }
+                  ...
+              - pattern-inside: |
+                  if <... !$ALLOWED[$VALUE] ...> { ...; return ... }
+                  ...
+              - pattern-inside: |
+                  if $ALLOWED[$VALUE] { ... }
+          - pattern: $VALUE
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $DB.$RUN($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:Query|QueryRow|Exec|Prepare|Queryx|QueryRowx|MustExec|Raw)$
+              - patterns:
+                  - pattern: $DB.$RUN($CONTEXT, $SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:QueryContext|QueryRowContext|ExecContext|PrepareContext|QueryxContext)$
+              # pgx takes a context first.
+              - patterns:
+                  - pattern: $DB.$RUN($CONTEXT, $SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $CONTEXT
+                      regex: ^(?:ctx|context\.\w{1,20}\(\)|\w{1,20}\.Context\(\))$
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:Query|QueryRow|Exec)$
+              # sqlx: the destination comes first.
+              - patterns:
+                  - pattern: $DB.$RUN(&$DEST, $SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:Get|Select)$
+              - pattern: "($DB : *gorm.DB).Where($SQL, ...)"
+              - pattern: "($DB : *gorm.DB).Order($SQL)"
+          - pattern-not: "($CTX : *gin.Context).$RUN(...)"
+          - focus-metavariable: $SQL
+
+  - id: unvarnish.go.command-injection
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Request input reaches a shell command or chooses the program to run, so a caller can run
+      programs on the server. Name a fixed program and pass each value as an argument of its
+      own: exec.Command("convert", name)
+    metadata:
+      title: Shell command built from request input in Go
+      category: security
+      cwe: CWE-78
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *uuid
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec.Command($CMD, ...)
+              - pattern: exec.CommandContext($CONTEXT, $CMD, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: exec.Command($SHELL, $FLAG, $CMD, ...)
+                      - pattern: exec.CommandContext($CONTEXT, $SHELL, $FLAG, $CMD, ...)
+                  - metavariable-regex:
+                      metavariable: $SHELL
+                      regex: ^["`](?:/usr)?(?:/bin/)?(?:sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh)["`]$
+                  - metavariable-regex:
+                      metavariable: $FLAG
+                      regex: ^["`](?:-c|-lc|/c|/C|-Command)["`]$
+          - focus-metavariable: $CMD
+
+  - id: unvarnish.go.path-traversal
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Request input chooses the file that is opened, so "../" in it can reach any file the
+      process can; filepath.Join does not stop that. Keep only the last part of the name
+      (filepath.Base), or open the file through os.OpenRoot, which refuses to leave its folder
+    metadata:
+      title: File path taken from request input in Go
+      category: security
+      cwe: CWE-22
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *uuid
+      - *allow-list
+      - pattern: filepath.Base(...)
+      - pattern: path.Base(...)
+      # A path checked to be inside a folder before it is used.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if <... !filepath.IsLocal($FILE) ...> { ...; return ... }
+                  ...
+              - pattern-inside: |
+                  if <... !strings.HasPrefix($FILE, $FOLDER) ...> { ...; return ... }
+                  ...
+              - pattern-inside: |
+                  if filepath.IsLocal($FILE) { ... }
+              - pattern-inside: |
+                  if strings.HasPrefix($FILE, $FOLDER) { ... }
+          - pattern: $FILE
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: os.$CALL($FILE, ...)
+                  - metavariable-regex:
+                      metavariable: $CALL
+                      regex: ^(?:Open|OpenFile|ReadFile|WriteFile|Create|Remove|RemoveAll|ReadDir)$
+              - pattern: ioutil.ReadFile($FILE)
+              - pattern: ioutil.WriteFile($FILE, ...)
+              - pattern: http.ServeFile($WRITER, $REQ, $FILE)
+              - pattern: "($CTX : *gin.Context).File($FILE)"
+              - pattern: "($CTX : echo.Context).File($FILE)"
+          - focus-metavariable: $FILE
+
+  - id: unvarnish.go.ssrf
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Request input chooses the address the server connects to, so a caller can reach internal
+      services and cloud metadata through it. Take the host from configuration, or compare the
+      parsed URL's Hostname() with a list of allowed hosts before the request
+    metadata:
+      title: Server-side request to a URL from request input in Go
+      category: security
+      cwe: CWE-918
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *uuid
+      - *allow-list
+      # The host is fixed: the text starts with a literal scheme, host and "/".
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?:fmt\.Sprintf\()?["`]https?://[^/%"`\s]{1,200}/
+      # The host comes from a setting: baseURL + "/users/" + name.
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?:fmt\.Sprintf\("%[sv]/[^"\n]{0,200}",\s{0,4})?(?:\w{1,40}\.){0,3}\w{0,40}(?:baseURL|BaseURL|baseUrl|BaseUrl|apiURL|APIURL|apiBase|APIBase|(?:[Cc]onfig|[Cc]fg|[Cc]onf|[Ss]ettings|[Oo]pts)\.[\w.]{1,60})(?:\s{0,4}[+,])
+      # The parsed host is compared with an allow-list.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $PARSED, $ERR := url.Parse($URL)
+                  ...
+                  if <... !$ALLOWED[$PARSED.Hostname()] ...> { ...; return ... }
+                  ...
+              - pattern-inside: |
+                  $PARSED, $ERR := url.Parse($URL)
+                  ...
+                  if <... !$ALLOWED[$PARSED.Host] ...> { ...; return ... }
+                  ...
+              - pattern-inside: |
+                  $PARSED, $ERR := url.Parse($URL)
+                  ...
+                  if <... !slices.Contains($ALLOWED, $PARSED.Hostname()) ...> { ...; return ... }
+                  ...
+          - pattern: $URL
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: http.$VERB($URL, ...)
+                      - pattern: http.DefaultClient.$VERB($URL, ...)
+                      - pattern: "($CLIENT : *http.Client).$VERB($URL, ...)"
+                      - pattern: "($CLIENT : http.Client).$VERB($URL, ...)"
+                  - metavariable-regex:
+                      metavariable: $VERB
+                      regex: ^(?:Get|Head|Post|PostForm)$
+              - pattern: http.NewRequest($METHOD, $URL, $BODY)
+              - pattern: http.NewRequestWithContext($CONTEXT, $METHOD, $URL, $BODY)
+          - focus-metavariable: $URL
+
+  - id: unvarnish.go.tls-verification-off
+    languages: [go]
+    severity: WARNING
+    message: >-
+      The TLS certificate of the server is not checked, so anyone on the network path can read
+      and change the traffic. Remove InsecureSkipVerify; for an internal certificate authority
+      add its certificate to tls.Config's RootCAs
+    metadata:
+      title: TLS certificate check switched off in Go
+      category: security
+      cwe: CWE-295
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: "tls.Config{..., InsecureSkipVerify: $ON, ...}"
+              - focus-metavariable: $ON
+          - pattern: $CONFIG.InsecureSkipVerify = $ON
+      - metavariable-regex:
+          metavariable: $ON
+          regex: ^true$
+
+  - id: unvarnish.go.weak-password-hash
+    mode: taint
+    languages: [go]
+    severity: WARNING
+    message: >-
+      A password is hashed with MD5 or SHA-1, which modern hardware tries by the billion each
+      second, so a leaked table gives the passwords away. Use a password hash from
+      golang.org/x/crypto: bcrypt.GenerateFromPassword or argon2.IDKey
+    metadata:
+      title: Password hashed with MD5 or SHA-1 in Go
+      category: security
+      cwe: CWE-916
+    options:
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - patterns:
+          - pattern: $NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^(?:\w{1,40}\.){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+      - patterns:
+          - pattern: $REQ.$READ("$KEY")
+          - metavariable-regex:
+              metavariable: $READ
+              regex: ^(?:FormValue|PostFormValue|PostForm|Get)$
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: (?i)^(?:\w{0,40}[_-])?(?:password|passwd|passphrase|pwd)$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: md5.Sum($DATA)
+              - pattern: sha1.Sum($DATA)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $HASH := md5.New()
+                          ...
+                      - pattern-inside: |
+                          $HASH := sha1.New()
+                          ...
+                  - pattern-either:
+                      - pattern: $HASH.Write($DATA)
+                      - pattern: io.WriteString($HASH, $DATA)
+          - focus-metavariable: $DATA

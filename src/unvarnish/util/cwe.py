@@ -32,6 +32,11 @@ CWE_RULE_IDS: tuple[str, ...] = (
 # (docs/decisions.md). CWE-346, Origin Validation Error: the usual id for a missing
 # postMessage or CORS origin check (UNVAR-186).
 CWE_MODEL_EXTRA: tuple[str, ...] = ("CWE-346",)
+# Ids only the bundled Opengrep rules use (UNVAR-254): CWE-295, Improper Certificate Validation,
+# and CWE-916, Password Hash With Insufficient Computational Effort. Kept out of CWE_IDS, which
+# is the enum every model prompt offers: growing it would change every prompt and re-extract
+# every engagement. A test holds the bundled rules to CWE_IDS and these.
+CWE_SAST_IDS: tuple[str, ...] = ("CWE-295", "CWE-916")
 MAX_SAST_CWE = 5  # an Opengrep rule rarely names more; a long list is noise in a tag set
 
 MAX_CWE_DIGITS = 6  # CWE numbers run to four digits; int() never sees an unbounded run

@@ -1,0 +1,1 @@
+- `sast` works without setup: Unvarnish ships 46 Opengrep rules of its own for Python, JavaScript/TypeScript, Go, Java, C# and PHP, the Docker image includes Opengrep 2.2.0, and request input is followed across files; `scanners.sast.bundled: false` turns the rules off (UNVAR-254).

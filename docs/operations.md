@@ -41,8 +41,9 @@ engagement folder you will take (or the image you will carry):
    `docker run --rm --network none -v "$E:/engagement" unvarnish doctor`). It reads only local
    files and `<tool> --version`, never the network, and prints one row each for the tree-sitter
    grammars, the end-of-life bundle, the exploit data bundle, the offline OSV databases, pandoc,
-   Graphviz, weasyprint, git, gitleaks and osv-scanner, and, only when `scanners.sast.rules` is
-   set, Opengrep and the sast rules folder (read against the engagement folder, as the scan
+   Graphviz, weasyprint, git, gitleaks, osv-scanner, Opengrep (needed only when
+   `scanners.sast.rules` is set) and the bundled sast rules (their count), and, only when
+   `scanners.sast.rules` is set, the sast rules folder (read against the engagement folder, as the scan
    reads it: absent, empty or its rule-file count; a registry name or URL shows as
    unreadable, since the scan never fetches rules): present, stale, partial, absent,
    unreadable or too old, each data set's date and age against its `max_data_age_days`
@@ -695,10 +696,30 @@ cannot be read.
 
 ## SAST (Opengrep)
 
-- `sast` is optional and nothing is bundled: install `opengrep` yourself and point
-  `scanners.sast.rules` at a local directory of Opengrep (Semgrep-format) rule files
-  (`.yml`, `.yaml`). A relative path is relative to the engagement folder. Without either,
-  the run still succeeds and "Not analysed" says `sast: not checked (...)` with the reason.
+- `sast` needs no setup in the image: it holds Opengrep and Unvarnish's own rules (UNVAR-254).
+  In a native install, put `opengrep` 2.0 or later on PATH; without it the run still succeeds
+  and "Not analysed" says `sast: not checked (opengrep not installed)`.
+- The bundled rules cover Python, JavaScript and TypeScript, Go, Java, C# and PHP: SQL, OS
+  commands and code built from request input, unsafe deserialisation, a file path or a URL
+  taken from the request, TLS verification off, and MD5 or SHA-1 for passwords. Go has no rule
+  for code or deserialisation (`docs/decisions.md`). Set `scanners.sast.bundled: false` to turn
+  them off.
+- To add your own rules, point `scanners.sast.rules` at a local directory of Opengrep
+  (Semgrep-format) rule files (`.yml`, `.yaml`). A relative path is relative to the engagement
+  folder. They run beside the bundled ones, in an Opengrep process of their own, so a file
+  Opengrep refuses stops neither the bundled rules nor the run. A rule of yours with the id of
+  a bundled one is reported as `client.<id>`. `unvarnish scanners list` says which rules are in
+  force.
+- Input is followed across files: request input read in one file that reaches SQL in another is
+  one finding that cites the SQL first and then where the input was read. That needs Opengrep
+  2.0 or later. Dependency folders (`node_modules`, `vendor`, `.venv` and the like) are not
+  scanned. With an older Opengrep, or when the cross-file run fails or takes more than 15
+  minutes, the rules run within each file only and a note says so. An older one cites only the
+  flagged line.
+- `UNVARNISH_DISABLE_OPENGREP=1` turns Opengrep off, as `UNVARNISH_DISABLE_GITLEAKS` and
+  `UNVARNISH_DISABLE_OSV` do for theirs (the test suite sets all three).
+  `UNVARNISH_REQUIRE_OPENGREP=1` makes the tests that need the real binary fail without it
+  instead of skipping; CI sets it.
 - Only a local directory is accepted: `auto`, registry names (`p/...`, `r/...`, `s/...`),
   URLs and `git+` repositories are refused, so the scan never fetches rules. Opengrep runs
   with `--disable-version-check`, in an empty temp folder of its own, and without any
@@ -712,12 +733,20 @@ cannot be read.
   the source" finding, whether or not Opengrep ran.
 - One finding per rule, with up to `max_evidence` places (default 25); the summary gives the
   full count. A follow-up review matches it to the baseline by scanner and rule.
-- Changing a rule file, or installing or removing `opengrep`, reruns the scan; a new Opengrep
-  version alone does not (`run --phase scan --force`).
-- Where to get rules, and why none ship with Unvarnish: `docs/decisions.md`, "Opengrep SAST
-  scanner (UNVAR-89)". The flags above were checked against Opengrep's source, not a binary:
-  if a release drops `--x-ignore-semgrepignore-files` (marked internal), the note says
+- Changing a rule file, `bundled`, or the installed Opengrep or its version reruns the scan.
+- Dismiss a false positive of a bundled rule in triage; `docs/known-issues.md` lists the likely
+  ones. Why the public rule repositories are not bundled: `docs/decisions.md`, "Opengrep SAST
+  scanner (UNVAR-89)".
+- The flags above were run against Opengrep 2.2.0 (the image's) and 1.27.1. If a release drops
+  `--x-ignore-semgrepignore-files` (marked internal), the note says
   `sast: not checked (opengrep failed: ...)`.
+- Scan time, measured on 2026-12-24 on this repository's own source at commit f81c5a5 (561
+  files, of which 330 Python files with 101,011 lines) on a machine with 4 cores, Opengrep
+  2.2.0 and the 46 bundled rules: 18 to 22 seconds with cross-file tracking and 6 to 7 seconds
+  within each file only (two runs of each, with other work on the machine).
+
+To bump Opengrep, edit `docker/opengrep.txt` as its header says; Dependabot does not read it.
+Then run `tests/test_sast_rules.py` with the new binary on PATH.
 
 ## SARIF import
 
@@ -1163,7 +1192,8 @@ The `Dockerfile` pins its base image and the gitleaks, osv-scanner and uv images
 Dependabot's docker entry bumps tag and digest together, but it reads only `FROM` lines, so
 each tool image is a named stage (`FROM <image> AS gitleaks`) and `COPY --from` names the
 stage, never an image. Before building a site kit, confirm the pins are current by merging
-any open Dependabot docker PR. To refresh one by hand, fetch the index digest for its tag and
+any open Dependabot docker PR. Opengrep is a downloaded binary, pinned by version and SHA-256 in
+`docker/opengrep.txt` and bumped by hand ("SAST (Opengrep)", above). To refresh one by hand, fetch the index digest for its tag and
 replace the digest in the `Dockerfile`:
 
 ```bash

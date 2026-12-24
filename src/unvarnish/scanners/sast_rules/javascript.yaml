@@ -1,0 +1,462 @@
+# Unvarnish's own Opengrep rules for JavaScript and TypeScript (UNVAR-254), written from the
+# documentation of Node.js, Express, Koa, Fastify, Next.js and the libraries named below.
+# Conventions, and why nothing here comes from another rule set: docs/decisions.md.
+rules:
+  - id: unvarnish.javascript.sql-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request input becomes part of an SQL statement, so a caller can read or change any data
+      the database account can. Keep the statement text constant and pass the values
+      separately: db.query("... WHERE name = $1", [name])
+    metadata:
+      title: SQL built from request input in JavaScript
+      category: security
+      cwe: CWE-89
+    options: &taint
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_indexes: true
+      taint_assume_safe_numbers: true
+    pattern-sources: &request
+      # Express, Fastify, Next.js and Node's http: the request object.
+      - patterns:
+          - pattern: $REQ.$PART
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(?:req|request|ctx\.request|ctx\.req)$
+          - metavariable-regex:
+              metavariable: $PART
+              regex: ^(?:query|body|rawBody|params|headers|cookies|signedCookies|files|file|url|originalUrl|nextUrl|json|text|formData|searchParams)$
+      - patterns:
+          - pattern: $REQ.$READ(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(?:req|request)$
+          - metavariable-regex:
+              metavariable: $READ
+              regex: ^(?:param|get|header|json|text|formData)$
+      # Koa.
+      - patterns:
+          - pattern: ctx.$PART
+          - metavariable-regex:
+              metavariable: $PART
+              regex: ^(?:query|params|querystring|headers|url)$
+      # Next.js: the second argument of a route handler, and a server action's form.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  export async function $METHOD($REQ, { params }) { ... }
+              - pattern-inside: |
+                  export async function $METHOD($REQ, { params }: $TYPE) { ... }
+              - pattern-inside: |
+                  export async function $METHOD($REQ: $REQTYPE, { params }: $TYPE) { ... }
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(?:GET|POST|PUT|PATCH|DELETE)$
+          - pattern: params
+      - pattern: formData.get(...)
+      - pattern: searchParams.get(...)
+    pattern-sanitizers:
+      # A number cannot carry a payload.
+      - &number
+        pattern-either:
+          - patterns:
+              - pattern: $CAST(...)
+              - metavariable-regex:
+                  metavariable: $CAST
+                  regex: ^(?:Number|parseInt|parseFloat|BigInt|Boolean|Number\.parseInt|Number\.parseFloat)$
+          # Nor can a digest in hex.
+          - pattern: $HASH.digest("hex")
+      # A value checked against a fixed set of allowed ones.
+      - &allow-list
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if ($ALLOWED.includes($VALUE)) { ... }
+              - pattern-inside: |
+                  if ($ALLOWED.has($VALUE)) { ... }
+              - pattern-inside: |
+                  if (<... !$ALLOWED.includes($VALUE) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.has($VALUE) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.includes($VALUE) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.has($VALUE) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.includes($VALUE) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.has($VALUE) ...>) return ...;
+                  ...
+          - pattern: $VALUE
+      # Tagged templates of sql-template-strings, Prisma, postgres.js and drizzle bind values.
+      - patterns:
+          - pattern: $TAG`...`
+          - metavariable-regex:
+              metavariable: $TAG
+              regex: ^(?:\w{1,40}\.)?(?:sql|SQL|\$queryRaw|\$executeRaw)$
+      - pattern: mysql.escape(...)
+      - pattern: mysql.escapeId(...)
+      - pattern: mysql.format(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: $DB.query($SQL, ...)
+                      - pattern: $DB.execute($SQL, ...)
+                      - pattern: $DB.raw($SQL, ...)
+                  # An object argument: only its text or sql field is the statement.
+                  - pattern-not: $DB.$ANY({...}, ...)
+              - pattern: '$DB.query({..., text: $SQL, ...}, ...)'
+              - pattern: '$DB.query({..., sql: $SQL, ...}, ...)'
+              - pattern: '$DB.execute({..., sql: $SQL, ...}, ...)'
+              - pattern: $DB.$queryRawUnsafe($SQL, ...)
+              - pattern: $DB.$executeRawUnsafe($SQL, ...)
+              - patterns:
+                  - pattern: $DB.$CALL($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $DB
+                      regex: (?i)^(?:this\.)?_?(?:db|database|sqlite|conn|connection)$
+                  - metavariable-regex:
+                      metavariable: $CALL
+                      regex: ^(?:all|get|run|each|exec|prepare|unsafe)$
+          - focus-metavariable: $SQL
+
+  - id: unvarnish.javascript.command-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request input reaches a shell command, so a caller can run programs on the server.
+      Use execFile or spawn with a fixed program and a list of arguments, and no shell option
+    metadata:
+      title: Shell command built from request input in JavaScript
+      category: security
+      cwe: CWE-78
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      - pattern: shellQuote.quote(...)
+      - pattern: shellescape(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $RUN($CMD, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:(?:child_process|childProcess|cp|require\(["'](?:node:)?child_process["']\))\.)?(?:exec|execSync|execAsync|execPromise)$
+              - patterns:
+                  - pattern-either:
+                      - pattern: "$RUN($CMD, $ARGS, {..., shell: true, ...}, ...)"
+                      - pattern: "$RUN($PROGRAM, $CMD, {..., shell: true, ...}, ...)"
+                      - pattern: "$RUN($CMD, {..., shell: true, ...}, ...)"
+                      - patterns:
+                          - pattern: $RUN($SHELL, [$FLAG, $CMD, ...], ...)
+                          - metavariable-regex:
+                              metavariable: $SHELL
+                              regex: ^["'`](?:/usr)?(?:/bin/)?(?:sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh)["'`]$
+                          - metavariable-regex:
+                              metavariable: $FLAG
+                              regex: ^["'`](?:-c|-lc|/c|/C|-Command)["'`]$
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:(?:child_process|childProcess|cp)\.)?(?:spawn|spawnSync|execFile|execFileSync)$
+          - focus-metavariable: $CMD
+
+  - id: unvarnish.javascript.code-injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request input is run as JavaScript, so a caller can run code on the server. Parse the
+      value instead (JSON.parse for data), or look the operation up in a fixed table. Node's vm
+      module is not a security boundary
+    metadata:
+      title: Request input run as code in JavaScript
+      category: security
+      cwe: CWE-94
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: eval($CODE)
+              - pattern: new Function(..., $CODE)
+              - pattern: Function(..., $CODE)
+              - pattern: vm.runInNewContext($CODE, ...)
+              - pattern: vm.runInThisContext($CODE, ...)
+              - pattern: vm.runInContext($CODE, ...)
+              - pattern: vm.compileFunction($CODE, ...)
+              - pattern: new vm.Script($CODE, ...)
+          - focus-metavariable: $CODE
+
+  - id: unvarnish.javascript.unsafe-deserialization
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request input is loaded by a library that can rebuild functions, so a caller can run code
+      on the server. Use JSON.parse and check the result against a schema
+    metadata:
+      title: Request input deserialised unsafely in JavaScript
+      category: security
+      cwe: CWE-502
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              # node-serialize and funcster; js-yaml before 4 with its full schema.
+              - pattern: $LIB.unserialize($DATA, ...)
+              - pattern: $LIB.deepDeserialize($DATA, ...)
+              - patterns:
+                  - pattern-inside: |
+                      import { ..., unserialize, ... } from "node-serialize";
+                      ...
+                  - pattern: unserialize($DATA, ...)
+              - patterns:
+                  - pattern: "$YAML.load($DATA, {..., schema: $SCHEMA, ...})"
+                  - metavariable-regex:
+                      metavariable: $SCHEMA
+                      regex: ^[\w.]{0,60}FULL_SCHEMA$
+          - focus-metavariable: $DATA
+
+  - id: unvarnish.javascript.path-traversal
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request input chooses the file that is opened, so "../" in it can reach any file the
+      process can. Keep only the last part of the name (path.basename), give res.sendFile a
+      root option, or resolve the path and check that it still starts with the intended folder
+    metadata:
+      title: File path taken from request input in JavaScript
+      category: security
+      cwe: CWE-22
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      - pattern: path.basename(...)
+      - pattern: basename(...)
+      # The upload middleware (multer) chooses where it saves; originalname is the caller's.
+      - patterns:
+          - pattern: $UPLOAD.$SAVED
+          - metavariable-regex:
+              metavariable: $UPLOAD
+              regex: ^(?:file|(?:req|request)\.(?:file|files\[\w{1,20}\]))$
+          - metavariable-regex:
+              metavariable: $SAVED
+              regex: ^(?:path|filename|destination)$
+      # A path checked to be inside a folder before it is used.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if ($FILE.startsWith(...)) { ... }
+              - pattern-inside: |
+                  if (<... !$FILE.startsWith(...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$FILE.startsWith(...) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$FILE.startsWith(...) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... !$FILE.startsWith(...) ...>) throw ...;
+                  ...
+          - pattern: $FILE
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: $FS.$CALL($FILE, ...)
+                      - pattern: $FS.promises.$CALL($FILE, ...)
+                  - metavariable-regex:
+                      metavariable: $FS
+                      regex: ^(?:fs|fsp|fse|fsPromises|promises)$
+                  - metavariable-regex: &file-call
+                      metavariable: $CALL
+                      regex: ^(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|appendFile|appendFileSync|open|openSync|unlink|unlinkSync|rm|rmSync|readdir|readdirSync)$
+              - patterns:
+                  - pattern: $CALL($FILE, ...)
+                  - metavariable-regex:
+                      metavariable: $CALL
+                      regex: ^(?:readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|unlinkSync)$
+              - patterns:
+                  - pattern-either:
+                      - pattern: res.sendFile($FILE, ...)
+                      - pattern: res.download($FILE, ...)
+                  - pattern-not: "res.sendFile($FILE, {..., root: $ROOT, ...}, ...)"
+                  - pattern-not: "res.download($FILE, $NAME, {..., root: $ROOT, ...}, ...)"
+          - focus-metavariable: $FILE
+
+  - id: unvarnish.javascript.ssrf
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request input chooses the address the server connects to, so a caller can reach internal
+      services and cloud metadata through it. Take the host from configuration, or compare
+      new URL(value).hostname with a list of allowed hosts before the request
+    metadata:
+      title: Server-side request to a URL from request input in JavaScript
+      category: security
+      cwe: CWE-918
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      # The host is fixed: the text starts with a literal scheme, host and "/".
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^["'`]https?://[^/$"'`\s]{1,200}/
+      # No host at all: a path on the server the client is set up for.
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^["'`]/[^/]
+      # The host comes from a constant or a setting: `${API_URL}/users/${id}`.
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?:`\$\{)?(?:process\.env\.\w{1,60}|(?:\w{1,40}\.){0,3}(?:[A-Z][A-Z0-9_]{2,60}|\w{0,40}(?:baseUrl|BaseUrl|baseURL|BaseURL|apiUrl|ApiUrl))|(?:config|settings|options|env)\.[\w.]{1,60})!?(?:\}/|\s{0,4}\+)
+      # The parsed host is compared with an allow-list.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if ($ALLOWED.includes(new URL($URL).$HOST)) { ... }
+              - pattern-inside: |
+                  if ($ALLOWED.has(new URL($URL).$HOST)) { ... }
+              - pattern-inside: |
+                  if (<... !$ALLOWED.includes(new URL($URL).$HOST) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.has(new URL($URL).$HOST) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  $PARSED = new URL($URL);
+                  ...
+                  if (<... !$ALLOWED.includes($PARSED.$HOST) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  $PARSED = new URL($URL);
+                  ...
+                  if (<... !$ALLOWED.has($PARSED.$HOST) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.includes($URL.$HOST) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.has($URL.$HOST) ...>) { ... return ...; }
+                  ...
+          - pattern: $URL
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($URL, ...)
+              - pattern: axios($URL, ...)
+              - pattern: "axios({..., url: $URL, ...})"
+              - pattern: "axios.request({..., url: $URL, ...})"
+              - pattern: got($URL, ...)
+              - pattern: request($URL, ...)
+              - patterns:
+                  - pattern: $CLIENT.$VERB($URL, ...)
+                  - metavariable-regex:
+                      metavariable: $CLIENT
+                      regex: ^(?:axios|got|superagent|needle|undici|http|https|ky)$
+                  - metavariable-regex:
+                      metavariable: $VERB
+                      regex: ^(?:get|post|put|patch|delete|head|request|stream|fetch)$
+          - focus-metavariable: $URL
+
+  - id: unvarnish.javascript.tls-verification-off
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The TLS certificate of the server is not checked, so anyone on the network path can read
+      and change the traffic. Remove the setting; for an internal certificate authority pass its
+      certificate in the ca option, or set NODE_EXTRA_CA_CERTS
+    metadata:
+      title: TLS certificate check switched off in JavaScript
+      category: security
+      cwe: CWE-295
+    pattern-either:
+      - pattern: "({..., rejectUnauthorized: false, ...})"
+      - pattern: "({..., strictSSL: false, ...})"
+      - pattern: $AGENT.rejectUnauthorized = false
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = 0
+      - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+      - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = 0
+
+  - id: unvarnish.javascript.weak-password-hash
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A password is hashed with MD5 or SHA-1, which modern hardware tries by the billion each
+      second, so a leaked table gives the passwords away. Use a password hash: argon2, bcrypt,
+      or Node's crypto.scrypt
+    metadata:
+      title: Password hashed with MD5 or SHA-1 in JavaScript
+      category: security
+      cwe: CWE-916
+    options:
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - patterns:
+          - pattern: $NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^(?:\w{1,40}\.){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $CRYPTO.createHash($ALGORITHM, ...).update($DATA, ...)
+                  - metavariable-regex: &weak
+                      metavariable: $ALGORITHM
+                      regex: (?i)^["'`](?:md5|sha-?1)["'`]$
+              - patterns:
+                  - pattern: createHash($ALGORITHM, ...).update($DATA, ...)
+                  - metavariable-regex: *weak
+              - patterns:
+                  - pattern-inside: |
+                      $HASH = $CRYPTO.createHash($ALGORITHM, ...);
+                      ...
+                  - pattern: $HASH.update($DATA, ...)
+                  - metavariable-regex: *weak
+              - pattern: md5($DATA, ...)
+              - pattern: sha1($DATA, ...)
+              - pattern: CryptoJS.MD5($DATA, ...)
+              - pattern: CryptoJS.SHA1($DATA, ...)
+          - focus-metavariable: $DATA

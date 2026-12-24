@@ -232,8 +232,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   rules reported, or a history result for a commit and file they reported, is dropped; gitleaks
   always runs with `--redact`, so Unvarnish never sees the raw value. *Cost if wrong:* a second
   distinct secret on the same line is not double-reported.
-- **Test-only switches `UNVARNISH_DISABLE_OSV` and `UNVARNISH_DISABLE_GITLEAKS`** keep the
-  suite's results independent of what is installed on the machine running it.
+- **Test-only switches `UNVARNISH_DISABLE_OSV`, `UNVARNISH_DISABLE_GITLEAKS` and
+  `UNVARNISH_DISABLE_OPENGREP` (UNVAR-254)** keep the suite's results independent of what is
+  installed on the machine running it.
 - **Prompt version bumps for the data-not-instructions guard** invalidate cached responses for
   those prompts once. *Cost if wrong:* one re-analysis on engagements started before slice 7.
 - **"Offline" means `--offline`, not `--offline-vulnerabilities`.** The latter still resolves
@@ -1886,7 +1887,9 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
 ## Opengrep SAST scanner (UNVAR-89)
 
 - **Bring your own rules; nothing bundled (owner's choice: bundle a rule set only if its
-  licence allows redistribution, otherwise this first).** The opengrep/opengrep-rules
+  licence allows redistribution, otherwise this first).** Superseded by UNVAR-254, below: the
+  image now carries Opengrep and the package our own rules. The licence finding stands and is
+  why those rules are our own. The opengrep/opengrep-rules
   repository's LICENSE (read 2026-11-23) is the semgrep-rules licence: LGPL 2.1 with the
   "Commons Clause" License Condition v1.0, licensor Semgrep, Inc. The clause withholds the
   right to "Sell", defined as providing to third parties, for a fee, "a product or service
@@ -1920,9 +1923,94 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   rule, S for the suppression finding. *Cost if wrong:* a rule with hundreds of matches is
   one finding with a long count, which is the intent.
 - **The scan's inputs include the rule files and whether `opengrep` is on PATH**, so editing
-  rules or installing Opengrep rescans; the Opengrep version is not included. No scanner
+  rules or installing Opengrep rescans; the Opengrep version is not included (it is since
+  UNVAR-254). No scanner
   text version bump: the new scanner name already changes every scan's inputs hash.
   *Cost if wrong:* an Opengrep upgrade keeps an older scan until `--force`.
+
+## The bundled Opengrep rules (UNVAR-254)
+
+- **Unvarnish ships its own rules, on by default; this supersedes "nothing bundled"
+  (UNVAR-89).** 46 rules for Python, JavaScript and TypeScript, Go, Java, C# and PHP, in
+  `src/unvarnish/scanners/sast_rules/`, under this repository's Apache-2.0 licence. They were
+  written from the documentation of the languages and frameworks they name. No rule text or
+  structure comes from the semgrep-rules or opengrep-rules repositories, whose licence
+  (UNVAR-89) does not clearly allow it. `rules` adds the consultant's own; `bundled: false`
+  turns ours off. *Cost if wrong:* a rule set of ours is
+  smaller than the public ones, so a flaw only those find needs the consultant's own `rules`.
+- **Opengrep is in the image: release 2.2.0, unmodified, under the GNU LGPL, version 2.1.**
+  Unvarnish runs it as a separate program and changes nothing in it. Source at the tag:
+  https://github.com/opengrep/opengrep/tree/v2.2.0. The image holds its LICENSE beside the other
+  licences, `docker/opengrep-LICENSE` is the copy, and `NOTICE` says the same. *Cost if wrong:*
+  about 160 MB per image.
+- **One pin file and one installer.** Opengrep publishes binaries, not an image, so
+  `docker/opengrep.txt` holds the version and a SHA-256 for each architecture, and
+  `docker/install-opengrep.sh` downloads, checks and installs it for both the Dockerfile and
+  CI's `test` job. A mismatch fails the build. Dependabot does not read the file. *Cost if
+  wrong:* a new release waits until someone bumps the pin by hand (`docs/operations.md`).
+- **Eight flaws per language: SQL, OS commands and code built from request input, unsafe
+  deserialisation, a file path and a URL from the request, TLS verification off, and MD5 or
+  SHA-1 for passwords.** Two languages lack an API, and no rule pretends otherwise. *Go* has no
+  `eval` in its standard library, and `encoding/gob`, `encoding/json` and `encoding/xml` only
+  fill the type the program gives them, so Go has neither `code-injection` nor
+  `unsafe-deserialization`: six rules. *JavaScript's* `JSON.parse` runs nothing either, so its
+  `unsafe-deserialization` rule covers npm packages that do (`node-serialize`, `funcster`, and
+  `js-yaml` with its full schema). *Cost if wrong:* a Go interpreter or decoder from a third
+  party (`yaegi`, `goja`) fed request input is not reported.
+- **Request input is the source; severity follows the flaw.** The first six flaws are taint
+  rules (`mode: taint`) whose sources are what a framework reads from a request, never any
+  function argument, and are `ERROR` (high). TLS off is a plain pattern; the password-hash rule
+  follows a value named as a password. Both are `WARNING` (medium). A parameterised query, a quoted argument, a base name, a
+  number or an allow-list check stops the match. *Cost if wrong:* input from a queue, a file
+  or the command line reaching SQL is not reported by these rules.
+- **CWE-295 and CWE-916 are in a tuple of their own, `CWE_SAST_IDS`.** `CWE_IDS` is the enum
+  every model prompt offers, so adding them there would change every prompt and re-extract
+  every engagement for two ids only these rules use. The test on the rules accepts both
+  lists. *Cost if wrong:* a model finding about certificate checks cannot carry CWE-295.
+- **Cross-file tracking through `options: {interfile: true}` and `--enable-interfile`.** The
+  option is accepted by the releases tried on both sides of 2.0 (1.27.1 and 2.2.0); the other
+  spelling, `taint_interfile`, makes 1.27.1 refuse the whole file. The flag is passed only from
+  2.0, since older releases refuse it, and a version that cannot be read counts as old. The
+  run then says the interfile rules did not run. A cross-file run that fails or takes more
+  than 15 minutes is done again within each file, with the same note. *Cost if wrong:* a very
+  large repository spends those 15 minutes before its within-file results.
+- **Opengrep's warning about its search depth is not repeated.** 2.2.0 follows calls three
+  deep and warns, once per rule, that calls go further, which is so on most repositories. It
+  is a limit of the method and is in `docs/known-issues.md`; as a note on every run it would
+  hide the errors that matter. *Cost if wrong:* a reader who sees only the findings document
+  is not told of the limit.
+- **The two rule sets run as two Opengrep processes.** Opengrep refuses a whole run for one bad
+  rule file, so the consultant's folder must not be able to stop ours, and the process says
+  whose a result is, never its id. A rule of theirs that carries one of our ids is reported as
+  `client.<id>`. *Cost if wrong:* a scan with `rules` set parses the source twice.
+- **Opengrep is told to skip dependency folders (`--exclude`, the inventory's
+  `VENDORED_DIRS`), unless the source itself lies under one.** Their results were never cited,
+  and 1,500 small files in a `node_modules` took a cross-file run from under a second to a
+  minute. Opengrep 1.x matches the whole path, hence the exception. *Cost if wrong:* input that
+  passes through a vendored helper is not followed.
+- **Opengrep's log and temporary files go in the run's temporary folder.** Release 1.27.1
+  writes a debug log that quotes the scanned source to `~/.opengrep/semgrep.log`, which would
+  outlive the engagement. *Cost if wrong:* that log is gone when someone debugs Opengrep.
+- **The bundled rules run from a copy in the run's temporary folder.** Opengrep puts the whole
+  `--config` path before each rule id, so a relative path of a fixed name gives a fixed prefix,
+  which is stripped: ids, fingerprints and finding ids are the same for every install. *Cost if
+  wrong:* a few small files copied per scan.
+- **A place cites where its input was read, as evidence after it.** The first source in
+  Opengrep's trace becomes a second evidence when it is another line in a file the scan covers.
+  Its excerpt is the source line, read and redacted like any other; the trace's own text is raw
+  and unused. `max_evidence` and "matched N places" count the flagged places, not their sources.
+  *Cost if wrong:* a flow with several sources names only the first.
+- **The scan's inputs now include Opengrep's version, both rule sets and `bundled`.** The
+  version is asked once per process for each binary. *Cost if wrong:* one more scan after an
+  upgrade, with no model call.
+- **`doctor` shows Opengrep and the rule count by default, and Opengrep is needed only with
+  `rules` set.** A native install without it still passes: the run says `sast: not checked
+  (opengrep not installed)`. CI requires both rows to be present in the image. This replaces
+  UNVAR-145's "only when `rules` is set". *Cost if wrong:* a consultant who overlooks an
+  optional absent row gets no code-level flaws, and the findings document says so.
+- **The real-binary tests skip without Opengrep and fail in CI.** `UNVARNISH_REQUIRE_OPENGREP`,
+  set in CI's `test` job after it installs the pinned binary, turns a missing one into a
+  failure. *Cost if wrong:* a local run without Opengrep does not test the rules.
 
 ## Sensitive data by field name (UNVAR-100)
 
@@ -2063,7 +2151,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   downloads per build; a CISA or FIRST outage fails the image build, as an endoflife.date
   outage already does (build with `EXPLOIT_DATA=skip` meanwhile).
 - **Opengrep and the sast rules folder are rows only when `scanners.sast.rules` is set
-  (UNVAR-145)**, rather than rows marked "not needed" otherwise. CI's image check rejects any
+  (UNVAR-145)** (since UNVAR-254 the image carries Opengrep, and its row and the bundled rules'
+  always show), rather than rows marked "not needed" otherwise. CI's image check rejects any
   row but the OSV databases that is not `present`, whether or not it is needed, and the image
   carries no Opengrep and no rules, so a not-needed absent row would fail it (PR 93 did,
   and was reverted). A test mirrors that check against the defaults, so the next row that is

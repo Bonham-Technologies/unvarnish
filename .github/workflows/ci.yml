@@ -40,6 +40,13 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/weasyprint" --require-hashes -r docker/weasyprint.txt
           echo "$RUNNER_TEMP/weasyprint/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/weasyprint/bin/weasyprint" --version
+      # The image's Opengrep (docker/opengrep.txt, SHA-256 checked), so the bundled rules run
+      # against their fixtures here. The variable makes a missing binary fail those tests
+      # instead of skipping them (UNVAR-254).
+      - run: |
+          sh docker/install-opengrep.sh "$RUNNER_TEMP/opengrep/opengrep"
+          echo "$RUNNER_TEMP/opengrep" >> "$GITHUB_PATH"
+          echo "UNVARNISH_REQUIRE_OPENGREP=1" >> "$GITHUB_ENV"
       - run: uv run pytest -q
       - run: uv build
 
@@ -68,7 +75,7 @@ jobs:
           fi
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
           echo "$changed"
-          if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|pyproject\.toml|uv\.lock|README\.md|LICENSE|NOTICE|\.github/workflows/ci\.yml)$|^docker/|^tests/data/docker-smoke/'; then
+          if echo "$changed" | grep -qE '^(Dockerfile|\.dockerignore|pyproject\.toml|uv\.lock|README\.md|LICENSE|NOTICE|\.github/workflows/ci\.yml)$|^docker/|^src/unvarnish/scanners/sast_rules/|^tests/data/docker-smoke/'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -83,6 +90,7 @@ jobs:
           E="$RUNNER_TEMP/engagement"
           mkdir -p "$E"
           cp -r tests/data/docker-smoke "$E/fixture"
+          mv "$E/fixture/owner.py.txt" "$E/fixture/owner.py"
           # As the site kit runs it: the caller's uid, the engagement mounted, no network.
           u() { docker run --rm --network none --user "$(id -u):$(id -g)" -v "$E:/engagement" unvarnish:ci "$@"; }
           u --version
@@ -96,7 +104,11 @@ jobs:
           # tools and the scan's notes directly: these are what Dependabot bumps.
           docker run --rm --network none --entrypoint gitleaks unvarnish:ci version
           docker run --rm --network none --entrypoint osv-scanner unvarnish:ci --version
+          docker run --rm --network none --user 12345:12345 --entrypoint opengrep unvarnish:ci --version
           jq -e '.data.skipped == [] and ([.data.notes[] | select(test("not installed|no end-of-life data bundle|no exploit data bundle"))] | length == 0)' \
+            "$E/tools/smoke/inventory/scanner-findings.json"
+          # The bundled Opengrep rules ran as that uid, offline: the fixture's flaw is found.
+          jq -e '[.data.findings[] | select(.tags | index("group:unvarnish.python.sql-injection"))] | length == 1' \
             "$E/tools/smoke/inventory/scanner-findings.json"
       - name: Check the image's data bundles and print their dates
         if: steps.image.outputs.build == 'true'
@@ -114,6 +126,12 @@ jobs:
           docker run --rm --network none unvarnish:ci doctor --json > "$RUNNER_TEMP/doctor.json" \
             || test $? -eq 1
           jq -e '[.checks[] | select(.name != "OSV databases" and .status != "present")] | length == 0' \
+            "$RUNNER_TEMP/doctor.json"
+          # doctor names the pinned Opengrep and every rule in the package (UNVAR-254).
+          version=$(awk '$1 == "version" { print $2 }' docker/opengrep.txt)
+          rules=$(cat src/unvarnish/scanners/sast_rules/*.yaml | grep -c '^  - id: unvarnish\.')
+          jq -e --arg version "$version" --arg rules "$rules rules" \
+            '[.checks[] | select((.name == "opengrep" and .version == $version) or (.name == "bundled sast rules" and .note == $rules))] | length == 2' \
             "$RUNNER_TEMP/doctor.json"
       # As a site with Podman runs it: the saved image, rootless, the caller's own user
       # (UNVAR-255). The runner has no SELinux, so what :Z does is not tested.
