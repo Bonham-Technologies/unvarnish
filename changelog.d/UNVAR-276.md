@@ -1,0 +1,1 @@
+- The `runtime` scanner checks each environment variable's name once per file, not once per read, so a file that reads one variable on every line no longer takes seconds. (UNVAR-276)
