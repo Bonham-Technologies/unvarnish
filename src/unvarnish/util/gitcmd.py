@@ -298,14 +298,22 @@ def git(args: Sequence[str], cwd: Path, check: bool = True) -> str:
     return proc.stdout
 
 
+KEY_NOT_SET = 5  # git config --unset-all: the file has no such key, so nothing to drop
+
+
 def unset_config(config: Path, key: str) -> None:
     """Drop a key from one config file, if it is there. git reads no repository for this: it
     runs in an empty folder and may not look above it, so one around the caller's folder or
-    the temporary folder that git refuses (a bad config, another owner's) plays no part."""
+    the temporary folder that git refuses (a bad config, another owner's) plays no part.
+    GitError when git could not do it: a lock beside the file, or a file it cannot parse."""
     cwd = _empty_hooks_dir()
     env = {**_lookup_env(), "GIT_CEILING_DIRECTORIES": str(Path(cwd).parent)}
-    subprocess.run(["git", *_safe_args(), "config", "--file", str(config), "--unset-all", key],
-                   cwd=cwd, capture_output=True, env=env)
+    proc = subprocess.run(
+        ["git", *_safe_args(), "config", "--file", str(config), "--unset-all", key], cwd=cwd,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    if proc.returncode not in (0, KEY_NOT_SET):
+        raise GitError(f"git config --unset-all {key} failed ({proc.returncode}): "
+                       f"{proc.stderr.strip()}")
 
 
 def git_lines(args: Sequence[str], cwd: Path) -> Iterator[str]:

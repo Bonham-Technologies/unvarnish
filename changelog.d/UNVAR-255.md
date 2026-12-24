@@ -1,0 +1,1 @@
+- The image runs under rootless Podman, checked in CI (the SELinux `:Z` label is documented, not tested), `CONTAINER=podman scripts/site-kit.sh` builds the site kit with it, and a command that cannot write or read its engagement folder exits 2 naming, in a container, the read-only mount, the SELinux label and `--userns=keep-id` (UNVAR-255).

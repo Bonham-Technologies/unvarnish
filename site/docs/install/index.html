@@ -88,6 +88,8 @@ unvarnish doctor                 # offline: which data and tools are here, and h
 <pre><code>git clone https://github.com/Bonham-Technologies/unvarnish &amp;&amp; cd unvarnish
 docker build -t unvarnish .
 </code></pre>
+<p>On RHEL, use Podman: <code>podman build -t unvarnish .</code> builds the same image, and
+<a href="#docker">Docker</a> has the command that runs it.</p>
 <p>The tree-sitter grammars that measure functions and split code into units download from GitHub
 on first use; <code>grammars fetch</code> gets them ahead of time, so a later run needs no network for
 them. A run that can't load one says so in the findings document. <code>eol refresh</code> does the same
@@ -104,6 +106,11 @@ docker run --rm -v &quot;$PWD/acme-2026-10:/engagement&quot; -e ANTHROPIC_API_KE
 </code></pre>
 <p>On a Linux host, run as your own user so files written into the engagement stay yours:</p>
 <pre><code>docker run --rm --user &quot;$(id -u):$(id -g)&quot; -v &quot;$PWD/acme-2026-10:/engagement&quot; unvarnish run
+</code></pre>
+<p>The image also runs under rootless Podman. <code>--userns=keep-id</code> keeps the files yours, and <code>:Z</code>
+gives the folder the SELinux label a container needs on RHEL and Fedora
+(<a href="/docs/offline/#with-podman">docs/site-kit.md</a> says what it changes):</p>
+<pre><code>podman run --rm --userns=keep-id --user &quot;$(id -u):$(id -g)&quot; -v &quot;$PWD/acme-2026-10:/engagement:Z&quot; unvarnish run
 </code></pre>
 <p>Tools added with <code>--link</code> point at host paths the container cannot see; use <code>--repo</code> or
 <code>--files</code> for engagements that will run in Docker. Inside the container the user-level config

@@ -377,6 +377,9 @@ cannot be read.
   network, on every push to `main` and on pull requests that change the image's inputs
   (UNVAR-80). A Dependabot bump of a pinned image therefore shows a build failure on its pull
   request; its "Does this change touch the image?" step lists the changed files it looked at.
+  It then loads the saved image in rootless Podman, runs the fixture again with
+  `--userns=keep-id` and a `:Z` mount, and compares `doctor --json` from both runtimes
+  (UNVAR-255). The runner has no SELinux, so what `:Z` does is not tested.
 
 ## Tree-sitter grammars
 
@@ -1129,7 +1132,8 @@ Then run `tests/test_sast_rules.py` with the new binary on PATH.
 
 ## Air-gapped site kit
 
-Build with `scripts/site-kit.sh` on a connected machine; it writes `dist/site-kit-<version>/`
+Build with `scripts/site-kit.sh` on a connected machine (`CONTAINER=podman` builds, checks and
+saves it with Podman); it writes `dist/site-kit-<version>/`
 with the image tarball, checksums, `RUNBOOK.md` (from `docs/site-kit.md`), and an on-prem
 engagement example. Rebuild before each engagement so the advisory databases are current; the
 report states their date. Lockfile entries without a registry source are never matched by
@@ -1147,11 +1151,13 @@ any open Dependabot docker PR. Opengrep is a downloaded binary, pinned by versio
 replace the digest in the `Dockerfile`:
 
 ```bash
-docker buildx imagetools inspect python:3.13-slim-trixie   # the "Digest:" line
+docker buildx imagetools inspect docker.io/python:3.13-slim-trixie   # the "Digest:" line
 ```
 
 Keep the tag and change only what follows `@sha256:`. `tests/test_distribution.py` fails if
-any `FROM` loses its digest or a `COPY --from` names an image instead of a stage.
+any `FROM` loses its digest or its registry host (Podman does not resolve a short name such as
+`python:3.13`), or a `COPY --from` names an image instead of a stage. Write Docker Hub images as
+`docker.io/python`, not `docker.io/library/python`: Dependabot's ignore rule names `python`.
 
 ## Refusals
 
@@ -1804,6 +1810,14 @@ evaluate it.
 
 ## Known traps
 
+- **"Permission denied" on `/engagement` in a container.** The folder is yours, yet a command
+  stops with exit code 2 and "cannot write to /engagement" or "cannot read
+  /engagement/engagement.yaml". Check the `-v` option: remove `:ro`; add `:Z` where SELinux is
+  enforcing (RHEL and Fedora), which relabels the folder, so never on a home or system folder;
+  and with rootless Podman add `--userns=keep-id`, without which your user in the container is
+  another user on the host. The Podman command is in [the site kit's runbook](site-kit.md#with-podman).
+  `status`, `cost`, `doctor` and `run --dry-run` work on a read-only mount; `config check` does
+  too, with a warning that its probe is not in the cost ledger.
 - **A phase failed overnight.** `unvarnish status` gives the one-line reason; the full,
   redacted traceback is in the run's log, `logs/run-<timestamp>.log` in the engagement, on the
   ERROR line naming the tool and phase. Add `--verbose` to see it on the console too.

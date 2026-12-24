@@ -132,6 +132,38 @@ jobs:
           jq -e --arg version "$version" --arg rules "$rules rules" \
             '[.checks[] | select((.name == "opengrep" and .version == $version) or (.name == "bundled sast rules" and .note == $rules))] | length == 2' \
             "$RUNNER_TEMP/doctor.json"
+      # As a site with Podman runs it: the saved image, rootless, the caller's own user
+      # (UNVAR-255). The runner has no SELinux, so what :Z does is not tested.
+      - name: Run the image under rootless Podman with no network
+        if: steps.image.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          podman --version
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          docker save unvarnish:ci | gzip -1 > "$RUNNER_TEMP/image.tar.gz"
+          podman load -i "$RUNNER_TEMP/image.tar.gz"
+          rm "$RUNNER_TEMP/image.tar.gz"
+          E="$RUNNER_TEMP/podman-engagement"
+          mkdir -p "$E"
+          cp -r tests/data/docker-smoke "$E/fixture"
+          p() { podman run --rm --network none --userns=keep-id --user "$(id -u):$(id -g)" -v "$E:/engagement:Z" unvarnish:ci "$@"; }
+          p doctor || test $? -eq 1  # no offline OSV databases in this image, as above
+          p init /engagement --client "CI" --consultant "CI"
+          p add smoke --files /engagement/fixture
+          p run
+          p export --format html --doc findings
+          grep -q "<main>" "$E"/exports/findings-smoke-*.html
+          others=$(find "$E" ! -uid "$(id -u)")
+          test -z "$others" || { echo "not owned by the caller: $others" >&2; exit 1; }
+          # The same image and mount report the same data and tools under both runtimes.
+          p doctor --json > "$RUNNER_TEMP/podman.json" || test $? -eq 1
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$E:/engagement" unvarnish:ci doctor --json > "$RUNNER_TEMP/docker.json" || test $? -eq 1
+          for f in podman docker; do
+            # -e: no output (a doctor that crashed) fails, so two empty files never match.
+            jq -eS 'del(.checked, .checks[].age_days)' "$RUNNER_TEMP/$f.json" > "$RUNNER_TEMP/$f-doctor.json"
+          done
+          diff "$RUNNER_TEMP/docker-doctor.json" "$RUNNER_TEMP/podman-doctor.json"
+          podman rmi unvarnish:ci
       - name: Build the image without the data bundles
         if: steps.image.outputs.build == 'true'
         run: |
