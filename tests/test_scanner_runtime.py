@@ -1,5 +1,5 @@
 """What it takes to run a tool (UNVAR-253): the environment variables, commands, schedules and
-error tracking read from its code by hygiene's running-it pass, and where they are shown."""
+error tracking the `runtime` scanner reads from its code, and where they are shown."""
 
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ from unvarnish.phases.inventory import census_files
 from unvarnish.phases.render import RenderPhase
 from unvarnish.render.comparison import build_comparison_context
 from unvarnish.render.markdown import make_env, prose_block_names
+from unvarnish.scanners import builtin_scanners
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import EFFORT_RULES
-from unvarnish.scanners.hygiene import RULES, HygieneScanner
-from unvarnish.scanners.runtime import MAX_ITEMS, TITLES, RuntimePass
+from unvarnish.scanners.runtime import MAX_ITEMS, NAME, RULES, RuntimeScanner
 from unvarnish.scanners.runtime_env import env_reads, is_template, template_names, words
 from unvarnish.schemas.comparison import Comparison
 from unvarnish.schemas.finding import Category, Severity
@@ -186,12 +186,12 @@ def _ctx(root: Path, files: dict[str, str], *, deps=(), **options) -> ScanContex
                        metrics=Metrics(tool="t", files=[]),
                        git=GitStats(tool="t", available=False),
                        dependencies=Dependencies(tool="t", dependencies=records),
-                       options={**DEFAULT_SCANNER_OPTIONS["hygiene"], **options})
+                       options={**DEFAULT_SCANNER_OPTIONS["runtime"], **options})
 
 
 def _scan(root: Path, files: dict[str, str], **kw):
     ctx = _ctx(root, files, **kw)
-    scanner = HygieneScanner()
+    scanner = RuntimeScanner()
     findings = scanner.run(ctx)
     return {f.title: f for f in findings}, ctx.inventory, scanner
 
@@ -215,7 +215,7 @@ def test_each_name_once_with_every_place_and_no_default(tmp_path):
 
 def test_one_low_finding_lists_the_undocumented_names_and_places(tmp_path):
     findings, _, _ = _scan(tmp_path, ENV_FILES)
-    f = findings[TITLES["undocumented_env"]]
+    f = findings[RULES["undocumented_env"].title]
     assert (f.severity, f.category, f.effort) == (Severity.low, Category.process, "S")
     assert f.summary.startswith("The code reads 3 environment variables that no env template")
     assert [(e.path, e.line_start, e.note, e.excerpt) for e in f.evidence] == [
@@ -223,7 +223,7 @@ def test_one_low_finding_lists_the_undocumented_names_and_places(tmp_path):
         ("web/pay.ts", 1, "reads `STRIPE_KEY`", None),
         ("app/jobs.py", 3, "reads `DB_URL`", None)]
     capped, _, _ = _scan(tmp_path, {}, max_evidence=2)
-    f = capped[TITLES["undocumented_env"]]
+    f = capped[RULES["undocumented_env"].title]
     assert len(f.evidence) == 2 and f.summary.endswith("The first 2 of 4 places are listed.")
 
 
@@ -237,7 +237,7 @@ def test_one_low_finding_lists_the_undocumented_names_and_places(tmp_path):
 ])
 def test_a_documented_name_is_no_finding(tmp_path, path, body):
     findings, inv, _ = _scan(tmp_path, {**ENV_FILES, path: body})
-    assert TITLES["undocumented_env"] not in findings
+    assert RULES["undocumented_env"].title not in findings
     assert {v.name: v.documented_in for v in inv.env} == {
         "API_KEY": [path], "DB_URL": [path], "HOME": [], "STRIPE_KEY": [path]}
 
@@ -246,7 +246,7 @@ def test_system_names_are_listed_and_never_undocumented(tmp_path):
     body = "import os\n" + "".join(f'os.environ["{n}"]\n' for n in
                                    ("HOME", "PATH", "USER", "TMPDIR", "LC_ALL", "XDG_CONFIG_HOME"))
     findings, inv, _ = _scan(tmp_path, {"a.py": body})
-    assert TITLES["undocumented_env"] not in findings and inv.undocumented() == []
+    assert RULES["undocumented_env"].title not in findings and inv.undocumented() == []
     assert len(inv.env) == 6
 
 
@@ -259,7 +259,7 @@ def test_tests_are_read_only_when_asked(tmp_path):
 def test_computed_names_are_counted_in_a_note(tmp_path):
     _, inv, scanner = _scan(tmp_path, {"a.py": "import os\nos.environ[k]\nos.getenv(n + 'x')\n"})
     assert inv.computed_env_reads == 2 and inv.env == []
-    assert scanner.notes == ["hygiene: 2 environment variable reads use a name built at run time "
+    assert scanner.notes == ["runtime: 2 environment variable reads use a name built at run time "
                              "and are not listed"]
 
 
@@ -324,7 +324,7 @@ def test_files_that_do_not_parse_are_named_in_a_note(tmp_path):
         "apiVersion: v1\nkind: CronJob\nspec: {{ x }}: [\n", "s.py": "import celery\ncrontab(\n"})
     assert inv.commands == [] and inv.schedules == []
     assert scanner.notes == [
-        "hygiene: not read for commands and schedules (not valid JSON, TOML or YAML): "
+        "runtime: not read for commands and schedules (not valid JSON, TOML or YAML): "
         "`package.json`, `pyproject.toml`, `s.py` and 2 more"]
 
 
@@ -332,7 +332,7 @@ def test_a_long_list_is_cut_with_a_note(tmp_path):
     scripts = {f"s{n}": "node a.js" for n in range(MAX_ITEMS + 3)}
     _, inv, scanner = _scan(tmp_path, {"package.json": json.dumps({"scripts": scripts})})
     assert len(inv.commands) == MAX_ITEMS
-    assert scanner.notes == ["hygiene: only the first 500 of 503 commands are listed"]
+    assert scanner.notes == ["runtime: only the first 500 of 503 commands are listed"]
 
 
 # --- schedules -----------------------------------------------------------------------------------
@@ -401,11 +401,11 @@ def test_schedules_in_python(tmp_path):
 def test_no_error_tracking_is_one_low_finding_until_an_sdk_is_declared(tmp_path):
     files = {"app.py": "print('hi')\n"}
     findings, inv, _ = _scan(tmp_path, files)
-    f = findings[TITLES["no_error_tracking"]]
+    f = findings[RULES["no_error_tracking"].title]
     assert (f.severity, f.category, f.effort) == (Severity.low, Category.reliability, "S")
     assert [(e.path, e.note, e.excerpt) for e in f.evidence] == [(".", "repository root", None)]
     findings, inv, _ = _scan(tmp_path, files, deps=["flask", "sentry-sdk"])
-    assert TITLES["no_error_tracking"] not in findings
+    assert RULES["no_error_tracking"].title not in findings
     assert [(s.name, s.path) for s in inv.error_tracking] == [("Sentry", "requirements.txt")]
 
 
@@ -417,7 +417,7 @@ def test_no_error_tracking_is_one_low_finding_until_an_sdk_is_declared(tmp_path)
     {"a.cs": "x();\n", "a.csproj": '<PackageReference Include="Serilog" />\n'},
 ])
 def test_what_counts_as_error_tracking_or_logging(tmp_path, files):
-    assert TITLES["no_error_tracking"] not in _scan(tmp_path, files)[0]
+    assert RULES["no_error_tracking"].title not in _scan(tmp_path, files)[0]
 
 
 @pytest.mark.parametrize("files, reported", [
@@ -427,56 +427,49 @@ def test_what_counts_as_error_tracking_or_logging(tmp_path, files):
     ({"tests/test_a.py": "x = 1\n"}, False),
 ])
 def test_what_does_not(tmp_path, files, reported):
-    assert (TITLES["no_error_tracking"] in _scan(tmp_path, files)[0]) is reported
+    assert (RULES["no_error_tracking"].title in _scan(tmp_path, files)[0]) is reported
 
 
 # --- options, rules and failure ------------------------------------------------------------------
 
 def test_ignore_rules_switches_each_rule_off(tmp_path):
-    files = {**ENV_FILES, "swallow.py": "try:\n    x()\nexcept Exception:\n    pass\n# TODO: x\n",
-             "tests/test_b.py": "def test_b():\n    x = 1\n"}
+    files = ENV_FILES
     everything, _, _ = _scan(tmp_path, files)
     for rule in RULES.values():
         kept, inv, _ = _scan(tmp_path, files, ignore_rules=[rule.id])
         assert set(kept) == set(everything) - {rule.title}
         assert inv.env  # the inventory is written whatever is ignored
-    assert {TITLES[r] for r in TITLES} <= set(everything)
+    assert {r.title for r in RULES.values()} == set(everything)
     with pytest.raises(ValueError, match="ignore_rules: unknown rule 'nope'"):
         _scan(tmp_path, files, ignore_rules=["nope"])
+    with pytest.raises(ValueError, match="scanners.runtime.max_evidence must be at least 1"):
+        _scan(tmp_path, files, max_evidence=0)
 
 
 def test_the_rule_table_matches_the_findings(tmp_path):
-    findings, _, _ = _scan(tmp_path, {**ENV_FILES, "a/x.py": "# TODO x\ntry:\n    x()\n"
-                                      "except Exception:\n    pass\n"})
+    findings, _, _ = _scan(tmp_path, ENV_FILES)
     by_title = {r.title: r for r in RULES.values()}
     assert all(by_title[t].severity == f.severity for t, f in findings.items())
-    assert set(RULES) == set(EFFORT_RULES["hygiene"])
+    assert all(f.scanner == NAME == "runtime" for f in findings.values())
+    assert set(RULES) == set(EFFORT_RULES["runtime"])
 
 
 def test_scanners_list_shows_the_rules(tmp_path):
     out = CliRunner().invoke(app, ["scanners", "list"], env={"COLUMNS": "250"}).output
-    for rule in ("undocumented_env", "no_error_tracking"):
+    assert "runtime rules" in out and "hygiene rules" not in out
+    for rule, family in (("undocumented_env", "environment"), ("no_error_tracking", "health")):
         row = next(line for line in out.splitlines() if rule in line)
-        assert "low" in row and "S" in row and "running it" in row
-
-
-def test_a_failure_in_the_pass_costs_only_the_pass(tmp_path, monkeypatch):
-    def broken(self, ctx, max_evidence):
-        raise RuntimeError("secret text")
-
-    monkeypatch.setattr("unvarnish.scanners.runtime.RuntimePass.run", broken)
-    findings, inv, scanner = _scan(tmp_path, ENV_FILES)
-    assert inv is None and "No README" in findings
-    assert scanner.notes == ["hygiene: what it takes to run the tool was not read (RuntimeError)"]
+        assert "low" in row and "S" in row and family in row
+    options = next(line for line in out.splitlines() if line.startswith("│ runtime "))
+    assert "ignore_rules=[], max_evidence=25, include_tests=False" in options
 
 
 def test_an_unreadable_file_is_skipped(tmp_path):
     ctx = _ctx(tmp_path, {**ENV_FILES, **COMMAND_FILES})
     for name in ("app/db.py", "Dockerfile", "compose.yaml"):
         (tmp_path / name).unlink()
-    running = RuntimePass()
-    _, inv = running.run(ctx, 25)
-    assert "API_KEY" not in {v.name for v in inv.env}
+    RuntimeScanner().run(ctx)
+    assert "API_KEY" not in {v.name for v in ctx.inventory.env}
 
 
 @pytest.mark.parametrize("name, body", [
@@ -503,7 +496,7 @@ def test_an_unreadable_file_is_skipped(tmp_path):
 def test_hostile_files_are_read_in_bounded_time(tmp_path, name, body):
     ctx = _ctx(tmp_path, {name: body})
     started = time.perf_counter()
-    RuntimePass().run(ctx, 25)
+    RuntimeScanner().run(ctx)
     assert time.perf_counter() - started < 15
 
 
@@ -537,7 +530,7 @@ def test_running_it_after_a_run_without_a_model(tmp_path):
                 empty={"README.md": "nothing here\n"})
     _run(eng, "run", "--no-model")
     doc = _architecture(eng, "app").read_text(encoding="utf-8")
-    assert "needs a complete model run" in doc
+    assert "not a complete architecture document: the model-written parts are missing" in doc
     section = doc.split("\n## Running it\n", 1)[1]
     commands, rest = section.split("**Environment variables**", 1)
     env, schedules = rest.split("**Schedules**", 1)
@@ -582,6 +575,75 @@ def test_the_section_sits_in_the_full_document_too(engagement):
     assert "Running it" not in empty.paths.architecture_doc.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_without_the_scanner_there_is_no_inventory_section_or_count(engagement, broken):
+    """Not registered, or failing: the inventory an earlier run left goes, as for the other
+    inventories, and what showed it says "not checked"."""
+    ctx = _engagement_run(engagement, "app", ENV_FILES, [*_scan_phases(), RenderPhase()])
+    _engagement_run(engagement, "other", ENV_FILES, _scan_phases())
+    assert ctx.paths.runtime.exists() and ctx.paths.architecture_doc.exists()
+
+    class Broken(RuntimeScanner):
+        def run(self, ctx):
+            raise RuntimeError("no")
+
+    scanners = [s for s in builtin_scanners() if s.name != NAME] + ([Broken()] if broken else [])
+    PhaseRunner([*_scan_phases(scanners=scanners), RenderPhase()]).run(ctx, force=True)
+    assert not ctx.paths.runtime.exists() and not ctx.paths.architecture_doc.exists()
+    scan = read_artifact(ctx.paths.scanner_findings, ScannerFindings).data
+    assert not [f for f in scan.findings if f.scanner == NAME]
+    assert ("runtime" in [s.name for s in scan.skipped]) is broken
+    run_comparison(engagement)
+    doc = engagement.comparison_doc.read_text(encoding="utf-8")
+    assert _row(doc, "Undocumented env vars") == ["not checked", "3"]
+    assert _row(doc, "Schedules") == ["not checked", "0"]
+
+
+OVERRIDE = ("# {{ tool.name }}\n{{ tm.purpose }}\n"
+            "{% for m in tm.module_map %}{{ m.path }}{% endfor %}\n")
+
+
+def test_an_architecture_override_is_left_alone_without_a_model(tmp_path):
+    """An override written before "Running it" takes a tool model for granted: such a run
+    succeeded and left architecture.md out, and still does."""
+    eng = _init(tmp_path, app=ENV_FILES)
+    override = eng / "templates" / "architecture.md.j2"
+    override.parent.mkdir(exist_ok=True)
+    override.write_text(OVERRIDE, encoding="utf-8")
+    first = _run(eng, "run", "--no-model")
+    assert "architecture.md not written: its template is an override" in " ".join(first.split())
+    doc = _architecture(eng, "app")
+    assert not doc.exists() and (doc.parent / "findings.md").exists()
+    failures = eng / "tools/app/analysis/failures.json"
+    assert not failures.exists() or "architecture" not in failures.read_text(encoding="utf-8")
+    second = _run(eng, "run", "--no-model")
+    assert "wrote" not in second and "render" in second and second.count("fresh") >= 4, second
+    # Without the override the section is written; with a copy of the bundled template too.
+    override.unlink()
+    _run(eng, "run", "--no-model")
+    written = doc.read_text(encoding="utf-8")
+    assert "## Running it" in written
+    env = make_env()
+    override.write_text(env.loader.get_source(env, "architecture.md.j2")[0], encoding="utf-8")
+    assert "wrote" not in _run(eng, "run", "--no-model")
+    # The override back: the document it did not write goes.
+    override.write_text(OVERRIDE, encoding="utf-8")
+    _run(eng, "run", "--no-model")
+    assert not doc.exists()
+
+
+def test_an_architecture_override_still_renders_with_a_tool_model(engagement):
+    override = engagement.root / "templates" / "architecture.md.j2"
+    override.parent.mkdir(exist_ok=True)
+    override.write_text(OVERRIDE, encoding="utf-8")
+    ctx = _engagement_run(engagement, "app", ENV_FILES, _scan_phases())
+    _write_tool_model(ctx)
+    result = PhaseRunner([RenderPhase()]).run(ctx)[0]
+    assert not result.failures and "not written" not in result.message
+    assert ctx.paths.architecture_doc.read_text(encoding="utf-8").startswith("# app\n")
+    assert ctx.paths.architecture_doc in RenderPhase().outputs(ctx)
+
+
 def test_a_stale_section_goes_with_its_inventory(engagement):
     ctx = _engagement_run(engagement, "gone", ENV_FILES, [*_scan_phases(), RenderPhase()])
     assert ctx.paths.architecture_doc in RenderPhase().outputs(ctx)
@@ -592,7 +654,7 @@ def test_a_stale_section_goes_with_its_inventory(engagement):
 
 
 def test_the_sdk_in_requirements_removes_the_finding(engagement):
-    title = TITLES["no_error_tracking"]
+    title = RULES["no_error_tracking"].title
     for name, requirements, reported in (("without", "flask==3.0\n", True),
                                          ("with", "flask==3.0\nsentry-sdk==2.1\n", False)):
         ctx = _engagement_run(engagement, name, {
@@ -690,7 +752,7 @@ def test_running_it_adds_no_prose_block():
     assert tool_prose_block_count(env) == 5
 
 
-def test_the_dry_run_estimate_is_the_same_with_the_pass_off(tmp_path, monkeypatch):
+def test_the_dry_run_estimate_is_the_same_with_the_scanner_off(tmp_path, monkeypatch):
     def estimate(folder: Path) -> str:
         eng = _init(folder, app={**ENV_FILES, **COMMAND_FILES, **SCHEDULE_FILES})
         config = yaml.safe_load((eng / "engagement.yaml").read_text(encoding="utf-8"))
@@ -704,8 +766,7 @@ def test_the_dry_run_estimate_is_the_same_with_the_pass_off(tmp_path, monkeypatc
         return out.replace(str(folder), "")
 
     on = True
-    with_pass = estimate(tmp_path / "on")
+    with_scanner = estimate(tmp_path / "on")
     on = False
-    monkeypatch.setattr("unvarnish.scanners.runtime.RuntimePass.run",
-                        lambda self, ctx, max_evidence: ([], None))
-    assert estimate(tmp_path / "off") == with_pass
+    monkeypatch.setattr("unvarnish.scanners.runtime.RuntimeScanner.run", lambda self, ctx: [])
+    assert estimate(tmp_path / "off") == with_scanner

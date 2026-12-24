@@ -90,8 +90,7 @@ def test_band_table_covers_every_builtin_scanner_and_each_rule_is_used():
     assert set(EFFORT_RULES) == {s.name for s in builtin_scanners()}
     for scanner, rules in EFFORT_RULES.items():
         # A scanner's rules may live in a pass it runs: hidden_text's agent setup (UNVAR-230).
-        modules = [scanner, *{"hidden_text": ["agent_setup"],
-                                "hygiene": ["runtime"]}.get(scanner, [])]
+        modules = [scanner, *{"hidden_text": ["agent_setup"]}.get(scanner, [])]
         text = "".join((SCANNERS_DIR / f"{m}.py").read_text(encoding="utf-8") for m in modules)
         for rule, (band, why) in rules.items():
             assert isinstance(band, Effort) and why and "\n" not in why

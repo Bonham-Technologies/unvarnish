@@ -908,18 +908,20 @@ cannot be read.
   automated tests".
 - A measured step that fails leaves the other hygiene findings in place and shows "not
   checked" in findings.md and the comparison.
-- `scanners.hygiene.ignore_rules` switches any hygiene rule off by its id (`unvarnish scanners
-  list` shows the ids); the measures and the "Running it" tables are still written.
 
 ## Running it
 
-- The `hygiene` scanner also reads what it takes to run each tool, from the code alone: no
-  model, nothing executed. It writes `inventory/runtime.json` and the "Running it" section of
+- The `runtime` scanner reads what it takes to run each tool, from the code alone: no model,
+  nothing executed. It writes `inventory/runtime.json` and the "Running it" section of
   architecture.md, with a table each for commands, environment variables and schedules (one
   with no rows is left out) and a line on error tracking, logging and the Dockerfile health
-  check. Without a model, architecture.md holds that section alone, and only when there is
-  something to list; a template override of `architecture.md.j2` must then allow for `tm` being
-  none (`{% if tm %}`), or that run records a failure for the document.
+  check. When no model ran, or its analysis of the tool as a whole failed, architecture.md holds
+  that section alone, says at the top that the model-written parts are missing, and is written
+  only when there is something to list.
+- An override of `architecture.md.j2` is not used for that short document, since it may take a
+  tool model for granted: architecture.md is then left unwritten and the run says so on the
+  render line; `inventory/runtime.json` still has the lists. With a tool model the override is
+  used as before, and can show the section from `running` (none when there is nothing to list).
 - **Environment variables** are the literal names Python, JavaScript, TypeScript, Go, Ruby,
   PHP, C# and Rust code asks for, each with every `file:line` and whether some read of it has
   a default. The default itself is never kept. A name counts as documented when a
@@ -943,10 +945,12 @@ cannot be read.
 - Two low findings: "Undocumented environment variables" (`undocumented_env`, one finding with
   every name and place, at most `max_evidence` rows) and "No error tracking or logging
   configuration" (`no_error_tracking`), when no error-tracking or tracing SDK is declared or
-  imported and no logging is configured.
+  imported and no logging is configured. `scanners.runtime.ignore_rules` switches either off
+  by its id; the tables are still written.
 - The comparison's risk table counts "Undocumented env vars" and "Schedules"; a tool scanned
-  before this existed shows "not checked" until its next `run`.
-- `scanners.hygiene.include_tests` reads test code for all of this too.
+  before this existed shows "not checked" until its next `run`, and so does one whose
+  `runtime` scanner failed.
+- `scanners.runtime.include_tests` reads test code for all of this too.
 
 ## Sensitive data
 

@@ -22,6 +22,7 @@ from unvarnish.render.architecture import build_architecture_context
 from unvarnish.render.findings import build_findings_context, selftest_note_for
 from unvarnish.render.inputs import RenderInputs, _optional, load_render_inputs
 from unvarnish.render.markdown import (
+    is_overridden,
     make_env,
     prose_block_names,
     render_document,
@@ -44,11 +45,13 @@ Builder = Callable[[ToolContext, RenderInputs], dict]
 # Whether a document has the inputs it needs; None: always.
 Needs = Callable[[RenderInputs], bool] | None
 # (template, ToolPaths attribute, context builder, what the document needs)
+ARCHITECTURE = "architecture.md.j2"
 DOCUMENTS: list[tuple[str, str, Builder, Needs]] = [
     ("findings.md.j2", "findings_doc", build_findings_context, None),
     # Without a model, architecture.md holds only "Running it", written when the code says
-    # anything about how the tool is run (UNVAR-253).
-    ("architecture.md.j2", "architecture_doc", build_architecture_context,
+    # anything about how the tool is run (UNVAR-253), and never through a template override
+    # (`_withheld`).
+    (ARCHITECTURE, "architecture_doc", build_architecture_context,
      lambda inp: inp.tool_model is not None or has_running_it(inp.runtime)),
     # Without a model, requirements.md holds only the sensitive data section, written when
     # field names suggest any (UNVAR-100) or data files are committed (UNVAR-231).
@@ -156,16 +159,25 @@ class RenderPhase:
         ])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
-        p = ctx.paths
+        p = ctx.paths  # the documents `run` writes, or the phase would never be fresh
         out = [p.render_state, p.findings_doc]
         if p.baseline.exists():
             out.append(p.delta)
-        if p.tool_model.exists() or _holds(p.runtime, RuntimeInventory, has_running_it):
+        if p.tool_model.exists() or (_holds(p.runtime, RuntimeInventory, has_running_it)
+                                     and not is_overridden(self._env(ctx), ARCHITECTURE)):
             out.append(p.architecture_doc)
         if p.capabilities.exists() or _holds(p.sensitive_data, SensitiveData,
                                              has_sensitive_fields):
             out.append(p.requirements_doc)
         return out
+
+    @staticmethod
+    def _withheld(env, template: str, inp: RenderInputs) -> bool:
+        """Whether a document is left out because only "Running it" could be written and the
+        template is an override: one written before UNVAR-253 may take a tool model for
+        granted, and the client's own layout is not swapped for the bundled one."""
+        return (template == ARCHITECTURE and inp.tool_model is None
+                and is_overridden(env, template))
 
     def _delta(self, ctx: ToolContext, inp: RenderInputs,
                failures: list[FailureRecord]) -> Delta | None:
@@ -206,8 +218,13 @@ class RenderPhase:
         # Each document's context and prose facts first, so that in batch mode every prose
         # block of the tool goes in one message batch before any document is written.
         prepared: dict[str, tuple[dict, dict[str, dict]] | Exception] = {}
-        for template, _, builder, required in DOCUMENTS:
+        notes: list[str] = []
+        for template, attr, builder, required in DOCUMENTS:
             if required is not None and not required(inp):
+                continue
+            if self._withheld(env, template, inp):
+                notes.append(f"{getattr(ctx.paths, attr).name} not written: its template is an "
+                             "override, which needs a tool model")
                 continue
             try:
                 context = builder(ctx, inp)
@@ -227,7 +244,8 @@ class RenderPhase:
         try:
             for template, attr, _, required in DOCUMENTS:
                 path: Path = getattr(ctx.paths, attr)
-                if required is not None and not required(inp):
+                if (required is not None and not required(inp)
+                        or self._withheld(env, template, inp)):
                     path.unlink(missing_ok=True)  # its inputs are gone; never keep a stale document
                     continue
                 try:
@@ -275,6 +293,7 @@ class RenderPhase:
         msg = f"wrote {', '.join(written)}"
         if (usage + batch_usage).total():
             msg += f" ({(usage + batch_usage).total():,} tokens of prose)"
+        msg = "; ".join([msg, *notes])
         if stopped:
             msg = f"{budget.stop_reason}: " + msg
         log.info("render %s: %s", ctx.tool, msg)

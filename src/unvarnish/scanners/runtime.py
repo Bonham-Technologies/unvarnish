@@ -1,7 +1,7 @@
 """What it takes to run a tool, from its code alone (UNVAR-253): the commands that start it,
 the environment variables it reads, the schedules it runs on and whether anything reports its
-errors. hygiene's running-it pass: the inventory goes to `inventory/runtime.json` and the
-report's "Running it" section, and two low findings to the findings.
+errors. The inventory goes to `inventory/runtime.json` and the report's "Running it" section,
+and two low findings to the findings.
 
 Offline and deterministic, and nothing is executed. No value of a variable is read into the
 inventory, every command and name goes through `mask_command`, and the findings carry no
@@ -69,7 +69,7 @@ from unvarnish.schemas.runtime import (
 )
 from unvarnish.util.plural import plural
 
-SCANNER = "hygiene"
+NAME = "runtime"
 MAX_ITEMS = 500  # commands, and schedules, kept in the inventory
 MAX_RECIPE_LINES = 5
 MAX_AST_BYTES = 1_000_000
@@ -165,8 +165,21 @@ JSON_KEY_RE = re.compile(r'("(?:[^"\\\n]|\\.){0,200}+")\s{0,20}:')
 TOML_KEY_RE = re.compile(r"(?m)^[ \t]{0,20}[\"']?([\w.-]{1,200}+)[\"']?[ \t]{0,20}=")
 ENTRY_POINT_RE = re.compile(r"[A-Za-z_][\w.]{0,120}(?::[A-Za-z_][\w.]{0,120})?")
 
-TITLES = {"undocumented_env": "Undocumented environment variables",
-          "no_error_tracking": "No error tracking or logging configuration"}
+
+@dataclass(frozen=True)
+class Rule:
+    """A rule as `scanners list` shows it, with the title of its finding."""
+    id: str
+    family: str
+    severity: Severity
+    title: str
+
+
+RULES: dict[str, Rule] = {r.id: r for r in (
+    Rule("undocumented_env", "environment", Severity.low, "Undocumented environment variables"),
+    Rule("no_error_tracking", "health", Severity.low,
+         "No error tracking or logging configuration"),
+)}
 
 
 def _label(name: str) -> str:
@@ -188,15 +201,29 @@ class _Env:
     has_default: bool = False
 
 
-class RuntimePass:
-    """One pass over a tool's files. `notes` says what was not read or not listed."""
+class RuntimeScanner:
+    """`notes` says what was not read or not listed."""
+
+    name = NAME
+    category = Category.process
+    rules = RULES
 
     def __init__(self) -> None:
         self.notes: list[str] = []
 
-    def run(self, ctx: ScanContext, max_evidence: int) -> tuple[list[Finding], RuntimeInventory]:
+    def run(self, ctx: ScanContext) -> list[Finding]:
+        """The findings of every rule `ignore_rules` does not name. The inventory is built
+        whatever it says."""
         self._ctx = ctx
         self.notes = []
+        ignored = [str(r) for r in (ctx.options.get("ignore_rules") or [])]
+        unknown = [r for r in ignored if r not in RULES]
+        if unknown:
+            raise ValueError(f"scanners.{NAME}.ignore_rules: unknown rule {unknown[0]!r}; "
+                             "rules: " + ", ".join(RULES))
+        max_evidence = int(ctx.options.get("max_evidence", 25))
+        if max_evidence < 1:
+            raise ValueError(f"scanners.{NAME}.max_evidence must be at least 1")
         self._env: dict[str, _Env] = {}
         self._documents: dict[str, list[str]] = {}
         self._commands: list[RunCommand] = []
@@ -216,12 +243,15 @@ class RuntimePass:
         self._dependencies()
         inventory = self._finish()
         self._add_notes(inventory)
+        ctx.inventory = inventory
         findings = []
-        if undocumented := inventory.undocumented():
+        undocumented = inventory.undocumented()
+        if undocumented and "undocumented_env" not in ignored:
             findings.append(self._undocumented(undocumented, max_evidence))
-        if covered and not (inventory.error_tracking or inventory.logging):
+        if (covered and not (inventory.error_tracking or inventory.logging)
+                and "no_error_tracking" not in ignored):
             findings.append(self._no_error_tracking())
-        return findings, inventory
+        return findings
 
     def _text(self, path: str) -> str | None:
         try:
@@ -242,19 +272,19 @@ class RuntimePass:
 
     def _add_notes(self, inv: RuntimeInventory) -> None:
         if n := inv.computed_env_reads:
-            self.notes.append(f"{SCANNER}: {plural(n, 'environment variable read')} "
+            self.notes.append(f"{NAME}: {plural(n, 'environment variable read')} "
                               f"{'uses' if n == 1 else 'use'} a name built at run time and "
                               f"{'is' if n == 1 else 'are'} not listed")
         for name in ("commands", "schedules"):
             found = getattr(inv, name)
             if len(found) > MAX_ITEMS:
-                self.notes.append(f"{SCANNER}: only the first {MAX_ITEMS} of {len(found):,} "
+                self.notes.append(f"{NAME}: only the first {MAX_ITEMS} of {len(found):,} "
                                   f"{name} are listed")
                 setattr(inv, name, found[:MAX_ITEMS])
         if self._unread:
             shown = ", ".join(code_span(p) for p in self._unread[:3])
             rest = f" and {len(self._unread) - 3} more" if len(self._unread) > 3 else ""
-            self.notes.append(f"{SCANNER}: not read for commands and schedules (not valid JSON, "
+            self.notes.append(f"{NAME}: not read for commands and schedules (not valid JSON, "
                               f"TOML or YAML): {shown}{rest}")
 
     # --- files --------------------------------------------------------------------------------
@@ -575,21 +605,21 @@ class RuntimePass:
             summary += f" The first {max_evidence} of {len(places)} places are listed."
         return Finding(
             tool=self._ctx.tool, category=Category.process, severity=Severity.low,
-            title=TITLES["undocumented_env"], summary=summary,
+            title=RULES["undocumented_env"].title, summary=summary,
             impact=("Whoever sets the tool up next learns about each variable when something "
                     "fails for the lack of it."),
             remediation=("List every variable in an `.env.example` with what it is for and a "
                          "placeholder, never a real value."),
             evidence=[Evidence(path=p.path, line_start=p.line, note=f"reads {code_span(name)}")
                       for _, name, p in places[:max_evidence]],
-            source=Source.scanner, scanner=SCANNER,
+            source=Source.scanner, scanner=NAME,
             tags=["group:undocumented_env", f"count:{n}"],
-            **rule_effort(self._ctx, SCANNER, "undocumented_env"))
+            **rule_effort(self._ctx, NAME, "undocumented_env"))
 
     def _no_error_tracking(self) -> Finding:
         return Finding(
             tool=self._ctx.tool, category=Category.reliability, severity=Severity.low,
-            title=TITLES["no_error_tracking"],
+            title=RULES["no_error_tracking"].title,
             summary=("No error-tracking or tracing SDK is declared or imported, and no logging "
                      "configuration was found."),
             impact=("When the tool fails in use, nobody is told and nothing is left to work "
@@ -597,8 +627,8 @@ class RuntimePass:
             remediation=("Add an error-tracking SDK, or configure logging to a place somebody "
                          "reads."),
             evidence=[Evidence(path=".", note="repository root")],
-            source=Source.scanner, scanner=SCANNER,
-            **rule_effort(self._ctx, SCANNER, "no_error_tracking"))
+            source=Source.scanner, scanner=NAME,
+            **rule_effort(self._ctx, NAME, "no_error_tracking"))
 
 
 # --- helpers ----------------------------------------------------------------------------------

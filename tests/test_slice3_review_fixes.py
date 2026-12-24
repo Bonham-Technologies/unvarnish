@@ -54,6 +54,7 @@ def test_failed_tool_rollup_still_renders_findings(ingested):
     # (UNVAR-253).
     text = ctx.paths.architecture_doc.read_text(encoding="utf-8")
     assert re.findall(r"^#.*$", text, re.M) == ["# expense-bot: Architecture", "## Running it"]
+    assert "the model-written parts are missing" in text
 
 
 # --- I1: rollup outputs need room, and truncation widens the retry ------------------------

@@ -56,7 +56,7 @@ def workflow_node_rows(units: list, module_rows: list[dict], digests: dict) -> l
 def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     tm = inp.tool_model
     running = running_it(inp.runtime)
-    if tm is None:  # no model ran: the document holds "Running it" alone (UNVAR-253)
+    if tm is None:  # no model ran, or its rollup failed: "Running it" alone (UNVAR-253)
         return {"tool": ctx.meta, "client": ctx.config.client,
                 "consultant": ctx.config.consultant, "generated_at": generated_at(), "tm": None,
                 "running": running, "analysis_mode": analysis_mode(inp), "no_prose": True,

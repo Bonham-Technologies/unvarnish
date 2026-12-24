@@ -19,6 +19,7 @@ from unvarnish.scanners.duplication import NAME as DUPLICATION
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.scanners.external import NAME as EXTERNAL
 from unvarnish.scanners.external import external_inputs_digest, run_import
+from unvarnish.scanners.runtime import NAME as RUNTIME
 from unvarnish.scanners.sensitive_data import NAME as SENSITIVE_DATA
 from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.finding import (
@@ -46,11 +47,10 @@ from unvarnish.util.plural import is_are, plural
 SCANNER_TEXT_VERSION = "2026-12-24.1"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
-# (UNVAR-91, UNVAR-100), the duplication hash set compare joins (UNVAR-136) and what it takes
-# to run the tool, from hygiene's running-it pass (UNVAR-253): scanner name -> ToolPaths
-# attribute.
+# (UNVAR-91, UNVAR-100, UNVAR-253), and the duplication hash set compare joins (UNVAR-136):
+# scanner name -> ToolPaths attribute.
 INVENTORIES = {AI_USAGE: "ai_usage", SENSITIVE_DATA: "sensitive_data",
-               DUPLICATION: "duplication", "hygiene": "runtime"}
+               DUPLICATION: "duplication", RUNTIME: "runtime"}
 
 
 def sort_findings(findings: list[Finding]) -> list[Finding]:

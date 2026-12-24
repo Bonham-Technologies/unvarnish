@@ -1095,7 +1095,6 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | hygiene | `no_ci`, `todo_density`, `swallowed_errors` | M |
   | hygiene | `no_readme`, `no_license`, `no_linter` | S |
   | hygiene | `assertion_free`, `tests_not_run` (UNVAR-180) | S |
-  | hygiene | `undocumented_env`, `no_error_tracking` (UNVAR-253) | S |
   | bus_factor | `single_author` | L |
   | bus_factor | `low_bus_factor` | M |
   | dependencies | `advisories`, `unpinned` | S |
@@ -1113,6 +1112,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | client_exposure | `policy_readable`, `policy_open`, `service_role_key`, `public_secret_var`, `table_without_rls`, `rls_disabled` | M |
   | client_exposure | `anon_key_open_tables`, `unauthenticated_routes` | L |
   | end_of_life | `past`, `near` (UNVAR-43) | L |
+  | runtime | `undocumented_env`, `no_error_tracking` (UNVAR-253) | S |
 
   A secret only in history is M, not S: rotating it is quick, but the remediation also
   rewrites history, which every clone must take. A dependency advisory is S: one upgrade,
@@ -4935,20 +4935,24 @@ buried.
 - **`SCANNER_TEXT_VERSION` is `2026-12-17.1`** so a cached scan reruns once to gain the new
   rules. *Cost if wrong:* one deterministic scan rerun per tool, no model calls.
 
-## Running it: what it takes to run a tool, a pass of `hygiene` (UNVAR-253)
+## Running it: what it takes to run a tool (UNVAR-253)
 
-- **A pass of `hygiene`, not a scanner of its own.** As with the agent setup pass above, a new
-  registered scanner needs a row on unvarnish.tech, and `site/` was out of this ticket's scope.
-  The logic is `scanners/runtime.py` (with `runtime_env.py` and `command_mask.py`), run in its
-  own guard: a failure is a scan note and leaves no inventory, shown as "not checked".
-  `hygiene` gains a rule table, `ignore_rules` (for every one of its rules) and
-  `include_tests` (for this pass alone). *Cost if wrong:* the pass cannot be turned off apart
-  from hygiene, only its two findings; a later ticket can split it out with the site row.
-- **architecture.md without a model.** The section is deterministic, so a scanners-only run now
-  writes architecture.md with "Running it" alone when there is anything to list, as
-  requirements.md already does for sensitive data (UNVAR-100). *Cost if wrong:* a short
-  architecture.md in a scanners-only folder, and an `architecture.md.j2` override written
-  before this fails on a missing tool model in such a run.
+- **A scanner of its own, `runtime`.** `hygiene` says what a repository lacks; this builds an
+  inventory, as `ai_usage` and `sensitive_data` do, with its own options and rule table. The
+  logic is `scanners/runtime.py`, with `runtime_env.py` and `command_mask.py`. When it did not
+  run or failed there is no `runtime.json` and no section, and the comparison says "not
+  checked". *Cost if wrong:* one more row on the site and in `scanners list`.
+- **architecture.md without a tool model.** The section is deterministic, so a run without a
+  model, or one whose tool rollup failed, now writes architecture.md with "Running it" alone
+  when there is anything to list, as requirements.md already does for sensitive data
+  (UNVAR-100). Its first lines say the model-written parts are missing. *Cost if wrong:* a
+  short architecture.md in a scanners-only folder.
+- **That short document never goes through a template override.** An override written before this
+  may use the tool model unconditionally, and would fail in a run that worked. It is left
+  unwritten with a note on the render line, rather than rendered from the bundled template,
+  which would put a document without the client's layout among theirs. An override whose text
+  is the bundled template's counts as bundled. *Cost if wrong:* such an engagement reads the
+  lists in `runtime.json`, or takes the override away, until a model runs.
 - **No value is stored.** The inventory has no field for a variable's value or default, and the
   findings carry no excerpt. A name that reads as a key pasted where a name belongs is counted
   as computed, not listed. *Cost if wrong:* a reader opens the file to see a default.
@@ -4971,10 +4975,10 @@ buried.
   are in `NO_CWE`. CWE-778 is about security logging, and is not on the closed list the model
   is offered. *Cost if wrong:* the consultant raises one with triage.
 - **Model requests do not change.** "Running it" has no prose block, so estimates stay as they
-  were. The two comparison counts are in `PROSE_EXCLUDED_RISK_FIELDS`, so the comparison's prose
-  request is unchanged. The executive summary's facts change once per tool through the finding
-  totals, as with every scanner rule added before. *Cost if wrong:* one short prose call per
-  tool on the next run.
+  were. The two comparison counts are in `PROSE_EXCLUDED_RISK_FIELDS`, so they reach no prose
+  request. The facts of the executive summary, the comparison and the consolidation proposal
+  change once through the finding totals and effort bands, as with every scanner added before.
+  *Cost if wrong:* those calls run once more on the next run.
 - **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-24.1 and `RISK_ROW_VERSION` 2026-12-24.1: stored
   scans and comparisons rerun once, deterministic. A follow-up review whose baseline was scanned
   before this shows the two findings as new, as with every rule added before. *Cost if wrong:*

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
 
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
@@ -16,7 +15,6 @@ from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
-from unvarnish.scanners.runtime import TITLES, RuntimePass
 from unvarnish.scanners.secrets import mask_key_blocks, redact_text
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.schemas.scan import SuiteQuality
@@ -97,41 +95,11 @@ def todo_lines(text: str) -> list[tuple[int, str]]:
     return [(n, line) for n, line in enumerate(mask_key_blocks(text).split("\n"), start=1)
             if TODO_RE.search(line)]
 
-
-@dataclass(frozen=True)
-class HygieneRule:
-    """A rule as `scanners list` shows it, with the title of its finding (UNVAR-253)."""
-    id: str
-    family: str
-    severity: Severity
-    title: str
-
-
-RULES: dict[str, HygieneRule] = {r.id: r for r in (
-    HygieneRule("no_tests", "repository", Severity.medium, "No automated tests"),
-    HygieneRule("no_ci", "repository", Severity.medium,
-                "No continuous integration configuration"),
-    HygieneRule("no_readme", "repository", Severity.low, "No README"),
-    HygieneRule("no_license", "repository", Severity.low, "No license file"),
-    HygieneRule("no_linter", "repository", Severity.low,
-                "No linter or formatter configuration"),
-    HygieneRule("todo_density", "code", Severity.low, "High density of TODO/FIXME/HACK markers"),
-    HygieneRule("swallowed_errors", "code", Severity.medium, "Swallowed errors"),
-    HygieneRule("assertion_free", "tests", Severity.low, "Tests that assert nothing"),
-    HygieneRule("tests_not_run", "tests", Severity.medium,
-                "Tests not run by any pipeline or script"),
-    HygieneRule("undocumented_env", "running it", Severity.low, TITLES["undocumented_env"]),
-    HygieneRule("no_error_tracking", "running it", Severity.low, TITLES["no_error_tracking"]),
-)}
-
-
 class HygieneScanner:
     name = "hygiene"
     category = Category.process
-    rules = RULES
 
     def __init__(self) -> None:
-        self.notes: list[str] = []
         # What the tests check (UNVAR-180), for findings.md and the comparison; None when the
         # step did not run or failed, which the documents show as "not checked".
         self.test_quality: SuiteQuality | None = None
@@ -145,19 +113,7 @@ class HygieneScanner:
                        **rule_effort(ctx, self.name, rule))
 
     def run(self, ctx: ScanContext) -> list[Finding]:
-        """Every finding but those of the rules `ignore_rules` names. The measures (test
-        quality, the running-it inventory) are taken whatever it says (UNVAR-253)."""
-        ignored = [str(r) for r in (ctx.options.get("ignore_rules") or [])]
-        unknown = [r for r in ignored if r not in RULES]
-        if unknown:
-            raise ValueError(f"scanners.{self.name}.ignore_rules: unknown rule {unknown[0]!r}; "
-                             "rules: " + ", ".join(RULES))
-        titles = {RULES[r].title for r in ignored}
-        return [f for f in self._run(ctx) if f.title not in titles]
-
-    def _run(self, ctx: ScanContext) -> list[Finding]:
         self.test_quality = None
-        self.notes = []
         max_evidence = int(ctx.options.get("max_evidence", 25))
         if max_evidence < 1:
             raise ValueError(f"scanners.{self.name}.max_evidence must be at least 1")
@@ -283,17 +239,6 @@ class HygieneScanner:
         except Exception as exc:
             self.test_quality = None
             log.warning("hygiene: test quality not checked for %s: %r", ctx.tool, exc)
-        # What it takes to run the tool (UNVAR-253), in its own guard too: a failure is noted
-        # and leaves no inventory, which the documents show as "not checked".
-        running = RuntimePass()
-        try:
-            runtime_findings, ctx.inventory = running.run(ctx, max_evidence)
-        except Exception as exc:
-            self.notes.append(f"{self.name}: what it takes to run the tool was not read "
-                              f"({type(exc).__name__})")
-        else:
-            findings += runtime_findings
-            self.notes += running.notes
         return findings
 
     def _test_quality(self, ctx: ScanContext, no_tests: bool, max_evidence: int,
