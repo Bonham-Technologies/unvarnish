@@ -4987,11 +4987,15 @@ buried.
   has no format a secrets rule knows, so `mask_command` splits the text as a shell does and
   keeps only what it can account for: for a closed list of programs that take credentials,
   the program, its subcommand words and its flag names; for others, everything but values
-  marked as credentials, and runs of eight letters and digits or more that do not read as a word
-  with a number (`Hunter2pw`), since most unmarked passwords look like that. `-Dname=value` is a
-  `NAME=value`. Text it cannot split keeps its first word. *Cost if wrong:* harmless arguments
-  of `curl`, `psql` or `echo`, Java system properties and short commit ids show as `…`; a value nothing marks still shows
+  marked as credentials and words of eight characters or more that do not plainly read as words,
+  numbers, paths or versions (`Hunter2pw`, `Xk9#mQ2!vL7`). It asks what is plain, not what looks
+  secret: a list of secret-looking shapes let half of generated passwords with symbols through.
+  `-Dname=value` is a `NAME=value`. Text it cannot split keeps its first word. *Cost if wrong:*
+  harmless arguments of `curl`, `psql` or `echo`, Java system properties and short commit ids
+  show as `…`; a short or word-like value that nothing marks still shows
   (`docs/known-issues.md`).
+- **Only the commands that are kept are masked.** Masking is the slow part, so the first 500 in
+  path and line order are chosen first. *Cost if wrong:* none known.
 - **System names are listed, never undocumented.** `HOME`, `PATH`, `USER`, `TMPDIR`, `CI`,
   `NODE_ENV` and similar (`SYSTEM_NAMES`, a short closed list, and the prefixes `LC_`, `XDG_`,
   `npm_` and `CARGO_PKG_`) are set by the system or the runtime, so asking for documentation

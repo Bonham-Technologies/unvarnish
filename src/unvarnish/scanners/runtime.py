@@ -14,8 +14,9 @@ import json
 import re
 import tomllib
 import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -31,6 +32,7 @@ from unvarnish.scanners.command_mask import (
     ends_open,
     mask_command,
     mask_label,
+    plain,
     readable,
 )
 from unvarnish.scanners.deployment_exposure import (
@@ -195,10 +197,27 @@ RULES: dict[str, Rule] = {r.id: r for r in (
 
 def _label(name: str) -> str:
     """The name of a script, target or service: as written when it reads as one."""
-    if len(name) <= 80 and re.fullmatch(r"[\w:./@%${}()-]+", name) and readable(
+    if len(name) <= 80 and re.fullmatch(r"[\w:./@%${}()-]+", name) and plain(name) and readable(
             re.sub(r"[${}()]", "", name)) and redact_text(name) == name:
         return name
     return mask_label(name)
+
+
+def _recipe(lines: list[str]) -> str:
+    """A target's first recipe lines, each masked on its own. Under .ONESHELL what a line leaves
+    open goes on in the next ones, which then are text and not commands."""
+    kept = next((i for i, line in enumerate(lines[:MAX_RECIPE_LINES], start=1)
+                 if ends_open(line)), MAX_RECIPE_LINES)
+    shown = "; ".join(filter(None, map(mask_command, lines[:kept])))
+    if len(lines) > kept:
+        shown += f"; {MASK}"
+    return shown if len(shown) <= 300 else shown[:299] + MASK
+
+
+def _crontab_command(text: str) -> str:
+    command, stdin, _ = _cut_stdin(text)
+    shown = mask_command(command)
+    return f"{shown} {MASK}" if stdin else shown
 
 
 def _expression(value: str | None) -> str:
@@ -237,8 +256,9 @@ class RuntimeScanner:
             raise ValueError(f"scanners.{NAME}.max_evidence must be at least 1")
         self._env: dict[str, _Env] = {}
         self._documents: dict[str, list[str]] = {}
-        self._commands: list[RunCommand] = []
-        self._schedules: list[Schedule] = []
+        # Masking is the slow part, so it waits until the ones that are kept are known.
+        self._commands: list[tuple[str, int, str, str, Callable[[], str]]] = []
+        self._schedules: list[tuple[str, int, str, str, Callable[[], str]]] = []
         self._unread: list[str] = []
         self._inventory = RuntimeInventory(tool=ctx.tool)
         include_tests = bool(ctx.options.get("include_tests", False))
@@ -278,8 +298,16 @@ class RuntimeScanner:
             inv.env.append(EnvVar(name=name, places=read.places, has_default=read.has_default,
                                   documented=bool(files), documented_in=files,
                                   system=is_system_name(name)))
-        inv.commands = sorted(self._commands, key=lambda c: (c.path, c.line, c.name))
-        inv.schedules = sorted(self._schedules, key=lambda s: (s.path, s.line, s.expression))
+        for path, line, name, kind, masked in sorted(self._commands, key=lambda c: c[:4]):
+            if len(inv.commands) == MAX_ITEMS:
+                break
+            if shown := masked():
+                inv.commands.append(RunCommand(path=path, line=line, name=_label(name), kind=kind,
+                                               command=shown))
+        inv.schedules = [
+            Schedule(path=path, line=line, expression=expression, kind=kind, name=masked())
+            for path, line, expression, kind, masked in sorted(
+                self._schedules, key=lambda s: s[:4])[:MAX_ITEMS]]
         return inv
 
     def _add_notes(self, inv: RuntimeInventory) -> None:
@@ -287,12 +315,10 @@ class RuntimeScanner:
             self.notes.append(f"{NAME}: {plural(n, 'environment variable read')} "
                               f"{'uses' if n == 1 else 'use'} a name built at run time and "
                               f"{'is' if n == 1 else 'are'} not listed")
-        for name in ("commands", "schedules"):
-            found = getattr(inv, name)
-            if len(found) > MAX_ITEMS:
+        for name, found in (("commands", self._commands), ("schedules", self._schedules)):
+            if len(getattr(inv, name)) == MAX_ITEMS < len(found):
                 self.notes.append(f"{NAME}: only the first {MAX_ITEMS} of {len(found):,} "
                                   f"{name} are listed")
-                setattr(inv, name, found[:MAX_ITEMS])
         if self._unread:
             shown = ", ".join(code_span(p) for p in self._unread[:3])
             rest = f" and {len(self._unread) - 3} more" if len(self._unread) > 3 else ""
@@ -362,10 +388,7 @@ class RuntimeScanner:
 
     def _command(self, path: str, line: int, kind: str, name: str,
                  command: str | list[str]) -> None:
-        shown = mask_command(command)
-        if shown:
-            self._commands.append(RunCommand(path=path, line=line, kind=kind, name=_label(name),
-                                             command=shown))
+        self._commands.append((path, line, name, kind, partial(mask_command, command)))
 
     def _package_json(self, path: str, text: str, _: str) -> None:
         try:
@@ -404,8 +427,8 @@ class RuntimeScanner:
                 line = lines.get(name, start)
                 if ENTRY_POINT_RE.fullmatch(target) and readable(target) \
                         and redact_text(target) == target:
-                    self._commands.append(RunCommand(path=path, line=line, name=_label(name),
-                                                     kind="pyproject script", command=target))
+                    self._commands.append((path, line, name, "pyproject script",
+                                           partial(str, target)))
                 else:
                     self._command(path, line, "pyproject script", name, target)
 
@@ -416,17 +439,8 @@ class RuntimeScanner:
 
         def flush() -> None:
             if target is not None and recipe:
-                # Under .ONESHELL what a line leaves open goes on in the next ones, which
-                # then are text and not commands.
-                kept = next((i for i, r in enumerate(recipe[:MAX_RECIPE_LINES], start=1)
-                             if ends_open(r)), MAX_RECIPE_LINES)
-                shown = "; ".join(filter(None, map(mask_command, recipe[:kept])))
-                if len(recipe) > kept:
-                    shown += f"; {MASK}"
-                if shown:
-                    self._commands.append(RunCommand(
-                        path=path, line=target[0], kind="make target", name=_label(target[1]),
-                        command=shown if len(shown) <= 300 else shown[:299] + MASK))
+                self._commands.append((path, target[0], target[1], "make target",
+                                       partial(_recipe, recipe[:MAX_RECIPE_LINES + 1])))
             recipe.clear()
 
         for number, line in _joined(text):
@@ -499,7 +513,7 @@ class RuntimeScanner:
             self._documented(path, names)
 
     def _workflow(self, path: str, doc: yaml.Node) -> None:
-        name = mask_label(scalar(get(doc, "name")) or "")
+        name = scalar(get(doc, "name")) or ""
         for entry in seq(get(doc, "on", "schedule")):
             if (cron := get(entry, "cron")) is not None:
                 self._schedule(path, line_of(cron), "GitHub Actions", name,
@@ -510,24 +524,21 @@ class RuntimeScanner:
             schedule = get(obj, "spec", "schedule")
             if scalar(get(obj, "kind")) == "CronJob" and schedule is not None:
                 self._schedule(path, line_of(schedule), "Kubernetes CronJob",
-                               mask_label(scalar(get(obj, "metadata", "name")) or ""),
+                               scalar(get(obj, "metadata", "name")) or "",
                                _expression(scalar(schedule)))
 
     # --- schedules ----------------------------------------------------------------------------
 
     def _schedule(self, path: str, line: int, kind: str, name: str, expression: str) -> None:
-        self._schedules.append(Schedule(path=path, line=line, kind=kind, name=name,
-                                        expression=expression))
+        self._schedules.append((path, line, expression, kind, partial(mask_label, name)))
 
     def _crontab(self, path: str, text: str, _: str) -> None:
         for number, line in enumerate(text.split("\n"), start=1):
             m = CRONTAB_RE.match(line)
             if m is None:
                 continue
-            command, stdin, _ = _cut_stdin(m.group(2))
-            shown = mask_command(command)
-            self._schedule(path, number, "crontab", f"{shown} {MASK}" if stdin else shown,
-                           _expression(m.group(1)))
+            self._schedules.append((path, number, _expression(m.group(1)), "crontab",
+                                    partial(_crontab_command, m.group(2))))
 
     def _js_schedules(self, path: str, text: str, language: str) -> None:
         library = JS_CRON_LIBRARY_RE.search(text)
@@ -538,7 +549,7 @@ class RuntimeScanner:
         for m in JS_CRON_RE.finditer(code):
             if CRON_RE.fullmatch(" ".join(m.group(2).split())):
                 self._schedule(path, line_at(m.start(2)), library.group(1),
-                               mask_label(m.group(3) or ""), _expression(m.group(2)))
+                               m.group(3) or "", _expression(m.group(2)))
 
     def _python_schedules(self, path: str, text: str) -> None:
         celery, apscheduler = "celery" in text, "apscheduler" in text
@@ -567,7 +578,7 @@ class RuntimeScanner:
                 kind, expression = "APScheduler", _cron_arguments(node)
             else:
                 continue
-            self._schedule(path, node.lineno, kind, mask_label(names.get(id(node), "")),
+            self._schedule(path, node.lineno, kind, names.get(id(node), ""),
                            expression)
 
     # --- health -------------------------------------------------------------------------------

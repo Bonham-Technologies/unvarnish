@@ -937,8 +937,9 @@ cannot be read.
   pyproject.toml scripts. Each is masked before it is stored; `…` marks what was taken out:
   - the value of every `NAME=value`, of a flag named after a credential (`--password`,
     `--api-key`, `--pwd`), of a header and of `user:password` pairs, a URL's query, what follows
-    `=` in a comparison (`[ "$MODE" = … ]`), and any run of eight letters and digits or more
-    that does not read as a word with a number;
+    `=` in a comparison (`[ "$MODE" = … ]`), what follows a variable's name (`setx NAME …`,
+    `vercel env add API_KEY …`), and any other word of eight characters or more that does not
+    plainly read as words, numbers, a path, a module, an image or a version;
   - for a program that takes credentials on its command line (`mysql`, `psql`, `redis-cli`,
     `curl`, `docker login`, `aws` and others), everything but its name, its first subcommand
     words and its flag names;

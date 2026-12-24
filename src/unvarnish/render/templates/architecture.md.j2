@@ -44,7 +44,7 @@
 
 {{ running.health }}
 {% endmacro %}
-{% set running_note = "Read from the code by the scanners, without a model and without running anything. Commands are shown with credentials masked as `…`; no variable's value or default is shown." %}
+{% set running_note = "Read from the code by the scanners, without a model and without running anything. What looks like a credential in a command is shown as `…`; a short or word-like one can still show, so read the commands before you share this." %}
 # {{ tool.name }}: Architecture
 
 {% if client %}**Client:** {{ client | plain }} · {% endif %}{% if consultant %}**Prepared by:** {{ consultant | plain }} · {% endif %}**Generated:** {{ generated_at }}\

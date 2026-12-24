@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import random
+import string
 import time
 
 import pytest
@@ -194,6 +196,62 @@ def test_a_run_of_letters_and_digits_that_is_no_word_goes(command):
 ])
 def test_ordinary_commands_stay_as_they_are(command):
     assert mask_command(command) == command
+
+
+@pytest.mark.parametrize("command", [
+    "next dev --turbopack", "eslint . --ext .ts,.tsx --max-warnings 0", "tsc -p tsconfig.json",
+    "prettier --write src/components/**/*.tsx", "jest --coverage --runInBand",
+    "webpack --config webpack.production.config.js", "npm install -g @angular/cli@17",
+    "docker run --rm -p 8080:80 -v ./data:/var/lib/postgresql/data acme/reporter:latest",
+    "docker build -t ghcr.io/acme/myapp:1.4.2-alpine3.19 .", "kubectl apply -f k8s/overlays",
+    "gunicorn -w 4 -b 0.0.0.0:8000 -k uvicorn.workers.UvicornWorker config.wsgi:application",
+    "java -cp lib/* com.example.reporting.MainApplicationKt", "./gradlew assembleRelease",
+    "python manage.py migrate --noinput", "mvn clean install -DskipTests -Pproduction",
+    "dotnet run --project src/MyCompany.WebApi/MyCompany.WebApi.csproj", "set -euo pipefail",
+    "openapi-generator generate -i openapi.yaml -g typescript-fetch", "launchctl list",
+    "/opt/scripts/nightly_etl.sh >> /var/log/nightly_etl.log", "rimraf dist node_modules/.cache",
+    "rsync -avz --delete build/ deploy@web01.example.com:/var/www/html/", "go run ./cmd/server",
+])
+def test_what_people_need_to_read_stays(command):
+    assert mask_command(command) == command
+
+
+ALNUM = string.ascii_letters + string.digits
+FORMS = {
+    "argument": lambda v: ["./x.sh", v], "quoted": lambda v: f"./x.sh '{v}'",
+    "flag and value": lambda v: ["./x.sh", "-a", v], "attached": lambda v: ["./x.sh", f"-a{v}"],
+    "long flag": lambda v: ["./x.sh", "--code", v], "with =": lambda v: ["./x.sh", f"--code={v}"],
+    "pair": lambda v: ["./x.sh", f"name:{v}"], "in a path": lambda v: ["./x.sh", f"/opt/{v}"],
+    "in a URL": lambda v: ["./x.sh", f"https://h.example.org/a/{v}"],
+    "redirection": lambda v: f"./x.sh > '{v}'",
+}
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("symbols", ["", "+/", "#!^*?_-.,:~+"])
+def test_generated_values_go_whole_or_in_part(form, symbols):
+    """docs/known-issues.md: a few read as words by chance, whatever the rule."""
+    rng = random.Random(253)
+    values = ["".join(rng.choices(ALNUM + symbols, k=16)) for _ in range(400)]
+    shown = [v for v in values if any(v[i:i + 6] in mask_command(FORMS[form](v))
+                                      for i in range(11))]
+    assert len(shown) <= (24 if form == "in a URL" else 12), shown
+
+
+@pytest.mark.parametrize("value", ["Xk9#mQ2!vL7pR4z", "kQzRtVbNmWpL", "8ZKpQFLc9:RMwOFl"])
+def test_a_generated_value_goes_wherever_it_stands(value):
+    for form in FORMS.values():
+        assert value[:6] not in mask_command(form(value))
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    ("vercel env add STRIPE_KEY hunter production", "vercel env add STRIPE_KEY … production"),
+    ("setx FOO hunter", "setx FOO …"), ("launchctl setenv FOO hunter", "launchctl setenv FOO …"),
+    ("set -x TOKENS hunter", "set -x TOKENS …"),
+    ("kv put stripe_key hunter", "kv put stripe_key …"),
+])
+def test_a_value_after_a_variable_s_name_goes(command, expected):
+    assert mask_command(command) == expected
 
 
 def test_half_a_character_cannot_reach_a_file():

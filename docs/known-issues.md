@@ -66,12 +66,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `comparison.md` and `brief.md` without prose; a plain `compare` restores them from the
   response cache. It warns first (UNVAR-242).
 - [UNVAR-253] A masked command ("Running it") can still show a credential that nothing marks and
-  that is short or reads as a word: an attached value of a program not on the list
+  that is under eight characters or reads as words: an attached value of a program not on the list
   (`./db.sh -phunter2`), a bare argument (`./deploy.sh hunter2`), a value after a flag that does
   not name one (`--code hunter2`, `-a hunter2`), a `name:hunter2` pair no flag marks as a login,
-  or a piece of a URL's path. A run of eight letters and digits or more that does not read as a
-  word with a number is masked wherever it stands, which also hides a commit's short id. Programs that take credentials on their command line are a
-  closed list (`CREDENTIAL_PROGRAMS` in `scanners/command_mask.py`).
+  or a piece of a URL's path. An unmarked word of eight characters or more is shown only when it
+  plainly reads as words, numbers, a path, a module, an image or a version, which also hides
+  some harmless ones (a commit's short id, `MyApp-iOS`). A generated value can read as words by
+  chance: of random values with digits or symbols, about one in ten of eight characters, one in
+  thirty of twelve and one in a hundred of sixteen did; of random letters alone, about one in
+  eight of twelve and one in twelve of sixteen. A password holding an unquoted `;`, `&` or `|`
+  is read as two commands, as a shell would. Read the commands before you share a report.
+  Programs that take credentials on their command line are a closed list (`CREDENTIAL_PROGRAMS`
+  in `scanners/command_mask.py`).
 - [UNVAR-253] Environment variables are read in Python, JavaScript, TypeScript, Go, Ruby, PHP,
   C# and Rust only, one pattern per way of asking. Not read: Java, Kotlin and shell scripts,
   notebooks, macro workbooks and n8n exports; names asked for through a wrapper (`settings.X`,

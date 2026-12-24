@@ -24,8 +24,9 @@ from unvarnish.phases.inventory import census_files
 from unvarnish.phases.render import RenderPhase
 from unvarnish.render.comparison import build_comparison_context
 from unvarnish.render.markdown import make_env, prose_block_names
-from unvarnish.scanners import builtin_scanners
+from unvarnish.scanners import builtin_scanners, runtime
 from unvarnish.scanners.base import ScanContext
+from unvarnish.scanners.command_mask import mask_command
 from unvarnish.scanners.effort import EFFORT_RULES
 from unvarnish.scanners.runtime import MAX_ITEMS, NAME, RULES, RuntimeScanner
 from unvarnish.scanners.runtime_env import env_reads, is_template, template_names, words
@@ -333,6 +334,19 @@ def test_a_long_list_is_cut_with_a_note(tmp_path):
     _, inv, scanner = _scan(tmp_path, {"package.json": json.dumps({"scripts": scripts})})
     assert len(inv.commands) == MAX_ITEMS
     assert scanner.notes == ["runtime: only the first 500 of 503 commands are listed"]
+
+
+@pytest.mark.parametrize("files", [
+    {"package.json": json.dumps({"scripts": {f"s{n}": f"node a{n}.js" for n in range(60_000)}})},
+    {"Makefile": "".join(f"t{n}:\n\t./run {n} a b\n" for n in range(60_000))},
+    {"ops/crontab": "".join(f"{n % 60} * * * * ./run {n}\n" for n in range(60_000))},
+], ids=lambda files: next(iter(files)))
+def test_only_the_commands_that_are_kept_are_masked(tmp_path, files, monkeypatch):
+    calls = []
+    monkeypatch.setattr(runtime, "mask_command",
+                        lambda command: calls.append(command) or mask_command(command))
+    _, inv, _ = _scan(tmp_path, files)
+    assert len(inv.commands) + len(inv.schedules) == MAX_ITEMS == len(calls)
 
 
 def test_a_recipe_line_left_open_ends_what_is_shown(tmp_path):

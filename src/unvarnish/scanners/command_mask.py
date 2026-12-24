@@ -8,14 +8,14 @@
 3. a program that takes credentials on its command line (`CREDENTIAL_PROGRAMS`, a closed
    list) keeps its name, its subcommand words and its flag names, and nothing else;
 4. for any other program: the value of a flag named after a credential, header values, bearer
-   tokens, `user:password` pairs, URL queries, any long token mixing letters and digits that
-   does not read as a path, a module, an image or a version, and any run of eight letters and
-   digits or more that does not read as a word with a number (`Hunter2pw`);
+   tokens, `user:password` pairs, URL queries, what follows a variable's name (`setx NAME
+   <value>`), and any word of eight characters or more that does not plainly read as words,
+   numbers, a path, a module, an image or a version (`plain`);
 5. text that does not tokenise (an open quote) is its first word and `…`.
 
 `sh -c "..."` is read as the command it holds; any other quoted text of several words is
-masked whole. The known gap is a value with nothing to mark it that reads as a word:
-`./db.sh -phunter2`, or `./deploy.sh hunter2` (docs/known-issues.md)."""
+masked whole. The known gap is a value with nothing to mark it that is short or reads as a
+word: `./db.sh -phunter2`, or `./deploy.sh hunter2` (docs/known-issues.md)."""
 
 from __future__ import annotations
 
@@ -91,7 +91,11 @@ CREDENTIAL_NAME_RE = re.compile(
 # A bare word that names the credential after it: `npm config set _authToken <value>`.
 CREDENTIAL_WORD_RE = re.compile(
     r"(?i)[\w:/.-]{0,80}?(?:password|passwd|passphrase|passcode|pwd|token|api_?key|bearer|basic"
-    r"|digest|authorization|secret|(?<![a-z])(?:pass|pw)):?")
+    r"|digest|authorization|secret|(?<=[_-])key|(?<![a-z])(?:pass|pw)):?")
+# A variable's name as a word of its own: `vercel env add STRIPE_KEY <value>`.
+ENV_NAME_RE = re.compile(r"[A-Z][A-Z0-9]{0,40}(?:_[A-Z0-9]{1,40}){1,8}")
+# `setx NAME <value>`, `launchctl setenv NAME <value>`: any name, then its value.
+SETTERS = frozenset({"setx", "setenv", "set-env", "putenv"})
 # `password = <value>`, `[ "$TOKEN" == <value> ]`: what follows is a value.
 COMPARISONS = frozenset({"=", "==", "!=", "=~", ":="})
 CODE_CLUSTER_RE = re.compile(r"-(?:[abd-zA-Z][a-zA-Z]{0,3})?[ceE]")  # `perl -pe`, `python -uc`
@@ -101,6 +105,8 @@ VERSION_RE = re.compile(r"[vV]?\d[\w.*+!-]{0,30}|latest|main|master")
 # `scott/<password>@db`, and Samba's `user%<password>`
 SLASH_LOGIN_RE = re.compile(r"(\w[\w$#]{0,60})/[^/@]+@([^@]*)")
 PERCENT_LOGIN_RE = re.compile(r"([\w.\\/-]+%)[^%]+")
+PROGRAM_RE = re.compile(r"[a-z][a-z-]{0,30}")
+JVM_SWITCH_RE = re.compile(r"-XX:[+-][A-Z][A-Za-z0-9]{1,60}")
 SCHEME_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]{0,30}://)(.*)", re.DOTALL)
 # A port, a port mapping or a user and group id.
 NUMERIC_ID_RE = re.compile(r"\d{1,5}(?::\d{1,5}){0,3}(?:/(?:tcp|udp))?")
@@ -117,6 +123,16 @@ MIXED_WORD_RE = re.compile(r"[A-Z]?[a-z]*\d+(?:[kmgKMG]i?[bB]?|ms|s)|[a-z]{1,4}\
 # Expansions shown by name stay; `$` before anything but a variable's usual name does not count.
 RUN_RE = re.compile(r"\$\{[^{}]*\}|\$\([^()]*\)|\$[A-Z_][A-Z0-9_]*(?![A-Za-z0-9_])|[A-Za-z0-9]+")
 PIECE_SEP_RE = re.compile(r"[-_.:/\\@+,~$%*?!\[\]()^#]+")
+# What `plain` accepts between separators, besides letters alone: a word with a number after it
+# (python3, Release2024), a number with a unit (300ms, 10mb), a short word around a number (k8s,
+# i18n, s3backup) and the names that mix case on their own.
+NUMBERED_RE = re.compile(r"\d+[a-z]{0,3}|\d[A-Z]{1,2}|v\d+[a-z]?\d*|[a-z]{1,4}\d{1,3}[a-z]{1,4}"
+                         r"|IPv[46]|iOS\d*")
+WORD_NUMBER_RE = re.compile(r"([A-Za-z]+?)\d{1,4}")
+CONSONANTS_RE = re.compile(r"[b-df-hj-np-tv-xz]{5}")
+TERMS_RE = re.compile(r"https?|sql|html|xml|css|ssl|ssh|tls|rpc|jwt|js|ts")
+CASE_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+PLAIN_SEP_RE = re.compile(r"[-_.:/\\@+,~%*?\[\]()]+")
 EXPANSION_NAME_RE = re.compile(r"[A-Za-z_]\w{0,60}")
 BRACED_RE = re.compile(r"([A-Za-z_]\w{0,60})(:?[-=+?])?")
 
@@ -265,6 +281,62 @@ def readable(text: str) -> bool:
     return all(PIECE_RE.fullmatch(p) for p in PIECE_SEP_RE.split(text) if p)
 
 
+def _word(piece: str) -> bool:
+    """Whether letters read as words, camel case included. A generated value changes case every
+    letter or two, or has no vowel for long: `MyApp` and `getHTTPSProxy` are words, `KqZrTv` and
+    `rnhxylb` are not."""
+    parts = CASE_RE.findall(piece)
+    if len(parts) > 1 and (len(piece) < (2.5 if len(parts) == 2 else 3) * len(parts)
+                           or sum(len(p) == 1 for p in parts) > 1):
+        return False
+    short = len(piece) < 4 * len(parts)
+    return not any(len(p) > 5 and CONSONANTS_RE.search(TERMS_RE.sub("e", p.lower()))
+                   for p in ([piece] if short else parts))
+
+
+def _plain_piece(piece: str) -> bool:
+    if piece.isalpha():
+        return _word(piece)
+    m = WORD_NUMBER_RE.fullmatch(piece)
+    if m is not None and _word(m.group(1)):
+        return True
+    return (NUMBERED_RE.fullmatch(piece) or MIXED_WORD_RE.fullmatch(piece)) is not None
+
+
+def _bare(text: str) -> str:
+    """`text` without the expansions shown by name and what is masked already."""
+    return RUN_RE.sub(lambda m: "" if m.group(0)[0] == "$" else m.group(0), text).replace(MASK, "")
+
+
+def _all_plain(text: str) -> bool:
+    bare = _bare(text)
+    bare = bare[1:] if bare[:1] in ("!", "^") else bare  # a negated glob, a version range
+    marks = {{"]": "[", ")": "("}.get(c, c) for c in bare if c in "~%*?[]()@+,"}
+    return len(marks) < 3 and all(_plain_piece(p) for p in PLAIN_SEP_RE.split(bare) if p)
+
+
+def plain(text: str) -> bool:
+    """Whether `text` is short, or plainly reads as words, numbers and the marks of a path, a
+    module, an image, a glob or a version. Anything else could be a generated value."""
+    return (len(_bare(text)) < MIXED_RUN or DIGEST_RE.fullmatch(text) is not None
+            or _all_plain(text))
+
+
+def _plain_part(part: str) -> bool:
+    """Whether one part of a path is plain. A short one counts too: a generated value can hold
+    a `/`."""
+    return plain(part) and (len(part) < 4 or _all_plain(part))
+
+
+def _hide_unplain(text: str) -> str:
+    """`text`, or what of it is plain: a path loses only the parts that are not."""
+    if plain(text):
+        return text
+    if re.match(r"[./~\\$]|[A-Za-z]:\\", text) or re.search(r"/.*\w\.[a-z]{1,4}\d?\Z", text):
+        return "".join(p if _plain_part(p) else MASK for p in re.split(r"([/\\])", text))
+    return MASK
+
+
 def _hide_runs(text: str) -> str:
     """`text` without its runs of `MIXED_RUN` letters and digits or more that do not read as a
     word with a number: a generated password has nothing else to mark it."""
@@ -293,7 +365,9 @@ def _mask_url(scheme: str, rest: str) -> str:
     body, tail = rest[:cut], rest[cut:]
     if "@" in body:
         body = f"{MASK}@{body.rpartition('@')[2]}"
-    parts = [MASK if _opaque(p) or _opaque(p.replace(":", "")) else p for p in body.split("/")]
+    host, *path = body.split("/")
+    parts = [MASK if _opaque(p) or _opaque(p.replace(":", "")) else p for p in [host, *path]]
+    parts[1:] = [p if _plain_part(p) else MASK for p in parts[1:]]
     return scheme + "/".join(parts) + (f"{tail[0]}{MASK}" if tail else "")
 
 
@@ -319,7 +393,12 @@ def _expand(word: str) -> str:
 
 def _mask_value(value: str) -> str:
     """An argument with no flag of its own, as rules 2 and 4 show it."""
-    return _hide_runs(_mask_marked(value))
+    shown = _mask_marked(value)
+    if shown == value and "://" not in value and "=" not in value:
+        shown = _hide_unplain(value)  # a URL's parts and a `NAME=…` were judged one by one
+    elif "://" not in shown and "=" not in shown and not _all_plain(shown):
+        shown = MASK  # the `user` or the `host` is no word: this may be one value
+    return _hide_runs(shown)
 
 
 def _mask_marked(value: str) -> str:
@@ -374,8 +453,9 @@ def _shown_flag(name: str) -> str:
         return name[:m.end()] + MASK
     if len(name) >= LONG_TOKEN and not readable(name.lstrip("-")):
         return f"--{MASK}"
-    shown = _hide_runs(name)
-    return shown if shown == name or name.startswith("--") else name[:2] + MASK
+    if plain(name.lstrip("-")):
+        return _hide_runs(name)
+    return f"--{MASK}" if name.startswith("--") else name[:2] + MASK
 
 
 def _strict(tokens: Sequence[str], program: str) -> list[str]:
@@ -412,7 +492,8 @@ def _mask_segment(tokens: Sequence[str], raws: Sequence[str], depth: int) -> lis
     """One command's words, masked."""
     out: list[str] = []
     program = ""
-    shell = runner = code = False  # `code`: straight after an interpreter's name
+    shell = runner = setter = False
+    code = False  # straight after an interpreter's name
     hide = ""  # why the next word is not shown as it is: "value" or "command"
     for i, token in enumerate(tokens):
         if i >= MAX_WORDS:
@@ -456,7 +537,8 @@ def _mask_segment(tokens: Sequence[str], raws: Sequence[str], depth: int) -> lis
         if _credential_program(tokens, i):
             return [*out, _mask_value(token), *_strict(tokens[i + 1:], _base(token))]
         base = _base(token)
-        if not program and "=" not in token:
+        first = not program and "=" not in token
+        if first:
             program = base
         code = INTERPRETER_RE.fullmatch(base) is not None
         shell = shell or base in SHELLS
@@ -464,8 +546,12 @@ def _mask_segment(tokens: Sequence[str], raws: Sequence[str], depth: int) -> lis
         if runner and re.search(r"\s", token):
             out.append(_nested(token, raws, depth))
             continue
-        out.append(_mask_value(_known(token, raws)))
-        if CREDENTIAL_WORD_RE.fullmatch(token) or token in COMPARISONS:
+        # A program's name is often no word (`launchctl`).
+        out.append(token if first and PROGRAM_RE.fullmatch(token)
+                   else _mask_value(_known(token, raws)))
+        setter = setter or base in SETTERS or program == "set"
+        if (CREDENTIAL_WORD_RE.fullmatch(token) or token in COMPARISONS
+                or ENV_NAME_RE.fullmatch(token) or setter and base not in (*SETTERS, "set")):
             hide = "value"
     return out
 
@@ -485,6 +571,8 @@ def _mask_flag(token: str, raws: Sequence[str], program: str) -> tuple[str, bool
     name, value = _flag(token)
     if name.startswith("-H"):  # a header, attached or next
         return ("-H", True) if token == "-H" else (f"-H{MASK}", False)
+    if JVM_SWITCH_RE.fullmatch(token):
+        return token, False
     credential = CREDENTIAL_NAME_RE.search(name) is not None
     if value is None:
         return _shown_flag(name), credential
@@ -495,7 +583,10 @@ def _mask_flag(token: str, raws: Sequence[str], program: str) -> tuple[str, bool
         return f"{name[:2] if short else _shown_flag(name)}{sep}{MASK}", False
     if sep and re.match(r"-[A-Z][\w.]", name):  # `-Dname=value`, `-Pname=value`: rule 2
         return f"{_shown_flag(name)}={MASK}", False
-    return f"{_shown_flag(name)}{sep}{_mask_value(_known(value, raws))}", False
+    shown = _mask_value(_known(value, raws))
+    if not sep and not name.startswith("--") and (MASK in shown or not plain(token[2:])):
+        return f"{name[:2]}{MASK}", False  # `-a<value>`: where the value starts is not known
+    return f"{_shown_flag(name)}{sep}{shown}", False
 
 
 def _known(token: str, raws: Iterable[str]) -> str:
