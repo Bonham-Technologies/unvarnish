@@ -5432,6 +5432,17 @@ buried.
   file of the copy's own; with `--from-dir` only one that leads to a file inside the copy
   does, and any other is left for the check above. A `.git` directory swapped for a symlink
   during the copy is not written either, since the setting is dropped before that check.
+- **The setting is dropped or the copy is refused (UNVAR-251).** Git's exit code was ignored
+  here, and a `config.lock` an interrupted git had left was copied along: git would not edit
+  the config, and the add succeeded with the client's own folder still named as the copy's
+  work tree. A copied lock is now removed first, because no git is working on the copy, and
+  any exit code other than 0 or 5 (no such key) is an error line that carries git's message.
+  The client's folder keeps its lock. The copied git directory is made writable for its owner
+  first, since a read-only client folder is copied read-only and git could not edit it. A
+  common directory that `.git/commondir` names inside the copy is treated the same: with
+  `extensions.worktreeConfig` on, git honours its `core.worktree`. *Cost if wrong:* a lock
+  taken by a git that was running during the copy is ignored too; git replaces a config whole,
+  so the copy has the old one or the new one.
 
 ## No scanner puts a data file's rows in a finding, with include_tests too (UNVAR-244)
 
