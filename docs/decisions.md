@@ -1380,6 +1380,32 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   change outside those paths that breaks only the image (a source file the image needs at
   build time, say) is caught on `main` after the merge, not on its pull request.
 
+## The image under Podman (UNVAR-255)
+
+- **CI proves rootless Podman in the `docker` job, on the archive a site would load.** The image
+  is already there, so a job of its own would cost an artifact upload or a second build. The step
+  asserts `podman info` says rootless and fails when Podman is missing. *Cost if wrong:* a runner
+  image that drops Podman fails `ci-status` until the step installs it.
+- **`:Z` is documented, not tested**, because the runner has no SELinux, and the docs say so.
+  *Cost if wrong:* a labelling problem shows first on a RHEL host, where the command's hint names
+  the label.
+- **Under Podman, `site-kit.sh` tags the image `docker.io/library/unvarnish:<v>` and saves it as a
+  `docker-archive`.** Podman saves an image tagged `unvarnish:<v>` as `localhost/unvarnish:<v>`,
+  which `docker run unvarnish:<v>` does not find after a load; with the full name either runtime
+  loads either kit and answers to the runbook's name. The name is local, never pushed. *Cost if
+  wrong:* the kit's image must be tagged by hand after a load.
+- **The Dockerfile names Docker Hub in full, as `docker.io/python`.** Podman resolves no short
+  name on a stock install. `docker.io/library/python` would change the name Dependabot reports,
+  and the ignore rule for a new Python line would stop matching. *Cost if wrong:* a Dependabot PR
+  for a Python line the project has not chosen.
+- **A command that writes the engagement first creates and removes a file in it, and exits 2 when
+  that fails.** Commands that only read never do, so a read-only mount still serves them; `config
+  check` warns that its probe is missing from the cost ledger instead of failing a check that
+  passed. The three container causes (`:ro`, the SELinux label, `--userns=keep-id`) are named
+  together, since the kernel gives the same "Permission denied" for the last two. *Cost if
+  wrong:* a hint that lists two causes too many. Only the engagement's top folder is checked, so
+  a subfolder another user owns still fails where it is written.
+
 ## No gitleaks ignore file (UNVAR-72)
 
 - **`.gitleaksignore` is gone.** Its 17 fingerprints named commits of the private archive, so

@@ -5,7 +5,7 @@ same user docs that unvarnish.tech/docs/ is built from:
 
 | File | What it is |
 |---|---|
-| `unvarnish-<version>.tar.gz` | The Docker image: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores |
+| `unvarnish-<version>.tar.gz` | The container image, for Docker or Podman: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores |
 | `engagement-onprem.yaml` | Model settings for the client's own model server |
 | `RUNBOOK.md` | This page |
 | `README.md` | Installing, using and configuring Unvarnish, its documents and exports |
@@ -13,17 +13,18 @@ same user docs that unvarnish.tech/docs/ is built from:
 | `docs/operations.md` | Operating notes: keys, cost, Docker, the scanners' data, on-prem models and known traps |
 | `SHA256SUMS` | Checksums for every other file in the kit, `docs/` included |
 
-Build it on a connected machine with `scripts/site-kit.sh` (about 2 GB). The advisory databases,
-the end-of-life data and the exploit data are dated: the build prints every date, then runs
-`unvarnish doctor` in the image, and reports state the dates beside the vulnerability,
-end-of-life and known-exploited counts.
+Build it on a connected machine with `scripts/site-kit.sh` (about 2 GB), or with
+`CONTAINER=podman scripts/site-kit.sh` where Podman takes Docker's place; Docker and Podman both
+load either kit. The advisory databases, the end-of-life data and the exploit data are dated: the
+build prints every date, then runs `unvarnish doctor` in the image, and reports state the dates
+beside the vulnerability, end-of-life and known-exploited counts.
 
 ## 1. Before you go
 
 - Confirm the client has a model server that speaks the OpenAI chat-completions protocol (vLLM,
   Ollama, LM Studio, or a gateway), its URL, the model name, and its context length.
-- Confirm a machine at the site with Docker, 8 GB of RAM free, and disk for the image plus about
-  twice the size of the code under review.
+- Confirm a machine at the site with Docker or Podman, 8 GB of RAM free, and disk for the image
+  plus about twice the size of the code under review.
 - Check the image with no network; it lists every data set's date and age and every tool, and
   exits 1 if anything a run needs is missing:
 
@@ -43,6 +44,8 @@ Check and load the image:
 
     sha256sum -c SHA256SUMS            # macOS: shasum -a 256 -c SHA256SUMS
     docker load < unvarnish-<version>.tar.gz
+
+With Podman, load and run it as [With Podman](#with-podman) shows.
 
 Check the model server from the same machine (adjust the URL):
 
@@ -80,6 +83,28 @@ Check the model and estimate the work, then run:
     u compare            # when there are two or more tools
 
 `u status` shows progress; a stopped run resumes where it left off with `u run`.
+
+### With Podman
+
+Load the image, then define `u` like this in place of the one above; every other command on this
+page stays the same. Run it as your own user, not root:
+
+    podman load < unvarnish-<version>.tar.gz
+    E=$PWD/acme-2026-10
+    mkdir -p "$E"
+    u() { podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -v "$E:/engagement:Z" unvarnish:<version> "$@"; }
+
+- `--userns=keep-id` makes you the same user inside the container, so the files written are yours.
+- `:Z` gives the folder the SELinux label a container needs. Without it, on a host with SELinux
+  enforcing (the default on RHEL and Fedora), commands stop with "Permission denied" on
+  `/engagement` although the folder is yours. Every other folder you mount needs it too, as
+  `:ro,Z` when it is read-only.
+- `:Z` relabels the folder on the host and everything in it. Use it only on the engagement
+  folder and others made for Unvarnish, never on a home folder or a system folder such as `/etc`
+  or `/usr`: other programs can lose access to what it relabels.
+
+CI runs the image under rootless Podman on Ubuntu, which has no SELinux: the label is documented
+here, not tested.
 
 ## 4. How long it takes
 
@@ -132,5 +157,6 @@ check with `u doctor`, and run `u run` again: the new dates rerun the inventory 
 | End-of-life row says "older than the 90-day limit: refresh it" | The end-of-life data is older than `max_data_age_days`; findings still use it, but releases and end-of-life dates since then are missing; see section 6 |
 | End-of-life "not checked (no end-of-life data bundle)" | The image was built with `EOL_DATA=skip`, or a `-v` over `/opt/eol` holds no `endoflife.json`; see section 6 |
 | Exploit data "not checked (no exploit data bundle)" | The image was built with `EXPLOIT_DATA=skip`, or a `-v` over `/opt/eol` holds no `vulndata.gz`; see section 6 |
+| "cannot write to /engagement" or "cannot read /engagement/engagement.yaml", with "Permission denied" or "Read-only file system" | The mount: remove `:ro`, add `:Z` where SELinux is enforcing, and with rootless Podman add `--userns=keep-id`; see [With Podman](#with-podman) |
 | Not sure what the image holds | `u doctor` lists each data set's date and each tool, offline |
 | Prose sections say "No model-written text" | The model call failed or was refused; tables are still correct |

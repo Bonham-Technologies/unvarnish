@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
+import tempfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
@@ -156,6 +158,9 @@ def init(
     except EngagementError as exc:
         err_console.print(f"[red]error:[/red] {escape(str(exc))}")
         raise typer.Exit(code=2) from exc
+    except OSError as exc:
+        _print_errors([_refusal(f"create an engagement in {directory.resolve()}", exc)])
+        raise typer.Exit(code=2) from exc
     console.print(f"Created engagement at [bold]{escape(str(eng.root))}[/bold]")
     if not client:
         console.print("Note: the documents will carry no client name; set one with "
@@ -188,16 +193,62 @@ def _print_errors(problems: list[str]) -> None:
                           highlight=False)
 
 
-def _load_engagement(engagement: Path | None) -> Engagement:
-    _warn_unmounted()
+MOUNT_HINT = ("In a container, check the -v option: the cause is a read-only mount (`:ro`), a "
+              "missing SELinux label (add `:Z` on RHEL and Fedora), or rootless Podman without "
+              "`--userns=keep-id`")
+
+
+def _refusal(action: str, exc: OSError) -> str:
+    """Why the file system refused `action`; in a container, also what about the mount can cause
+    it (UNVAR-255). A full disk, say, is not the mount's doing."""
+    line = f"cannot {action}: {exc.strerror or exc}"
+    if env_flag("UNVARNISH_IN_DOCKER") and (isinstance(exc, PermissionError)
+                                            or exc.errno == errno.EROFS):
+        line += f". {MOUNT_HINT}"
+    return line
+
+
+def _write_refusal(eng: Engagement) -> str | None:
+    """Why no file can be created in the engagement folder, proved by creating one; None when
+    one can."""
     try:
-        return Engagement.find(engagement or Path.cwd())
+        with tempfile.NamedTemporaryFile(prefix=".unvarnish-write-check-", dir=eng.root):
+            return None
+    except OSError as exc:
+        return _refusal(f"write to {eng.root}", exc)
+
+
+def _find_engagement(start: Path) -> Engagement:
+    """`Engagement.find`, for every command: one that is there but cannot be loaded or read is
+    an error line and exit 2. NotAnEngagement is the caller's to judge."""
+    try:
+        return Engagement.find(start)
     except ConfigError as exc:  # invalid YAML or values (UNVAR-50)
         _print_errors(exc.problems)
+        if isinstance(exc.__cause__, PermissionError):
+            _print_errors([_refusal("read the configuration", exc.__cause__)])
         raise typer.Exit(code=2) from exc
-    except (NotAnEngagement, UnsupportedSchemaVersion) as exc:
+    except UnsupportedSchemaVersion as exc:
         err_console.print(f"[red]error:[/red] {escape(str(exc))}", soft_wrap=True)
         raise typer.Exit(code=2) from exc
+    except PermissionError as exc:  # SELinux refuses even to say whether a file is there
+        _print_errors([_refusal(f"read {exc.filename or start}", exc)])
+        raise typer.Exit(code=2) from exc
+
+
+def _load_engagement(engagement: Path | None, *, writes: bool = False) -> Engagement:
+    """The engagement a command works on. `writes`: the command is about to write it, so an
+    unwritable folder stops it here, before any work (UNVAR-255)."""
+    _warn_unmounted()
+    try:
+        eng = _find_engagement(engagement or Path.cwd())
+    except NotAnEngagement as exc:
+        err_console.print(f"[red]error:[/red] {escape(str(exc))}", soft_wrap=True)
+        raise typer.Exit(code=2) from exc
+    if writes and (refusal := _write_refusal(eng)) is not None:
+        _print_errors([refusal])
+        raise typer.Exit(code=2)
+    return eng
 
 
 @contextmanager
@@ -271,7 +322,7 @@ def add(
                               "--branch: each folder's name becomes its tool's name",
                               soft_wrap=True, highlight=False)
             raise typer.Exit(code=2)
-        _add_from_dir(_load_engagement(engagement), from_dir, link=link)
+        _add_from_dir(_load_engagement(engagement, writes=True), from_dir, link=link)
         return
     if name is None:
         err_console.print("[red]error:[/red] name the tool: unvarnish add NAME --repo URL|PATH "
@@ -281,7 +332,7 @@ def add(
     if (repo is None) == (files is None):
         err_console.print("[red]error:[/red] pass exactly one of --repo or --files")
         raise typer.Exit(code=2)
-    eng = _load_engagement(engagement)
+    eng = _load_engagement(engagement, writes=True)
     origin = repo if repo is not None else str(files)
     kind = "link" if link else ("repo" if repo is not None else "files")
     try:
@@ -400,7 +451,7 @@ def add_results(
         err_console.print("[red]error:[/red] --replace and --as go with FILE", soft_wrap=True,
                           highlight=False)
         raise typer.Exit(code=2)
-    eng = _load_engagement(engagement)
+    eng = _load_engagement(engagement, writes=not list_)
     paths = eng.tool_paths(tool)
     if tool not in eng.tool_names() or not paths.meta_file.is_file():
         err_console.print(f"[red]error:[/red] no tool named {_shown(tool)}; add it first "
@@ -575,7 +626,7 @@ def run(
     engagement: Path | None = EngagementOption,
 ) -> None:
     """Run outstanding phases for one or more tools."""
-    eng = _load_engagement(engagement)
+    eng = _load_engagement(engagement, writes=not dry_run)
     if as_json and not dry_run:  # a misused flag, not a run: the last outcome stays
         err_console.print("[red]error:[/red] --json goes with --dry-run; for what a run spent, "
                           "use [cyan]unvarnish cost --json[/cyan]", soft_wrap=True)
@@ -965,7 +1016,7 @@ def compare(
     engagement: Path | None = EngagementOption,
 ) -> None:
     """Compare every analysed tool: capability matrix, integration map, risk table, proposal."""
-    eng = _load_engagement(engagement)
+    eng = _load_engagement(engagement, writes=True)
     _select_tools(eng, None)  # exits 2 when the engagement has no tools
     if no_model:
         _drop_models(eng)
@@ -1042,7 +1093,7 @@ def export(
 ) -> None:
     """Convert the rendered documents to DOCX, HTML, or PDF, findings to SARIF or CSV, and
     dependencies to a CycloneDX SBOM, under exports/."""
-    eng = _load_engagement(engagement)
+    eng = _load_engagement(engagement, writes=True)
     names = _select_tools(eng, tools)
     _refuse_missing_tools(eng, names)
     formats = list(dict.fromkeys(fmt))
@@ -1110,7 +1161,7 @@ def ask(
     engagement: Path | None = EngagementOption,
 ) -> None:
     """Ask questions about the analysed tools; answers cite artifact ids and file paths."""
-    eng = _load_engagement(engagement)
+    eng = _load_engagement(engagement, writes=True)
     names = _select_tools(eng, None)
     if tool is not None and tool not in names:
         err_console.print(f"[red]error:[/red] unknown tool {escape(repr(tool))}; "
@@ -1378,15 +1429,9 @@ app.add_typer(scanners_app, name="scanners")
 def scanners_list(engagement: Path | None = EngagementOption) -> None:
     """List registered scanners and their effective options."""
     try:
-        cfg = Engagement.find(engagement or Path.cwd()).config
+        cfg = _find_engagement(engagement or Path.cwd()).config
     except NotAnEngagement:
         cfg = EngagementConfig()
-    except ConfigError as exc:
-        _print_errors(exc.problems)
-        raise typer.Exit(code=2) from exc
-    except UnsupportedSchemaVersion as exc:
-        err_console.print(f"[red]error:[/red] {escape(str(exc))}", soft_wrap=True)
-        raise typer.Exit(code=2) from exc
     table = Table("scanner", "category", "options")
     names = []
     for s in load_scanners():
@@ -1612,15 +1657,9 @@ def doctor(
         eng: Engagement | None = _load_engagement(engagement)
     else:
         try:
-            eng = Engagement.find(Path.cwd())
+            eng = _find_engagement(Path.cwd())
         except NotAnEngagement:
             eng = None
-        except ConfigError as exc:
-            _print_errors(exc.problems)
-            raise typer.Exit(code=2) from exc
-        except UnsupportedSchemaVersion as exc:
-            err_console.print(f"[red]error:[/red] {escape(str(exc))}", soft_wrap=True)
-            raise typer.Exit(code=2) from exc
     cfg = eng.config if eng is not None else EngagementConfig()
     today = datetime.now(UTC).date()
     rows = checks.run_checks(cfg, today=today,
@@ -1692,11 +1731,19 @@ app.add_typer(cache_app, name="cache")
 
 def _record_probe(eng: Engagement, backend: Backend, usage: Usage, *,
                   phase: str = "config-check") -> None:
-    """Probes spend real tokens: they belong in the ledger like every other call."""
-    if usage.total():
+    """Probes spend real tokens: they belong in the ledger like every other call. `config check`
+    works on an engagement it cannot write, so a refused entry is a warning."""
+    if not usage.total():
+        return
+    try:
         record_cost(eng, CostEntry(tool=ENGAGEMENT_TOOL, phase=phase,
                                    backend=backend.name, model=backend.model, usage=usage,
                                    at=datetime.now(UTC)))
+    except OSError as exc:
+        err_console.print(f"[yellow]warning:[/yellow] the probe's {usage.total():,} tokens are "
+                          f"not in the cost ledger: "
+                          f"{escape(_refusal(f'write {eng.cost_file}', exc))}",
+                          soft_wrap=True, highlight=False)
 
 
 @config_app.command("check")
@@ -1809,7 +1856,7 @@ def cache_clear(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
 ) -> None:
     """Delete cached model responses."""
-    eng = _load_engagement(engagement)
+    eng = _load_engagement(engagement, writes=True)
     if not yes and not typer.confirm("Delete all cached model responses?"):
         raise typer.Exit(code=1)
     n = clear_cache(eng.cache_dir / "responses")
@@ -1847,6 +1894,11 @@ def model_selftest(
             else:
                 console.print(SELFTEST_NO_MODEL, highlight=False, soft_wrap=True)
             return
+        if (refusal := _write_refusal(eng)) is not None:  # before any token is spent
+            if as_json:
+                typer.echo(json.dumps({"verdict": "error", "reason": redact_secrets(refusal)}))
+            _print_errors([refusal])
+            raise typer.Exit(code=2)
         cfg = eng.config.backends.get(ref.backend)
         if cfg is None:
             known = ", ".join(eng.config.backends) or "none"

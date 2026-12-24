@@ -3,7 +3,7 @@
 # advisory database, the end-of-life data bundle and the exploit data bundle (CISA KEV and
 # EPSS), saved as a tarball with checksums, a runbook, the user docs, and an example on-prem
 # engagement config. Run on a machine with internet access; carry dist/site-kit-<version>/
-# to the client site.
+# to the client site. CONTAINER=podman builds it with Podman; either runtime loads the kit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,18 +11,35 @@ VERSION="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)}"
 ECOSYSTEMS="PyPI npm Go Maven crates.io NuGet RubyGems Packagist"
 OUT="dist/site-kit-$VERSION"
 IMAGE="unvarnish:$VERSION"
+CONTAINER="${CONTAINER:-docker}"
+SAVE=(save)
+case "$CONTAINER" in
+    docker) OTHER=podman ;;
+    podman)
+        OTHER=docker
+        # Podman would save unvarnish:<v> as localhost/unvarnish:<v>, a name the runbook's
+        # unvarnish:<v> does not match in Docker. The full name is local, never pushed.
+        IMAGE="docker.io/library/$IMAGE"
+        SAVE=(save --format docker-archive)
+        ;;
+    *) echo "error: CONTAINER must be docker or podman, not '$CONTAINER'" >&2; exit 2 ;;
+esac
+command -v "$CONTAINER" >/dev/null || {
+    echo "error: $CONTAINER is not on PATH; install it, or build with CONTAINER=$OTHER" >&2
+    exit 1
+}
 
 mkdir -p "$OUT"
 echo "Building $IMAGE with end-of-life data, exploit data and offline advisories for:" \
     "$ECOSYSTEMS"
-docker build --build-arg OSV_ECOSYSTEMS="$ECOSYSTEMS" --build-arg EOL_DATA=fetch \
+"$CONTAINER" build --build-arg OSV_ECOSYSTEMS="$ECOSYSTEMS" --build-arg EOL_DATA=fetch \
     --build-arg EXPLOIT_DATA=fetch \
     --label "org.opencontainers.image.version=$VERSION" \
     --label "org.opencontainers.image.revision=$(git rev-parse --short HEAD)" \
     -t "$IMAGE" .
 
 echo "Checking the image"
-docker run --rm --network none --entrypoint sh "$IMAGE" -c '
+"$CONTAINER" run --rm --network none --entrypoint sh "$IMAGE" -c '
     unvarnish --help >/dev/null &&
     gitleaks version >/dev/null && osv-scanner --version >/dev/null &&
     pandoc --version >/dev/null && dot -V 2>/dev/null &&
@@ -37,7 +54,7 @@ docker run --rm --network none --entrypoint sh "$IMAGE" -c '
     unvarnish doctor'
 
 echo "Saving the image"
-docker save "$IMAGE" | gzip > "$OUT/unvarnish-$VERSION.tar.gz"
+"$CONTAINER" "${SAVE[@]}" "$IMAGE" | gzip > "$OUT/unvarnish-$VERSION.tar.gz"
 cp docs/site-kit.md "$OUT/RUNBOOK.md"
 cp examples/engagement-onprem.yaml "$OUT/engagement-onprem.yaml"
 # The user docs unvarnish.tech/docs/ is built from, for a site that cannot reach it: README.md

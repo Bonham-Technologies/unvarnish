@@ -81,7 +81,7 @@ same user docs that unvarnish.tech/docs/ is built from:</p>
 <tbody>
 <tr>
 <td><code>unvarnish-&lt;version&gt;.tar.gz</code></td>
-<td>The Docker image: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores</td>
+<td>The container image, for Docker or Podman: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores</td>
 </tr>
 <tr>
 <td><code>engagement-onprem.yaml</code></td>
@@ -110,10 +110,11 @@ same user docs that unvarnish.tech/docs/ is built from:</p>
 </tbody>
 </table>
 </div>
-<p>Build it on a connected machine with <code>scripts/site-kit.sh</code> (about 2 GB). The advisory databases,
-the end-of-life data and the exploit data are dated: the build prints every date, then runs
-<code>unvarnish doctor</code> in the image, and reports state the dates beside the vulnerability,
-end-of-life and known-exploited counts.</p>
+<p>Build it on a connected machine with <code>scripts/site-kit.sh</code> (about 2 GB), or with
+<code>CONTAINER=podman scripts/site-kit.sh</code> where Podman takes Docker's place; Docker and Podman both
+load either kit. The advisory databases, the end-of-life data and the exploit data are dated: the
+build prints every date, then runs <code>unvarnish doctor</code> in the image, and reports state the dates
+beside the vulnerability, end-of-life and known-exploited counts.</p>
 <h2 id="1-before-you-go">1. Before you go</h2>
 <ul>
 <li>
@@ -121,8 +122,8 @@ end-of-life and known-exploited counts.</p>
 Ollama, LM Studio, or a gateway), its URL, the model name, and its context length.</p>
 </li>
 <li>
-<p>Confirm a machine at the site with Docker, 8 GB of RAM free, and disk for the image plus about
-twice the size of the code under review.</p>
+<p>Confirm a machine at the site with Docker or Podman, 8 GB of RAM free, and disk for the image
+plus about twice the size of the code under review.</p>
 </li>
 <li>
 <p>Check the image with no network; it lists every data set's date and age and every tool, and
@@ -145,6 +146,7 @@ change the limit.</p>
 <pre><code>sha256sum -c SHA256SUMS            # macOS: shasum -a 256 -c SHA256SUMS
 docker load &lt; unvarnish-&lt;version&gt;.tar.gz
 </code></pre>
+<p>With Podman, load and run it as <a href="#with-podman">With Podman</a> shows.</p>
 <p>Check the model server from the same machine (adjust the URL):</p>
 <pre><code>curl http://llm.client.internal:8000/v1/models
 </code></pre>
@@ -174,6 +176,26 @@ u run
 u compare            # when there are two or more tools
 </code></pre>
 <p><code>u status</code> shows progress; a stopped run resumes where it left off with <code>u run</code>.</p>
+<h3 id="with-podman">With Podman</h3>
+<p>Load the image, then define <code>u</code> like this in place of the one above; every other command on this
+page stays the same. Run it as your own user, not root:</p>
+<pre><code>podman load &lt; unvarnish-&lt;version&gt;.tar.gz
+E=$PWD/acme-2026-10
+mkdir -p &quot;$E&quot;
+u() { podman run --rm --userns=keep-id --user &quot;$(id -u):$(id -g)&quot; -v &quot;$E:/engagement:Z&quot; unvarnish:&lt;version&gt; &quot;$@&quot;; }
+</code></pre>
+<ul>
+<li><code>--userns=keep-id</code> makes you the same user inside the container, so the files written are yours.</li>
+<li><code>:Z</code> gives the folder the SELinux label a container needs. Without it, on a host with SELinux
+enforcing (the default on RHEL and Fedora), commands stop with &quot;Permission denied&quot; on
+<code>/engagement</code> although the folder is yours. Every other folder you mount needs it too, as
+<code>:ro,Z</code> when it is read-only.</li>
+<li><code>:Z</code> relabels the folder on the host and everything in it. Use it only on the engagement
+folder and others made for Unvarnish, never on a home folder or a system folder such as <code>/etc</code>
+or <code>/usr</code>: other programs can lose access to what it relabels.</li>
+</ul>
+<p>CI runs the image under rootless Podman on Ubuntu, which has no SELinux: the label is documented
+here, not tested.</p>
 <h2 id="4-how-long-it-takes">4. How long it takes</h2>
 <div class="table-wrap">
 <table>
@@ -255,6 +277,10 @@ check with <code>u doctor</code>, and run <code>u run</code> again: the new date
 <tr>
 <td>Exploit data &quot;not checked (no exploit data bundle)&quot;</td>
 <td>The image was built with <code>EXPLOIT_DATA=skip</code>, or a <code>-v</code> over <code>/opt/eol</code> holds no <code>vulndata.gz</code>; see section 6</td>
+</tr>
+<tr>
+<td>&quot;cannot write to /engagement&quot; or &quot;cannot read /engagement/engagement.yaml&quot;, with &quot;Permission denied&quot; or &quot;Read-only file system&quot;</td>
+<td>The mount: remove <code>:ro</code>, add <code>:Z</code> where SELinux is enforcing, and with rootless Podman add <code>--userns=keep-id</code>; see <a href="#with-podman">With Podman</a></td>
 </tr>
 <tr>
 <td>Not sure what the image holds</td>

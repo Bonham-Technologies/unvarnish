@@ -6,7 +6,7 @@
   "/docs/configuration/": {"date": "2026-12-23", "sha256": "f6d0b83df4dfd9cff05cf116a65d402c7f1bdec4b5f07265a92d4856f751562d"},
   "/docs/export/": {"date": "2026-12-12", "sha256": "2a351367096bdd592ff0e94eec498ac9de90572f633d01c1435617577572bdbb"},
   "/docs/faq/": {"date": "2026-12-23", "sha256": "ee82ebc97467de85cb2a1649667982ed79bcdab85362a28ab54aff0d950a940c"},
-  "/docs/install/": {"date": "2026-12-16", "sha256": "4af34db37b678906e538e42819f419a833ddee822311ccca8518641d1c2654e1"},
-  "/docs/offline/": {"date": "2026-12-12", "sha256": "6fb2be53e3ea5c584fcedbccb961f3098532a10130d93e9d80f20cf8fdee16d3"},
+  "/docs/install/": {"date": "2026-12-24", "sha256": "8aa36298bf357743a9e87ad03e97a5003bc686d24401025adff872b139e50675"},
+  "/docs/offline/": {"date": "2026-12-24", "sha256": "d9cc363f954483bf6963da7648b1f32e97df467a7c9ad7130a6e009afb6eaf7f"},
   "/docs/quickstart/": {"date": "2026-12-20", "sha256": "67ef822e3dafaba69f1d40f7d3603ae6a9aaea78340ac5fd22c4dbe1d4d74561"}
 }
