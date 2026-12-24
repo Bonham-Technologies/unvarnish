@@ -23,12 +23,13 @@ from unvarnish.cli import app
 from unvarnish.config import EngagementConfig
 from unvarnish.doctor import run_checks
 from unvarnish.engagement import Engagement
+from unvarnish.scanners import opengrep
 from unvarnish.schemas.vulndata import VulnBundle
 
 runner = CliRunner()
 ROOT = Path(__file__).resolve().parents[1]
 TODAY = datetime.now(UTC).date()
-# The rows, in order: four data sets, then six tools.
+# The rows, in order: four data sets, six tools, then Opengrep and the bundled rules (UNVAR-254).
 DATA = ("tree-sitter grammars", "end-of-life data", "exploit data", "OSV databases")
 TOOLS = ("pandoc", "Graphviz (dot)", "weasyprint", "git", "gitleaks", "osv-scanner")
 FAKE_TOOLS = {
@@ -38,7 +39,10 @@ FAKE_TOOLS = {
     "git": "echo 'git version 2.47.3'",
     "gitleaks": "echo '8.30.1'",
     "osv-scanner": "echo 'osv-scanner version: 2.7.1'",
+    "opengrep": "echo '2.2.0'",
 }
+SAST = ("opengrep", "bundled sast rules")
+RULES = "sast rules"  # only when scanners.sast.rules is set
 
 
 def _eol_bundle(directory: Path, fetched: date) -> None:
@@ -74,8 +78,9 @@ class FakeEnv:
         self.bin = tmp / "bin"
         self.bin.mkdir()
         for var in ("UNVARNISH_DISABLE_OSV", "UNVARNISH_DISABLE_GITLEAKS",
-                    "UNVARNISH_IN_DOCKER"):
+                    "UNVARNISH_DISABLE_OPENGREP", "UNVARNISH_IN_DOCKER"):
             monkeypatch.delenv(var, raising=False)
+        opengrep._version_of.cache_clear()  # kept per binary; tests rewrite the stand-in
         monkeypatch.setenv(eol.DIR_ENV, str(self.eol_dir))
         monkeypatch.setenv(vulndata.DIR_ENV, str(self.vuln_dir))
         monkeypatch.setenv(advisories.LOCAL_DB_ENV, str(self.osv_dir))
@@ -161,11 +166,11 @@ def test_everything_present_is_ready(env: FakeEnv):
     code, report = _doctor()
     assert code == 0
     assert report["ready"] is True
-    assert [c["name"] for c in report["checks"]] == [*DATA, *TOOLS]
+    assert [c["name"] for c in report["checks"]] == [*DATA, *TOOLS, *SAST]
     rows = _rows(report)
-    for name in (*DATA, *TOOLS):
+    for name in (*DATA, *TOOLS, *SAST):
         assert rows[name]["status"] == "present", rows[name]
-        assert rows[name]["needed"] is True, name
+        assert rows[name]["needed"] is (name != "opengrep"), name
         assert rows[name]["refresh"], name
     dated = (TODAY - timedelta(days=3)).isoformat()
     for name in ("end-of-life data", "exploit data", "OSV databases"):
@@ -180,6 +185,7 @@ def test_everything_present_is_ready(env: FakeEnv):
     assert rows["git"]["version"] == "2.47.3"
     assert rows["gitleaks"]["version"] == "8.30.1"
     assert rows["osv-scanner"]["version"] == "2.7.1"
+    assert rows["opengrep"]["version"] == "2.2.0" and rows["opengrep"]["note"] is None
     assert report["backends"] is None  # not probed
 
 
@@ -304,7 +310,7 @@ def test_without_an_engagement_it_checks_the_defaults(env: FakeEnv):
     out = runner.invoke(app, ["doctor"], env={"COLUMNS": "200"})
     assert out.exit_code == 0, out.output
     assert "no engagement" in out.output.lower()
-    for name in (*DATA, *TOOLS):
+    for name in (*DATA, *TOOLS, *SAST):
         assert name in out.output, name
 
 
@@ -469,9 +475,8 @@ def test_probe_backend_survives_a_malformed_http_answer(env: FakeEnv, tmp_path: 
     assert probe["reachable"] is False and "BadStatusLine" in probe["detail"]
 
 
-# --- UNVAR-145: opengrep and the sast rules folder, only when scanners.sast.rules is set ----
+# --- UNVAR-145, UNVAR-254: opengrep, the bundled rules and the sast rules folder ------------
 
-SAST = ("opengrep", "sast rules")
 OPENGREP = "echo 'Opengrep 1.16.0'"
 
 
@@ -485,28 +490,66 @@ def _ci_image_check(report: dict) -> list[dict]:
 
 def test_the_image_default_config_passes_the_ci_doctor_check(env: FakeEnv,
                                                              monkeypatch: pytest.MonkeyPatch):
-    # As in the image: no engagement, no offline OSV databases, no opengrep, no rules folder.
-    # A new row that is absent by default fails here instead of on main (PR 93, reverted).
+    # As in the image: no engagement, no offline OSV databases, no rules folder. A new row
+    # that is absent by default fails here instead of on main (PR 93, reverted).
     monkeypatch.setenv("UNVARNISH_IN_DOCKER", "1")
     env.data("OSV databases", "absent")
-    env.tool("opengrep", None)
     code, report = _doctor()
     assert code == 1  # only the OSV databases are missing
     assert _ci_image_check(report) == []
     rows = [c.model_dump() for c in run_checks(EngagementConfig())]
     assert _ci_image_check({"checks": rows}) == []
+    # The image holds Opengrep (UNVAR-254), so one built without it fails that check.
+    env.tool("opengrep", None)
+    assert [c["name"] for c in _ci_image_check(_doctor()[1])] == ["opengrep"]
 
 
 @pytest.mark.parametrize("rules", [None, "", "   "])
-def test_no_sast_rows_without_rules(env: FakeEnv, tmp_path: Path, rules: str | None):
+def test_without_rules_opengrep_is_optional(env: FakeEnv, tmp_path: Path, rules: str | None):
     env.tool("opengrep", None)
     args = ("-e", str(_engagement(tmp_path, scanners={"sast": {"rules": rules}}))) \
         if rules is not None else ()
     code, report = _doctor(*args)
+    rows = _rows(report)
     assert code == 0 and report["ready"] is True
-    assert not set(SAST) & set(_rows(report)), report["checks"]
-    out = runner.invoke(app, ["doctor", *args], env={"COLUMNS": "200"})
-    assert out.exit_code == 0 and "opengrep" not in out.output.lower()
+    assert rows["opengrep"]["status"] == "absent" and rows["opengrep"]["needed"] is False
+    assert "optional" in rows["opengrep"]["needed_for"]
+    assert RULES not in rows
+
+
+def test_the_bundled_rules_are_counted(env: FakeEnv):
+    count = len(opengrep.bundled_rules())
+    row = _rows(_doctor()[1])["bundled sast rules"]
+    assert count > 40 and row["note"] == f"{count} rules" and row["status"] == "present"
+    out = runner.invoke(app, ["doctor"], env={"COLUMNS": "250"})
+    assert f"bundled sast rules: {count} rules" in out.output
+
+
+def test_the_bundled_rules_off_and_none_configured_shows_no_sast_row(env: FakeEnv,
+                                                                    tmp_path: Path):
+    env.tool("opengrep", None)
+    eng = _engagement(tmp_path, scanners={"sast": {"bundled": False}})
+    code, report = _doctor("-e", str(eng))
+    assert code == 0 and not {*SAST, RULES} & set(_rows(report))
+
+
+def test_the_disable_switch_makes_opengrep_not_needed(env: FakeEnv, tmp_path: Path,
+                                                      monkeypatch: pytest.MonkeyPatch):
+    env.tool("opengrep", None)
+    monkeypatch.setenv("UNVARNISH_DISABLE_OPENGREP", "1")
+    code, report = _doctor("-e", str(_sast_engagement(tmp_path, files=("one.yml",))))
+    row = _rows(report)["opengrep"]
+    assert code == 0 and row["needed"] is False
+    assert "UNVARNISH_DISABLE_OPENGREP" in row["needed_for"]
+
+
+@pytest.mark.parametrize(("body", "said"), [("echo 'opengrep 1.27.1'", "1.27.1 is not 2.0"),
+                                            ("echo unknown", "unknown version is not 2.0")])
+def test_an_opengrep_without_cross_file_tracking_is_noted(env: FakeEnv, body: str, said: str):
+    env.tool("opengrep", body)
+    code, report = _doctor()
+    row = _rows(report)["opengrep"]
+    assert code == 0 and row["status"] == "present" and said in row["note"]
 
 
 def _sast_engagement(tmp_path: Path, rules: str = "rules", files: tuple[str, ...] = ()
@@ -524,7 +567,7 @@ def test_missing_opengrep_is_not_ready_when_rules_are_set(env: FakeEnv, tmp_path
     code, report = _doctor("-e", str(_sast_engagement(tmp_path, files=("one.yml",))))
     rows = _rows(report)
     assert code == 1 and report["ready"] is False
-    assert [c["name"] for c in report["checks"]] == [*DATA, *TOOLS, *SAST]
+    assert [c["name"] for c in report["checks"]] == [*DATA, *TOOLS, *SAST, RULES]
     row = rows["opengrep"]
     assert row["kind"] == "tool" and row["status"] == "absent"
     assert row["needed"] is True and row["ready"] is False

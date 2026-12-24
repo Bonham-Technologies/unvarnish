@@ -12,9 +12,10 @@ from unvarnish.phases.ingest import ingest_tool
 
 os.environ.setdefault("UNVARNISH_TEST_KEY", "test-key")
 # External scanners are exercised only by their own tests; everywhere else the results must not
-# depend on whether gitleaks or osv-scanner happens to be installed on the machine.
+# depend on whether gitleaks, osv-scanner or opengrep happens to be installed on the machine.
 os.environ.setdefault("UNVARNISH_DISABLE_OSV", "1")
 os.environ.setdefault("UNVARNISH_DISABLE_GITLEAKS", "1")
+os.environ.setdefault("UNVARNISH_DISABLE_OPENGREP", "1")
 # Nor on deps.dev: the registry check (UNVAR-134) is exercised with a stub by its own tests.
 os.environ.setdefault("UNVARNISH_DISABLE_REGISTRY_CHECK", "1")
 # Nor on an end-of-life bundle in the developer's data directory: tests that need one point

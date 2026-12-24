@@ -100,6 +100,8 @@ from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.cwe import NO_CWE, rule_cwe
 from unvarnish.scanners.effort import EFFORT_RULES
+from unvarnish.scanners.sast import NAME as SAST
+from unvarnish.scanners.sast import rules_in_force
 from unvarnish.schemas.analysis import ExtractState, UnitExtraction
 from unvarnish.schemas.cost import (
     BATCH_RATE,
@@ -1377,8 +1379,10 @@ app.add_typer(scanners_app, name="scanners")
 @scanners_app.command("list")
 def scanners_list(engagement: Path | None = EngagementOption) -> None:
     """List registered scanners and their effective options."""
+    root = None
     try:
-        cfg = Engagement.find(engagement or Path.cwd()).config
+        eng = Engagement.find(engagement or Path.cwd())
+        cfg, root = eng.config, eng.root
     except NotAnEngagement:
         cfg = EngagementConfig()
     except ConfigError as exc:
@@ -1403,6 +1407,10 @@ def scanners_list(engagement: Path | None = EngagementOption) -> None:
     console.print(f"{sarif_import.LABEL}: imports SARIF 2.1.0 files added with `unvarnish "
                   f"add-results` or listed in scanners.external.sarif; options: {shown}",
                   soft_wrap=True, highlight=False)
+    if SAST in names:  # which rule sets a run would use (UNVAR-254)
+        sast = cfg.scanners.get(SAST, {}) or {}
+        console.print(f"{SAST}: rules in force: {escape(rules_in_force(sast, root))}",
+                      soft_wrap=True, highlight=False)
     for s in load_scanners():
         rules = getattr(s, "rules", None)
         if not isinstance(rules, dict):

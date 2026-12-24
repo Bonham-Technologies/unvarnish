@@ -1,0 +1,436 @@
+# Unvarnish's own Opengrep rules for C# (UNVAR-254), written from the documentation of .NET,
+# ASP.NET Core, Entity Framework Core and Dapper.
+# Conventions, and why nothing here comes from another rule set: docs/decisions.md.
+rules:
+  - id: unvarnish.csharp.sql-injection
+    mode: taint
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Request input becomes part of an SQL statement, so a caller can read or change any data
+      the database account can. Keep the statement text constant and pass the values as
+      parameters: command.Parameters.AddWithValue("@name", name), or FromSqlInterpolated in
+      Entity Framework
+    metadata:
+      title: SQL built from request input in C#
+      category: security
+      cwe: CWE-89
+    options: &taint
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_indexes: true
+      taint_assume_safe_numbers: true
+    pattern-sources: &request
+      # The request object of a controller, a page model or a middleware.
+      - patterns:
+          - pattern: $REQ.$PART
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(?:(?:\w{1,40}\.)?Request|request)$
+          - metavariable-regex:
+              metavariable: $PART
+              regex: ^(?:Query|Form|Headers|Cookies|RouteValues|Body|BodyReader|QueryString|Path|Params|Files|ReadFormAsync)$
+      # Controller action parameters, by binding attribute or by the action's verb.
+      - patterns:
+          - pattern-inside: |
+              $RETURN $ACTION(..., [$BINDING] $TYPE $ARG, ...) { ... }
+          - metavariable-regex:
+              metavariable: $BINDING
+              regex: ^From(?:Query|Body|Route|Form|Header)
+          - metavariable-regex: &input-type
+              metavariable: $TYPE
+              # A number, a flag, a date or an id cannot carry a payload; a service is no input.
+              regex: ^(?!(?:int|long|short|byte|double|float|decimal|bool|Guid|DateTime|DateOnly|CancellationToken|I(?!FormFile)[A-Z]\w{0,60}|\w{0,60}(?:Context|Service|Client|Repository))\b)
+          - focus-metavariable: $ARG
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  [$VERB(...)]
+                  $RETURN $ACTION(..., $TYPE $ARG, ...) { ... }
+              - pattern-inside: |
+                  [$VERB]
+                  $RETURN $ACTION(..., $TYPE $ARG, ...) { ... }
+          - metavariable-regex:
+              metavariable: $VERB
+              regex: ^(?:Http(?:Get|Post|Put|Patch|Delete)|Route)$
+          - metavariable-regex: *input-type
+          - focus-metavariable: $ARG
+      # Minimal API handler parameters.
+      - patterns:
+          - pattern-inside: |
+              $APP.$MAP($ROUTE, (..., $TYPE $ARG, ...) => ...)
+          - metavariable-regex:
+              metavariable: $MAP
+              regex: ^Map(?:Get|Post|Put|Patch|Delete)$
+          - metavariable-regex: *input-type
+          - focus-metavariable: $ARG
+    pattern-sanitizers:
+      # A number cannot carry a payload.
+      - &number
+        patterns:
+          - pattern: $TYPE.$PARSE(...)
+          - metavariable-regex:
+              metavariable: $TYPE
+              regex: ^(?:int|long|short|double|decimal|bool|Guid|DateTime|Convert)$
+          - metavariable-regex:
+              metavariable: $PARSE
+              regex: ^(?:Parse|ParseExact|ToInt32|ToInt64|ToDecimal|ToDouble|ToBoolean)$
+      # A value checked against a fixed set of allowed ones.
+      - &allow-list
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if ($ALLOWED.Contains($VALUE)) { ... }
+              - pattern-inside: |
+                  if (<... !$ALLOWED.Contains($VALUE) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.Contains($VALUE) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.Contains($VALUE) ...>) return ...;
+                  ...
+          - pattern: $VALUE
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: new $COMMAND($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $COMMAND
+                      regex: ^(?:\w{1,40}\.){0,4}(?:Sql|Npgsql|Sqlite|SQLite|MySql|Oracle|OleDb|Odbc)(?:Command|DataAdapter)$
+              - pattern: $COMMAND.CommandText = $SQL
+              - patterns:
+                  - pattern: $DB.$RUN($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync|SqlQueryRaw)(?:<\w{1,60}>)?$
+              # Dapper, on something named as a connection.
+              - patterns:
+                  - pattern-either:
+                      - pattern: $DB.$RUN($SQL, ...)
+                      - pattern: $DB.$RUN<$ROW>($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $DB
+                      regex: (?i)^_?(?:db|conn|connection|\w{0,40}connection)$
+                  - metavariable-regex:
+                      metavariable: $RUN
+                      regex: ^(?:Query|QueryFirst|QueryFirstOrDefault|QuerySingle|QuerySingleOrDefault|QueryMultiple|Execute|ExecuteScalar)(?:Async)?$
+          - focus-metavariable: $SQL
+
+  - id: unvarnish.csharp.command-injection
+    mode: taint
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Request input reaches a program's command line or chooses the program to run, so a caller
+      can run programs or add options. Name a fixed program and add each value to
+      ProcessStartInfo.ArgumentList, which passes it as one argument
+    metadata:
+      title: Command line built from request input in C#
+      category: security
+      cwe: CWE-78
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: Process.Start($CMD)
+                  # A ProcessStartInfo is judged by how it was filled, below.
+                  - pattern-not: Process.Start((ProcessStartInfo $INFO))
+              - pattern: Process.Start($CMD, $ARGS)
+              - pattern: Process.Start($PROGRAM, $CMD)
+              - pattern: new ProcessStartInfo($CMD, ...)
+              - pattern: new ProcessStartInfo($PROGRAM, $CMD)
+              - pattern: "new ProcessStartInfo {..., Arguments = $CMD, ...}"
+              - pattern: "new ProcessStartInfo {..., FileName = $CMD, ...}"
+              - pattern: "new ProcessStartInfo(...) {..., Arguments = $CMD, ...}"
+              - patterns:
+                  - pattern-either:
+                      - pattern: $INFO.Arguments = $CMD
+                      - pattern: $INFO.FileName = $CMD
+                  - metavariable-regex:
+                      metavariable: $INFO
+                      regex: (?i)^(?:\w{1,40}\.)?(?:startinfo|psi|processstartinfo|info|processinfo)$
+          - focus-metavariable: $CMD
+
+  - id: unvarnish.csharp.code-injection
+    mode: taint
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Request input is run as C# or PowerShell, so a caller can run code on the server. Look
+      the operation up in a fixed table, and pass values to a constant script as parameters
+    metadata:
+      title: Request input run as code in C#
+      category: security
+      cwe: CWE-94
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: CSharpScript.EvaluateAsync($CODE, ...)
+              - pattern: CSharpScript.EvaluateAsync<$RESULT>($CODE, ...)
+              - pattern: CSharpScript.RunAsync($CODE, ...)
+              - pattern: CSharpScript.RunAsync<$RESULT>($CODE, ...)
+              - pattern: CSharpScript.Create($CODE, ...)
+              - pattern: CSharpScript.Create<$RESULT>($CODE, ...)
+              - pattern: $SHELL.AddScript($CODE, ...)
+          - focus-metavariable: $CODE
+
+  - id: unvarnish.csharp.unsafe-deserialization
+    mode: taint
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Request input is loaded by a deserialiser that can build any type, so a caller can run
+      code on the server. Use System.Text.Json with a named type; Microsoft's guidance is to
+      stop using BinaryFormatter altogether
+    metadata:
+      title: Request input deserialised unsafely in C#
+      category: security
+      cwe: CWE-502
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: new $FORMATTER(...).Deserialize($DATA, ...)
+                      - patterns:
+                          - pattern-inside: |
+                              $VAR = new $FORMATTER(...);
+                              ...
+                          - pattern: $VAR.Deserialize($DATA, ...)
+                      - pattern: ($FORMATTER $VAR).Deserialize($DATA, ...)
+                      - pattern: ($FORMATTER $VAR).ReadObject($DATA, ...)
+                  - metavariable-regex:
+                      metavariable: $FORMATTER
+                      regex: ^(?:\w{1,40}\.){0,6}(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter|ObjectStateFormatter)$
+              - patterns:
+                  - pattern-either:
+                      - pattern: JsonConvert.DeserializeObject($DATA, $SETTINGS)
+                      - pattern: JsonConvert.DeserializeObject<$RESULT>($DATA, $SETTINGS)
+                  - metavariable-pattern:
+                      metavariable: $SETTINGS
+                      patterns:
+                        - pattern: "new JsonSerializerSettings {..., TypeNameHandling = $MODE, ...}"
+                        - pattern-not: "new JsonSerializerSettings {..., TypeNameHandling = TypeNameHandling.None, ...}"
+          - focus-metavariable: $DATA
+
+  - id: unvarnish.csharp.path-traversal
+    mode: taint
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Request input chooses the file that is opened, so "../" in it can reach any file the
+      process can, and Path.Combine drops the folder when the input is an absolute path. Keep
+      only the last part of the name (Path.GetFileName), or take Path.GetFullPath and check
+      that it still starts with the intended folder
+    metadata:
+      title: File path taken from request input in C#
+      category: security
+      cwe: CWE-22
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      - pattern: Path.GetFileName(...)
+      - pattern: System.IO.Path.GetFileName(...)
+      # A path checked to be inside a folder before it is used.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if ($FILE.StartsWith(...)) { ... }
+              - pattern-inside: |
+                  if (<... !$FILE.StartsWith(...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$FILE.StartsWith(...) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$FILE.StartsWith(...) ...>) return ...;
+                  ...
+          - pattern: $FILE
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: File.$CALL($FILE, ...)
+                      - pattern: System.IO.File.$CALL($FILE, ...)
+                  - metavariable-regex:
+                      metavariable: $CALL
+                      regex: ^(?:Open|OpenRead|OpenWrite|OpenText|Create|Delete|ReadAllText|ReadAllBytes|ReadAllLines|ReadLines|WriteAllText|WriteAllBytes|AppendAllText)(?:Async)?$
+              - pattern: new FileStream($FILE, ...)
+              - pattern: new StreamReader($FILE, ...)
+              - pattern: new StreamWriter($FILE, ...)
+              - pattern: PhysicalFile($FILE, ...)
+              - pattern: new PhysicalFileResult($FILE, ...)
+              - pattern: Results.File($FILE, ...)
+          # A stream of the request is no path.
+          - metavariable-regex:
+              metavariable: $FILE
+              regex: ^(?!(?:\w{1,40}\.)?Request\.Body\b)
+          - focus-metavariable: $FILE
+
+  - id: unvarnish.csharp.ssrf
+    mode: taint
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Request input chooses the address the server connects to, so a caller can reach internal
+      services and cloud metadata through it. Take the host from configuration, or compare the
+      parsed Uri's Host with a list of allowed hosts before the request
+    metadata:
+      title: Server-side request to a URL from request input in C#
+      category: security
+      cwe: CWE-918
+    options: *taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - *number
+      - *allow-list
+      # The host is fixed: the text starts with a literal scheme, host and "/".
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?:string\.Format\()?[$@]{0,2}"https?://[^/{"\s]{1,200}/
+      # The host comes from a constant or a setting: $"{_baseUrl}/users/{name}".
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^(?:[$@]{1,2}"\{)?(?:\w{1,40}\.){0,3}\w{0,40}(?:[Bb]aseUr[li]|[Aa]piUr[li]|BASE_URL|API_URL)(?:\}/|\s{0,4}\+)
+      # The parsed host is compared with an allow-list.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... !$ALLOWED.Contains(new Uri($URL).Host) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.Contains($URL.Host) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.Contains($URL.Host) ...>) { ... throw ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... !$ALLOWED.Contains($URL.Host) ...>) return ...;
+                  ...
+          - pattern: $URL
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: $CLIENT.$CALL($URL, ...)
+                      - pattern: $CLIENT.$CALL<$RESULT>($URL, ...)
+                  - metavariable-regex:
+                      metavariable: $CALL
+                      regex: ^(?:GetAsync|GetStringAsync|GetStreamAsync|GetByteArrayAsync|GetFromJsonAsync|PostAsync|PostAsJsonAsync|PutAsync|PutAsJsonAsync|PatchAsync|DeleteAsync|DownloadString|DownloadData|DownloadFile|DownloadStringTaskAsync|DownloadFileTaskAsync|OpenRead)$
+                  - metavariable-regex:
+                      metavariable: $CLIENT
+                      regex: (?i)^(?:new \w{0,20}client\(\)|(?:this\.)?\w{0,40}(?:client|http|web)\w{0,20})
+              - pattern: new HttpRequestMessage($METHOD, $URL)
+              - pattern: WebRequest.Create($URL)
+              - pattern: HttpWebRequest.Create($URL)
+          - focus-metavariable: $URL
+
+  - id: unvarnish.csharp.tls-verification-off
+    languages: [csharp]
+    severity: WARNING
+    message: >-
+      The TLS certificate of the server is not checked, so anyone on the network path can read
+      and change the traffic. Remove the callback; for an internal certificate authority add
+      its certificate to the machine's trust store or check the chain against it
+    metadata:
+      title: TLS certificate check switched off in C#
+      category: security
+      cwe: CWE-295
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $HANDLER.$CALLBACK = (...) => true
+              - pattern: $HANDLER.$CALLBACK += (...) => true
+              - pattern: $HANDLER.$CALLBACK = (...) => { return true; }
+              - pattern: $HANDLER.$CALLBACK += (...) => { return true; }
+              - pattern: $HANDLER.$CALLBACK = delegate { return true; }
+              - pattern: $HANDLER.$CALLBACK += delegate { return true; }
+              - patterns:
+                  - pattern-inside: "new $TYPE {..., $CALLBACK = $VALUE, ...}"
+                  - pattern: $CALLBACK = (...) => true
+          - metavariable-regex:
+              metavariable: $CALLBACK
+              regex: ^(?:ServerCertificateCustomValidationCallback|ServerCertificateValidationCallback|RemoteCertificateValidationCallback)$
+      - pattern: HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+
+  - id: unvarnish.csharp.weak-password-hash
+    mode: taint
+    languages: [csharp]
+    severity: WARNING
+    message: >-
+      A password is hashed with MD5 or SHA-1, which modern hardware tries by the billion each
+      second, so a leaked table gives the passwords away. Use a password hash: ASP.NET Core
+      Identity's PasswordHasher, or Rfc2898DeriveBytes.Pbkdf2 with SHA-256 and a high iteration
+      count
+    metadata:
+      title: Password hashed with MD5 or SHA-1 in C#
+      category: security
+      cwe: CWE-916
+    options:
+      interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_numbers: true
+    pattern-sources:
+      - patterns:
+          - pattern: $NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|hasher))(?:\w{1,40}\.){0,3}\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $HASH.HashData($DATA, ...)
+                  - metavariable-regex: &weak
+                      metavariable: $HASH
+                      regex: ^(?:\w{1,40}\.){0,4}(?:MD5|SHA1)$
+              - patterns:
+                  - pattern: $HASH.Create(...).ComputeHash($DATA, ...)
+                  - metavariable-regex: *weak
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $HASHER = $HASH.Create(...);
+                          ...
+                      - pattern-inside: |
+                          using var $HASHER = $HASH.Create(...);
+                          ...
+                      - pattern-inside: |
+                          using ($TYPE $HASHER = $HASH.Create(...)) { ... }
+                  - pattern: $HASHER.ComputeHash($DATA, ...)
+                  - metavariable-regex: *weak
+              - patterns:
+                  - pattern-either:
+                      - pattern: (MD5CryptoServiceProvider $HASHER).ComputeHash($DATA, ...)
+                      - pattern: (SHA1Managed $HASHER).ComputeHash($DATA, ...)
+                      - pattern: new MD5CryptoServiceProvider().ComputeHash($DATA, ...)
+                      - pattern: new SHA1Managed().ComputeHash($DATA, ...)
+                      - pattern: new SHA1CryptoServiceProvider().ComputeHash($DATA, ...)
+          - focus-metavariable: $DATA

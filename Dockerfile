@@ -19,6 +19,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
 COPY --from=osv-scanner /osv-scanner /usr/local/bin/osv-scanner
 
+# Opengrep (the sast scanner, UNVAR-254) publishes binaries, not an image: the release
+# docker/opengrep.txt pins, for this architecture. A file that does not match its SHA-256 fails
+# the build. It is LGPL-2.1 and unmodified; its licence goes beside it.
+COPY docker/opengrep.txt docker/install-opengrep.sh docker/opengrep-LICENSE /tmp/opengrep/
+RUN sh /tmp/opengrep/install-opengrep.sh /usr/local/bin/opengrep \
+    && mkdir -p /usr/local/share/licenses/opengrep \
+    && cp /tmp/opengrep/opengrep-LICENSE /usr/local/share/licenses/opengrep/LICENSE \
+    && chmod -R a+rX /usr/local/share/licenses && rm -rf /tmp/opengrep
+
 # Optional offline advisory database, e.g. --build-arg OSV_ECOSYSTEMS="PyPI npm Go"
 ARG OSV_ECOSYSTEMS=""
 ENV OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/opt/osv

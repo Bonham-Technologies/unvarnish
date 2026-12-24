@@ -81,7 +81,7 @@ same user docs that unvarnish.tech/docs/ is built from:</p>
 <tbody>
 <tr>
 <td><code>unvarnish-&lt;version&gt;.tar.gz</code></td>
-<td>The Docker image: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores</td>
+<td>The Docker image: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, Opengrep, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores</td>
 </tr>
 <tr>
 <td><code>engagement-onprem.yaml</code></td>
@@ -275,8 +275,9 @@ engagement folder you will take (or the image you will carry):</p>
 <code>docker run --rm --network none -v &quot;$E:/engagement&quot; unvarnish doctor</code>). It reads only local
 files and <code>&lt;tool&gt; --version</code>, never the network, and prints one row each for the tree-sitter
 grammars, the end-of-life bundle, the exploit data bundle, the offline OSV databases, pandoc,
-Graphviz, weasyprint, git, gitleaks and osv-scanner, and, only when <code>scanners.sast.rules</code> is
-set, Opengrep and the sast rules folder (read against the engagement folder, as the scan
+Graphviz, weasyprint, git, gitleaks, osv-scanner, Opengrep (needed only when
+<code>scanners.sast.rules</code> is set) and the bundled sast rules (their count), and, only when
+<code>scanners.sast.rules</code> is set, the sast rules folder (read against the engagement folder, as the scan
 reads it: absent, empty or its rule-file count; a registry name or URL shows as
 unreadable, since the scan never fetches rules): present, stale, partial, absent,
 unreadable or too old, each data set's date and age against its <code>max_data_age_days</code>

@@ -654,12 +654,31 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   background, bold) until the rule is copied from the bundled `report.css`. PDF and Word are
   unaffected.
 - [UNVAR-89] `sast` excerpts are redacted by Unvarnish's own secret rules only: a credential
-  only gitleaks recognises can appear in an Opengrep excerpt. Opengrep's command line was
-  checked against its source on main (November 2026), not run against a released binary in
-  CI; `--x-ignore-semgrepignore-files` is marked internal upstream and may disappear, which
-  turns the scan into a "not checked" note rather than wrong results. A new Opengrep version
-  alone does not rerun a fresh scan. Two rules whose ids end in the same word get the same
-  title (the full rule id is in the summary and the evidence notes).
+  only gitleaks recognises can appear in an Opengrep excerpt.
+  `--x-ignore-semgrepignore-files` is marked internal upstream and may disappear, which
+  turns the scan into a "not checked" note rather than wrong results. Two rules of a
+  consultant's whose ids end in the same word get the same title (the full rule id is in the
+  summary and the evidence notes).
+- [UNVAR-254] The bundled `sast` rules miss, by design or by Opengrep's limits:
+  - input that reaches the flaw through more than three calls (Opengrep 2.2.0's fixed depth;
+    its warning about it is not repeated), or through a cache, a queue or a database;
+  - input that is not read from a request (a file, a message, the command line, a function's
+    argument), and request input read through a framework the rules do not name. They know
+    Flask, Django, FastAPI and Starlette; Express, Next.js and Koa; `net/http`, gin, echo,
+    fiber, chi and gorilla/mux; the Servlet API, Spring and JAX-RS; ASP.NET Core; PHP's
+    superglobals, Laravel and Symfony;
+  - other languages, and code run by a Go interpreter package (Go's standard library has none).
+- [UNVAR-254] They can report a place that is safe:
+  - TLS verification off in a test, or behind a debug setting: the rule reads one call, not when
+    it runs;
+  - MD5 or SHA-1 named as a password hash for another purpose, such as asking a
+    breached-password service for a SHA-1 prefix;
+  - a method that shares a database call's name (`->query(...)` on a PHP repository class);
+  - a check of the input in a helper of your own, such as one that validates a path or a host.
+    Checks the rules know (a parameterised query, `shlex.quote`, a base name, a number, an
+    allow-list or prefix test in the same function) stop the match.
+  Dismiss these in triage.
+- [UNVAR-254] With `scanners.sast.rules` set, Opengrep runs twice, once per rule set.
 
 - [UNVAR-92] An engagement extracted before the hidden-text escaping keeps those extractions:
   the extract phase reruns only when its units, model or prompt change, so a unit with hidden

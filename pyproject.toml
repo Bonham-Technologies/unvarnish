@@ -85,6 +85,7 @@ src = ["src", "tests"]
 extend-exclude = [
   ".claude",  # vendored from bonham-ops; edit it there
   "bench/code-review/tools",  # the bake-off's fixture tools: written to hold findings (UNVAR-206)
+  "tests/fixtures/sast",  # the bundled sast rules' fixtures: written to hold flaws (UNVAR-254)
 ]
 
 [tool.ruff.lint]

@@ -1,2 +1,8 @@
 Unvarnish
 Copyright 2026 Bonham Technologies, LLC
+
+The Docker image includes Opengrep 2.2.0 (the `opengrep` command), an unmodified binary from the
+Opengrep project's releases, licensed under the GNU Lesser General Public License, version 2.1
+(LGPL-2.1). Unvarnish runs it as a separate program. Its licence is in the image at
+/usr/local/share/licenses/opengrep/LICENSE and in this repository at docker/opengrep-LICENSE.
+Source code: https://github.com/opengrep/opengrep/tree/v2.2.0

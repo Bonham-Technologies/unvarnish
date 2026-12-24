@@ -25,6 +25,7 @@ echo "Checking the image"
 docker run --rm --network none --entrypoint sh "$IMAGE" -c '
     unvarnish --help >/dev/null &&
     gitleaks version >/dev/null && osv-scanner --version >/dev/null &&
+    opengrep --version >/dev/null &&
     pandoc --version >/dev/null && dot -V 2>/dev/null &&
     unvarnish grammars status &&
     test -s /opt/osv/DATE && echo "advisory database dated $(cat /opt/osv/DATE)" &&

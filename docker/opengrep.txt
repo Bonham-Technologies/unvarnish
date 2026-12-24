@@ -1,0 +1,8 @@
+# The Opengrep release in the image and in CI's tests, read by docker/install-opengrep.sh
+# (UNVAR-254). To bump it: change the version, put in the SHA-256 of both files at
+# https://github.com/opengrep/opengrep/releases, copy that tag's LICENSE to
+# docker/opengrep-LICENSE, and update the version in NOTICE. Dependabot does not read this file.
+# architecture (dpkg --print-architecture)  release file  SHA-256
+version 2.2.0
+amd64 opengrep_linux_x86 c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74
+arm64 opengrep_linux_aarch64 135a399a546e555f386dec49fd66ccd4a569245d0e304b0109974c98d97470ca

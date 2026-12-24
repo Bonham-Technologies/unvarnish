@@ -42,8 +42,8 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182, UNVAR-168, UNVAR-152,
 # UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215, UNVAR-230, UNVAR-232, UNVAR-236,
 # UNVAR-235, UNVAR-238, UNVAR-231, UNVAR-234, UNVAR-240,
-# UNVAR-243, UNVAR-244, UNVAR-213).
-SCANNER_TEXT_VERSION = "2026-12-21.2"
+# UNVAR-243, UNVAR-244, UNVAR-213, UNVAR-254).
+SCANNER_TEXT_VERSION = "2026-12-24.2"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner

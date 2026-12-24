@@ -597,7 +597,7 @@ RAW_READS_ALLOWED = {
     "analysis/datafiles.py": 2,
     "analysis/testquality.py": 1,  # runner files by name, never a workbook
     "scanners/dependencies.py": 2,  # manifests by name
-    "scanners/opengrep.py": 1,  # rule files
+    "scanners/opengrep.py": 2,  # rule files, bundled and the consultant's
     "phases/base.py": 2,  # artifacts
     "phases/inventory.py": 3,  # artifacts; the sample that sniffs binary files
     # a child's .git file and objects/info/alternates (UNVAR-242); a copy's .git/config that
