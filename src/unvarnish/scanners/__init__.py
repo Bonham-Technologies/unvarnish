@@ -24,6 +24,7 @@ def builtin_scanners() -> list[Scanner]:
     from unvarnish.scanners.hygiene import HygieneScanner
     from unvarnish.scanners.n8n import N8nScanner
     from unvarnish.scanners.oversized_files import OversizedFilesScanner
+    from unvarnish.scanners.runtime import RuntimeScanner
     from unvarnish.scanners.sast import SastScanner
     from unvarnish.scanners.secrets import SecretsScanner
     from unvarnish.scanners.sensitive_data import SensitiveDataScanner
@@ -34,7 +35,7 @@ def builtin_scanners() -> list[Scanner]:
             DependenciesScanner(), HardcodedInfraScanner(), VendoredBulkScanner(),
             GeneratedBulkScanner(), ClientExposureScanner(), EndOfLifeScanner(),
             HiddenTextScanner(), SastScanner(), AIUsageScanner(), DeploymentExposureScanner(),
-            N8nScanner(), SensitiveDataScanner()]
+            N8nScanner(), RuntimeScanner(), SensitiveDataScanner()]
 
 
 def load_scanners() -> list[Scanner]:

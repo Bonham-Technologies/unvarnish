@@ -289,7 +289,7 @@ model, and reaches the network only where a plain run would (grammars, advisorie
 2. `unvarnish run --no-model` runs `inventory`, `git`, `scan`, `split` and `render` for every
    tool, even when a model is configured: `extract`, `rollup_modules`, `rollup_tool` and
    `verify` are skipped as with no model, and `findings.md` holds the scanner findings with no
-   model-written text. The configured model is never changed on disk. `--dry-run` shows what
+   model-written text; `architecture.md` holds "Running it" alone (below). The configured model is never changed on disk. `--dry-run` shows what
    would run, with no estimate rows; `--model` with `--no-model` exits 2.
 3. `unvarnish compare --no-model` writes `comparison/comparison.md` and `brief.md` without a
    model call. Under "4. Risk comparison", **Review first (scanner findings only)** lists the
@@ -940,6 +940,52 @@ Then run `tests/test_sast_rules.py` with the new binary on PATH.
   automated tests".
 - A measured step that fails leaves the other hygiene findings in place and shows "not
   checked" in findings.md and the comparison.
+
+## Running it
+
+- The `runtime` scanner reads what it takes to run each tool, from the code alone: no model,
+  nothing executed. It writes `inventory/runtime.json` and the "Running it" section of
+  architecture.md, with a table each for commands, environment variables and schedules (one
+  with no rows is left out) and a line on error tracking, logging and the Dockerfile health
+  check. When no model ran, or its analysis of the tool as a whole failed, architecture.md holds
+  that section alone, says at the top that the model-written parts are missing, and is written
+  only when there is something to list.
+- An override of `architecture.md.j2` is not used for that short document, since it may take a
+  tool model for granted: architecture.md is then left unwritten and the run says so on the
+  render line; `inventory/runtime.json` still has the lists. With a tool model the override is
+  used as before, and can show the section from `running` (none when there is nothing to list).
+- **Environment variables** are the literal names Python, JavaScript, TypeScript, Go, Ruby,
+  PHP, C# and Rust code asks for, each with every `file:line` and whether some read of it has
+  a default. The default itself is never kept. A name counts as documented when a
+  `.env.example`, `.env.sample` or similar template sets it (commented out counts), a README
+  holds it as a whole word, or a Compose service's `environment:` names it. Names the system
+  sets (`HOME`, `PATH`, `TMPDIR`, `CI` and a few more) are listed, never counted. A name built at
+  run time (`os.environ[key]`) is counted in a scan note.
+- **Commands** come from package.json scripts, Makefile targets (their first 5 recipe lines),
+  Procfiles, Dockerfile `CMD` and `ENTRYPOINT`, Compose `command` and `entrypoint`, and
+  pyproject.toml scripts. Each is masked before it is stored; `…` marks what was taken out:
+  - the value of every `NAME=value`, of a flag named after a credential (`--password`,
+    `--api-key`, `--pwd`), of a header and of `user:password` pairs, a URL's query, what follows
+    `=` in a comparison (`[ "$MODE" = … ]`), what follows a variable's name (`setx NAME …`,
+    `vercel env add API_KEY …`), and any other word of eight characters or more that does not
+    plainly read as words, numbers, a path, a module, an image or a version;
+  - for a program that takes credentials on its command line (`mysql`, `psql`, `redis-cli`,
+    `curl`, `docker login`, `aws` and others), everything but its name, its first subcommand
+    words and its flag names;
+  - everything after the first word of text a shell could not read.
+- **Schedules** come from crontab files, GitHub Actions `schedule:`, Kubernetes CronJobs,
+  literal cron expressions in node-cron and similar packages, and APScheduler and Celery beat
+  cron fields. Only text shaped like a cron expression is shown as one.
+- Two low findings: "Undocumented environment variables" (`undocumented_env`, one finding with
+  every name and place, at most `max_evidence` rows) and "No error tracking or logging
+  configuration" (`no_error_tracking`), when no error-tracking or tracing SDK is declared or
+  imported and no logging is configured (.NET's host builders, Fastify's `logger` option and
+  Nest's `Logger` count as configured). `scanners.runtime.ignore_rules` switches either off
+  by its id; the tables are still written.
+- The comparison's risk table counts "Undocumented env vars" and "Schedules"; a tool scanned
+  before this existed shows "not checked" until its next `run`, and so does one whose
+  `runtime` scanner failed.
+- `scanners.runtime.include_tests` reads test code for all of this too.
 
 ## Sensitive data
 

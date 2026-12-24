@@ -1113,6 +1113,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | client_exposure | `policy_readable`, `policy_open`, `service_role_key`, `public_secret_var`, `table_without_rls`, `rls_disabled` | M |
   | client_exposure | `anon_key_open_tables`, `unauthenticated_routes` | L |
   | end_of_life | `past`, `near` (UNVAR-43) | L |
+  | runtime | `undocumented_env`, `no_error_tracking` (UNVAR-253) | S |
 
   A secret only in history is M, not S: rotating it is quick, but the remediation also
   rewrites history, which every clone must take. A dependency advisory is S: one upgrade,
@@ -5049,6 +5050,61 @@ buried.
   not say which assistants a repository is set up for when only instruction files exist.
 - **`SCANNER_TEXT_VERSION` is `2026-12-17.1`** so a cached scan reruns once to gain the new
   rules. *Cost if wrong:* one deterministic scan rerun per tool, no model calls.
+
+## Running it: what it takes to run a tool (UNVAR-253)
+
+- **A scanner of its own, `runtime`.** `hygiene` says what a repository lacks; this builds an
+  inventory, as `ai_usage` and `sensitive_data` do, with its own options and rule table. The
+  logic is `scanners/runtime.py`, with `runtime_env.py` and `command_mask.py`. When it did not
+  run or failed there is no `runtime.json` and no section, and the comparison says "not
+  checked". *Cost if wrong:* one more row on the site and in `scanners list`.
+- **architecture.md without a tool model.** The section is deterministic, so a run without a
+  model, or one whose tool rollup failed, now writes architecture.md with "Running it" alone
+  when there is anything to list, as requirements.md already does for sensitive data
+  (UNVAR-100). Its first lines say the model-written parts are missing. *Cost if wrong:* a
+  short architecture.md in a scanners-only folder.
+- **That short document never goes through a template override.** An override written before this
+  may use the tool model unconditionally, and would fail in a run that worked. It is left
+  unwritten with a note on the render line, rather than rendered from the bundled template,
+  which would put a document without the client's layout among theirs. An override whose text
+  is the bundled template's counts as bundled. *Cost if wrong:* such an engagement reads the
+  lists in `runtime.json`, or takes the override away, until a model runs.
+- **No value is stored.** The inventory has no field for a variable's value or default, and the
+  findings carry no excerpt. A name that reads as a key pasted where a name belongs is counted
+  as computed, not listed. *Cost if wrong:* a reader opens the file to see a default.
+- **Commands are masked by reading them, not by pattern alone.** A password on a command line
+  has no format a secrets rule knows, so `mask_command` splits the text as a shell does and
+  keeps only what it can account for: for a closed list of programs that take credentials,
+  the program, its subcommand words and its flag names; for others, everything but values
+  marked as credentials and words of eight characters or more that do not plainly read as words,
+  numbers, paths or versions (`Hunter2pw`, `Xk9#mQ2!vL7`). It asks what is plain, not what looks
+  secret: a list of secret-looking shapes let half of generated passwords with symbols through.
+  `-Dname=value` is a `NAME=value`. Text it cannot split keeps its first word. *Cost if wrong:*
+  harmless arguments of `curl`, `psql` or `echo`, Java system properties and short commit ids
+  show as `…`; a short or word-like value that nothing marks still shows
+  (`docs/known-issues.md`).
+- **Only the commands that are kept are masked.** Masking is the slow part, so the first 500 in
+  path and line order are chosen first. *Cost if wrong:* none known.
+- **System names are listed, never undocumented.** `HOME`, `PATH`, `USER`, `TMPDIR`, `CI`,
+  `NODE_ENV` and similar (`SYSTEM_NAMES`, a short closed list, and the prefixes `LC_`, `XDG_`,
+  `npm_` and `CARGO_PKG_`) are set by the system or the runtime, so asking for documentation
+  of them is noise. *Cost if wrong:* a tool that gives `CI` its own meaning is not told to
+  document it.
+- **Any mention documents a name.** An env template, a README or a Compose `environment:` that
+  names a variable counts, whatever it says about it. *Cost if wrong:* a name a README only
+  mentions in passing counts as documented.
+- **Low findings, no CWE.** Neither says anything is wrong today; the reasons for having no id
+  are in `NO_CWE`. CWE-778 is about security logging, and is not on the closed list the model
+  is offered. *Cost if wrong:* the consultant raises one with triage.
+- **Model requests do not change.** "Running it" has no prose block, so estimates stay as they
+  were. The two comparison counts are in `PROSE_EXCLUDED_RISK_FIELDS`, so they reach no prose
+  request. The facts of the executive summary, the comparison and the consolidation proposal
+  change once through the finding totals and effort bands, as with every scanner added before.
+  *Cost if wrong:* those calls run once more on the next run.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-24.1 and `RISK_ROW_VERSION` 2026-12-24.1: stored
+  scans and comparisons rerun once, deterministic. A follow-up review whose baseline was scanned
+  before this shows the two findings as new, as with every rule added before. *Cost if wrong:*
+  one scan rerun per tool, and two low findings to explain in that delta.
 
 ## Unattended one-repo review: JSON estimate and usage, overrides, run outcome (UNVAR-228)
 

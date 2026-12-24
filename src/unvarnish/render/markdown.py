@@ -251,6 +251,16 @@ def render_document(env: Environment, template_name: str, context: dict) -> str:
     return escape_hidden(env.get_template(template_name).render(**context), at_start=False)
 
 
+def is_overridden(env: Environment, template_name: str) -> bool:
+    """Whether `env` finds a template of the user's own under this name, one whose text is not
+    the bundled template's (UNVAR-253)."""
+    assert env.loader is not None
+    source, _, _ = env.loader.get_source(env, template_name)
+    bundled = make_env()
+    assert bundled.loader is not None
+    return source != bundled.loader.get_source(bundled, template_name)[0]
+
+
 def template_source_hash(env: Environment, template_name: str) -> str:
     assert env.loader is not None
     source, _, _ = env.loader.get_source(env, template_name)

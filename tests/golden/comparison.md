@@ -58,14 +58,16 @@ flowchart LR
 | Secrets in history | 2 | 2 | 
 | Client-exposed credentials / open tables | 0 / 0 | 0 / 0 | 
 | AI services used | none found | none found | 
+| Undocumented env vars | 1 | 1 | 
+| Schedules | 0 | 0 | 
 | Bus factor | 1 | 1 | 
 | Top author share | 100% | 100% | 
 | Reviewed (from history) | 0% (0% by pull request) | 0% (0% by pull request) | 
 | Critical or high findings | 10 | 10 | 
 | Findings: high | 10 | 10 | 
 | Findings: medium | 7 | 7 | 
-| Findings: low | 3 | 3 | 
-| Cost to fix (effort bands) | 4 S · 4 M · 4 L · 1 XL; 7 not estimated | 4 S · 4 M · 4 L · 1 XL; 7 not estimated | 
+| Findings: low | 5 | 5 | 
+| Cost to fix (effort bands) | 6 S · 4 M · 4 L · 1 XL; 7 not estimated | 6 S · 4 M · 4 L · 1 XL; 7 not estimated | 
 | AI tooling indicators | 2 | 2 | 
 | Dependency vulnerabilities | not checked | not checked | 
 
@@ -75,8 +77,8 @@ The order in which to spend the model review, from scanner findings only: the mo
 
 | Order | Tool | Critical | High | Medium | Low | Model analysis |
 |---:|---|---:|---:|---:|---:|---|
-| 1 | `alpha` | 0 | 5 | 5 | 3 | yes |
-| 2 | `beta` | 0 | 5 | 5 | 3 | yes |
+| 1 | `alpha` | 0 | 5 | 5 | 5 | yes |
+| 2 | `beta` | 0 | 5 | 5 | 5 | yes |
 
 ### Shared code
 

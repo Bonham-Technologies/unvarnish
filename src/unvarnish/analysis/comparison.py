@@ -26,6 +26,7 @@ from unvarnish.schemas.comparison import (
 from unvarnish.schemas.finding import Finding, Severity
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies, Metrics
+from unvarnish.schemas.runtime import RuntimeInventory
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.toolmodel import Capability, ToolModel
 from unvarnish.schemas.verify import ModelFindings
@@ -141,13 +142,14 @@ def integration_map(models: dict[str, ToolModel],
 # table is recomputed (UNVAR-188: credential-like values count credential matches only;
 # UNVAR-180: test lines and test functions; UNVAR-227: Rust's inline test functions make tests
 # present; UNVAR-233: scanner findings per severity for the review-first order; UNVAR-234: the
-# review trail's shares).
-RISK_ROW_VERSION = "2026-12-19.1"
+# review trail's shares; UNVAR-253: undocumented environment variables and schedules).
+RISK_ROW_VERSION = "2026-12-24.1"
 
 
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
              model_findings: ModelFindings | None, deps: Dependencies, *,
              model_analysed: bool | None = None, ai_usage: AIUsage | None = None,
+             runtime: RuntimeInventory | None = None,
              triage: TriageConfig | None = None, extra: Sequence[Finding] = ()) -> RiskRow:
     """One tool's "by the numbers" row. `model_analysed` means a tool model exists (the same
     gate the matrix and proposal use); it defaults to whether model findings exist."""
@@ -179,6 +181,8 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         client_exposed_credentials=exposure["credentials"], open_tables=exposure["open_tables"],
         findings_by_effort=effort_counts(findings),
         ai_services=ai_usage.providers_by_hosting() if ai_usage is not None else None,
+        undocumented_env=len(runtime.undocumented()) if runtime is not None else None,
+        schedules=len(runtime.schedules) if runtime is not None else None,
         hotspot_files=hotspot_count(git, scan, scan_live),
         test_lines=count_test_lines(census)[1],
         test_functions=quality.functions if quality else None,

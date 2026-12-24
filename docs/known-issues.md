@@ -65,6 +65,37 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `comparison.json` without the capability grouping and consolidation proposal, and
   `comparison.md` and `brief.md` without prose; a plain `compare` restores them from the
   response cache. It warns first (UNVAR-242).
+- [UNVAR-253] A masked command ("Running it") can still show a credential that nothing marks and
+  that is under eight characters or reads as words: an attached value of a program not on the list
+  (`./db.sh -phunter2`), a bare argument (`./deploy.sh hunter2`), a value after a flag that does
+  not name one (`--code hunter2`, `-a hunter2`), a `name:hunter2` pair no flag marks as a login,
+  or a piece of a URL's path. An unmarked word of eight characters or more is shown only when it
+  plainly reads as words, numbers, a path, a module, an image or a version, which also hides
+  some harmless ones (a commit's short id, `MyApp-iOS`). A generated value can read as words by
+  chance. Of random values of both cases with digits or symbols, up to one in eight of eight
+  characters, one in thirty of twelve and one in a hundred of sixteen did. Of lower-case letters
+  with digits it was about one in four, one in fifteen and one in fifty; of letters of both cases
+  alone, about one in nine, one in seven and one in fifteen; and of lower-case letters alone, about
+  one in two, one in three and one in five. What stands before a `=` in a value also shows when it
+  reads as a name. A password holding an unquoted `;`, `&` or `|`
+  is read as two commands, as a shell would. Read the commands before you share a report.
+  Programs that take credentials on their command line are a closed list (`CREDENTIAL_PROGRAMS`
+  in `scanners/command_mask.py`).
+- [UNVAR-253] Environment variables are read in Python, JavaScript, TypeScript, Go, Ruby, PHP,
+  C# and Rust only, one pattern per way of asking. Not read: Java, Kotlin and shell scripts,
+  notebooks, macro workbooks and n8n exports; names asked for through a wrapper (`settings.X`,
+  pydantic `BaseSettings`, `decouple.config("X")`, django-environ's `env("X")`), an alias
+  (`e = os.environ`) or a Cloudflare Workers `env`. A read written inside a string of the
+  program (generated code, an error message) is counted as one.
+- [UNVAR-253] Commands and schedules: npm lifecycle order, Makefile prerequisites, included
+  makefiles and Taskfile, justfile and shell scripts are not read; nor are schedules kept in
+  Terraform, `vercel.json`, a database or a cloud console, GitLab CI schedules, systemd timers,
+  plain intervals (`every 5 minutes` in APScheduler or Celery), expressions held in a variable,
+  or Helm templates, which are not plain YAML.
+- [UNVAR-253] "No error tracking or logging configuration" looks for known SDK names, known
+  logging libraries and the standard library's set-up calls; a home-made logger, or logging set
+  up by the platform, is not seen. It is raised only for a tool with code in the languages
+  above.
 - [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
   Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
   MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex

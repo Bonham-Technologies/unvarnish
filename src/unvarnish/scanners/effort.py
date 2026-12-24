@@ -182,6 +182,11 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "gitlab_secret_literal": (S, "rotate the credential and store it as a CI/CD variable"),
         "gitlab_curl_pipe_shell": (S, "download, verify a checksum, then run"),
     },
+    # What it takes to run the tool (UNVAR-253).
+    "runtime": {
+        "undocumented_env": (S, "list the variables in an env template"),
+        "no_error_tracking": (S, "add an error-tracking SDK or configure logging"),
+    },
 }
 
 
