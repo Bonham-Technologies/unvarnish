@@ -601,8 +601,9 @@ RAW_READS_ALLOWED = {
     "phases/base.py": 2,  # artifacts
     "phases/inventory.py": 3,  # artifacts; the sample that sniffs binary files
     # a child's .git file and objects/info/alternates (UNVAR-242); a copy's .git/config that
-    # was a symlink, made a file of its own (UNVAR-246)
-    "phases/ingest.py": 3,
+    # was a symlink, made a file of its own (UNVAR-246); a git directory's `commondir`, by name
+    # (UNVAR-251)
+    "phases/ingest.py": 4,
     "model/selftest.py": 1, "model/cache.py": 1,
     "model/prompts/extract.py": 1, "model/prompts/rollup.py": 1,
     "model/prompts/verify.py": 1, "model/prompts/compare.py": 1, "model/prompts/ask.py": 1,

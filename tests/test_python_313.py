@@ -20,8 +20,9 @@ def _read(rel: str) -> str:
 def test_ci_image_and_metadata_agree_on_python_313():
     assert re.search(r"uv python install 3\.13\b", _read(".github/workflows/ci.yml"))
     base = [line for line in _read("Dockerfile").splitlines()
-            if line.startswith("FROM python:")]
-    assert len(base) == 1 and base[0].startswith("FROM python:3.13-slim-trixie@sha256:")
+            if line.startswith("FROM docker.io/python:")]
+    assert len(base) == 1 and base[0].startswith(
+        "FROM docker.io/python:3.13-slim-trixie@sha256:")
     meta = tomllib.loads(_read("pyproject.toml"))
     assert meta["project"]["requires-python"] == ">=3.13"
     assert meta["tool"]["ruff"]["target-version"] == "py313"

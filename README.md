@@ -67,6 +67,9 @@ Or build the Docker image from a clone (see [Docker](#docker) for running it):
     git clone https://github.com/Bonham-Technologies/unvarnish && cd unvarnish
     docker build -t unvarnish .
 
+On RHEL, use Podman: `podman build -t unvarnish .` builds the same image, and
+[Docker](#docker) has the command that runs it.
+
 The tree-sitter grammars that measure functions and split code into units download from GitHub
 on first use; `grammars fetch` gets them ahead of time, so a later run needs no network for
 them. A run that can't load one says so in the findings document. `eol refresh` does the same
@@ -518,6 +521,12 @@ accepts, each licence outside it is a compliance finding naming the packages and
 On a Linux host, run as your own user so files written into the engagement stay yours:
 
     docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/acme-2026-10:/engagement" unvarnish run
+
+The image also runs under rootless Podman. `--userns=keep-id` keeps the files yours, and `:Z`
+gives the folder the SELinux label a container needs on RHEL and Fedora
+([docs/site-kit.md](docs/site-kit.md#with-podman) says what it changes):
+
+    podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -v "$PWD/acme-2026-10:/engagement:Z" unvarnish run
 
 Tools added with `--link` point at host paths the container cannot see; use `--repo` or
 `--files` for engagements that will run in Docker. Inside the container the user-level config
