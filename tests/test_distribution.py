@@ -119,6 +119,18 @@ def test_dockerfile_images_are_digest_pinned():
 
 
 @pytest.mark.skipif(not (ROOT / "Dockerfile").exists(), reason="needs the repository checkout")
+def test_dockerfile_images_name_their_registry():
+    """Podman resolves no short name such as `python:3.13` unless its registries.conf lists a
+    registry to search, so every external image starts with a registry host (UNVAR-255)."""
+    froms, _, _ = _dockerfile_images()
+    short = [r for r in froms if "/" not in r or "." not in r.split("/", 1)[0]]
+    assert froms and not short, f"images without a registry host: {short}"
+    # Dependabot names the image without docker.io, so its `python` ignore rule still matches;
+    # docker.io/library/python would be another dependency name.
+    assert any(r.startswith("docker.io/python:") for r in froms), froms
+
+
+@pytest.mark.skipif(not (ROOT / "Dockerfile").exists(), reason="needs the repository checkout")
 def test_dockerfile_copies_only_from_named_stages():
     """Dependabot's docker updater reads only FROM lines, so a `COPY --from=<image>` pin would
     never be bumped. Each tool image is a named stage and COPY --from names the stage."""
@@ -334,6 +346,31 @@ def test_ci_checks_the_bundles_and_builds_without_them():
     assert re.search(r"docker build\b.*--build-arg EOL_DATA=skip.*--build-arg "
                      r"EXPLOIT_DATA=skip", script)
     assert "unvarnish doctor --json" in script or " doctor --json" in script
+
+
+def test_ci_runs_the_image_under_rootless_podman():
+    # UNVAR-255: the saved image, loaded and run as a site with Podman instead of Docker would.
+    import yaml
+
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    steps = [s for s in ci["jobs"]["docker"]["steps"] if "podman" in s.get("run", "")]
+    assert len(steps) == 1, "the docker job has no single Podman step"
+    step, script = steps[0], steps[0]["run"]
+    assert step["if"] == "steps.image.outputs.build == 'true'"
+    assert "continue-on-error" not in step and "sudo" not in script
+    assert ".Host.Security.Rootless" in script
+    assert "docker save unvarnish:ci" in script and "podman load" in script
+    for option in ("--network none", "--userns=keep-id", '--user "$(id -u):$(id -g)"',
+                   ":/engagement:Z"):
+        assert option in script, option
+    for command in ("p doctor", "p init /engagement", "p add smoke --files", "p run\n",
+                    "p export --format html"):
+        assert command in script, command
+    assert '! -uid "$(id -u)"' in script  # every written file belongs to the caller
+    assert script.count("doctor --json") == 2 and "diff " in script
+    assert "jq -eS" in script  # an empty report from both runtimes is no match
+    assert ci["permissions"] == {"contents": "read"}
+    assert "permissions" not in ci["jobs"]["docker"]
 
 
 def test_site_kit_bundles_exploit_data_and_prints_every_date():
