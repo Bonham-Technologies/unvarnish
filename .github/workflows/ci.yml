@@ -142,7 +142,8 @@ jobs:
           p doctor --json > "$RUNNER_TEMP/podman.json" || test $? -eq 1
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$E:/engagement" unvarnish:ci doctor --json > "$RUNNER_TEMP/docker.json" || test $? -eq 1
           for f in podman docker; do
-            jq -S 'del(.checked, .checks[].age_days)' "$RUNNER_TEMP/$f.json" > "$RUNNER_TEMP/$f-doctor.json"
+            # -e: no output (a doctor that crashed) fails, so two empty files never match.
+            jq -eS 'del(.checked, .checks[].age_days)' "$RUNNER_TEMP/$f.json" > "$RUNNER_TEMP/$f-doctor.json"
           done
           diff "$RUNNER_TEMP/docker-doctor.json" "$RUNNER_TEMP/podman-doctor.json"
           podman rmi unvarnish:ci

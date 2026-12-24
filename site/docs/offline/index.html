@@ -177,7 +177,7 @@ u compare            # when there are two or more tools
 </code></pre>
 <p><code>u status</code> shows progress; a stopped run resumes where it left off with <code>u run</code>.</p>
 <h3 id="with-podman">With Podman</h3>
-<p>Load the image, then define <code>u</code> like this in place of the one above; every other command on this
+<p>Load the image, then define <code>u</code> like this in place of the one above; every <code>u</code> command on this
 page stays the same. Run it as your own user, not root:</p>
 <pre><code>podman load &lt; unvarnish-&lt;version&gt;.tar.gz
 E=$PWD/acme-2026-10
@@ -190,6 +190,8 @@ u() { podman run --rm --userns=keep-id --user &quot;$(id -u):$(id -g)&quot; -v &
 enforcing (the default on RHEL and Fedora), commands stop with &quot;Permission denied&quot; on
 <code>/engagement</code> although the folder is yours. Every other folder you mount needs it too, as
 <code>:ro,Z</code> when it is read-only.</li>
+<li>For the <code>docker run</code> commands on this page, write <code>podman run</code>; those that mount a folder also
+need <code>--userns=keep-id</code> and <code>:Z</code>.</li>
 <li><code>:Z</code> relabels the folder on the host and everything in it. Use it only on the engagement
 folder and others made for Unvarnish, never on a home folder or a system folder such as <code>/etc</code>
 or <code>/usr</code>: other programs can lose access to what it relabels.</li>

@@ -180,6 +180,12 @@ def _warn_unmounted() -> None:
     """In the Docker image, an engagement folder that is not mounted vanishes with the
     container."""
     if env_flag("UNVARNISH_IN_DOCKER") and not os.path.ismount(ENGAGEMENT_MOUNT):
+        try:
+            os.lstat(ENGAGEMENT_MOUNT)
+        except PermissionError:  # mounted, but SELinux refuses it; ismount says False for that
+            return
+        except OSError:  # no such folder: nothing is mounted there
+            pass
         err_console.print(f"[yellow]warning:[/yellow] {ENGAGEMENT_MOUNT} is not mounted, so "
                           "everything written will be lost when the container exits; add "
                           f"-v <your engagement folder>:{ENGAGEMENT_MOUNT}", soft_wrap=True)
@@ -208,14 +214,13 @@ def _refusal(action: str, exc: OSError) -> str:
     return line
 
 
-def _write_refusal(eng: Engagement) -> str | None:
-    """Why no file can be created in the engagement folder, proved by creating one; None when
-    one can."""
+def _write_refusal(folder: Path) -> str | None:
+    """Why no file can be created in `folder`, proved by creating one; None when one can."""
     try:
-        with tempfile.NamedTemporaryFile(prefix=".unvarnish-write-check-", dir=eng.root):
+        with tempfile.NamedTemporaryFile(prefix=".unvarnish-write-check-", dir=folder):
             return None
     except OSError as exc:
-        return _refusal(f"write to {eng.root}", exc)
+        return _refusal(f"write to {folder}", exc)
 
 
 def _find_engagement(start: Path) -> Engagement:
@@ -225,7 +230,8 @@ def _find_engagement(start: Path) -> Engagement:
         return Engagement.find(start)
     except ConfigError as exc:  # invalid YAML or values (UNVAR-50)
         _print_errors(exc.problems)
-        if isinstance(exc.__cause__, PermissionError):
+        # The problem line names the file and the reason; only a container has more to say.
+        if isinstance(exc.__cause__, PermissionError) and env_flag("UNVARNISH_IN_DOCKER"):
             _print_errors([_refusal("read the configuration", exc.__cause__)])
         raise typer.Exit(code=2) from exc
     except UnsupportedSchemaVersion as exc:
@@ -245,7 +251,7 @@ def _load_engagement(engagement: Path | None, *, writes: bool = False) -> Engage
     except NotAnEngagement as exc:
         err_console.print(f"[red]error:[/red] {escape(str(exc))}", soft_wrap=True)
         raise typer.Exit(code=2) from exc
-    if writes and (refusal := _write_refusal(eng)) is not None:
+    if writes and (refusal := _write_refusal(eng.root)) is not None:
         _print_errors([refusal])
         raise typer.Exit(code=2)
     return eng
@@ -1093,7 +1099,12 @@ def export(
 ) -> None:
     """Convert the rendered documents to DOCX, HTML, or PDF, findings to SARIF or CSV, and
     dependencies to a CycloneDX SBOM, under exports/."""
-    eng = _load_engagement(engagement, writes=True)
+    eng = _load_engagement(engagement)
+    # Only exports/ is written, and it may be a writable mount in a read-only engagement.
+    target = eng.exports_dir if eng.exports_dir.is_dir() else eng.root
+    if (refusal := _write_refusal(target)) is not None:
+        _print_errors([refusal])
+        raise typer.Exit(code=2)
     names = _select_tools(eng, tools)
     _refuse_missing_tools(eng, names)
     formats = list(dict.fromkeys(fmt))
@@ -1894,7 +1905,7 @@ def model_selftest(
             else:
                 console.print(SELFTEST_NO_MODEL, highlight=False, soft_wrap=True)
             return
-        if (refusal := _write_refusal(eng)) is not None:  # before any token is spent
+        if (refusal := _write_refusal(eng.root)) is not None:  # before any token is spent
             if as_json:
                 typer.echo(json.dumps({"verdict": "error", "reason": redact_secrets(refusal)}))
             _print_errors([refusal])

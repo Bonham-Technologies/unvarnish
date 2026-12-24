@@ -11,6 +11,7 @@ import errno
 import io
 import json
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -212,6 +213,52 @@ def test_outside_a_container_the_message_is_the_folder_and_the_reason(tmp_path, 
     assert "Traceback" not in r.output
     for word in ("mount", "SELinux", "keep-id"):
         assert word not in r.output, r.output
+
+
+def test_outside_a_container_an_unreadable_config_file_is_one_line(tmp_path, monkeypatch):
+    root = _engagement(tmp_path)
+    monkeypatch.delenv("UNVARNISH_IN_DOCKER")
+    real = io.open
+
+    def open_(file, *args, **kwargs):
+        if str(file).endswith("engagement.yaml"):
+            raise PermissionError(errno.EACCES, "Permission denied", str(file))
+        return real(file, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", open_)
+    r = _invoke(root, "status")
+    assert r.exit_code == 2 and r.stderr.count("error:") == 1, r.stderr
+
+
+def test_export_needs_only_the_exports_folder(tmp_path, monkeypatch):
+    # e.g. the engagement mounted `:ro` with a writable folder mounted over exports/
+    root = _engagement(tmp_path)
+    assert _invoke(root, "run", "--no-model").exit_code in (0, 1)
+    real = tempfile.NamedTemporaryFile
+
+    def temporary(*args, **kwargs):
+        if Path(kwargs["dir"]) == root:
+            raise OSError(errno.EROFS, os.strerror(errno.EROFS), str(root))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", temporary)
+    r = _invoke(root, "export", "--format", "csv")
+    assert r.exit_code == 0, r.output
+    assert list((root / "exports").glob("*.csv"))
+    assert not list((root / "exports").glob(".unvarnish-write-check-*"))
+
+
+def test_a_mount_that_cannot_be_statted_is_not_called_unmounted(tmp_path, monkeypatch):
+    root = _engagement(tmp_path)
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if str(path) == "/engagement":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    assert "is not mounted" not in _invoke(root, "status").output
 
 
 def test_a_full_disk_is_not_blamed_on_the_mount(tmp_path, monkeypatch):

@@ -86,7 +86,7 @@ Check the model and estimate the work, then run:
 
 ### With Podman
 
-Load the image, then define `u` like this in place of the one above; every other command on this
+Load the image, then define `u` like this in place of the one above; every `u` command on this
 page stays the same. Run it as your own user, not root:
 
     podman load < unvarnish-<version>.tar.gz
@@ -99,6 +99,8 @@ page stays the same. Run it as your own user, not root:
   enforcing (the default on RHEL and Fedora), commands stop with "Permission denied" on
   `/engagement` although the folder is yours. Every other folder you mount needs it too, as
   `:ro,Z` when it is read-only.
+- For the `docker run` commands on this page, write `podman run`; those that mount a folder also
+  need `--userns=keep-id` and `:Z`.
 - `:Z` relabels the folder on the host and everything in it. Use it only on the engagement
   folder and others made for Unvarnish, never on a home folder or a system folder such as `/etc`
   or `/usr`: other programs can lose access to what it relabels.

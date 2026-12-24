@@ -368,6 +368,7 @@ def test_ci_runs_the_image_under_rootless_podman():
         assert command in script, command
     assert '! -uid "$(id -u)"' in script  # every written file belongs to the caller
     assert script.count("doctor --json") == 2 and "diff " in script
+    assert "jq -eS" in script  # an empty report from both runtimes is no match
     assert ci["permissions"] == {"contents": "read"}
     assert "permissions" not in ci["jobs"]["docker"]
 

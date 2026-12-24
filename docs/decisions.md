@@ -1404,7 +1404,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   passed. The three container causes (`:ro`, the SELinux label, `--userns=keep-id`) are named
   together, since the kernel gives the same "Permission denied" for the last two. *Cost if
   wrong:* a hint that lists two causes too many. Only the engagement's top folder is checked, so
-  a subfolder another user owns still fails where it is written.
+  a subfolder another user owns still fails where it is written. `export` writes only `exports/`,
+  so it checks that folder: a writable `exports/` in a read-only engagement still exports.
 
 ## No gitleaks ignore file (UNVAR-72)
 
