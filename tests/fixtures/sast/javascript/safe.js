@@ -78,3 +78,10 @@ async function store(password, body) {
   crypto.createHash("sha256").update(password).digest("hex"); // SAFE weak-password-hash
   return bcrypt.hash(password, 12); // SAFE weak-password-hash
 }
+
+app.post("/uploads", async (req, res) => {
+  fs.readFile(req.file.path, done); // SAFE path-traversal
+  await axios.get(`${config.api.url}/users/${req.body.name}`); // SAFE ssrf
+  await client.get(`/users/${req.body.name}`); // SAFE ssrf
+  await axios.get(`/users/${req.body.name}`); // SAFE ssrf
+});

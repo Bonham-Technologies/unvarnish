@@ -76,3 +76,9 @@ function store(password, salt) {
   hash.update(password); // FLAW weak-password-hash
   return md5(req.body.password); // FLAW weak-password-hash
 }
+
+app.post("/uploads", async (req, res) => {
+  fs.readFile("/srv/uploads/" + req.file.originalname, done); // FLAW path-traversal
+  require("child_process").execSync("convert " + req.body.name); // FLAW command-injection
+  await fetch("//" + req.body.host); // FLAW ssrf
+});

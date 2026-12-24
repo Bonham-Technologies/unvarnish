@@ -75,3 +75,8 @@ function store(string $password, string $salt): string
     hash('sha1', $salt . $password); // FLAW weak-password-hash
     return sha1($_POST['password']); // FLAW weak-password-hash
 }
+
+function shorthand(Request $request, $pdo): void
+{
+    $pdo->query("SELECT * FROM users WHERE name = '" . $request->name . "'"); // FLAW sql-injection
+}

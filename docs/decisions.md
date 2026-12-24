@@ -1931,8 +1931,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   party (`yaegi`, `goja`) fed request input is not reported.
 - **Request input is the source; severity follows the flaw.** The first six flaws are taint
   rules (`mode: taint`) whose sources are what a framework reads from a request, never any
-  function argument, and are `ERROR` (high). TLS off and weak password hashes are plain
-  patterns and `WARNING` (medium). A parameterised query, a quoted argument, a base name, a
+  function argument, and are `ERROR` (high). TLS off is a plain pattern; the password-hash rule
+  follows a value named as a password. Both are `WARNING` (medium). A parameterised query, a quoted argument, a base name, a
   number or an allow-list check stops the match. *Cost if wrong:* input from a queue, a file
   or the command line reaching SQL is not reported by these rules.
 - **CWE-295 and CWE-916 are in a tuple of their own, `CWE_SAST_IDS`.** `CWE_IDS` is the enum
@@ -1955,6 +1955,14 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   rule file, so the consultant's folder must not be able to stop ours, and the process says
   whose a result is, never its id. A rule of theirs that carries one of our ids is reported as
   `client.<id>`. *Cost if wrong:* a scan with `rules` set parses the source twice.
+- **Opengrep is told to skip dependency folders (`--exclude`, the inventory's
+  `VENDORED_DIRS`), unless the source itself lies under one.** Their results were never cited,
+  and 1,500 small files in a `node_modules` took a cross-file run from under a second to a
+  minute. Opengrep 1.x matches the whole path, hence the exception. *Cost if wrong:* input that
+  passes through a vendored helper is not followed.
+- **Opengrep's log and temporary files go in the run's temporary folder.** Release 1.27.1
+  writes a debug log that quotes the scanned source to `~/.opengrep/semgrep.log`, which would
+  outlive the engagement. *Cost if wrong:* that log is gone when someone debugs Opengrep.
 - **The bundled rules run from a copy in the run's temporary folder.** Opengrep puts the whole
   `--config` path before each rule id, so a relative path of a fixed name gives a fixed prefix,
   which is stripped: ids, fingerprints and finding ids are the same for every install. *Cost if

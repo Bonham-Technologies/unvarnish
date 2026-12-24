@@ -220,6 +220,8 @@ rules:
       - pattern: FilenameUtils.getName(...)
       - pattern: $PATH.getFileName()
       - pattern: new File(...).getName()
+      # An upload's or a request's contents are no path.
+      - pattern: $UPLOAD.getInputStream()
       # A path checked to be inside a folder before it is used.
       - patterns:
           - pattern-either:
@@ -376,7 +378,7 @@ rules:
           - pattern: $NAME
           - metavariable-regex:
               metavariable: $NAME
-              regex: (?i)^(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length))(?:this\.)?\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+              regex: (?i)^(?!(?:this\.)?\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))(?:this\.)?\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
       - patterns:
           - pattern: $USER.$GETTER()
           - metavariable-regex:

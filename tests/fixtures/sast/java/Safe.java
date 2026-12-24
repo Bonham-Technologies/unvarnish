@@ -102,4 +102,9 @@ class Safe {
         digest.update(password.getBytes()); // SAFE weak-password-hash
         return new BCryptPasswordEncoder().encode(password); // SAFE weak-password-hash
     }
+
+    @PostMapping("/uploads")
+    void upload(@RequestParam MultipartFile report, Path folder) throws Exception {
+        Files.copy(report.getInputStream(), folder.resolve(UUID.randomUUID().toString())); // SAFE path-traversal
+    }
 }

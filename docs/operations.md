@@ -709,7 +709,8 @@ cannot be read.
   force.
 - Input is followed across files: request input read in one file that reaches SQL in another is
   one finding that cites the SQL first and then where the input was read. That needs Opengrep
-  2.0 or later. With an older one, or when the cross-file run fails or takes more than 15
+  2.0 or later. Dependency folders (`node_modules`, `vendor`, `.venv` and the like) are not
+  scanned. With an older Opengrep, or when the cross-file run fails or takes more than 15
   minutes, the rules run within each file only and a note says so. An older one cites only the
   flagged line.
 - `UNVARNISH_DISABLE_OPENGREP=1` turns Opengrep off, as `UNVARNISH_DISABLE_GITLEAKS` and

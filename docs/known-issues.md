@@ -678,6 +678,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
     Checks the rules know (a parameterised query, `shlex.quote`, a base name, a number, an
     allow-list or prefix test in the same function) stop the match.
   Dismiss these in triage.
+- [UNVAR-254] A symbolic link to `/` in a repository with JavaScript makes Opengrep 2.2.0's
+  cross-file run walk the whole machine's folders until its 15 minutes are up. Nothing outside
+  the source is reported; the rules then run within each file, and a note says so.
 - [UNVAR-254] With `scanners.sast.rules` set, Opengrep runs twice, once per rule set.
 
 - [UNVAR-92] An engagement extracted before the hidden-text escaping keeps those extractions:

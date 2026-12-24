@@ -142,3 +142,7 @@ def store(password, salt):
     digest = hashlib.sha1()
     digest.update(password.encode())  # FLAW weak-password-hash
     return hashlib.new("md5", request.form["password"].encode())  # FLAW weak-password-hash
+
+
+def profile_hash(profile):
+    return hashlib.md5(profile.password.encode())  # FLAW weak-password-hash

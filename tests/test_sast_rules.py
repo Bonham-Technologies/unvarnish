@@ -419,7 +419,7 @@ def test_no_command_line_names_a_registry_auto_or_a_url(tmp_path, monkeypatch):
             assert own.startswith("-") or arg in (
                 "scan", BUNDLED_CONFIG, str(tmp_path / "rules"), args[-1]), arg
         assert args[-1].startswith(str(tmp_path))
-        assert call["env"] == []
+        assert call["env"] == ["SEMGREP_LOG_FILE"]
 
 
 # --- rule ids do not depend on the install (facts of UNVAR-254) -----------------------------
@@ -490,6 +490,69 @@ def test_a_failed_cross_file_run_is_done_again_within_files(tmp_path, failure):
     assert out.note is None and [r["check_id"] for r in out.results] == [PY_SQL]
     assert out.interfile_note and ("15 minutes" if failure == "timeout" else "out of memory"
                                    ) in out.interfile_note
+
+
+def test_a_failed_cross_file_run_of_the_consultants_rules_is_said(tmp_path, monkeypatch):
+    eng = _engagement(tmp_path, {"rules": str(_rules(tmp_path))})  # the bundled pack is off
+    _path_with(monkeypatch, _fake(tmp_path))
+    real = subprocess.run
+
+    def run(command, **kw):
+        if INTERFILE_FLAG in command:
+            message = f"password={LEAKED_DB_URL}"
+            return subprocess.CompletedProcess(command, 2, b"", message.encode())
+        return real(command, **kw)
+
+    monkeypatch.setattr(run_opengrep, "__kwdefaults__", {**run_opengrep.__kwdefaults__,
+                                                         "run": run})
+    scan = _scan(eng)
+    assert _by_group(scan)
+    (note,) = [n for n in scan.notes if n.startswith("sast:")]
+    assert note.startswith("sast: the cross-file run with scanners.sast.rules failed (")
+    assert note.endswith("those rules ran within each file only") and "hunter2" not in note
+
+
+def test_opengrep_keeps_its_log_and_temporary_files_in_the_run_s_folder(tmp_path):
+    seen = {}
+
+    def run(command, **kw):
+        seen.update(kw)
+        return _done(0)
+
+    run_bundled(tmp_path, which=_which(tmp_path), run=run)
+    assert seen["env"]["TMPDIR"] == seen["cwd"]
+    assert Path(seen["env"]["SEMGREP_LOG_FILE"]).parent == Path(seen["cwd"])
+
+
+def test_the_real_opengrep_writes_no_log_of_the_source_in_the_home_folder(
+        tmp_path, monkeypatch, real_opengrep: str):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    assert run_bundled(FIXTURES / "python").results
+    # `opengrep --version` (1.x) opens an empty one there; it holds nothing.
+    assert not [p for p in home.rglob("*.log") if p.stat().st_size]
+
+
+def test_messages_name_files_relative_to_the_source(tmp_path):
+    root = tmp_path.resolve()
+    output = {"results": [], "errors": [{"message": f"timed out on {root}/a/b.py"}]}
+    done = subprocess.CompletedProcess([], 0, json.dumps(output).encode(), b"")
+    assert run_bundled(tmp_path, which=_which(tmp_path), run=lambda *a, **k: done).errors == [
+        "timed out on a/b.py"]
+    bad = subprocess.CompletedProcess([], 2, json.dumps(output).encode(), b"")
+    out = run_bundled(tmp_path, which=_which(tmp_path), run=lambda *a, **k: bad)
+    assert out.note == "opengrep failed: timed out on a/b.py"
+
+
+def test_dependency_folders_are_not_scanned(tmp_path, real_opengrep: str):
+    for folder in ("src", "node_modules/x", "src/vendor/y"):
+        (tmp_path / folder).mkdir(parents=True)
+        shutil.copy(FIXTURES / "python" / "flaws.py", tmp_path / folder / "app.py")
+    assert {r["path"] for r in run_bundled(tmp_path).results} == {"src/app.py"}
+    # A source that itself lies under such a folder is still scanned.
+    assert {r["path"] for r in run_bundled(tmp_path / "src" / "vendor" / "y").results} == {
+        "app.py"}
 
 
 def test_an_opengrep_that_never_finishes_is_a_note(tmp_path, monkeypatch):

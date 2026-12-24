@@ -84,3 +84,14 @@ function store(string $password, string $body): string
     hash('sha256', $password); // SAFE weak-password-hash
     return password_hash($password, PASSWORD_DEFAULT); // SAFE weak-password-hash
 }
+
+function upload(Request $request, $pdo, $em): void
+{
+    file_get_contents($_FILES['report']['tmp_name']); // SAFE path-traversal
+    $saved = $request->file('report')->store('reports');
+    file_get_contents($saved); // SAFE path-traversal
+    $page = $request->query->getInt('page');
+    $em->createQuery("SELECT u FROM User u WHERE u.page = " . $page); // SAFE sql-injection
+    $owner = $request->user()->id;
+    $pdo->query("SELECT * FROM reports WHERE owner = $owner"); // SAFE sql-injection
+}

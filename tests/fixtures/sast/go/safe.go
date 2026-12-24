@@ -88,3 +88,7 @@ func safeStore(password string, body []byte) ([]byte, error) {
 	sha1.Sum(body)        // SAFE weak-password-hash
 	return bcrypt.GenerateFromPassword([]byte(password), 12) // SAFE weak-password-hash
 }
+
+func fromSettings(w http.ResponseWriter, r *http.Request) {
+	http.Get(cfg.URL + "/users/" + r.FormValue("name")) // SAFE ssrf
+}

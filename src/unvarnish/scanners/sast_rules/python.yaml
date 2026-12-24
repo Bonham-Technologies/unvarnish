@@ -68,11 +68,14 @@ rules:
     pattern-sanitizers:
       # A number cannot carry a payload.
       - &number
-        patterns:
-          - pattern: $CAST(...)
-          - metavariable-regex:
-              metavariable: $CAST
-              regex: ^(?:int|float|bool|len|Decimal|decimal\.Decimal|UUID|uuid\.UUID)$
+        pattern-either:
+          - patterns:
+              - pattern: $CAST(...)
+              - metavariable-regex:
+                  metavariable: $CAST
+                  regex: ^(?:int|float|bool|len|Decimal|decimal\.Decimal|UUID|uuid\.UUID)$
+          # Nor can a digest in hex.
+          - pattern: $HASH.hexdigest(...)
       # A value checked against a fixed set of allowed ones.
       - &allow-list
         patterns:
@@ -325,13 +328,13 @@ rules:
           - pattern: $URL
           - metavariable-regex:
               metavariable: $URL
-              regex: ^[A-Za-z]{0,2}["']{1,3}https?://[^/{}%"'\s]{1,200}/
+              regex: ^[A-Za-z]{0,2}["']{1,3}https?://[^/{}%"'\s]{1,200}(?:\{[A-Z][A-Z0-9_]{1,60}\})?/
       # The host comes from a constant or a setting: f"{BASE_URL}/users/{name}".
       - patterns:
           - pattern: $URL
           - metavariable-regex:
               metavariable: $URL
-              regex: ^(?:[A-Za-z]{0,2}["']{1,3}\{)?(?:[a-z_]{1,40}\.){0,3}(?:[A-Z][A-Z0-9_]{2,60}|\w{0,40}base_url)(?:\}/|\s{0,4}\+)
+              regex: ^(?:[A-Za-z]{0,2}["']{1,3}\{)?(?:[a-z_]{1,40}\.){0,3}(?:[A-Z][A-Z0-9_]{2,60}|\w{0,40}base_url|(?:config|cfg|conf|settings|options|env)\.[\w.]{1,60})(?:\}/|\s{0,4}\+)
       # The parsed host is compared with an allow-list.
       - patterns:
           - pattern-either:
@@ -456,7 +459,7 @@ rules:
           - pattern: $NAME
           - metavariable-regex:
               metavariable: $NAME
-              regex: (?i)^(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length))(?:\w{1,40}\.){0,3}\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+              regex: (?i)^(?:\w{1,40}\.){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
       - patterns:
           - pattern-either:
               - pattern: $FORM["$KEY"]
@@ -480,4 +483,6 @@ rules:
                           $HASH = hashlib.sha1(...)
                           ...
                   - pattern: $HASH.update($DATA)
+          # The author says it is no security use, such as a cache key.
+          - pattern-not: hashlib.$CALL(..., usedforsecurity=False, ...)
           - focus-metavariable: $DATA

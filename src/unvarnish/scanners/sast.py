@@ -133,10 +133,16 @@ class SastScanner:
             sets.append((False, "scanners.sast.rules",
                          run_opengrep(ctx.source_root, rules, base=ctx.engagement_root)))
         errors: list[str] = []
-        for _, label, out in sets:
+        for bundled, label, out in sets:
             if out.note:
                 named = f" with {label}" if len(sets) > 1 else ""
-                self.notes.append(f"sast: not checked{named} ({out.note})")
+                self.notes.append(f"sast: not checked{named} ({redact_text(out.note)})")
+            # The consultant's rules may not track across files, so an older Opengrep is no
+            # news for them; a cross-file run that failed is.
+            if not bundled and out.interfile_failed:
+                self.notes.append(f"sast: the cross-file run with {label} failed "
+                                  f"({redact_text(out.interfile_note or '')}); those rules ran "
+                                  "within each file only")
             errors += out.errors
         # The bundled rules are written to track across files, so say when they could not.
         within = next((out.interfile_note for bundled, _, out in sets

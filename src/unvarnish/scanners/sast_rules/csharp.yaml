@@ -251,6 +251,8 @@ rules:
       - *allow-list
       - pattern: Path.GetFileName(...)
       - pattern: System.IO.Path.GetFileName(...)
+      # An upload's contents are no path.
+      - pattern: $UPLOAD.OpenReadStream()
       # A path checked to be inside a folder before it is used.
       - patterns:
           - pattern-either:
@@ -311,12 +313,18 @@ rules:
           - metavariable-regex:
               metavariable: $URL
               regex: ^(?:string\.Format\()?[$@]{0,2}"https?://[^/{"\s]{1,200}/
+      # No host at all: a path on the server the client's BaseAddress names.
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^[$@]{0,2}"/[^/]
       # The host comes from a constant or a setting: $"{_baseUrl}/users/{name}".
       - patterns:
           - pattern: $URL
           - metavariable-regex:
               metavariable: $URL
-              regex: ^(?:[$@]{1,2}"\{)?(?:\w{1,40}\.){0,3}\w{0,40}(?:[Bb]aseUr[li]|[Aa]piUr[li]|BASE_URL|API_URL)(?:\}/|\s{0,4}\+)
+              regex: ^(?:[$@]{1,2}"\{)?(?:\w{1,40}\.){0,3}\w{0,40}(?:[Bb]aseUr[li]|[Aa]piUr[li]|BASE_URL|API_URL|(?:[Cc]onfig|[Ss]ettings|[Oo]ptions)\.[\w.]{1,60})(?:\}/|\s{0,4}\+)
       # The parsed host is compared with an allow-list.
       - patterns:
           - pattern-either:
@@ -402,7 +410,7 @@ rules:
           - pattern: $NAME
           - metavariable-regex:
               metavariable: $NAME
-              regex: (?i)^(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|hasher))(?:\w{1,40}\.){0,3}\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+              regex: (?i)^(?:\w{1,40}\.){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|hasher|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
     pattern-sinks:
       - patterns:
           - pattern-either:

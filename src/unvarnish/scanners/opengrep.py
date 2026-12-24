@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from unvarnish.analysis.languages import VENDORED_DIRS
 from unvarnish.scanners.gitleaks import _relative
 from unvarnish.util.env import env_flag
 from unvarnish.util.gitcmd import GitError, git_env
@@ -186,9 +187,19 @@ def unavailable(which: Callable[[str], str | None] = shutil.which) -> str | None
     return NOT_INSTALLED if which("opengrep") is None else None
 
 
+def _vendored_excludes(root: Path) -> list[str]:
+    """Flags that keep Opengrep out of dependency folders. The census never cites a file in
+    one, and a committed node_modules can use up the whole cross-file time limit. None when the
+    source itself lies under such a folder: Opengrep 1.x matches the whole path, so it would
+    then scan nothing."""
+    if VENDORED_DIRS & set(root.parts):
+        return []
+    return [f"--exclude={name}/" for name in sorted(VENDORED_DIRS)]
+
+
 def opengrep_command(root: Path, rules: Path | str, interfile: bool = False) -> list[str]:
     return ["opengrep", "scan", "--config", str(rules), *OPENGREP_FLAGS,
-            *([INTERFILE_FLAG] if interfile else []), str(root)]
+            *_vendored_excludes(root), *([INTERFILE_FLAG] if interfile else []), str(root)]
 
 
 def _without_rule_variables(env: dict[str, str]) -> dict[str, str]:
@@ -220,8 +231,10 @@ class OpengrepRun:
     results: list[dict] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     note: str | None = None
-    # Why input was not tracked across files, when it was not.
+    # Why input was not tracked across files, when it was not, and whether that was a cross-file
+    # run that failed rather than an Opengrep too old to try one.
     interfile_note: str | None = None
+    interfile_failed: bool = False
 
 
 def run_bundled(root: Path, *, which: Callable[[str], str | None] = shutil.which,
@@ -269,7 +282,8 @@ def _run(root: Path, config: Callable[[Path], str], which: Callable[[str], str |
     if out.note is None:
         return out
     again = _once(root, config, run, interfile=False, timeout=TIMEOUT)
-    again.interfile_note = out.note if again.note is None else None
+    if again.note is None:
+        again.interfile_note, again.interfile_failed = out.note, True
     return again
 
 
@@ -285,6 +299,9 @@ def _once(root: Path, config: Callable[[Path], str],
         with tempfile.TemporaryDirectory(prefix="unvarnish-opengrep-") as tmp:
             # A working directory of its own: no ignore file of the consultant's folder applies.
             command = opengrep_command(root, config(Path(tmp)), interfile)
+            # Opengrep 1.x writes a debug log that quotes the source, by default in the user's
+            # home folder, and leaves files in the temporary one: both go with this folder.
+            env |= {"SEMGREP_LOG_FILE": str(Path(tmp) / "opengrep.log"), "TMPDIR": tmp}
             proc = run(command, capture_output=True, timeout=timeout, env=env, cwd=tmp)
     except subprocess.TimeoutExpired:
         return OpengrepRun(note=f"opengrep failed: not finished after {timeout // 60} minutes")
@@ -297,14 +314,15 @@ def _once(root: Path, config: Callable[[Path], str],
         if proc.returncode in OK_CODES:
             return OpengrepRun(note=f"opengrep output unreadable: {exc}"[:300])
     if proc.returncode not in OK_CODES:
-        return OpengrepRun(note=f"opengrep failed: {_first_error(data, proc.stderr)}"[:300])
+        why = _first_error(data, proc.stderr).replace(f"{root}/", "")
+        return OpengrepRun(note=f"opengrep failed: {why}"[:300])
     if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
         return OpengrepRun(note="opengrep output unreadable: no results list")
     results = [r for r in data.get("results", []) if isinstance(r, dict)]
     for r in results:
         r["path"] = _relative(str(r.get("path", "")), root)
     raw_errors = data.get("errors")
-    errors = [str(e.get("message") or e.get("type") or "error").strip()
+    errors = [str(e.get("message") or e.get("type") or "error").strip().replace(f"{root}/", "")
               for e in (raw_errors if isinstance(raw_errors, list) else [])
               if isinstance(e, dict)]
     return OpengrepRun(results=results, errors=[e for e in errors if DEPTH_WARNING not in e])

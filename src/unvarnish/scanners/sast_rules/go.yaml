@@ -227,7 +227,7 @@ rules:
           - pattern: $URL
           - metavariable-regex:
               metavariable: $URL
-              regex: ^(?:fmt\.Sprintf\("%[sv]/[^"\n]{0,200}",\s{0,4})?(?:\w{1,40}\.){0,3}\w{0,40}(?:baseURL|BaseURL|baseUrl|BaseUrl|apiURL|APIURL|apiBase|APIBase)(?:\s{0,4}[+,])
+              regex: ^(?:fmt\.Sprintf\("%[sv]/[^"\n]{0,200}",\s{0,4})?(?:\w{1,40}\.){0,3}\w{0,40}(?:baseURL|BaseURL|baseUrl|BaseUrl|apiURL|APIURL|apiBase|APIBase|(?:[Cc]onfig|[Cc]fg|[Cc]onf|[Ss]ettings|[Oo]pts)\.[\w.]{1,60})(?:\s{0,4}[+,])
       # The parsed host is compared with an allow-list.
       - patterns:
           - pattern-either:
@@ -306,7 +306,7 @@ rules:
           - pattern: $NAME
           - metavariable-regex:
               metavariable: $NAME
-              regex: (?i)^(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length))(?:\w{1,40}\.){0,3}\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+              regex: (?i)^(?:\w{1,40}\.){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
       - patterns:
           - pattern: $REQ.$READ("$KEY")
           - metavariable-regex:

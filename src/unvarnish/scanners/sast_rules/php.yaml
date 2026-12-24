@@ -53,6 +53,14 @@ rules:
           - metavariable-regex:
               metavariable: $BAG
               regex: ^(?:query|request|cookies|headers|attributes|files)$
+      # Laravel's shorthand for input(): $request->name.
+      - patterns:
+          - pattern: $REQ->$FIELD
+          - pattern-not-inside: $REQ->$FIELD(...)
+          - pattern-not-inside: $REQ->$FIELD->$ANY
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^\$request$
       - patterns:
           - pattern: request($KEY, ...)
       - pattern: Request::input(...)
@@ -67,6 +75,15 @@ rules:
           - pattern: intval(...)
           - pattern: floatval(...)
           - pattern: count(...)
+          - patterns:
+              - pattern: $BAG->$GET(...)
+              - metavariable-regex:
+                  metavariable: $GET
+                  regex: ^(?:getInt|getBoolean|integer|float|boolean)$
+          # Nor can a digest in hex.
+          - pattern: md5($VALUE)
+          - pattern: sha1($VALUE)
+          - pattern: hash($ALGORITHM, $VALUE)
       # A value checked against a fixed set of allowed ones.
       - &allow-list
         patterns:
@@ -217,6 +234,13 @@ rules:
       - *number
       - *allow-list
       - pattern: basename(...)
+      # Where PHP or Laravel itself saved the upload; the client's name is not in it.
+      - pattern: $_FILES[$FIELD]['tmp_name']
+      - patterns:
+          - pattern: $UPLOAD->$SAVED(...)
+          - metavariable-regex:
+              metavariable: $SAVED
+              regex: ^(?:store|getRealPath|getPathname|hashName)$
       # A fixed host is a request to that host, not a path.
       - patterns:
           - pattern: $FILE
@@ -391,7 +415,7 @@ rules:
           - pattern: $NAME
           - metavariable-regex:
               metavariable: $NAME
-              regex: (?i)^\$(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length))(?:\w{1,40}->){0,3}\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+              regex: (?i)^\$(?:\w{1,40}->){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
       - patterns:
           - pattern: $FORM[$KEY]
           - metavariable-regex: &password-key

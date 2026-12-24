@@ -113,3 +113,17 @@ def store(password, body, password_file):
     hashlib.sha1(Path(password_file).name.encode())  # SAFE weak-password-hash
     hashlib.scrypt(password.encode(), salt=os.urandom(16), n=2**14, r=8, p=1)  # SAFE weak-password-hash
     return generate_password_hash(password)  # SAFE weak-password-hash
+
+
+@app.post("/uploads")
+def saved_upload():
+    data, name = request.files["report"].read(), request.args["name"]
+    digest = hashlib.sha256(data).hexdigest()
+    open(f"/srv/reports/{digest}", "wb").write(data)  # SAFE path-traversal
+    requests.get(f"{settings.api_url}/users/{name}", timeout=5)  # SAFE ssrf
+    requests.get(f"http://localhost:{PORT}/users/{name}", timeout=5)  # SAFE ssrf
+
+
+def cache_key(password, user):
+    hashlib.md5(password.encode(), usedforsecurity=False)  # SAFE weak-password-hash
+    return hashlib.md5(user.password_changed_at.encode())  # SAFE weak-password-hash

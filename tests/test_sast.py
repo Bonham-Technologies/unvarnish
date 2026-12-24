@@ -257,7 +257,7 @@ def test_command_uses_only_the_local_rules_and_stays_offline(tmp_path):
     assert cmd[:2] == ["opengrep", "scan"] and cmd[-1] == str(tmp_path / "src")
     assert cmd.count("--config") == 1 and cmd[cmd.index("--config") + 1] == str(rules)
     assert "--disable-version-check" in cmd and "--json" in cmd
-    joined = " ".join(cmd)
+    joined = " ".join(a for a in cmd if not a.startswith("--exclude="))
     for registry in ("auto", "p/", "r/", "s/", "://", "git+", "--metrics", "--pro"):
         assert registry not in joined.replace(str(tmp_path), "")
 
@@ -289,7 +289,7 @@ def test_opengrep_runs_in_its_own_empty_directory_without_rule_variables(tmp_pat
     (call,) = _calls(tmp_path)
     assert Path(call["cwd"]).resolve() != here.resolve() and call["cwd_files"] == []
     assert not Path(call["cwd"]).exists()
-    assert call["env"] == []
+    assert call["env"] == ["SEMGREP_LOG_FILE"]  # our own: in the run's folder
 
 
 # --- criterion 4: ignore files and nosem comments are suppressions --------------------------

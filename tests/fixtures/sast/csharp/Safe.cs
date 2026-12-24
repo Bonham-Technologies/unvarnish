@@ -98,4 +98,12 @@ public class SafeController : ControllerBase
         SHA256.HashData(Encoding.UTF8.GetBytes(password)); // SAFE weak-password-hash
         return new PasswordHasher<User>().HashPassword(user, password); // SAFE weak-password-hash
     }
+
+    [HttpPost("uploads/{name}")]
+    public async Task<IActionResult> Upload(string name, IFormFile report)
+    {
+        using var reader = new StreamReader(report.OpenReadStream()); // SAFE path-traversal
+        await _client.GetAsync($"/users/{name}"); // SAFE ssrf
+        return Ok(await _client.GetAsync(_options.Url + "/users/" + name)); // SAFE ssrf
+    }
 }

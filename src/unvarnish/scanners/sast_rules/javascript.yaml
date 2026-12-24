@@ -62,11 +62,14 @@ rules:
     pattern-sanitizers:
       # A number cannot carry a payload.
       - &number
-        patterns:
-          - pattern: $CAST(...)
-          - metavariable-regex:
-              metavariable: $CAST
-              regex: ^(?:Number|parseInt|parseFloat|BigInt|Boolean|Number\.parseInt|Number\.parseFloat)$
+        pattern-either:
+          - patterns:
+              - pattern: $CAST(...)
+              - metavariable-regex:
+                  metavariable: $CAST
+                  regex: ^(?:Number|parseInt|parseFloat|BigInt|Boolean|Number\.parseInt|Number\.parseFloat)$
+          # Nor can a digest in hex.
+          - pattern: $HASH.digest("hex")
       # A value checked against a fixed set of allowed ones.
       - &allow-list
         patterns:
@@ -153,7 +156,7 @@ rules:
                   - pattern: $RUN($CMD, ...)
                   - metavariable-regex:
                       metavariable: $RUN
-                      regex: ^(?:(?:child_process|childProcess|cp)\.)?(?:exec|execSync|execAsync|execPromise)$
+                      regex: ^(?:(?:child_process|childProcess|cp|require\(["'](?:node:)?child_process["']\))\.)?(?:exec|execSync|execAsync|execPromise)$
               - patterns:
                   - pattern-either:
                       - pattern: "$RUN($CMD, $ARGS, {..., shell: true, ...}, ...)"
@@ -254,8 +257,16 @@ rules:
       - *number
       - *allow-list
       - pattern: path.basename(...)
+      - pattern: basename(...)
+      # The upload middleware (multer) chooses where it saves; originalname is the caller's.
       - patterns:
-          - pattern: basename(...)
+          - pattern: $UPLOAD.$SAVED
+          - metavariable-regex:
+              metavariable: $UPLOAD
+              regex: ^(?:file|(?:req|request)\.(?:file|files\[\w{1,20}\]))$
+          - metavariable-regex:
+              metavariable: $SAVED
+              regex: ^(?:path|filename|destination)$
       # A path checked to be inside a folder before it is used.
       - patterns:
           - pattern-either:
@@ -323,12 +334,18 @@ rules:
           - metavariable-regex:
               metavariable: $URL
               regex: ^["'`]https?://[^/$"'`\s]{1,200}/
+      # No host at all: a path on the server the client is set up for.
+      - patterns:
+          - pattern: $URL
+          - metavariable-regex:
+              metavariable: $URL
+              regex: ^["'`]/[^/]
       # The host comes from a constant or a setting: `${API_URL}/users/${id}`.
       - patterns:
           - pattern: $URL
           - metavariable-regex:
               metavariable: $URL
-              regex: ^(?:`\$\{)?(?:process\.env\.\w{1,60}|(?:\w{1,40}\.){0,3}(?:[A-Z][A-Z0-9_]{2,60}|\w{0,40}(?:baseUrl|BaseUrl|baseURL|BaseURL|apiUrl|ApiUrl)))!?(?:\}/|\s{0,4}\+)
+              regex: ^(?:`\$\{)?(?:process\.env\.\w{1,60}|(?:\w{1,40}\.){0,3}(?:[A-Z][A-Z0-9_]{2,60}|\w{0,40}(?:baseUrl|BaseUrl|baseURL|BaseURL|apiUrl|ApiUrl))|(?:config|settings|options|env)\.[\w.]{1,60})!?(?:\}/|\s{0,4}\+)
       # The parsed host is compared with an allow-list.
       - patterns:
           - pattern-either:
@@ -420,7 +437,7 @@ rules:
           - pattern: $NAME
           - metavariable-regex:
               metavariable: $NAME
-              regex: (?i)^(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length))(?:\w{1,40}\.){0,3}\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
+              regex: (?i)^(?:\w{1,40}\.){0,3}(?!\w{0,60}(?:reset|file|path|field|label|hint|url|policy|length|changed|updated|expir))\w{0,40}(?:password|passwd|passphrase|pwd)\w{0,20}$
     pattern-sinks:
       - patterns:
           - pattern-either:
