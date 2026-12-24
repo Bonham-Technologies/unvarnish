@@ -8,13 +8,14 @@
 3. a program that takes credentials on its command line (`CREDENTIAL_PROGRAMS`, a closed
    list) keeps its name, its subcommand words and its flag names, and nothing else;
 4. for any other program: the value of a flag named after a credential, header values, bearer
-   tokens, `user:password` pairs, URL queries, and any long token mixing letters and digits
-   that does not read as a path, a module, an image or a version;
+   tokens, `user:password` pairs, URL queries, any long token mixing letters and digits that
+   does not read as a path, a module, an image or a version, and any run of eight letters and
+   digits or more that does not read as a word with a number (`Hunter2pw`);
 5. text that does not tokenise (an open quote) is its first word and `…`.
 
 `sh -c "..."` is read as the command it holds; any other quoted text of several words is
-masked whole. The known gap is a value with nothing to mark it: `./db.sh -phunter2`, or a
-short positional argument of a program not on the list (docs/known-issues.md)."""
+masked whole. The known gap is a value with nothing to mark it that reads as a word:
+`./db.sh -phunter2`, or `./deploy.sh hunter2` (docs/known-issues.md)."""
 
 from __future__ import annotations
 
@@ -37,21 +38,25 @@ MAX_SHOWN = 200
 MAX_DEPTH = 4  # `sh -c "sh -c '...'"`
 MAX_WORDS = MAX_SHOWN // 2  # more words than can be shown
 LONG_TOKEN = 20
+MIXED_RUN = 8
 
 CREDENTIAL_PROGRAMS = frozenset("""
-    mysql mysqldump mysqladmin mysqlimport mysqlsh mysqlcheck mysqlpump mycli mariadb
-    mariadb-dump mariadb-admin mariadb-import mariadb-check
+    mysql mysqldump mysqladmin mysqlimport mysqlsh mysqlcheck mysqlpump mysqlslap mycli mariadb
+    mariadb-dump mariadb-admin mariadb-import mariadb-check mariadb-backup mariabackup xtrabackup
     psql pg_dump pg_dumpall pg_restore pg_basebackup pg_isready pgcli pgbench createdb
     createuser dropdb dropuser
     mongo mongosh mongodump mongorestore mongoexport mongoimport mongostat
-    redis-cli valkey-cli keydb-cli
+    redis-cli redis-benchmark redli valkey-cli keydb-cli
     curl wget aria2c http https httpie xh
-    sshpass sqlcmd bcp sqlplus osql isql cqlsh clickhouse-client influx cypher-shell snowsql
+    sshpass sqlcmd bcp sqlplus sqlldr expdp impdp rman db2 osql isql cqlsh clickhouse-client influx
+    cypher-shell snowsql
     ldapsearch ldapadd ldapmodify ldapdelete ldappasswd ldapwhoami ldapcompare
     smbclient mount.cifs lftp ftp ncftp openssl htpasswd htdigest chpasswd passwd
     aws az gcloud gsutil bq doctl s3cmd mc rclone restic vault
     zip unzip 7z 7za 7zr rar unrar gpg gpg2 qpdf pdftk ssh-keygen keytool jarsigner
     rabbitmqadmin rabbitmqctl kinit expect echo printf
+    mosquitto_pub mosquitto_sub snmpwalk snmpget snmpset ipmitool rpcclient winexe xfreerdp
+    rdesktop wpa_passphrase signtool useradd usermod
 """.split())
 # The subcommand words shown for the programs that have them: the others' first words are
 # hosts, databases and passwords.
@@ -80,11 +85,22 @@ PLAIN_P = frozenset({"mkdir", "tsc", "cp", "git", "docker", "podman", "npx", "ca
 PLAIN_WORD_RE = re.compile(r"[\w./@+:-]{1,80}")
 SUBCOMMAND_RE = re.compile(r"[a-z]{1,20}(?:[-_][a-z]{1,20}){0,4}|[a-z]\w{1,2}")  # s3, ec2
 FLAG_RE = re.compile(r"(--?[A-Za-z?#][\w.-]{0,60}+)(.*)", re.DOTALL)
-CREDENTIAL_NAME_RE = re.compile(r"(?i)pass|pwd|pw|secret|token|key|auth|cred|header|cookie")
+CREDENTIAL_NAME_RE = re.compile(
+    r"(?i)pass|pwd|pw|secret|token|key|auth|cred|header|cookie|jwt|bearer|signing|session|licen[cs]e"
+    r"|(?<![a-z])(?:pin|otp|psk|pat|sid|salt)(?![a-z])")
 # A bare word that names the credential after it: `npm config set _authToken <value>`.
 CREDENTIAL_WORD_RE = re.compile(
-    r"(?i)[\w:/.-]{0,80}?(?:password|passwd|passphrase|pwd|token|api_?key|bearer|basic|digest"
-    r"|authorization):?")
+    r"(?i)[\w:/.-]{0,80}?(?:password|passwd|passphrase|passcode|pwd|token|api_?key|bearer|basic"
+    r"|digest|authorization|secret|(?<![a-z])(?:pass|pw)):?")
+# `password = <value>`, `[ "$TOKEN" == <value> ]`: what follows is a value.
+COMPARISONS = frozenset({"=", "==", "!=", "=~", ":="})
+CODE_CLUSTER_RE = re.compile(r"-(?:[abd-zA-Z][a-zA-Z]{0,3})?[ceE]")  # `perl -pe`, `python -uc`
+# `sed s/DB_PASSWORD/<value>/`: the text a template's placeholder is replaced with.
+SUBSTITUTION_RE = re.compile(r"s([/|#,:@~!]).{0,400}\1.{0,400}\1\w{0,5}")
+VERSION_RE = re.compile(r"[vV]?\d[\w.*+!-]{0,30}|latest|main|master")
+# `scott/<password>@db`, and Samba's `user%<password>`
+SLASH_LOGIN_RE = re.compile(r"(\w[\w$#]{0,60})/[^/@]+@([^@]*)")
+PERCENT_LOGIN_RE = re.compile(r"([\w.\\/-]+%)[^%]+")
 SCHEME_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]{0,30}://)(.*)", re.DOTALL)
 # A port, a port mapping or a user and group id.
 NUMERIC_ID_RE = re.compile(r"\d{1,5}(?::\d{1,5}){0,3}(?:/(?:tcp|udp))?")
@@ -95,6 +111,11 @@ DIGEST_RE = re.compile(r"([\w./:-]{1,200}@)?sha256:[0-9a-f]{64}")
 # One readable piece of a path, module, image or version: a word (camel case included), a
 # number, a word with a short number after it (python3, v2), or up to three characters.
 PIECE_RE = re.compile(r"[A-Z]?[a-z]+(?:[A-Z][a-z]+)*\d{0,3}|[A-Z]+\d{0,3}|\d+|v\d+|\w{1,3}")
+# What else a run of `MIXED_RUN` characters may be: a size or a time (-Xmx2048m, 300000ms), or a
+# short word, a number and a word (s3backup, db2import).
+MIXED_WORD_RE = re.compile(r"[A-Z]?[a-z]*\d+(?:[kmgKMG]i?[bB]?|ms|s)|[a-z]{1,4}\d{1,2}[a-z]{3,}")
+# Expansions shown by name stay; `$` before anything but a variable's usual name does not count.
+RUN_RE = re.compile(r"\$\{[^{}]*\}|\$\([^()]*\)|\$[A-Z_][A-Z0-9_]*(?![A-Za-z0-9_])|[A-Za-z0-9]+")
 PIECE_SEP_RE = re.compile(r"[-_.:/\\@+,~$%*?!\[\]()^#]+")
 EXPANSION_NAME_RE = re.compile(r"[A-Za-z_]\w{0,60}")
 BRACED_RE = re.compile(r"([A-Za-z_]\w{0,60})(:?[-=+?])?")
@@ -169,11 +190,13 @@ def tokenise(text: str) -> list[Token]:
             i += 1
             continue
         if ch == "\\":
-            if text[i + 1:i + 2] == "\n":  # a continued line
+            following = text[i + 1:i + 2]
+            if following == "\n":  # a continued line
                 i += 2
                 continue
             word = [] if word is None else word
-            word.append(text[i + 1:i + 2])
+            # kept where it is a Windows path's (`C:\tools\mysql.exe`)
+            word.append(ch + following if following.isalnum() else following)
             i += 2
             continue
         if ch in "$`":
@@ -221,15 +244,38 @@ def tokenise(text: str) -> list[Token]:
     return out
 
 
+def ends_open(text: str) -> bool:
+    """Whether a quote, an expansion or a here-document of `text` goes on past its end."""
+    try:
+        return len(text) > MAX_COMMAND or any(t.op and t.text.endswith("<<")
+                                              for t in tokenise(text))
+    except Unreadable:
+        return True
+
+
 def _base(token: str) -> str:
     """A program's bare name: `/usr/bin/mysql`, `@mysql` (make) and `$(MYSQL)` are mysql."""
     name = re.sub(r"[@+${}()]", "", re.split(r"[/\\]", token)[-1]).lower()
-    return name.removesuffix(".exe")
+    name = name.removesuffix(".exe")
+    return name if name in CREDENTIAL_PROGRAMS else re.sub(r"-?\d[\d.]*\Z", "", name) or name
 
 
 def readable(text: str) -> bool:
     """Whether every piece of a path, module, image or version reads as a word or a number."""
     return all(PIECE_RE.fullmatch(p) for p in PIECE_SEP_RE.split(text) if p)
+
+
+def _hide_runs(text: str) -> str:
+    """`text` without its runs of `MIXED_RUN` letters and digits or more that do not read as a
+    word with a number: a generated password has nothing else to mark it."""
+    def shown(m: re.Match[str]) -> str:
+        run = m.group(0)
+        if (run[0] == "$" or len(run) < MIXED_RUN or run.isalpha() or run.isdigit()
+                or PIECE_RE.fullmatch(run) or MIXED_WORD_RE.fullmatch(run)):
+            return run
+        return MASK
+
+    return text if DIGEST_RE.fullmatch(text) else RUN_RE.sub(shown, text)
 
 
 def _opaque(token: str) -> bool:
@@ -273,15 +319,24 @@ def _expand(word: str) -> str:
 
 def _mask_value(value: str) -> str:
     """An argument with no flag of its own, as rules 2 and 4 show it."""
+    return _hide_runs(_mask_marked(value))
+
+
+def _mask_marked(value: str) -> str:
     if not value or value == MASK or DIGEST_RE.fullmatch(value):
         return value
     if re.search(r"[\s\"'{}<>]", SHOWN_BRACES_RE.sub("", value)):
         return MASK  # several words, JSON or code: not one plain argument
+    if SUBSTITUTION_RE.fullmatch(value) and CREDENTIAL_NAME_RE.search(value):
+        return MASK
     url = SCHEME_RE.search(value)
     if url is not None and "=" not in value[:url.start()]:
         return value[:url.start()] + _mask_url(url.group(1), url.group(2))
     name, sep, rest = value.partition("=")
-    if name and sep and (not rest.startswith("=") or CREDENTIAL_NAME_RE.search(name)):
+    if rest and not rest.strip("="):  # base64's padding
+        return MASK
+    if name and sep and (not VERSION_RE.fullmatch(rest[1:]) or not rest.startswith("=")
+                         or CREDENTIAL_NAME_RE.search(name)):
         return f"{MASK if _opaque(name) else name}={MASK}"
     before, _, host = value.rpartition("@")
     if ":" in before:
@@ -289,6 +344,12 @@ def _mask_value(value: str) -> str:
     head, sep, tail = value.partition(":")
     if sep and tail and CREDENTIAL_NAME_RE.search(head):
         return f"{head}:{MASK}"
+    login = SLASH_LOGIN_RE.fullmatch(value)
+    if login is not None and not VERSION_RE.fullmatch(login.group(2)):
+        return f"{login.group(1)}/{MASK}@{login.group(2)}"
+    login = PERCENT_LOGIN_RE.fullmatch(value)
+    if login is not None:
+        return login.group(1) + MASK
     if _opaque(value):
         if value[0] in "/.~" and "/" in value:  # a path: only the piece that is a token goes
             return "/".join(p if readable(p) else MASK for p in value.split("/"))
@@ -311,7 +372,10 @@ def _shown_flag(name: str) -> str:
     m = CREDENTIAL_NAME_RE.search(name)
     if m is not None and re.search(r"\d", name[m.end():]):
         return name[:m.end()] + MASK
-    return name if len(name) < LONG_TOKEN or readable(name.lstrip("-")) else f"--{MASK}"
+    if len(name) >= LONG_TOKEN and not readable(name.lstrip("-")):
+        return f"--{MASK}"
+    shown = _hide_runs(name)
+    return shown if shown == name or name.startswith("--") else name[:2] + MASK
 
 
 def _strict(tokens: Sequence[str], program: str) -> list[str]:
@@ -358,6 +422,9 @@ def _mask_segment(tokens: Sequence[str], raws: Sequence[str], depth: int) -> lis
             out.append(_nested(token, raws, depth))
             hide = ""
             continue
+        if hide and (token in COMPARISONS or token in ("--", ":", "is")):
+            out.append(token)
+            continue
         # `--password --verbose`: a word that is plainly another flag is not the value
         if hide and not re.match(r"--[A-Za-z]", token):
             out.append(MASK)
@@ -371,6 +438,9 @@ def _mask_segment(tokens: Sequence[str], raws: Sequence[str], depth: int) -> lis
                     runner and token in ("-c", "-x", "--exec")):
                 out.append(token)
                 hide = "command"
+            elif code and CODE_CLUSTER_RE.fullmatch(token):
+                out.append(token)
+                hide = "value"
             elif code and (token in CODE_FLAGS or re.match(r"-[cep][^-]", token)
                            or token.startswith("-r") and program == "php"):
                 whole = token in CODE_FLAGS or token == "-r"
@@ -395,7 +465,7 @@ def _mask_segment(tokens: Sequence[str], raws: Sequence[str], depth: int) -> lis
             out.append(_nested(token, raws, depth))
             continue
         out.append(_mask_value(_known(token, raws)))
-        if CREDENTIAL_WORD_RE.fullmatch(token):
+        if CREDENTIAL_WORD_RE.fullmatch(token) or token in COMPARISONS:
             hide = "value"
     return out
 
@@ -405,7 +475,7 @@ def _credential_follows(flag: str, value: str, program: str) -> bool:
     `-u admin:<password>`, or `-p <word>` where no port, path or variable follows."""
     if not value or NUMERIC_ID_RE.fullmatch(value):
         return False
-    if flag == "-u" or "user" in flag.lower():
+    if flag == "-u" or re.search(r"(?i)user|login", flag):
         return ":" in value
     return flag == "-p" and program not in PLAIN_P and not re.search(r"[./$\\]", value)
 
@@ -423,6 +493,8 @@ def _mask_flag(token: str, raws: Sequence[str], program: str) -> tuple[str, bool
     if credential or re.match(r"-e\w", name) or _credential_follows(user, value, program):
         short = not (sep or name.startswith("--"))
         return f"{name[:2] if short else _shown_flag(name)}{sep}{MASK}", False
+    if sep and re.match(r"-[A-Z][\w.]", name):  # `-Dname=value`, `-Pname=value`: rule 2
+        return f"{_shown_flag(name)}={MASK}", False
     return f"{_shown_flag(name)}{sep}{_mask_value(_known(value, raws))}", False
 
 
@@ -480,9 +552,15 @@ def _mask_text(text: str, raws: Sequence[str], depth: int) -> str:
         return _fallback(text)
 
 
+def _encodable(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def mask_command(command: str | Sequence[str]) -> str:
     """`command` (shell text, or the words of a list-form one) with no credential in it."""
     listed = not isinstance(command, str)
+    # An escape in JSON can hold half a character, which no file can be written with.
+    command = [_encodable(w) for w in command] if listed else _encodable(command)
     text = " ".join(command) if listed else command
     window = text[:MAX_COMMAND]
     raws = [m.raw for m in scan_text("", window, mask=True)] + list(url_passwords(window))

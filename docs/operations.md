@@ -933,8 +933,9 @@ cannot be read.
   Procfiles, Dockerfile `CMD` and `ENTRYPOINT`, Compose `command` and `entrypoint`, and
   pyproject.toml scripts. Each is masked before it is stored; `…` marks what was taken out:
   - the value of every `NAME=value`, of a flag named after a credential (`--password`,
-    `--api-key`, `--pwd`), of a header and of `user:password` pairs, a URL's query, and any long
-    token mixing letters and digits;
+    `--api-key`, `--pwd`), of a header and of `user:password` pairs, a URL's query, what follows
+    `=` in a comparison (`[ "$MODE" = … ]`), and any run of eight letters and digits or more
+    that does not read as a word with a number;
   - for a program that takes credentials on its command line (`mysql`, `psql`, `redis-cli`,
     `curl`, `docker login`, `aws` and others), everything but its name, its first subcommand
     words and its flag names;
@@ -945,7 +946,8 @@ cannot be read.
 - Two low findings: "Undocumented environment variables" (`undocumented_env`, one finding with
   every name and place, at most `max_evidence` rows) and "No error tracking or logging
   configuration" (`no_error_tracking`), when no error-tracking or tracing SDK is declared or
-  imported and no logging is configured. `scanners.runtime.ignore_rules` switches either off
+  imported and no logging is configured (.NET's host builders, Fastify's `logger` option and
+  Nest's `Logger` count as configured). `scanners.runtime.ignore_rules` switches either off
   by its id; the tables are still written.
 - The comparison's risk table counts "Undocumented env vars" and "Schedules"; a tool scanned
   before this existed shows "not checked" until its next `run`, and so does one whose

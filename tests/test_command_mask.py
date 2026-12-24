@@ -9,7 +9,7 @@ import pytest
 
 from unvarnish.scanners.command_mask import MAX_COMMAND, mask_command, mask_label
 
-PW = "zQ7hunterValue"  # no rule knows it: only the masker's own reading of the command hides it
+PW = "hunterValue"  # reads as a word: only the reading of the command hides it
 TOKEN = "k3" + "ZmPq9sLx2Vn7Rt4Wy8Bd"
 
 LEAKS = [
@@ -131,6 +131,75 @@ def test_no_credential_survives(command):
     shown = mask_command(command)
     assert PW not in shown and TOKEN not in shown
     assert "…" in shown or command.startswith("./serve # ")  # a comment is dropped
+
+
+# Marked by a rule of their own (review of UNVAR-253).
+MARKED = [
+    f"java -Dfoo={PW} -jar app.jar",
+    f"gradle publish -PnexusLogin={PW}",
+    f"C:\\tools\\mysql.exe -p{PW}",
+    f'"C:\\Program Files\\MySQL\\mysql.exe" -p{PW}',
+    f"mysql5.7 -p{PW}",
+    f"redis-cli6 -a {PW}",
+    f"mysqlslap -p{PW}",
+    f"expdp scott/{PW}@db",
+    f"./load scott/{PW}@db",
+    f"./mount -U me%{PW} host",
+    f"mosquitto_pub -u a -P {PW} -t x",
+    f"perl -i -pe {PW} f",
+    f"node -pe {PW}",
+    f"python -u -c {PW}",
+    f"sed -i s/DB_PASSWORD/{PW}/ app.ini",
+    f'[ "$ADMIN" = "{PW}" ] && ./serve',
+    f'[[ $ADMIN == {PW} ]] && ./serve',
+    f"./serve password = {PW}",
+    f"./serve password is {PW}",
+    f"./serve --password -- {PW}",
+    f"./serve secret {PW}",
+    f"./serve pass {PW}",
+    f"./serve --jwt {PW}",
+    f"./serve --bearer={PW}",
+    f"./serve --otp {PW}",
+    f"./serve --login admin:{PW}",
+    f"./serve a=={PW}",
+    "./serve aHVudGVyVmFsdWU==".replace("aHVudGVyVmFsdWU", PW),
+]
+
+
+@pytest.mark.parametrize("command", MARKED)
+def test_no_marked_value_survives(command):
+    shown = mask_command(command)
+    assert PW not in shown and "…" in shown
+
+
+MIXED = "Hunter2pw"  # what a password nothing marks looks like
+
+
+@pytest.mark.parametrize("command", [
+    f"./db.sh -p{MIXED}", f"./db.sh -P {MIXED}", f"./db.sh {MIXED}", f"./db.sh --code {MIXED}",
+    f"./db.sh me:{MIXED}", f"./db.sh https://hooks.example.org/T0/{MIXED}", f"./db.sh /p:{MIXED}",
+    f"for i in {MIXED}; do ./x $i; done", f"./db.sh 'pa${MIXED}'", f"composer config a.b {MIXED}",
+])
+def test_a_run_of_letters_and_digits_that_is_no_word_goes(command):
+    assert MIXED not in mask_command(command)
+    assert MIXED not in mask_command(command.split())
+
+
+@pytest.mark.parametrize("command", [
+    "java -Xmx2048m -XX:+UseG1GC -jar target/app-1.0.0-SNAPSHOT.jar",
+    "./s3backup.sh --keep 7", "python -m pkg.worker --queue high",
+    "uvicorn app:app --port 8000", "npx acme/tool@v4", "pip install torch==2.1.0+cu118",
+    "gunicorn app:app --access-logfile - --timeout 120", "jest --maxWorkers=50%",
+    "C:\\Python311\\python.exe D:\\jobs\\import.py",
+])
+def test_ordinary_commands_stay_as_they_are(command):
+    assert mask_command(command) == command
+
+
+def test_half_a_character_cannot_reach_a_file():
+    mask_command("node \ud800x").encode("utf-8")
+    mask_label("\ud800").encode("utf-8")
+    mask_command(["node", "\ud800"]).encode("utf-8")
 
 
 LISTS = [

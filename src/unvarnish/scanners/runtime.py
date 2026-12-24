@@ -26,7 +26,13 @@ from unvarnish.analysis.notebooks import is_notebook
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
-from unvarnish.scanners.command_mask import MASK, mask_command, mask_label, readable
+from unvarnish.scanners.command_mask import (
+    MASK,
+    ends_open,
+    mask_command,
+    mask_label,
+    readable,
+)
 from unvarnish.scanners.deployment_exposure import (
     K8S_HINT_RE,
     K8S_KIND_RE,
@@ -143,7 +149,12 @@ LOGGING_CODE: dict[str, re.Pattern[str]] = {
     "go": re.compile(r"\bslog\.(?:New|SetDefault)|\blog\.(?:SetOutput|SetFlags|New)\("),
     "ruby": re.compile(r"\bLogger\.new\b|\bconfig\.(?:log_level|logger)\b"),
     "php": re.compile(r"\bini_set\(\s{0,20}[\"']error_log[\"']"),
-    "c_sharp": re.compile(r"\bAddLogging\(|\bLoggerFactory\.Create\(|\.AddConsole\("),
+    # .NET's own host and web builders log to the console unless told otherwise.
+    "c_sharp": re.compile(r"\bAddLogging\(|\bLoggerFactory\.Create\(|\.AddConsole\("
+                          r"|\bWebApplication\.Create(?:Slim)?Builder\("
+                          r"|\bHost\.Create(?:Default|Application)Builder\("),
+    # Fastify's `logger: true` and Nest's Logger.
+    "js": re.compile(r"\blogger\s{0,20}:\s{0,20}(?:true\b|\{)|\bnew Logger\(|\.useLogger\("),
 }
 LOGGING_FILE_RE = re.compile(
     r"(?i)(?:logging|log4j2?|logback(?:-spring)?|nlog)\.(?:conf|cfg|ini|ya?ml|json|xml|properties"
@@ -237,7 +248,8 @@ class RuntimeScanner:
                     rec.classification == Classification.test and not include_tests):
                 continue
             covered = covered or (rec.classification == Classification.source
-                                  and rec.language in FAMILIES)
+                                  and rec.language in FAMILIES and rec.bytes > 0
+                                  and not rec.path.endswith(".d.ts"))
             self._file(rec)
         self._deployment(include_tests)
         self._dependencies()
@@ -404,9 +416,12 @@ class RuntimeScanner:
 
         def flush() -> None:
             if target is not None and recipe:
-                shown = "; ".join(filter(None, (mask_command(r) for r in
-                                                recipe[:MAX_RECIPE_LINES])))
-                if len(recipe) > MAX_RECIPE_LINES:
+                # Under .ONESHELL what a line leaves open goes on in the next ones, which
+                # then are text and not commands.
+                kept = next((i for i, r in enumerate(recipe[:MAX_RECIPE_LINES], start=1)
+                             if ends_open(r)), MAX_RECIPE_LINES)
+                shown = "; ".join(filter(None, map(mask_command, recipe[:kept])))
+                if len(recipe) > kept:
                     shown += f"; {MASK}"
                 if shown:
                     self._commands.append(RunCommand(
@@ -472,7 +487,7 @@ class RuntimeScanner:
         for name, service in items(get(doc, "services")):
             for key in ("entrypoint", "command"):
                 node = get(service, key)
-                if node is None:
+                if node is None or node.tag == "tag:yaml.org,2002:null":
                     continue
                 command: str | list[str] = scalar(node) or ""
                 if isinstance(node, yaml.SequenceNode):

@@ -166,7 +166,7 @@ def test_env_templates():
 
 # --- the pass ------------------------------------------------------------------------------------
 
-PW = "zQ7hunterValue"  # no secrets rule knows it
+PW = "hunterValue"
 TOKEN = "k3" + "ZmPq9sLx2Vn7Rt4Wy8Bd"
 
 ENV_FILES = {
@@ -335,6 +335,23 @@ def test_a_long_list_is_cut_with_a_note(tmp_path):
     assert scanner.notes == ["runtime: only the first 500 of 503 commands are listed"]
 
 
+def test_a_recipe_line_left_open_ends_what_is_shown(tmp_path):
+    _, inv, _ = _scan(tmp_path, {"Makefile": (
+        f".ONESHELL:\na:\n\t./x\n\tpython -c \"\n\tconnect({PW})\n\t\"\n"
+        f"b:\n\tcat <<EOF > f\n\t{PW}\n\tEOF\n")})
+    assert [c.command for c in inv.commands] == ["./x; python …; …", "cat << …; …"]
+
+
+def test_half_a_character_in_a_script_does_not_stop_the_scan(tmp_path):
+    _, inv, _ = _scan(tmp_path, {"package.json": '{"scripts": {"\\ud800": "node \\ud800"}}'})
+    assert "node ?" in inv.model_dump_json()
+
+
+def test_a_null_compose_command_is_no_command(tmp_path):
+    _, inv, _ = _scan(tmp_path, {"compose.yml": "services:\n  a:\n    command: null\n"})
+    assert not inv.commands
+
+
 # --- schedules -----------------------------------------------------------------------------------
 
 SCHEDULE_FILES = {
@@ -413,6 +430,8 @@ def test_no_error_tracking_is_one_low_finding_until_an_sdk_is_declared(tmp_path)
     {"a.py": "import logging\nlogging.basicConfig(level=10)\n"}, {"a.py": "import sentry_sdk\n"},
     {"a.go": 'package a\nimport "github.com/sirupsen/logrus"\n'},
     {"a.go": "package a\nvar l = slog.New(h)\n"}, {"a.rb": "L = Logger.new($stdout)\n"},
+    {"a.cs": "var b = WebApplication.CreateBuilder(args);\n"},
+    {"a.js": "const f = require('fastify')({ logger: true })\n"},
     {"a.js": "x()\n", "logging.yaml": "a: 1\n"}, {"a.rb": "x\n", "Gemfile": "gem 'rollbar'\n"},
     {"a.cs": "x();\n", "a.csproj": '<PackageReference Include="Serilog" />\n'},
 ])
@@ -425,6 +444,7 @@ def test_what_counts_as_error_tracking_or_logging(tmp_path, files):
     ({"a.rb": "x\n", "Gemfile": "# gem 'rollbar'\n"}, True),
     ({"README.md": "x\n", "a.css": "a{}\n"}, False),  # no code that could report
     ({"tests/test_a.py": "x = 1\n"}, False),
+    ({"pkg/__init__.py": "", "a.d.ts": "declare const x: number\n"}, False),
 ])
 def test_what_does_not(tmp_path, files, reported):
     assert (RULES["no_error_tracking"].title in _scan(tmp_path, files)[0]) is reported

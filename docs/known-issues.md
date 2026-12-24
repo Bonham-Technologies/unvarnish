@@ -65,10 +65,12 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `comparison.json` without the capability grouping and consolidation proposal, and
   `comparison.md` and `brief.md` without prose; a plain `compare` restores them from the
   response cache. It warns first (UNVAR-242).
-- [UNVAR-253] A masked command ("Running it") can still show a credential nothing marks: a short
-  attached value of a program not on the list (`./db.sh -phunter2`), a bare argument
-  (`./deploy.sh hunter2`), a value after a flag that does not name one (`--code hunter2`), or
-  a short token in a URL's path. Programs that take credentials on their command line are a
+- [UNVAR-253] A masked command ("Running it") can still show a credential that nothing marks and
+  that is short or reads as a word: an attached value of a program not on the list
+  (`./db.sh -phunter2`), a bare argument (`./deploy.sh hunter2`), a value after a flag that does
+  not name one (`--code hunter2`, `-a hunter2`), a `name:hunter2` pair no flag marks as a login,
+  or a piece of a URL's path. A run of eight letters and digits or more that does not read as a
+  word with a number is masked wherever it stands, which also hides a commit's short id. Programs that take credentials on their command line are a
   closed list (`CREDENTIAL_PROGRAMS` in `scanners/command_mask.py`).
 - [UNVAR-253] Environment variables are read in Python, JavaScript, TypeScript, Go, Ruby, PHP,
   C# and Rust only, one pattern per way of asking. Not read: Java, Kotlin and shell scripts,
