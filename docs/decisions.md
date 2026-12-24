@@ -1934,8 +1934,8 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   `src/unvarnish/scanners/sast_rules/`, under this repository's Apache-2.0 licence. They were
   written from the documentation of the languages and frameworks they name. No rule text or
   structure comes from the semgrep-rules or opengrep-rules repositories, whose licence
-  (UNVAR-89) does not clearly allow it, and neither was opened for this. `rules` adds the
-  consultant's own; `bundled: false` turns ours off. *Cost if wrong:* a rule set of ours is
+  (UNVAR-89) does not clearly allow it. `rules` adds the consultant's own; `bundled: false`
+  turns ours off. *Cost if wrong:* a rule set of ours is
   smaller than the public ones, so a flaw only those find needs the consultant's own `rules`.
 - **Opengrep is in the image: release 2.2.0, unmodified, under the GNU LGPL, version 2.1.**
   Unvarnish runs it as a separate program and changes nothing in it. Source at the tag:

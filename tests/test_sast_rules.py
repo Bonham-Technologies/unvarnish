@@ -62,6 +62,18 @@ def opengrep_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     opengrep._version_of.cache_clear()
 
 
+@pytest.fixture(scope="session")
+def samples(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The fixtures under their real names. They are kept as .txt so that no scanner of this
+    repository (GitHub's code scanning) takes their flaws for ours."""
+    root = tmp_path_factory.mktemp("sast")
+    for kept in FIXTURES.rglob("*.txt"):
+        copy = root / kept.relative_to(FIXTURES).with_suffix("")
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(kept, copy)
+    return root
+
+
 @pytest.fixture
 def real_opengrep() -> str:
     path = shutil.which("opengrep")
@@ -150,8 +162,8 @@ def _marks(folder: Path) -> dict[str, set[tuple[str, int, str]]]:
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_every_rule_has_a_positive_and_a_negative_fixture(language: str):
-    marks = _marks(FIXTURES / language)
+def test_every_rule_has_a_positive_and_a_negative_fixture(language: str, samples: Path):
+    marks = _marks(samples / language)
     rules = {rule["id"].rsplit(".", 1)[1] for lang, rule in _pack() if lang == language}
     assert {flaw for *_, flaw in marks["FLAW"]} == rules
     assert {flaw for *_, flaw in marks["SAFE"]} == rules
@@ -159,12 +171,13 @@ def test_every_rule_has_a_positive_and_a_negative_fixture(language: str):
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_the_rules_find_each_marked_flaw_and_nothing_else(language: str, real_opengrep: str):
-    out = run_bundled(FIXTURES / language)
+def test_the_rules_find_each_marked_flaw_and_nothing_else(language: str, real_opengrep: str,
+                                                          samples: Path):
+    out = run_bundled(samples / language)
     assert out.note is None and out.errors == []
     found = {(r["path"], r["start"]["line"], r["check_id"]) for r in out.results}
     wanted = {(name, line, f"unvarnish.{language}.{flaw}")
-              for name, line, flaw in _marks(FIXTURES / language)["FLAW"]}
+              for name, line, flaw in _marks(samples / language)["FLAW"]}
     assert found == wanted
 
 
@@ -199,11 +212,12 @@ def _tool(tmp_path: Path, source: Path, sast: dict | None = None, name: str = "v
 
 
 def test_input_from_one_file_reaching_sql_in_another_is_one_finding(tmp_path, monkeypatch,
-                                                                    real_opengrep: str):
+                                                                    real_opengrep: str,
+                                                                    samples: Path):
     _use_real(monkeypatch, tmp_path, real_opengrep)
     if not has_interfile(opengrep_version()):
         pytest.skip("needs Opengrep 2.0 or later")
-    scan = _scan(_tool(tmp_path, FIXTURES / "cross_file"))
+    scan = _scan(_tool(tmp_path, samples / "cross_file"))
     (f,) = _sast(scan)
     assert [(e.path, e.line_start) for e in f.evidence] == [("db.py", 7), ("routes.py", 11)]
     assert "conn.execute" in (f.evidence[0].excerpt or "")
@@ -215,14 +229,15 @@ def test_input_from_one_file_reaching_sql_in_another_is_one_finding(tmp_path, mo
 
 
 def test_run_without_a_model_reports_a_flaw_and_review_first_ranks_it(tmp_path, monkeypatch,
-                                                                      real_opengrep: str):
+                                                                      real_opengrep: str,
+                                                                      samples: Path):
     _use_real(monkeypatch, tmp_path, real_opengrep)
     quiet = tmp_path / "quiet"
     quiet.mkdir()
     (quiet / "main.py").write_text("def main():\n    return 1\n", encoding="utf-8")
     flawed = tmp_path / "zflawed"  # last by name: only its finding can put it first
     flawed.mkdir()
-    shutil.copy(FIXTURES / "python" / "flaws.py", flawed / "app.py")
+    shutil.copy(samples / "python" / "flaws.py", flawed / "app.py")
     eng = _tool(tmp_path, quiet, name="quiet")
     _tool(tmp_path, flawed, name="zflawed", eng=eng)
     r = runner.invoke(app, ["run", "--no-model", "-e", str(eng)])
@@ -372,11 +387,11 @@ def test_a_bad_rules_value_stops_neither_the_pack_nor_the_run(tmp_path, monkeypa
 
 
 def test_a_rule_file_opengrep_refuses_does_not_stop_the_pack(tmp_path, monkeypatch,
-                                                             real_opengrep: str):
+                                                             real_opengrep: str, samples: Path):
     _use_real(monkeypatch, tmp_path, real_opengrep)
     rules = _rules(tmp_path)
     (rules / "broken.yml").write_text("rules:\n  - id: broken\n", encoding="utf-8")
-    scan = _scan(_tool(tmp_path, FIXTURES / "cross_file",
+    scan = _scan(_tool(tmp_path, samples / "cross_file",
                        {"rules": str(rules)}))
     assert f"group:{PY_SQL}" in _by_group(scan) or not has_interfile(opengrep_version())
     assert any(n.startswith("sast: not checked with scanners.sast.rules (opengrep failed")
@@ -425,13 +440,13 @@ def test_no_command_line_names_a_registry_auto_or_a_url(tmp_path, monkeypatch):
 # --- rule ids do not depend on the install (facts of UNVAR-254) -----------------------------
 
 def test_ids_are_the_same_wherever_the_package_is_installed(tmp_path, monkeypatch,
-                                                            real_opengrep: str):
+                                                            real_opengrep: str, samples: Path):
     # An install path that itself holds "unvarnish." and dots, read-only as in the image.
     elsewhere = tmp_path / "unvarnish.python.x" / "site-packages" / "sast_rules"
     shutil.copytree(BUNDLED_RULES, elsewhere)
-    here = run_bundled(FIXTURES / "python")
+    here = run_bundled(samples / "python")
     monkeypatch.setattr(opengrep, "BUNDLED_RULES", elsewhere)
-    there = run_bundled(FIXTURES / "python")
+    there = run_bundled(samples / "python")
     ids = [r["check_id"] for r in here.results]
     assert ids and ids == [r["check_id"] for r in there.results]
     assert all(i.startswith("unvarnish.python.") for i in ids)
@@ -525,11 +540,11 @@ def test_opengrep_keeps_its_log_and_temporary_files_in_the_run_s_folder(tmp_path
 
 
 def test_the_real_opengrep_writes_no_log_of_the_source_in_the_home_folder(
-        tmp_path, monkeypatch, real_opengrep: str):
+        tmp_path, monkeypatch, real_opengrep: str, samples: Path):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    assert run_bundled(FIXTURES / "python").results
+    assert run_bundled(samples / "python").results
     # `opengrep --version` (1.x) opens an empty one there; it holds nothing.
     assert not [p for p in home.rglob("*.log") if p.stat().st_size]
 
@@ -545,10 +560,10 @@ def test_messages_name_files_relative_to_the_source(tmp_path):
     assert out.note == "opengrep failed: timed out on a/b.py"
 
 
-def test_dependency_folders_are_not_scanned(tmp_path, real_opengrep: str):
+def test_dependency_folders_are_not_scanned(tmp_path, real_opengrep: str, samples: Path):
     for folder in ("src", "node_modules/x", "src/vendor/y"):
         (tmp_path / folder).mkdir(parents=True)
-        shutil.copy(FIXTURES / "python" / "flaws.py", tmp_path / folder / "app.py")
+        shutil.copy(samples / "python" / "flaws.py", tmp_path / folder / "app.py")
     assert {r["path"] for r in run_bundled(tmp_path).results} == {"src/app.py"}
     # A source that itself lies under such a folder is still scanned.
     assert {r["path"] for r in run_bundled(tmp_path / "src" / "vendor" / "y").results} == {
