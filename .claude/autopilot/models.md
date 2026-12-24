@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v100. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v101. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: the model map
 
 This file is the one place that says which model runs what (BORG-374). Policy, role files and
