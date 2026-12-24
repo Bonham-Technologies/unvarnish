@@ -10,6 +10,7 @@ from unvarnish.scanners.deployment_exposure import NAME as DEPLOYMENT
 from unvarnish.scanners.hardcoded_infra import OUTPUT_NOTE
 from unvarnish.schemas.ai_usage import row_location
 from unvarnish.schemas.finding import evidence_location
+from unvarnish.schemas.runtime import Place, RuntimeInventory
 from unvarnish.util.plural import plural
 
 TOP_AUTHORS = 5
@@ -17,6 +18,7 @@ HARDCODED_ROWS = 30
 AI_ROWS = 40
 EXPOSURE_TITLES = 3  # finding titles named in the Deployment exposure paragraph
 PIPELINE_PATHS = 10  # CI pipeline files named in it (UNVAR-137)
+ENV_PLACES = 3  # places shown for one environment variable (UNVAR-253)
 
 
 def module_mermaid_or_none(tm, diagram=None) -> str | None:
@@ -53,7 +55,12 @@ def workflow_node_rows(units: list, module_rows: list[dict], digests: dict) -> l
 
 def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     tm = inp.tool_model
-    assert tm is not None, "architecture.md needs tool.json"
+    running = running_it(inp.runtime)
+    if tm is None:  # no model ran: the document holds "Running it" alone (UNVAR-253)
+        return {"tool": ctx.meta, "client": ctx.config.client,
+                "consultant": ctx.config.consultant, "generated_at": generated_at(), "tm": None,
+                "running": running, "analysis_mode": analysis_mode(inp), "no_prose": True,
+                "prose_facts": {}, "diagrams": {}}
     digests = {d.path: d for d in inp.modules.modules} if inp.modules else {}
     module_rows = []
     for m in tm.module_map:
@@ -141,8 +148,38 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "ai_services": ai_services, "deployment_exposure": deployment_exposure(inp),
         # The agent setup files and skills (UNVAR-230); None, and no section, without any.
         "agent_setup": inp.scan.agent_setup,
-        "analysis_mode": analysis_mode(inp), "prose_facts": prose_facts,
+        "running": running, "analysis_mode": analysis_mode(inp), "prose_facts": prose_facts,
     }
+
+
+def running_it(runtime: RuntimeInventory | None) -> dict | None:
+    """The "Running it" section (UNVAR-253), from runtime.json alone; None, and no section,
+    when there is nothing to show."""
+    if runtime is None or runtime.is_empty():
+        return None
+    commands = [{"what": c.kind, "name": c.name, "command": c.command,
+                 "location": f"{c.path}:{c.line}"} for c in runtime.commands]
+    env = [{"name": v.name, "places": _places(v.places), "default": v.has_default,
+            "documented": ", ".join(map(code_span, v.documented_in[:ENV_PLACES]))
+            if v.documented else "set by the system" if v.system else "**no**"}
+           for v in runtime.env]
+    schedules = [{"what": s.kind, "name": s.name, "expression": s.expression,
+                  "location": f"{s.path}:{s.line}"} for s in runtime.schedules]
+
+    def signals(found: list) -> str:
+        return "; ".join(f"{s.name} ({code_span(s.path + (f':{s.line}' if s.line else ''))})"
+                         for s in found) or "none found"
+
+    health = (f"**Error tracking and tracing:** {signals(runtime.error_tracking)}. "
+              f"**Logging:** {signals(runtime.logging)}. **Dockerfile health check:** "
+              f"{_places(runtime.healthchecks) or 'none found'}.")
+    return {"commands": commands, "env": env, "schedules": schedules, "health": health}
+
+
+def _places(places: list[Place]) -> str:
+    more = len(places) - ENV_PLACES
+    return ", ".join(code_span(p.location()) for p in places[:ENV_PLACES]) + (
+        f" and {more} more" if more > 0 else "")
 
 
 def _ai_services(inp: RenderInputs) -> dict | None:

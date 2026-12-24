@@ -65,6 +65,26 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `comparison.json` without the capability grouping and consolidation proposal, and
   `comparison.md` and `brief.md` without prose; a plain `compare` restores them from the
   response cache. It warns first (UNVAR-242).
+- [UNVAR-253] A masked command ("Running it") can still show a credential nothing marks: a short
+  attached value of a program not on the list (`./db.sh -phunter2`), a bare argument
+  (`./deploy.sh hunter2`), a value after a flag that does not name one (`--code hunter2`), or
+  a short token in a URL's path. Programs that take credentials on their command line are a
+  closed list (`CREDENTIAL_PROGRAMS` in `scanners/command_mask.py`).
+- [UNVAR-253] Environment variables are read in Python, JavaScript, TypeScript, Go, Ruby, PHP,
+  C# and Rust only, one pattern per way of asking. Not read: Java, Kotlin and shell scripts,
+  notebooks, macro workbooks and n8n exports; names asked for through a wrapper (`settings.X`,
+  pydantic `BaseSettings`, `decouple.config("X")`, django-environ's `env("X")`), an alias
+  (`e = os.environ`) or a Cloudflare Workers `env`. A read written inside a string of the
+  program (generated code, an error message) is counted as one.
+- [UNVAR-253] Commands and schedules: npm lifecycle order, Makefile prerequisites, included
+  makefiles and Taskfile, justfile and shell scripts are not read; nor are schedules kept in
+  Terraform, `vercel.json`, a database or a cloud console, GitLab CI schedules, systemd timers,
+  plain intervals (`every 5 minutes` in APScheduler or Celery), expressions held in a variable,
+  or Helm templates, which are not plain YAML.
+- [UNVAR-253] "No error tracking or logging configuration" looks for known SDK names, known
+  logging libraries and the standard library's set-up calls; a home-made logger, or logging set
+  up by the platform, is not seen. It is raised only for a tool with code in the languages
+  above.
 - [UNVAR-230] `hidden_text`'s agent setup pass reads only the documented project files:
   Claude Code `.claude/settings.json` and `settings.local.json`, skills in a `skills/` folder,
   MCP configs, Cursor `.cursor/cli.json` and `.cursor/hooks.json`, and Codex

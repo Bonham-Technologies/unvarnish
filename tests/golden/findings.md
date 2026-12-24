@@ -13,8 +13,8 @@ PROSE Write the executive summary for leadersh
 
 ## Summary
 
-20 findings: 10 high, 7 medium, 3 low.
-Scanner findings: 13. Model findings: 7 (8 as reported, grouped by root cause; 5 confirmed, 0 downgraded, 1 unverified; 0 rejected on verification and excluded).
+22 findings: 10 high, 7 medium, 5 low.
+Scanner findings: 15. Model findings: 7 (8 as reported, grouped by root cause; 5 confirmed, 0 downgraded, 1 unverified; 0 rejected on verification and excluded).
 
 **10 findings are critical or high severity and need action before this tool is relied on further.**
 
@@ -57,7 +57,7 @@ The 2 code files changed in the most commits: where a fix is most likely to be t
 
 | Hotspot | Changes | Lines changed | Lines | Oversized functions | Open findings |
 |---|---:|---:|---:|---:|---:|
-| `app.py` | 2 | 3,014 | 3,008 | 1 | 8 |
+| `app.py` | 2 | 3,014 | 3,008 | 1 | 9 |
 | `static/index.html` | 1 | 24 | 24 | 0 | 2 |
 
 ## Remediation outlook
@@ -68,8 +68,8 @@ Findings by remediation effort: S up to half a day, M up to two days, L up to a 
 |---|---:|---:|---:|---:|---:|---:|
 | high | 0 | 2 | 3 | 0 | 5 | 10 |
 | medium | 1 | 2 | 1 | 1 | 2 | 7 |
-| low | 3 | 0 | 0 | 0 | 0 | 3 |
-| **Total** | 4 | 4 | 4 | 1 | 7 | 20 |
+| low | 5 | 0 | 0 | 0 | 0 | 5 |
+| **Total** | 6 | 4 | 4 | 1 | 7 | 22 |
 
 ## Findings
 
@@ -343,16 +343,18 @@ s
 **Evidence.**
 - `static/index.html:1` — `x`
 
-### Low (3)
+### Low (5)
 
 One row per finding. Impact, remediation, and evidence for each are in
 `inventory/scanner-findings.json`, and `unvarnish ask` can explain any of them.
 
 | Finding | Category | Source | Effort | Location |
 |---|---|---|---|---|
+| No error tracking or logging configuration | reliability | scanner | S | `.` |
 | No license file | compliance | scanner | S | `.` |
 | No linter or formatter configuration | maintainability | scanner | S | `.` |
 | Oversized file that changes often | maintainability | scanner | S | `app.py:1` |
+| Undocumented environment variables | process | scanner | S | `app.py:2` |
 
 ## Not analysed
 

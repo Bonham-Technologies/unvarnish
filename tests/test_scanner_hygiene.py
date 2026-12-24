@@ -44,7 +44,8 @@ def test_well_kept_tool_has_no_hygiene_findings(engagement: Engagement, tmp_path
     (pile / ".github" / "workflows" / "ci.yml").write_text("on: push\njobs:\n  t:\n    steps:\n"
                                                            "      - run: pytest\n")
     (pile / "tests" / "test_x.py").write_text("def test_x():\n    assert True\n")
-    (pile / "src" / "x.py").write_text("def x():\n    return 1\n")
+    (pile / "src" / "x.py").write_text("import logging\nlogging.basicConfig()\n\n"
+                                       "def x():\n    return 1\n")
     ingest_tool(engagement, "pile", str(pile), "files")
     out = _scan(engagement, "pile")
     assert out.findings == []

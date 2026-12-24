@@ -42,14 +42,15 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182, UNVAR-168, UNVAR-152,
 # UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215, UNVAR-230, UNVAR-232, UNVAR-236,
 # UNVAR-235, UNVAR-238, UNVAR-231, UNVAR-234, UNVAR-240,
-# UNVAR-243, UNVAR-244, UNVAR-213).
-SCANNER_TEXT_VERSION = "2026-12-21.2"
+# UNVAR-243, UNVAR-244, UNVAR-213, UNVAR-253).
+SCANNER_TEXT_VERSION = "2026-12-24.1"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
-# (UNVAR-91, UNVAR-100), and the duplication hash set compare joins (UNVAR-136): scanner
-# name -> ToolPaths attribute.
+# (UNVAR-91, UNVAR-100), the duplication hash set compare joins (UNVAR-136) and what it takes
+# to run the tool, from hygiene's running-it pass (UNVAR-253): scanner name -> ToolPaths
+# attribute.
 INVENTORIES = {AI_USAGE: "ai_usage", SENSITIVE_DATA: "sensitive_data",
-               DUPLICATION: "duplication"}
+               DUPLICATION: "duplication", "hygiene": "runtime"}
 
 
 def sort_findings(findings: list[Finding]) -> list[Finding]:

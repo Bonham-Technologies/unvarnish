@@ -288,7 +288,7 @@ model, and reaches the network only where a plain run would (grammars, advisorie
 2. `unvarnish run --no-model` runs `inventory`, `git`, `scan`, `split` and `render` for every
    tool, even when a model is configured: `extract`, `rollup_modules`, `rollup_tool` and
    `verify` are skipped as with no model, and `findings.md` holds the scanner findings with no
-   model-written text. The configured model is never changed on disk. `--dry-run` shows what
+   model-written text; `architecture.md` holds "Running it" alone (below). The configured model is never changed on disk. `--dry-run` shows what
    would run, with no estimate rows; `--model` with `--no-model` exits 2.
 3. `unvarnish compare --no-model` writes `comparison/comparison.md` and `brief.md` without a
    model call. Under "4. Risk comparison", **Review first (scanner findings only)** lists the
@@ -908,6 +908,45 @@ cannot be read.
   automated tests".
 - A measured step that fails leaves the other hygiene findings in place and shows "not
   checked" in findings.md and the comparison.
+- `scanners.hygiene.ignore_rules` switches any hygiene rule off by its id (`unvarnish scanners
+  list` shows the ids); the measures and the "Running it" tables are still written.
+
+## Running it
+
+- The `hygiene` scanner also reads what it takes to run each tool, from the code alone: no
+  model, nothing executed. It writes `inventory/runtime.json` and the "Running it" section of
+  architecture.md, with a table each for commands, environment variables and schedules (one
+  with no rows is left out) and a line on error tracking, logging and the Dockerfile health
+  check. Without a model, architecture.md holds that section alone, and only when there is
+  something to list; a template override of `architecture.md.j2` must then allow for `tm` being
+  none (`{% if tm %}`), or that run records a failure for the document.
+- **Environment variables** are the literal names Python, JavaScript, TypeScript, Go, Ruby,
+  PHP, C# and Rust code asks for, each with every `file:line` and whether some read of it has
+  a default. The default itself is never kept. A name counts as documented when a
+  `.env.example`, `.env.sample` or similar template sets it (commented out counts), a README
+  holds it as a whole word, or a Compose service's `environment:` names it. Names the system
+  sets (`HOME`, `PATH`, `TMPDIR`, `CI` and a few more) are listed, never counted. A name built at
+  run time (`os.environ[key]`) is counted in a scan note.
+- **Commands** come from package.json scripts, Makefile targets (their first 5 recipe lines),
+  Procfiles, Dockerfile `CMD` and `ENTRYPOINT`, Compose `command` and `entrypoint`, and
+  pyproject.toml scripts. Each is masked before it is stored; `…` marks what was taken out:
+  - the value of every `NAME=value`, of a flag named after a credential (`--password`,
+    `--api-key`, `--pwd`), of a header and of `user:password` pairs, a URL's query, and any long
+    token mixing letters and digits;
+  - for a program that takes credentials on its command line (`mysql`, `psql`, `redis-cli`,
+    `curl`, `docker login`, `aws` and others), everything but its name, its first subcommand
+    words and its flag names;
+  - everything after the first word of text a shell could not read.
+- **Schedules** come from crontab files, GitHub Actions `schedule:`, Kubernetes CronJobs,
+  literal cron expressions in node-cron and similar packages, and APScheduler and Celery beat
+  cron fields. Only text shaped like a cron expression is shown as one.
+- Two low findings: "Undocumented environment variables" (`undocumented_env`, one finding with
+  every name and place, at most `max_evidence` rows) and "No error tracking or logging
+  configuration" (`no_error_tracking`), when no error-tracking or tracing SDK is declared or
+  imported and no logging is configured.
+- The comparison's risk table counts "Undocumented env vars" and "Schedules"; a tool scanned
+  before this existed shows "not checked" until its next `run`.
+- `scanners.hygiene.include_tests` reads test code for all of this too.
 
 ## Sensitive data
 

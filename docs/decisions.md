@@ -1095,6 +1095,7 @@ wrong. Process-only choices (branching, review mechanics) are omitted.
   | hygiene | `no_ci`, `todo_density`, `swallowed_errors` | M |
   | hygiene | `no_readme`, `no_license`, `no_linter` | S |
   | hygiene | `assertion_free`, `tests_not_run` (UNVAR-180) | S |
+  | hygiene | `undocumented_env`, `no_error_tracking` (UNVAR-253) | S |
   | bus_factor | `single_author` | L |
   | bus_factor | `low_bus_factor` | M |
   | dependencies | `advisories`, `unpinned` | S |
@@ -4933,6 +4934,51 @@ buried.
   not say which assistants a repository is set up for when only instruction files exist.
 - **`SCANNER_TEXT_VERSION` is `2026-12-17.1`** so a cached scan reruns once to gain the new
   rules. *Cost if wrong:* one deterministic scan rerun per tool, no model calls.
+
+## Running it: what it takes to run a tool, a pass of `hygiene` (UNVAR-253)
+
+- **A pass of `hygiene`, not a scanner of its own.** As with the agent setup pass above, a new
+  registered scanner needs a row on unvarnish.tech, and `site/` was out of this ticket's scope.
+  The logic is `scanners/runtime.py` (with `runtime_env.py` and `command_mask.py`), run in its
+  own guard: a failure is a scan note and leaves no inventory, shown as "not checked".
+  `hygiene` gains a rule table, `ignore_rules` (for every one of its rules) and
+  `include_tests` (for this pass alone). *Cost if wrong:* the pass cannot be turned off apart
+  from hygiene, only its two findings; a later ticket can split it out with the site row.
+- **architecture.md without a model.** The section is deterministic, so a scanners-only run now
+  writes architecture.md with "Running it" alone when there is anything to list, as
+  requirements.md already does for sensitive data (UNVAR-100). *Cost if wrong:* a short
+  architecture.md in a scanners-only folder, and an `architecture.md.j2` override written
+  before this fails on a missing tool model in such a run.
+- **No value is stored.** The inventory has no field for a variable's value or default, and the
+  findings carry no excerpt. A name that reads as a key pasted where a name belongs is counted
+  as computed, not listed. *Cost if wrong:* a reader opens the file to see a default.
+- **Commands are masked by reading them, not by pattern alone.** A password on a command line
+  has no format a secrets rule knows, so `mask_command` splits the text as a shell does and
+  keeps only what it can account for: for a closed list of programs that take credentials,
+  the program, its subcommand words and its flag names; for others, everything but values
+  marked as credentials. Text it cannot split keeps its first word. *Cost if wrong:* harmless
+  arguments of `curl`, `psql` or `echo` show as `…`; a value nothing marks still shows
+  (`docs/known-issues.md`).
+- **System names are listed, never undocumented.** `HOME`, `PATH`, `USER`, `TMPDIR`, `CI`,
+  `NODE_ENV` and similar (`SYSTEM_NAMES`, a short closed list, and the prefixes `LC_`, `XDG_`,
+  `npm_` and `CARGO_PKG_`) are set by the system or the runtime, so asking for documentation
+  of them is noise. *Cost if wrong:* a tool that gives `CI` its own meaning is not told to
+  document it.
+- **Any mention documents a name.** An env template, a README or a Compose `environment:` that
+  names a variable counts, whatever it says about it. *Cost if wrong:* a name a README only
+  mentions in passing counts as documented.
+- **Low findings, no CWE.** Neither says anything is wrong today; the reasons for having no id
+  are in `NO_CWE`. CWE-778 is about security logging, and is not on the closed list the model
+  is offered. *Cost if wrong:* the consultant raises one with triage.
+- **Model requests do not change.** "Running it" has no prose block, so estimates stay as they
+  were. The two comparison counts are in `PROSE_EXCLUDED_RISK_FIELDS`, so the comparison's prose
+  request is unchanged. The executive summary's facts change once per tool through the finding
+  totals, as with every scanner rule added before. *Cost if wrong:* one short prose call per
+  tool on the next run.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2026-12-24.1 and `RISK_ROW_VERSION` 2026-12-24.1: stored
+  scans and comparisons rerun once, deterministic. A follow-up review whose baseline was scanned
+  before this shows the two findings as new, as with every rule added before. *Cost if wrong:*
+  one scan rerun per tool, and two low findings to explain in that delta.
 
 ## Unattended one-repo review: JSON estimate and usage, overrides, run outcome (UNVAR-228)
 

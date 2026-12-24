@@ -1,5 +1,6 @@
 """Tests pinning the fixes from the slice 3 whole-branch review."""
 import json
+import re
 import threading
 
 import pytest
@@ -49,7 +50,10 @@ def test_failed_tool_rollup_still_renders_findings(ingested):
     assert ctx.paths.findings_doc.exists()
     assert not ctx.paths.tool_model.exists()  # the stale tool model from the good run is gone
     assert not ctx.paths.capabilities.exists()
-    assert not ctx.paths.architecture_doc.exists()
+    # Nothing of the good run's document is left, only the section that needs no model
+    # (UNVAR-253).
+    text = ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    assert re.findall(r"^#.*$", text, re.M) == ["# expense-bot: Architecture", "## Running it"]
 
 
 # --- I1: rollup outputs need room, and truncation widens the retry ------------------------

@@ -34,6 +34,7 @@ from unvarnish.schemas.cost import CostEntry, Usage
 from unvarnish.schemas.delta import DELTA_SCHEMA_VERSION, BaselineSnapshot, Delta
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.render import RenderState
+from unvarnish.schemas.runtime import RuntimeInventory
 from unvarnish.schemas.selftest import ModelSelftest
 from unvarnish.schemas.sensitive_data import SensitiveData
 
@@ -45,8 +46,10 @@ Needs = Callable[[RenderInputs], bool] | None
 # (template, ToolPaths attribute, context builder, what the document needs)
 DOCUMENTS: list[tuple[str, str, Builder, Needs]] = [
     ("findings.md.j2", "findings_doc", build_findings_context, None),
+    # Without a model, architecture.md holds only "Running it", written when the code says
+    # anything about how the tool is run (UNVAR-253).
     ("architecture.md.j2", "architecture_doc", build_architecture_context,
-     lambda inp: inp.tool_model is not None),
+     lambda inp: inp.tool_model is not None or has_running_it(inp.runtime)),
     # Without a model, requirements.md holds only the sensitive data section, written when
     # field names suggest any (UNVAR-100) or data files are committed (UNVAR-231).
     ("requirements.md.j2", "requirements_doc", build_requirements_context,
@@ -58,6 +61,22 @@ def has_sensitive_fields(sd: SensitiveData | None) -> bool:
     """Whether the sensitive data section has anything to list: a field whose name matched,
     or a data or model file committed with the code (UNVAR-231)."""
     return sd is not None and (bool(sd.fields) or bool(sd.data_files))
+
+
+def has_running_it(runtime: RuntimeInventory | None) -> bool:
+    """Whether the "Running it" section has anything to list (UNVAR-253)."""
+    return runtime is not None and not runtime.is_empty()
+
+
+def _holds[T](path: Path, cls: type[T], anything: Callable[[T], bool]) -> bool:
+    """Whether the artifact at `path` has anything to show; one that is missing or cannot be
+    read has not, as render reads it."""
+    if not path.exists():
+        return False
+    try:
+        return anything(read_artifact(path, cls).data)  # type: ignore[arg-type]
+    except Exception:
+        return False
 
 
 def override_dirs(root: Path, config: EngagementConfig) -> list[Path]:
@@ -105,7 +124,7 @@ class RenderPhase:
         p = ctx.paths
         return [p.census, p.metrics, p.git, p.dependencies, p.scanner_findings, p.units_index,
                 p.extract_state, p.modules_index, p.tool_model, p.capabilities,
-                p.model_findings, p.failures, p.ai_usage, p.sensitive_data]
+                p.model_findings, p.failures, p.ai_usage, p.sensitive_data, p.runtime]
 
     def inputs_hash(self, ctx: ToolContext) -> str:
         env = self._env(ctx)
@@ -141,21 +160,12 @@ class RenderPhase:
         out = [p.render_state, p.findings_doc]
         if p.baseline.exists():
             out.append(p.delta)
-        if p.tool_model.exists():
+        if p.tool_model.exists() or _holds(p.runtime, RuntimeInventory, has_running_it):
             out.append(p.architecture_doc)
-        if p.capabilities.exists() or self._sensitive_fields(ctx):
+        if p.capabilities.exists() or _holds(p.sensitive_data, SensitiveData,
+                                             has_sensitive_fields):
             out.append(p.requirements_doc)
         return out
-
-    @staticmethod
-    def _sensitive_fields(ctx: ToolContext) -> bool:
-        if not ctx.paths.sensitive_data.exists():
-            return False
-        try:
-            return has_sensitive_fields(read_artifact(ctx.paths.sensitive_data,
-                                                      SensitiveData).data)
-        except Exception:  # unreadable: render ignores it too
-            return False
 
     def _delta(self, ctx: ToolContext, inp: RenderInputs,
                failures: list[FailureRecord]) -> Delta | None:

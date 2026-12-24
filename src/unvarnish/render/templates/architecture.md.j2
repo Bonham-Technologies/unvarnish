@@ -1,9 +1,65 @@
+{% macro running_tables(running) %}
+{% if running.commands %}
+
+**Commands**
+
+| Where | Name | Command | Location |
+|---|---|---|---|
+{% for c in running.commands | cap %}
+| {{ c.what | cell }} | {{ c.name | code_span | cell if c.name else "—" }} | {{ c.command | code_span | cell }} | {{ c.location | code_span | cell }} |
+{% endfor %}
+{% if more(running.commands) %}
+
+{{ more(running.commands) }}
+{% endif %}
+{% endif %}
+{% if running.env %}
+
+**Environment variables**
+
+| Variable | Read at | Default in code | Documented in |
+|---|---|---|---|
+{% for v in running.env | cap %}
+| {{ v.name | code_span | cell }} | {{ v.places | cell }} | {{ "yes" if v.default else "no" }} | {{ v.documented | cell }} |
+{% endfor %}
+{% if more(running.env) %}
+
+{{ more(running.env) }}
+{% endif %}
+{% endif %}
+{% if running.schedules %}
+
+**Schedules**
+
+| Where | Runs | Schedule | Location |
+|---|---|---|---|
+{% for s in running.schedules | cap %}
+| {{ s.what | cell }} | {{ s.name | code_span | cell if s.name else "—" }} | {{ s.expression | code_span | cell }} | {{ s.location | code_span | cell }} |
+{% endfor %}
+{% if more(running.schedules) %}
+
+{{ more(running.schedules) }}
+{% endif %}
+{% endif %}
+
+{{ running.health }}
+{% endmacro %}
+{% set running_note = "Read from the code by the scanners, without a model and without running anything. Commands are shown with credentials masked as `…`; no variable's value or default is shown." %}
 # {{ tool.name }}: Architecture
 
 {% if client %}**Client:** {{ client | plain }} · {% endif %}{% if consultant %}**Prepared by:** {{ consultant | plain }} · {% endif %}**Generated:** {{ generated_at }}\
 **Source:** {{ tool.origin_kind }} {{ tool.origin | code_span }}{% if tool.commit %} at `{{ tool.commit[:12] }}`{% endif %}
 
 {{ "" }}
+{% if tm is none %}
+> Rendered from Unvarnish's analysis artifacts by the scanners alone. The rest of this document
+> (purpose, modules, data flows) needs a complete model run.
+
+## Running it
+
+{{ running_note }}
+{{ running_tables(running) }}
+{% else %}
 {% if analysis_mode == "scanners only" %}
 > Rendered from Unvarnish's analysis artifacts. No prose was written: no model ran (scanners only);
 > every table, list, and diagram is generated directly from the data.
@@ -195,6 +251,13 @@ No module map was identified, so there is no diagram of how the files depend on 
 
 **Deployment exposure.** {{ deployment_exposure }}
 {% endif %}
+{% if running %}
+
+### Running it
+
+{{ running_note }}
+{{ running_tables(running) }}
+{% endif %}
 
 ## 7. How this was built
 
@@ -226,3 +289,4 @@ Git history unavailable ({{ git.reason }}).
 {% endif %}
 | Files not split | {{ coverage.skipped_split }} |
 | Model confidence (tool rollup) | {{ tm.confidence | pct }} |
+{% endif %}

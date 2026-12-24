@@ -36,7 +36,8 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
                     "max_evidence": 25, "include_tests": False},
     # Evidence rows of the assertion_free finding (UNVAR-180); TODO and swallowed-error
     # evidence keeps its fixed cap.
-    "hygiene": {"max_evidence": 25},
+    # include_tests: what it takes to run the tool, read from test code too (UNVAR-253).
+    "hygiene": {"max_evidence": 25, "ignore_rules": [], "include_tests": False},
     # The review trail's finding (UNVAR-234): under min_reviewed_share of at least
     # min_landings landings on the default branch.
     "bus_factor": {"single_author_share": 0.9, "min_reviewed_share": 0.5, "min_landings": 10},

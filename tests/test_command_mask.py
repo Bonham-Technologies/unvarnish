@@ -1,0 +1,237 @@
+"""`mask_command`: a command line in a report shows what runs, never a credential
+(UNVAR-253)."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from unvarnish.scanners.command_mask import MAX_COMMAND, mask_command, mask_label
+
+PW = "zQ7hunterValue"  # no rule knows it: only the masker's own reading of the command hides it
+TOKEN = "k3" + "ZmPq9sLx2Vn7Rt4Wy8Bd"
+
+LEAKS = [
+    f"mysql -uroot -p{PW} app",
+    f"mysql -u root -p {PW}",
+    f"mysql --password={PW}",
+    f"mysql --password {PW}",
+    f"mysqldump -h db -uroot -p'{PW}' app > dump.sql",
+    f"/usr/bin/mysql -p{PW}",
+    f"docker exec db mysql -uroot -p{PW}",
+    f"curl -u admin:{PW} https://api.example.org/v1",
+    f"curl -uadmin:{PW} https://api.example.org/v1",
+    f"curl --user=admin:{PW} https://api.example.org/v1",
+    f"curl -H 'Authorization: Bearer {TOKEN}' https://api.example.org",
+    f'curl -H "X-Api-Key: {PW}" https://api.example.org',
+    f"curl -d '{{\"password\": \"{PW}\"}}' https://api.example.org",
+    f"curl https://api.example.org/?key={PW}",
+    f"wget --http-password={PW} https://x.example.org",
+    f"sshpass -p {PW} ssh deploy@host",
+    f"sshpass -p{PW} ssh deploy@host",
+    f"redis-cli -a {PW} ping",
+    f"redis-cli -a{PW} ping",
+    f"docker login -u me -p {PW} registry.example.org",
+    f"docker login -p{PW} registry.example.org",
+    f"echo {PW} | docker login --password-stdin",
+    f"npm publish --otp={PW}",
+    f"twine upload -u __token__ -p {PW} dist/*",
+    f"PGPASSWORD={PW} psql -h db app",
+    f"psql postgres://app:{PW}@db/app",
+    f"openssl enc -aes-256-cbc -k {PW}",
+    f"openssl enc -pass pass:{PW}",
+    f"rabbitmqctl add_user app {PW}",
+    f"htpasswd -cb .htpasswd admin {PW}",
+    f"aws configure set aws_secret_access_key {PW}",
+    f"kinit <<< {PW}",
+    f"@mysql -p{PW}",
+    f"$(MYSQL) -p{PW}",
+    f"${{MYSQL}} -p{PW}",
+    f"zip -P {PW} a.zip dist",
+    # programs that are not on the list
+    f"./serve --pwd={PW}",
+    f"./serve --pwd {PW}",
+    f"./serve --db-password={PW}",
+    f"./serve --api-key {PW}",
+    f"./serve --auth={PW}",
+    f"./serve --user admin:{PW}",
+    f"./serve -u admin:{PW}",
+    f"./serve -uadmin:{PW}",
+    f"./serve -p {PW}",
+    f"./serve -p={PW}",
+    f"./serve -u=admin:{PW}",
+    f"./serve /password:{PW}",
+    f"./serve -H 'X-Token: {PW}'",
+    f"./serve --header 'X-Token: {PW}'",
+    f"./serve -HX-Token:{PW}",
+    f"./serve Bearer {PW}",
+    f"./serve --from admin:{PW}@host/db",
+    f"./serve --url=postgres://app:{PW}@db/app",
+    f"./serve amqp://app:{PW}@mq",
+    f"./serve {TOKEN}",
+    f"./serve --opt {TOKEN}",
+    f"./serve /srv/{TOKEN}/x",
+    f"./serve password {PW}",
+    f"./serve '-x {PW}'",
+    f"./serve password:{PW}",
+    f"./serve --password{PW}9",
+    f"./serve '{{\"a\": \"{PW}\"}}'",
+    f"./serve ${{DB_PW:-{PW}}}",
+    f"./serve '${{X:-{PW}}}'",
+    f"./serve $(cat {PW})",
+    f"./serve `cat {PW}`",
+    f"./serve <<EOF\n{PW}\nEOF",
+    f"./serve <<< {PW}",
+    f"./serve # {PW}",
+    f"{'API_' + 'KEY'}={PW} ./serve",
+    f"X={PW} ./serve",
+    f"X='a b {PW}' ./serve",
+    f"env X={PW} ./serve",
+    f"cross-env NODE_ENV=production X={PW} node app.js",
+    f"docker run -e X={PW} image",
+    f"docker run -eX={PW} image",
+    f"docker run --env X={PW} image",
+    f"docker run --env=X={PW} image",
+    f"kubectl create secret generic db --from-literal=v={PW}",
+    f"npm config set //registry.example.org/:_authToken {PW}",
+    f"npm config set //registry.example.org/:_authToken={PW}",
+    f"git config http.extraheader 'AUTHORIZATION: basic {PW}'",
+    # through shells, runners and interpreters
+    f"sh -c 'mysql -p{PW}'",
+    f"bash -lc \"redis-cli -a {PW}\"",
+    f"sh -c \"sh -c 'mysql -p{PW}'\"",
+    f"ssh deploy@host 'mysql -p{PW}'",
+    f"concurrently 'X={PW} vite' 'mysql -p{PW}'",
+    f"nodemon --exec 'X={PW} node app.js'",
+    f"python -c 'connect(\"{PW}\")'",
+    f"python -cconnect({PW})" .replace("(", "\\(").replace(")", "\\)"),
+    f"node -e {PW}",
+    f"php -r {PW}",
+    # after an operator, and where a shell could not read the text
+    f"npm run build && mysql -p{PW}",
+    f"npm run build; mysql -p{PW}",
+    f"npm run build || mysql -p{PW}",
+    f"cat x | mysql -p{PW}",
+    f"(mysql -p{PW})",
+    f"npm start\nmysql -p{PW}",
+    f"mysql \\\n  -p{PW}",
+    f"./serve 'open {PW}",
+    f"./serve \"open {PW}",
+    f"./serve $(open {PW}",
+    f"./serve ${{open {PW}",
+    f"./serve `open {PW}",
+    f"X={PW} 'open",
+    f"./serve {PW} " + "x " * MAX_COMMAND,
+]
+
+
+@pytest.mark.parametrize("command", LEAKS)
+def test_no_credential_survives(command):
+    shown = mask_command(command)
+    assert PW not in shown and TOKEN not in shown
+    assert "…" in shown or command.startswith("./serve # ")  # a comment is dropped
+
+
+LISTS = [
+    ["mysql", "-uroot", f"-p{PW}"],
+    ["mysql", "--password", PW],
+    ["curl", "-u", f"admin:{PW}", "https://api.example.org"],
+    ["curl", "-H", f"Authorization: Bearer {TOKEN}"],
+    ["sshpass", "-p", PW, "ssh", "host"],
+    ["redis-cli", "-a", PW],
+    ["docker", "login", "-p", PW],
+    ["./serve", f"--pwd={PW}"],
+    ["./serve", "--pwd", PW],
+    ["./serve", "--opt", f"${{OPT:-{PW}}}"],
+    ["./serve", f"${{open {PW}"],
+    ["./serve", f"a b {PW}"],
+    ["env", f"X={PW}", "./serve"],
+    ["sh", "-c", f"X={PW} mysql -p{PW}"],
+    ["/bin/bash", "-ec", f"exec ./serve --token {PW}"],
+    ["./serve", PW, *["x"] * MAX_COMMAND],
+]
+
+
+@pytest.mark.parametrize("command", LISTS)
+def test_no_credential_survives_in_list_form(command):
+    shown = mask_command(command)
+    assert PW not in shown and TOKEN not in shown
+    assert "…" in shown
+
+
+SHOWN = {
+    "./serve --password=hunter2": "./serve --password=…",
+    f"mysql -uroot -p{PW} app": "mysql -u… -p… …",
+    f"curl -u admin:{PW} https://x.example.org": "curl -u …",
+    f"docker login -u me -p {PW} host": "docker login -u … -p …",
+    f"aws s3 cp --acl private a s3://{PW}": "aws s3 cp --acl …",
+    f"mysql --password={PW} --batch": "mysql --password=… --batch",
+    f"X={PW} node server.js": "X=… node server.js",
+    f"docker run -e X={PW} -p 8080:80 web:1.2": "docker run -e X=… -p 8080:80 web:1.2",
+    f"./serve --url=postgres://app:{PW}@db:5432/app": "./serve --url=postgres://…@db:5432/app",
+    f"./serve https://h.example.org/a?t={PW}": "./serve https://h.example.org/a?…",
+    f"./serve ${{PORT:-{PW}}}": "./serve ${PORT:-…}",
+    "./serve ${PORT} $HOST $(PORT) $(date)": "./serve ${PORT} $HOST $(PORT) $(date)",
+    f"sh -c 'mysql -p{PW} && ./serve'": 'sh -c "mysql -p… && ./serve"',
+    f"npm run a && mysql -p{PW} > out.sql 2>&1": "npm run a && mysql -p… > out.sql 2>&1",
+    "./serve 'open": "./serve …",
+    "'open": "…",
+    # what runs stays readable
+    "gunicorn app.main:app --bind 0.0.0.0:8000 --workers 4":
+        "gunicorn app.main:app --bind 0.0.0.0:8000 --workers 4",
+    "python -m celery -A proj.worker worker -B -l info":
+        "python -m celery -A proj.worker worker -B -l info",
+    "node -r dotenv/config dist/server.js -p 3000": "node -r dotenv/config dist/server.js -p 3000",
+    "next build && next start -p ${PORT}": "next build && next start -p ${PORT}",
+    "mkdir -p dist && tsc -p tsconfig.json": "mkdir -p dist && tsc -p tsconfig.json",
+    "docker run --user 1000:1000 ghcr.io/acme/platform-api:v1.12.3":
+        "docker run --user 1000:1000 ghcr.io/acme/platform-api:v1.12.3",
+    "pip install -r requirements/production.txt": "pip install -r requirements/production.txt",
+    "pytest -q ; ruff check . | tee out.txt &": "pytest -q ; ruff check . | tee out.txt &",
+    "": "",
+}
+
+
+@pytest.mark.parametrize("command", SHOWN)
+def test_what_is_shown(command):
+    assert mask_command(command) == SHOWN[command]
+
+
+def test_a_digest_is_an_image_reference():
+    image = "acme/web:1.2@sha256:" + "0a" * 32
+    assert mask_command(f"docker run {image}") == f"docker run {image}"
+
+
+def test_a_value_a_secrets_rule_knows_goes_wherever_it_stands():
+    key = "gh" + "p_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+    for command in (f"./serve {key}", f"echo {key}", f"./serve --opt=x{key}", ["./serve", key]):
+        assert key[4:] not in mask_command(command)
+
+
+def test_the_result_is_short():
+    shown = mask_command("./serve " + "word " * 150)
+    assert len(shown) <= 200 and shown.endswith("…")
+    assert len(mask_command("./serve " + " ".join(["a"] * 900))) <= 200
+
+
+def test_the_known_gap():
+    """docs/known-issues.md: nothing marks this value, and the program is not on the list."""
+    assert mask_command("./db.sh -phunter2") == "./db.sh -phunter2"
+
+
+def test_a_label_goes_through_the_same_masker():
+    assert mask_label("Nightly  report") == "Nightly report"
+    assert PW not in mask_label(f"job --password={PW}")
+    assert mask_label("Don't stop") == "… stop"
+
+
+@pytest.mark.parametrize("command", [
+    "$(" * 1000, "${a:-" * 400, "`" * 1999, "'" * 1999, '"' * 1999, "\\" * 1999, ":" * 1999,
+    "a@" * 999, "=" * 1999, "--a" * 660, "a://" * 499, "sh -c '" * 285, "a.b-" * 499, "- " * 999,
+    "aA1" * 666, "x\n" * 999, "a=b " * 499, "sh -c \"" * 200 + '"' * 200, "a" * 5_000_000,
+])
+def test_hostile_text_is_masked_in_bounded_time(command):
+    started = time.perf_counter()
+    assert len(mask_command(command)) <= 200
+    assert time.perf_counter() - started < 3

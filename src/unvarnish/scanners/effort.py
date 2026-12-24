@@ -46,6 +46,9 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         # What the tests check (UNVAR-180).
         "assertion_free": (S, "add an assertion to each test or delete it"),
         "tests_not_run": (S, "run the test suite in the pipeline or a package script"),
+        # What it takes to run the tool (UNVAR-253).
+        "undocumented_env": (S, "list the variables in an env template"),
+        "no_error_tracking": (S, "add an error-tracking SDK or configure logging"),
     },
     "bus_factor": {
         "single_author": (L, "pair a second maintainer and document the design"),

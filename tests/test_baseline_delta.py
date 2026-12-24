@@ -70,7 +70,9 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     and README.md's model finding folded into a code finding (UNVAR-184: documentation
     evidence, so no longer verified and rejected on its own), comparison.md's "Review
     first (scanner findings only)" table (UNVAR-233), and the review trail (UNVAR-234:
-    findings.md's "Review trail" row and the comparison's "Reviewed (from history)" row).
+    findings.md's "Review trail" row and the comparison's "Reviewed (from history)" row), and
+    what it takes to run a tool (UNVAR-253: two low findings, and the comparison's
+    "Undocumented env vars" and "Schedules" rows).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()
@@ -413,20 +415,26 @@ def test_run_with_baseline_end_to_end(tmp_path, monkeypatch):
     assert delta.meta.schema_version == delta.data.schema_version == 1
     counts = delta.data.counts()
     scanned = read_artifact(tool / "inventory" / "scanner-findings.json", ScannerFindings).data
-    assert counts == {"resolved": 1, "changed": 1, "new": 1, "accepted": 0,
-                      "persistent": len(scanned.findings) - 2}
+    # New: the secret in d.py, and ACCESS_A, now read from the environment and named in no
+    # document (UNVAR-253).
+    assert counts == {"resolved": 1, "changed": 1, "new": 2, "accepted": 0,
+                      "persistent": len(scanned.findings) - 3}
     assert counts["persistent"] >= 2  # the untouched secret and the tool-level findings
     by_status = {e.status: e for e in delta.data.entries if e.status != "persistent"}
     assert by_status["resolved"].finding.evidence[0].path == "a.py"
     assert by_status["changed"].finding.evidence[0].line_start == 12
     assert by_status["changed"].previous_line == 2
-    assert by_status["new"].finding.evidence[0].path == "d.py"
+    new = {e.finding.title: e.finding.evidence for e in delta.data.entries if e.status == "new"}
+    undocumented = new.pop("Undocumented environment variables")
+    assert [(e.path, e.line_start, e.note) for e in undocumented] == [
+        ("a.py", 2, "reads `ACCESS_A`")]
+    assert [e[0].path for e in new.values()] == ["d.py"]
 
     doc = (tool / "docs" / "findings.md").read_text(encoding="utf-8")
     assert "## Since the previous review (" in doc
     assert doc.index("## Since the previous review") < doc.index("## Executive summary")
     assert "| Severity | Resolved | New | Changed | Persistent | Risk accepted |" in doc
-    assert "### Resolved (1)" in doc and "### New (1)" in doc and "### Changed (1)" in doc
+    assert "### Resolved (1)" in doc and "### New (2)" in doc and "### Changed (1)" in doc
     assert "`a.py:2`" in doc and "`d.py:2`" in doc and "moved from `b.py:2`" in doc
     _no_secret(doc, (tool / "analysis" / "delta.json").read_text(encoding="utf-8"),
                (tool / "analysis" / "baseline.json").read_text(encoding="utf-8"))
@@ -461,7 +469,7 @@ def test_run_with_baseline_end_to_end(tmp_path, monkeypatch):
     assert r.exit_code == 0, r.output
     cmp = (eng / "comparison" / "comparison.md").read_text(encoding="utf-8")
     assert "| Model analysis | Since the previous review |" in cmp
-    assert "| **no** | worsened (0 resolved, 1 new, 1 risk accepted) |" in cmp
+    assert "| **no** | worsened (0 resolved, 2 new, 1 risk accepted) |" in cmp
 
 
 def test_own_folder_baseline_is_kept_on_a_rerun(tmp_path, monkeypatch):
@@ -477,7 +485,8 @@ def test_own_folder_baseline_is_kept_on_a_rerun(tmp_path, monkeypatch):
     first = cli.invoke(app, ["run", "--baseline", str(eng), "-e", str(eng)])
     assert first.exit_code == 0, first.output
     counts = read_artifact(tool / "analysis" / "delta.json", Delta).data.counts()
-    assert counts["resolved"] == counts["new"] == counts["changed"] == 1
+    assert counts["resolved"] == counts["changed"] == 1
+    assert counts["new"] == 2  # d.py's secret, and a.py's undocumented variable (UNVAR-253)
     snapshot = (tool / "analysis" / "baseline.json").read_text(encoding="utf-8")
 
     second = cli.invoke(app, ["run", "--baseline", str(eng / "tools" / "tool"), "-e", str(eng)])

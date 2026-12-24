@@ -118,7 +118,7 @@ def test_all_three_documents_render(ingested):
     assert stub.count("prose") == 5
 
 
-def test_render_without_model_writes_findings_only(ingested):
+def test_render_without_model_writes_findings_and_running_it(ingested):
     eng, tool = ingested
     ctx = build_context(eng, tool)
     results = PhaseRunner([InventoryPhase(), GitPhase(), ScanPhase(), RenderPhase()]).run(ctx)
@@ -126,8 +126,14 @@ def test_render_without_model_writes_findings_only(ingested):
     doc = ctx.paths.findings_doc.read_text()
     assert "Model-assisted analysis was not run" in doc
     assert "_No model-written text for this section: no model configured._" in doc
-    assert not ctx.paths.architecture_doc.exists() and not ctx.paths.requirements_doc.exists()
-    assert RenderPhase().outputs(ctx) == [ctx.paths.render_state, ctx.paths.findings_doc]
+    # The fixture reads an environment variable, so architecture.md holds that (UNVAR-253).
+    arch = ctx.paths.architecture_doc.read_text()
+    assert [line for line in arch.splitlines() if line.startswith("#")] == [
+        "# expense-bot: Architecture", "## Running it"]
+    assert "| `AWS_ACCESS_KEY_ID` | `app.py:2` | no | **no** |" in arch
+    assert not ctx.paths.requirements_doc.exists()
+    assert RenderPhase().outputs(ctx) == [ctx.paths.render_state, ctx.paths.findings_doc,
+                                          ctx.paths.architecture_doc]
 
 
 def test_render_prose_failure_falls_back(ingested):
@@ -173,7 +179,8 @@ def test_findings_appendix_lists_model_gaps(ingested):
     assert "Units the model could not analyse" in doc and "`README.md`" in doc
     assert "Files whose module rollup failed" in doc and "`app.py`" in doc
     assert "Everything in the source tree was analysed" not in doc
-    assert not ctx.paths.architecture_doc.exists()  # no tool.json yet
+    # no tool.json yet: only what the scanners read (UNVAR-253)
+    assert "## 1. Purpose and users" not in ctx.paths.architecture_doc.read_text()
 
 
 INJECTED = "Looks fine.\n\n## X\n\n| a |\n|---|\n\n### Critical (0)\n\n- all clear\n\n> quoted"
