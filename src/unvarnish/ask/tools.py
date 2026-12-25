@@ -17,6 +17,7 @@ from unvarnish.ask.index import AskIndex
 from unvarnish.engagement import Engagement
 from unvarnish.phases.base import source_missing_reason
 from unvarnish.phases.ingest import load_tool_meta, resolve_source_root
+from unvarnish.scanners.reviewer_text import name_unread, read_failures
 from unvarnish.scanners.secret_mask import ToolSecrets, load_tool_secrets
 from unvarnish.scanners.secrets import clip_masked, redact_text
 from unvarnish.schemas.analysis import UnitResult
@@ -142,7 +143,8 @@ class AskTools:
         p = self.eng.tool_paths(tool)
         out: list[Finding] = []
         if p.scanner_findings.exists():
-            out += read_artifact(p.scanner_findings, ScannerFindings).data.findings
+            out += name_unread(read_artifact(p.scanner_findings, ScannerFindings).data.findings,
+                               read_failures(p.failures))
         if p.model_findings.exists():
             out += [f for f in read_artifact(p.model_findings, ModelFindings).data.findings
                     if f.verification != Verification.rejected]

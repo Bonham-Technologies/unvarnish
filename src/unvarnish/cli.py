@@ -103,6 +103,8 @@ from unvarnish.scanners import external as sarif_import
 from unvarnish.scanners import load_scanners
 from unvarnish.scanners.cwe import NO_CWE, rule_cwe
 from unvarnish.scanners.effort import EFFORT_RULES
+from unvarnish.scanners.reviewer_text import OPTION as REVIEWER_OPTION
+from unvarnish.scanners.reviewer_text import SCANNER as REVIEWER_SCANNER
 from unvarnish.scanners.sast import NAME as SAST
 from unvarnish.scanners.sast import rules_in_force
 from unvarnish.schemas.analysis import ExtractState, UnitExtraction
@@ -1493,6 +1495,9 @@ def scanners_list(engagement: Path | None = EngagementOption) -> None:
     patterns = cfg.scanners.get("sensitive_data", {}).get("patterns")
     if "sensitive_data" in names and isinstance(patterns, dict):
         _print_sensitive_patterns(patterns)
+    phrases = cfg.scanners.get(REVIEWER_SCANNER, {}).get(REVIEWER_OPTION)
+    if REVIEWER_SCANNER in names and isinstance(phrases, dict):
+        _print_reviewer_patterns(phrases)
 
 
 def _option_text(scanner: str, key: str, value: object) -> str:
@@ -1501,7 +1506,23 @@ def _option_text(scanner: str, key: str, value: object) -> str:
         classes = value.get("classes")
         n = len(classes) if isinstance(classes, dict) else 0
         return f"{n} data classes (listed below)"
+    if (scanner, key) == (REVIEWER_SCANNER, REVIEWER_OPTION) and isinstance(value, dict):
+        groups = value.get("phrases")
+        n = len(groups) if isinstance(groups, dict) else 0
+        return f"{plural(n, 'phrase group')} (listed below)"
     return str(value)
+
+
+def _print_reviewer_patterns(patterns: dict) -> None:
+    """The phrases the reviewer_text rule looks for (UNVAR-256), with their word lists."""
+    table = Table("group", "matches", title=f"{REVIEWER_SCANNER} {REVIEWER_OPTION}")
+    for section, mark in (("phrases", ""), ("words", "@")):
+        groups = patterns.get(section)
+        for name, items in (groups.items() if isinstance(groups, dict) else []):
+            sep = ", " if mark else "\n"
+            shown = sep.join(str(i) for i in items) if isinstance(items, list) else str(items)
+            table.add_row(escape(f"{mark}{name}"), escape(shown) or "off")
+    console.print(table)
 
 
 def _print_sensitive_patterns(patterns: dict) -> None:

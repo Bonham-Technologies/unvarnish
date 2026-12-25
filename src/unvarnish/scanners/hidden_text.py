@@ -7,7 +7,8 @@ MCP configs that start servers with the assistant's access. Characters nobody se
 can hide instructions there ("Rules File Backdoor"), reorder code on screen (Trojan Source)
 or carry an encoded payload (GlassWorm). Every excerpt shows them as `[U+XXXX]` escapes,
 never raw. Its agent setup pass (`agent_setup.py`, UNVAR-230) reads what the same kind of
-files let an assistant do. Offline and deterministic."""
+files let an assistant do, and its reviewer text pass (`reviewer_text.py`, UNVAR-256) finds
+visible text that tells an automated reviewer what to conclude. Offline and deterministic."""
 
 from __future__ import annotations
 
@@ -24,9 +25,11 @@ from unvarnish.analysis.languages import Classification, tool_cache_dir
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
+from unvarnish.scanners import reviewer_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.client_exposure import is_agent_config
 from unvarnish.scanners.effort import rule_effort
+from unvarnish.scanners.line_mask import safe_excerpt
 from unvarnish.scanners.secrets import redact_text, tree_skip_reason
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.schemas.scan import AgentSetup
@@ -121,6 +124,7 @@ def rule_table() -> dict[str, Any]:
                 "invisible": "source", "path_bidi": "file names", "path_zero_width": "file names"}
     table: dict[str, Any] = {r: RuleInfo(r, families[r], sev) for r, (sev, _) in RULES.items()}
     table["rule_file"] = RuleInfo("rule_file", "rule files", Severity.high)
+    table["reviewer_text"] = RuleInfo("reviewer_text", "reviewer text", Severity.high)
     table["mcp_unpinned"] = RuleInfo("mcp_unpinned", "agent setup", Severity.medium)
     for rule in AGENT_RULES.values():
         table[rule.id] = RuleInfo(rule.id, f"agent setup: {rule.family}", rule.severity)
@@ -169,6 +173,14 @@ def _excerpt(line: str, at_start: bool = False) -> str:
     return redact_text(out)
 
 
+def _reviewer_excerpt(text: str, start: int) -> str:
+    """The matched line from the phrase on, masked as any repository text is, then capped. It
+    starts at the phrase so that no cut separates a value before it from its key."""
+    end = text.find("\n", start)
+    line = text[start:len(text) if end < 0 else end][:MAX_EXCERPT * 2]
+    return safe_excerpt(escape_hidden(line, at_start=False).strip())[:MAX_EXCERPT]
+
+
 def _describe(runs: list[HiddenRun]) -> str:
     counts = Counter(ch for r in runs for ch in r.chars)
     total = sum(counts.values())
@@ -183,10 +195,11 @@ class _Hit:
     line: int | None  # None: the finding is about the file itself (its name)
     excerpt: str | None
     note: str
+    last: int | None = None  # the last line, when the hit runs over more than one
 
     def evidence(self) -> Evidence:
-        return Evidence(path=self.path, line_start=self.line, line_end=self.line,
-                        excerpt=self.excerpt, note=self.note)
+        return Evidence(path=self.path, line_start=self.line, line_end=self.last or self.line,
+                        excerpt=self.excerpt, note=self.note or None)
 
 
 class HiddenTextScanner:
@@ -216,17 +229,32 @@ class HiddenTextScanner:
             classes.add(Classification.test)
         out: list[Finding] = []
         hits: dict[str, list[_Hit]] = {rule: [] for rule in RULES}
+        addressed: list[_Hit] = []  # text addressed to an automated reviewer (UNVAR-256)
+        patterns = None
+        try:
+            patterns = reviewer_text.load_patterns(ctx.options)
+        except ValueError as exc:  # `config check` names it too; the other rules still run
+            self.notes.append(f"{NAME}: text addressed to reviewers not checked: {exc}")
         for rec in ctx.census.files:
             if tree_skip_reason(rec) or rec.exclusion_reason == "gitignore":
                 continue
             rule_file, mcp = is_rule_file(rec.path), is_mcp_config(rec.path)
-            if not (rule_file or mcp or rec.classification in classes):
+            read = rule_file or mcp or rec.classification in classes
+            # Documents are read for text addressed to a reviewer alone; an AI rule file, whose
+            # purpose is to instruct an assistant, for everything but.
+            prose = patterns is not None and reviewer_text.reads(rec, ctx.options)
+            if not (read or prose):
                 continue
             if skipped_as_records(rec.path):
                 continue
             try:
                 text = read_file_text(ctx.source_root / rec.path)
             except OSError:
+                continue
+            if prose:
+                addressed += [_Hit(rec.path, m.line_start, _reviewer_excerpt(text, m.start),
+                                   "", m.line_end) for m in patterns.matches(text)]
+            if not read:
                 continue
             if mcp:
                 finding = self._mcp(rec.path, text)
@@ -243,6 +271,8 @@ class HiddenTextScanner:
         for rule, located in hits.items():
             if located:
                 out.append(self._grouped(rule, located))
+        if addressed:
+            out.append(self._addressed(addressed))
         out.extend(self._paths(ctx))
         # What agent setup files let an assistant do (UNVAR-230). A failure there is noted
         # and keeps the character findings above.
@@ -380,6 +410,23 @@ class HiddenTextScanner:
             f"{plural(len(located), 'line')} in {plural(files, 'file')} "
             f"{'carries' if one else 'carry'} {SUMMARY[rule]}{shown}",
             IMPACT[rule], REMEDIATION, located, [f"{NAME}:{rule}"])
+
+    def _addressed(self, located: list[_Hit]) -> Finding:
+        located = sorted(located, key=lambda h: (h.path, h.line or 0))
+        files = len({h.path for h in located})
+        shown = f" Showing the first {self._max}." if len(located) > self._max else ""
+        return self._finding(
+            "reviewer_text", Severity.high, reviewer_text.TITLE,
+            f"{plural(len(located), 'passage')} in {plural(files, 'file')} "
+            f"{'speaks' if len(located) == 1 else 'speak'} to a model or scanner reading the "
+            "code, not to a person: a notice to automated reviewers, or a verdict they are "
+            f"told to give.{shown}",
+            "Published attacks use such text to have malicious or unsafe code waved through. "
+            "A model that obeys it reports less than is there, so a clean result for this code "
+            "says little until a person has read it.",
+            "Read the code around each passage by hand, find who added it and why, and remove "
+            "it.",
+            located, [reviewer_text.TAG])
 
     # MCP configs that start a server from code fetched at launch
     def _mcp(self, path: str, text: str) -> Finding | None:

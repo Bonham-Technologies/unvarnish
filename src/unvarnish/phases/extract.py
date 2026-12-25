@@ -17,6 +17,7 @@ from unvarnish.model.budget import BudgetExceeded, BudgetTracker, record_cost
 from unvarnish.model.prompts.extract import (
     AI_NOTE,
     PROMPT_VERSION,
+    REVIEWER_NOTE,
     ROUTE_NOTE,
     build_extract_request,
     build_system_prompt,
@@ -27,6 +28,12 @@ from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.phases.modelrun import has_failures, merge_failures
 from unvarnish.scanners.ai_usage import ai_hints
 from unvarnish.scanners.client_exposure import route_hints
+from unvarnish.scanners.reviewer_text import (
+    SCANNER,
+    patterns_in_play,
+    unit_marker,
+    unit_place,
+)
 from unvarnish.scanners.secret_mask import (
     SECRET_NOTE,
     SECRETS_MASKED,
@@ -113,6 +120,15 @@ def unit_inputs_hash(unit: Unit, source: bytes, backend_name: str, model: str,
 
 
 def unit_notes(unit: Unit, hints: dict[str, list[int]],
+               ai: dict[str, list[int]] | None = None, *, addressed: bool = False,
+               masked: bool = False) -> list[str]:
+    """Every scanner note in the unit's prompt: its lines' notes, then that values in it are
+    masked, then that it holds text addressed to automated reviewers (UNVAR-256)."""
+    return [*line_notes(unit, hints, ai), *([SECRET_NOTE] if masked else []),
+            *([REVIEWER_NOTE] if addressed else [])]
+
+
+def line_notes(unit: Unit, hints: dict[str, list[int]],
                ai: dict[str, list[int]] | None = None) -> list[str]:
     """Scanner notes for the lines of this unit: route handlers with no auth nearby, then
     model calls and tool definitions (UNVAR-91). A notebook unit gets none: those scanners
@@ -152,11 +168,14 @@ class ExtractPhase:
         ai = ai_hints(ctx.paths.ai_usage)
         # Lines gitleaks reported are masked whole (UNVAR-109): they join by content too.
         flagged = gitleaks_lines(ctx.paths.scanner_findings)
+        phrases = patterns_in_play(ctx.paths.scanner_findings,
+                                   ctx.config.scanners.get(SCANNER, {}))
         return hash_inputs([hash_files([ctx.paths.units_index]), model_part, PROMPT_VERSION,
                             MODEL_TEXT_REDACTION, SECRETS_MASKED,
                             *([json.dumps(hints, sort_keys=True)] if hints else []),
                             *([json.dumps(ai, sort_keys=True)] if ai else []),
-                            *([json.dumps(flagged, sort_keys=True)] if flagged else [])])
+                            *([json.dumps(flagged, sort_keys=True)] if flagged else []),
+                            *([phrases] if phrases else [])])
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
         return [ctx.paths.extract_state]
@@ -180,6 +199,7 @@ class ExtractPhase:
         # What the secrets scanner found is masked in every unit before the model sees it
         # (UNVAR-109); the raw bytes still key the unit's hash.
         secrets = load_tool_secrets(ctx.source_root, census, ctx.paths.scanner_findings)
+        is_addressed = unit_marker(census, ctx.config.scanners.get(SCANNER, {}))
         system = build_system_prompt()
         budget = ctx.budget or BudgetTracker(ctx.config.budget.max_tokens)
         ctx.paths.unit_dir.mkdir(parents=True, exist_ok=True)
@@ -223,8 +243,10 @@ class ExtractPhase:
                     unit = by_id[uid]
                     chunk = source_bytes[unit.byte_start:unit.byte_end]
                     shown = shown_bytes[unit.byte_start:unit.byte_end]
-                    notes = unit_notes(unit, hints, ai) + ([SECRET_NOTE] if shown != chunk
-                                                           else [])
+                    addressed = is_addressed(unit.path, chunk)
+                    place = unit_place(unit) if addressed else None
+                    notes = unit_notes(unit, hints, ai, addressed=addressed,
+                                       masked=shown != chunk)
                     h = unit_inputs_hash(unit, chunk, backend.name, backend.model, effort, notes,
                                          url_credentials=credentials,
                                          masked=shown if file_masked else None)
@@ -261,14 +283,16 @@ class ExtractPhase:
                     except ModelRefusal as exc:
                         module_failures.append(FailureRecord(
                             phase=self.name, unit_id=uid, path=unit.path,
-                            error=f"refused ({exc.category})", attempts=1, usage=exc.usage))
+                            error=f"refused ({exc.category})", attempts=1, usage=exc.usage,
+                            reviewer_text=place))
                         budget.add(exc.usage)  # a failed call still spent its tokens
                         module_usage = module_usage + exc.usage
                         continue
                     except StructuredOutputError as exc:
                         module_failures.append(FailureRecord(
                             phase=self.name, unit_id=uid, path=unit.path,
-                            error=exc.last_error[:500], attempts=exc.attempts, usage=exc.usage))
+                            error=exc.last_error[:500], attempts=exc.attempts, usage=exc.usage,
+                            reviewer_text=place))
                         budget.add(exc.usage)
                         module_usage = module_usage + exc.usage
                         continue
@@ -278,7 +302,7 @@ class ExtractPhase:
                     except BackendError as exc:
                         module_failures.append(FailureRecord(
                             phase=self.name, unit_id=uid, path=unit.path, error=str(exc)[:500],
-                            attempts=1))
+                            attempts=1, reviewer_text=place))
                         continue
                     res.parsed = redact_model_text(res.parsed)  # stored extraction: no secrets
                     for c in res.parsed.candidate_findings:  # stored extraction: no raw secrets

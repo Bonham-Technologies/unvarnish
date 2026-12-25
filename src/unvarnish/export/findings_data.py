@@ -22,6 +22,7 @@ from unvarnish.config import TriageConfig
 from unvarnish.engagement import ToolPaths
 from unvarnish.render.inputs import _optional
 from unvarnish.render.markdown import one_line
+from unvarnish.scanners.reviewer_text import name_unread, read_failures
 from unvarnish.scanners.secrets import redact_model_text
 from unvarnish.schemas.finding import (
     Category,
@@ -66,7 +67,8 @@ def load_findings(paths: ToolPaths, triage: TriageConfig | None = None,
     matches findings.json. `extra`: the business context's findings (UNVAR-135)."""
     scan = read_artifact(paths.scanner_findings, ScannerFindings).data
     model = _optional(paths.model_findings, ModelFindings)
-    t = triage_findings(scan.tool, scan.findings, model.findings if model else [], triage,
+    found = name_unread(scan.findings, read_failures(paths.failures))
+    t = triage_findings(scan.tool, found, model.findings if model else [], triage,
                         extra)
     return [redact_model_text(f) for f in (*t.findings, *t.dismissed)]
 

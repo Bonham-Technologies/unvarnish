@@ -10,6 +10,7 @@ from unvarnish.analysis.context import context_findings
 from unvarnish.artifacts import read_artifact
 from unvarnish.config import TriageConfig, active_triage
 from unvarnish.phases.base import ToolContext
+from unvarnish.scanners.reviewer_text import name_unread
 from unvarnish.scanners.secrets import redact_model_text
 from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.analysis import ExtractState, Failures, UnitsIndex
@@ -75,19 +76,21 @@ def _model_findings(path: Path) -> ModelFindings | None:
 
 def load_render_inputs(ctx: ToolContext) -> RenderInputs:
     p = ctx.paths
+    failures = _optional(p.failures, Failures)
+    scan = read_artifact(p.scanner_findings, ScannerFindings).data
     return RenderInputs(
         census=read_artifact(p.census, Census).data,
         metrics=read_artifact(p.metrics, Metrics).data,
         git=read_artifact(p.git, GitStats).data,
         deps=read_artifact(p.dependencies, Dependencies).data,
-        scan=read_artifact(p.scanner_findings, ScannerFindings).data,
+        scan=scan.model_copy(update={"findings": name_unread(scan.findings, failures)}),
         units=_optional(p.units_index, UnitsIndex),
         extract_state=_optional(p.extract_state, ExtractState),
         modules=_optional(p.modules_index, ModulesIndex),
         tool_model=_optional(p.tool_model, ToolModel),
         requirements=_optional(p.capabilities, RequirementsInventory),
         model_findings=_model_findings(p.model_findings),
-        failures=_optional(p.failures, Failures),
+        failures=failures,
         ai_usage=_optional(p.ai_usage, AIUsage),
         sensitive_data=_optional(p.sensitive_data, SensitiveData),
         runtime=_optional(p.runtime, RuntimeInventory),

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from unvarnish.artifacts import hash_files, read_artifact, write_artifact
 from unvarnish.ask.bm25 import BM25, tokenize
 from unvarnish.engagement import Engagement
+from unvarnish.scanners.reviewer_text import name_unread, read_failures
 from unvarnish.schemas.analysis import Unit, UnitResult
 from unvarnish.schemas.finding import Finding, Verification, node_label
 from unvarnish.schemas.rollup import Module
@@ -125,7 +126,8 @@ def _tool_docs(eng: Engagement, tool: str) -> list[IndexDoc]:
             log.warning("index: unreadable capabilities.json for %s", tool)
     if p.scanner_findings.exists():
         try:
-            for f in read_artifact(p.scanner_findings, ScannerFindings).data.findings:
+            for f in name_unread(read_artifact(p.scanner_findings, ScannerFindings)
+                                 .data.findings, read_failures(p.failures)):
                 docs.append(_finding_doc(tool, f))
         except Exception:
             log.warning("index: unreadable scanner-findings.json for %s", tool)
@@ -144,7 +146,8 @@ def index_inputs(eng: Engagement) -> list[Path]:
     for tool in eng.tool_names():
         p = eng.tool_paths(tool)
         out += [p.extract_state, p.modules_index, p.tool_model, p.capabilities,
-                p.model_findings, p.scanner_findings]
+                p.model_findings, p.scanner_findings,
+                p.failures]  # what name_unread adds to a finding
     return out
 
 

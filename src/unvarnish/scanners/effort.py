@@ -133,6 +133,7 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "invisible": (S, "remove the characters"),
         "path_bidi": (S, "rename the files and add a CI check"),
         "path_zero_width": (S, "rename the files"),
+        "reviewer_text": (S, "remove the text and review the code it covers by hand"),
         "mcp_unpinned": (S, "pin each server to an exact version"),
         # Agent setup files (UNVAR-230).
         "permissions_allow": (S, "narrow each allow rule to the exact commands needed"),
