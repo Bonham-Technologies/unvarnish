@@ -214,8 +214,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
     before it, which reads as ordinary text (`net use \\files.corp.internal\x hunter2`);
   - a short or word-like value of a program on the list that has no flag and stands past other
     words (`docker exec db rabbitmqctl add_user u hunter2`): there only a value that looks
-    generated is known from prose, and a `NAME=value` whose value ends in a comma reads as
-    a call's argument;
+    generated is known from prose;
+  - a short or word-like value of a `NAME=value` with no program after it
+    (`export DB_PASS=hunter2`), and any value of a name in small letters (`db_pass=...`) or
+    written as a key (`DB_PASS: ...`), unless the name says it is a secret (`password`, `token`);
   - what follows an unescaped quote of the same kind inside a quoted command, when a comma, a
     semicolon, a `+` or a closing bracket stands right after it (`'tool --token ',x...'`, which
     most languages would not read either);
@@ -229,8 +231,11 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   bearer token and secret-named values are masked in it.
   The other way, a line that only looks like a command loses text: an operator written against
   its operand (`a -b`), a CSS custom property, an `echo` with a message (PHP's
-  `echo $_GET['name'];` included), a comment that starts with a listed program's name
-  (`# http client ...`). The file, line and the value reported stay. Evidence in an agent's
+  `echo $_GET['name'];` included), a shell `case` arm (`*) echo ...` can show as `…` alone),
+  what follows a listed program's name anywhere on the line when a later word is not plain, for
+  which an apostrophe or a bracket is enough (`# the http client's retries ...`), and a
+  `NAME=value` in capitals whose value is not plain, in any language (`PORT=${PORT:-8080}`,
+  SQL's `ID=5 AND NAME='x'`). The file, line and the value reported stay. Evidence in an agent's
   settings, hooks, MCP or Codex config has no excerpt from any scanner but the agent setup pass, so a secret found there is cited by its
   line and note alone; a URL hardcoded in one is still named in the finding, as in any file.
 - [UNVAR-198] In free text

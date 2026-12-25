@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import time
 
 import pytest
 
@@ -254,6 +255,49 @@ def test_a_program_that_takes_credentials_is_masked_without_a_flag(line):
     assert GENERATED not in shown and VALUE not in shown
 
 
+@pytest.mark.parametrize("quote", ["'", '"'])
+@pytest.mark.parametrize("line", [
+    "DB_PASS={v} ./migrate.sh db.corp.internal",
+    "cd /srv/app && DB_PASS={v} ./migrate.sh db.corp.internal",
+    "sudo REDIS_AUTH={v} ./flush.sh cache.corp.internal",
+    "RUN DB_PASS={v} ./migrate.sh db.corp.internal",
+    "- run: APP_KEY={v} ./deploy.sh https://db.corp.internal",
+    "\t@DB_PASS={v} ./migrate.sh db.corp.internal",
+    "# TODO(ana): stop passing DB_PASS={v} ./migrate.sh db.corp.internal",
+    "DB_HOST=db.corp.internal DB_PASS={v} node server.js",
+    "export DB_PASS={v}",
+    "ENV DB_HOST=db.corp.internal DB_PASS={v}",
+    "- DB_PASS={v}",
+    "make deploy DB_PASS={v}",
+    "heroku config:set DB_PASS={v} -a shop",
+    "$env:DB_PASS={v}; ./run.ps1",
+])
+def test_a_quoted_value_after_a_name_is_masked(line, quote):
+    for value in (GENERATED, f"two words {GENERATED}", f"{GENERATED}'\\''x" if quote == "'" else
+                  f'{GENERATED}\\"x'):
+        shown = safe_excerpt(line.replace("{v}", f"{quote}{value}{quote}"))
+        assert GENERATED not in shown and "…" in shown
+
+
+@pytest.mark.parametrize("line", [
+    "Environment=DB_PASS={v}",
+    'Environment="DB_HOST=db.corp.internal" "DB_PASS={v}"',
+    "environment: [DB_PASS={v}, DB_HOST=db.corp.internal]",
+    "<exec>DB_PASS={v} ./run.sh</exec>",
+    "DB_PASS=$'{v}' ./run.sh",
+])
+def test_a_setting_is_masked_whatever_stands_before_its_name(line):
+    shown = safe_excerpt(line.replace("{v}", GENERATED))
+    assert GENERATED not in shown and "DB_PASS=" in shown
+
+
+@pytest.mark.parametrize("unit", [";A=", "(A=", "A=\"", " A='", "&A=x"])
+def test_many_settings_on_a_line_are_read_in_linear_time(unit):
+    start = time.perf_counter()
+    safe_excerpt(unit * (20_000 // len(unit)))
+    assert time.perf_counter() - start < 2
+
+
 @pytest.mark.parametrize("command", [
     f"command: 'mysql -u root -p'':{GENERATED}'' -h {HOST}'",
     f"$c = \"mysql -u root -p\"\"){GENERATED}\"\" -h {HOST}\"",
@@ -274,6 +318,9 @@ def test_a_doubled_quote_does_not_end_a_string(command):
     '- "DATABASE_HOST=db.corp.internal"',
     "npm config set registry https://db.corp.internal/npm",
     "The passwd file and the vault are read by the backup job",
+    'export GREETING="hello there from the shop"',
+    "ENV LOG_LEVEL='info'",
+    'const API = "https://db.corp.internal/v1", MODE="production";',
 ])
 def test_prose_and_code_that_name_a_program_are_shown_whole(line):
     assert safe_excerpt(line) == line

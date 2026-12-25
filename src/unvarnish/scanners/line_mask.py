@@ -62,13 +62,24 @@ PROGRAM_WORD_RE = re.compile(
     rf"|{_NAMED})))")
 # A `NAME=value` by itself: an argument (`execa("env", ["DB_PASS=<value>"])`), a Compose item.
 SETTING_RE = re.compile(r"([A-Z_][A-Z0-9_]*=)(.+)", re.DOTALL)
-SETTING_WORD_RE = re.compile(r"(?:^|(?<=[\s;&|()]))[A-Z_][A-Z0-9_]*=[^\s\"'`]\S*")
+# The same as a word of a line, whatever stands before the name (`$env:DB_PASS=`, `[DB_PASS=`,
+# `Environment=DB_PASS=`). A quoted value runs to its closing quote.
+SETTING_WORD_RE = re.compile(
+    r"(?<![\w%-])[A-Z_][A-Z0-9_]*+=(?:\$?(?:\"(?:\\.|[^\"\\])*+\"?|'(?:'\\''|[^'])*+'?"
+    r"|`(?:\\.|[^`\\])*+`?)|[^\s\"'`])\S*+")
+# What stands before a quote that opens the value of `NAME="value"`: a shell ends that value at
+# the next such quote, whatever follows it.
+ASSIGN_QUOTE_RE = re.compile(r"(?<![\w%-])[A-Z_][A-Z0-9_]*+=\$?\Z")
+NAME_CHARS = 80  # how far back a name is looked for
 WORD_SPLIT_RE = re.compile(r"[\s=]+")
 WORD_EDGES = "\"'`()[]{}<>,;:.\\"  # not `!`, `?` or `#`: they end a password as often
 # `NAME=value program`, `NAME=value OTHER=value`: an environment, whatever the names. Past the
 # start of the text, a value that ends in a comma is an argument of a call (`f(A=1, B=2)`).
-ASSIGNED_RE = re.compile(r"(?:^\s*[A-Z_][A-Z0-9_]*=\S*|(?<=[\s;&|()])[A-Z_][A-Z0-9_]*=\S*(?<!,))"
-                         r"\s+[^\s#]")
+# A value stops where another assignment starts, so a line of them is read once.
+_VALUE = r"(?:(?![;&|()][A-Z_][A-Z0-9_]*=)\S)*+"
+ASSIGNED_RE = re.compile(
+    rf"(?:^\s*[A-Z_][A-Z0-9_]*+={_VALUE}|(?<=[\s;&|()])[A-Z_][A-Z0-9_]*+={_VALUE}(?<!,))"
+    r"\s+[^\s#]")
 # What stands before the command on its line and is shown as it is.
 PREFIX_RE = re.compile(
     r"[\ufeff\u200b]?\s*(?:(?:\#+|//+|/?\*+|--|<!--|;+|[$>%]|-)\s+)*"  # comments, list items
@@ -125,7 +136,8 @@ class _Quoted:
 def _strings(line: str) -> list[_Quoted]:
     """The line's quoted strings. A quote closes only where a value can end, and never as half of
     a doubled one (`''` in YAML and SQL, `'\\''` in a shell): any other goes on, to the end of the
-    line if need be, so a string is read too long rather than too short."""
+    line if need be, so a string is read too long rather than too short. The value of a
+    `NAME="value"` ends before a space too: a program follows it."""
     out: list[_Quoted] = []
     i, n = 0, len(line)
     while i < n:
@@ -134,8 +146,11 @@ def _strings(line: str) -> list[_Quoted]:
                                                        line[max(0, i - 3):i])):
             i += 2 if line[i] == "\\" else 1
             continue
+        assigned = (i and line[i - 1] in "=$"
+                    and ASSIGN_QUOTE_RE.search(line[max(0, i - NAME_CHARS):i]) is not None)
         j = i + 1
-        while j < n and not (line[j] == line[i] and CLOSED_RE.match(line, j + 1)):
+        while j < n and not (line[j] == line[i] and (
+                CLOSED_RE.match(line, j + 1) or assigned and line[j + 1].isspace())):
             if line.startswith("'\\''", j) and line[i] == "'":
                 j += 4
             else:
@@ -154,7 +169,7 @@ def reads_as_command(text: str) -> bool:
 def _hide_setting(text: str) -> str:
     """`NAME=value` with a value that could be a generated one hidden, else `text`."""
     m = SETTING_RE.fullmatch(text)
-    if m is None or plain(m.group(2).strip(WORD_EDGES)):
+    if m is None or all(plain(w.strip(WORD_EDGES)) for w in m.group(2).split()):
         return text
     return m.group(1) + MASK
 
@@ -200,9 +215,13 @@ def _mask_whole(line: str) -> str:
 
 
 def mask_line_commands(line: str) -> str:
-    """`line` with every command on it as `mask_command` shows it."""
+    """`line` with every command on it as `mask_command` shows it, and every setting."""
     if len(line) > MAX_LINE:
         line = line[:MAX_LINE] + MASK
+    return SETTING_WORD_RE.sub(lambda m: _hide_setting(m.group(0)), _mask_commands(line))
+
+
+def _mask_commands(line: str) -> str:
     strings = _strings(line)
     outside: list[str] = []
     at = 0
@@ -245,8 +264,7 @@ def mask_line_commands(line: str) -> str:
                     out += [line[at:s.start], s.quote, shown, s.quote if s.closed else ""]
                     at = s.end
         i = j
-    shown = SETTING_WORD_RE.sub(lambda m: _hide_setting(m.group(0)), "".join([*out, line[at:]]))
-    return _mask_programs(shown)
+    return _mask_programs("".join([*out, line[at:]]))
 
 
 def _is_flag(word: str) -> bool:

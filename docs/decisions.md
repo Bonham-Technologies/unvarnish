@@ -5125,10 +5125,15 @@ the SARIF export, while "Running it" masked the same command.
   (`timeout 60`, `backup() {`, `prod)`, `sh """`) have no end, and `http`, `zip` and `vault` are
   also words of prose. Cost if wrong: a word-like password in such a place is shown, as
   `docs/known-issues.md` says.
+- **A `NAME=value` in capitals is a setting wherever it stands, and loses a value that could be
+  a generated one.** `DB_PASS`, `REDIS_AUTH` and `APP_KEY` are no secret names to the redactor,
+  and a longer list of names would always miss one. Cost if wrong: a harmless setting's value
+  is missing from an excerpt.
 - **A quoted string is read too long rather than too short.** A quote closes only where a value
   can end, so a line with unbalanced quotes loses more text, and a doubled quote (YAML, SQL,
-  PowerShell) or a shell's `'\''` closes nothing. A command that starts with a flag (a continued
-  line) shows its flag names alone.
+  PowerShell) or a shell's `'\''` closes nothing. The value of `NAME="value"` alone ends before
+  a space, as in a shell, so that the program after it is seen. A command that starts with a flag
+  (a continued line) shows its flag names alone.
   Cost if wrong: a few harmless lines are hard to recognise from the excerpt; the reported
   value and `file:line` are still there.
 - **No scanner quotes a line of an agent's settings, hooks, MCP or Codex config**, except the
