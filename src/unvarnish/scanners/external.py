@@ -36,7 +36,7 @@ from unvarnish.analysis.notebooks import is_notebook
 from unvarnish.analysis.workbooks import is_workbook, read_file_text
 from unvarnish.analysis.workflows import is_workflow_name
 from unvarnish.render.markdown import code_span, plain_text
-from unvarnish.scanners.hygiene import mask_bearer_tokens
+from unvarnish.scanners.line_mask import mask_bearer_tokens, safe_excerpt
 from unvarnish.scanners.secrets import MAX_SCAN_BYTES, mask_named_values, redact_text
 from unvarnish.schemas.finding import (
     SEVERITY_ORDER,
@@ -991,7 +991,7 @@ class _Excerpts:
         lines = self.cache[path]
         if lines is None or line > len(lines):
             return None
-        return redact_text(lines[line - 1].strip())[:EXCERPT_CHARS] or None
+        return safe_excerpt(lines[line - 1].strip())[:EXCERPT_CHARS] or None
 
 
 def _effort(ctx: ScanContext, rule: str, band: Effort, why: str) -> dict[str, Any]:

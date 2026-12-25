@@ -292,7 +292,14 @@ def test_architecture_lists_setup_files_and_skills_without_a_verdict(engagement)
     assert "`.claude/skills/release-notes/SKILL.md`" in skill
     assert "`Bash(git log:*)`" in skill and "`scripts/draft.py`" in skill
     assert not re.search(r"(?i)\b(safe|unsafe|malicious|benign)\b", section)
-    assert not _leaks(section), section  # hardcoded_infra lists URLs its own way
+    assert not _leaks(section), section
+    # Nor does any other document or inventory, whichever scanner read the line (UNVAR-264),
+    # past a URL hardcoded_infra reports, which its finding names as anywhere else.
+    reported = f"postgres://***@h/{MCP_MARK}"
+    for folder in (ctx.paths.findings_doc.parent, ctx.paths.scanner_findings.parent):
+        for path in (p for p in folder.rglob("*") if p.is_file()):
+            text = path.read_text(encoding="utf-8").replace(reported, "")
+            assert not _leaks(text), (path.name, _leaks(text))
 
 
 # --- criterion 4: scanners list --------------------------------------------------------------
@@ -356,7 +363,7 @@ def test_runs_inside_hidden_text_and_scans_rerun():
     assert "agent_setup" not in DEFAULT_SCANNER_OPTIONS
     assert {"max_evidence", "include_tests"} <= set(DEFAULT_SCANNER_OPTIONS[NAME])
     assert set(RULES) <= set(HiddenTextScanner().rules)
-    assert SCANNER_TEXT_VERSION == "2026-12-24.2"
+    assert SCANNER_TEXT_VERSION == "2026-12-25.1"
 
 
 def test_tests_are_skipped_unless_asked(tmp_path: Path):

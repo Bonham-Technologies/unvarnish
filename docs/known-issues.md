@@ -202,9 +202,43 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   runs does not fire for it. A test attribute is matched by its path alone, so
   `#[cfg_attr(..., ignore)]` does not mark a test skipped, and a custom runner attribute whose
   last segment is not `test`, `rstest`, `test_case` or `wasm_bindgen_test` is not a test.
-- [UNVAR-198] TODO and swallowed-error excerpts (`hygiene`) are redacted by Unvarnish's own
-  secret rules, as `sast` excerpts are: an unquoted value outside a config file (`# TODO
-  API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In free text
+- [UNVAR-264] A `hardcoded_infra`, `sast`, `hygiene` or imported SARIF (`external`) excerpt
+  hides what the secret rules recognise, a bearer token, the value after a secret-named key or
+  flag, and what a command on the line carries. All four show the same shapes still:
+  - what a masked command shows in "Running it" (UNVAR-253, above): a short or word-like value
+    with nothing to mark it (`./db.sh -phunter2`, `./deploy.sh hunter2`);
+  - arguments with no flag whose program is on another line or named by code
+    (`sh.npm("config", "set", "_authToken", "x...")`, `<arg line="..."/>`);
+  - a value alone on a continued line or as a list item on its own line, when the flag that names it is on the line before;
+  - a command with no flag, no program on the credential list and no `NAME=value` in capitals
+    before it, which reads as ordinary text (`net use \\files.corp.internal\x hunter2`);
+  - a short or word-like value of a program on the list that has no flag and stands past other
+    words (`docker exec db rabbitmqctl add_user u hunter2`): there only a value that looks
+    generated is known from prose;
+  - a short or word-like value of a `NAME=value` with no program after it
+    (`export DB_PASS=hunter2`), and any value of a name in small letters (`db_pass=...`) or
+    written as a key (`DB_PASS: ...`), unless the name says it is a secret (`password`, `token`);
+  - what follows an unescaped quote of the same kind inside a quoted command, when a comma, a
+    semicolon, a `+` or a closing bracket stands right after it (`'tool --token ',x...'`, which
+    most languages would not read either);
+  - a value in code that nothing names (`connect("db.corp.internal", "app", "hunter2")`), or
+    one joined to its flag by an expression (`"-a" + "hunter2"`);
+  - an unquoted word of a YAML list whose flag is quoted (`["redis-cli", "-a", hunter2]`);
+  - what a flag that names no credential takes, when the program stands against other text
+    (`login->redis-cli -a hunter2`);
+  - a credential only gitleaks recognises.
+  An imported or Opengrep result's message is not read as a command: only the secret rules, a
+  bearer token and secret-named values are masked in it.
+  The other way, a line that only looks like a command loses text: an operator written against
+  its operand (`a -b`), a CSS custom property, an `echo` with a message (PHP's
+  `echo $_GET['name'];` included), a shell `case` arm (`*) echo ...` can show as `…` alone),
+  what follows a listed program's name anywhere on the line when a later word is not plain, for
+  which an apostrophe or a bracket is enough (`# the http client's retries ...`), and a
+  `NAME=value` in capitals whose value is not plain, in any language (`PORT=${PORT:-8080}`,
+  SQL's `ID=5 AND NAME='x'`). The file, line and the value reported stay. Evidence in an agent's
+  settings, hooks, MCP or Codex config has no excerpt from any scanner but the agent setup pass, so a secret found there is cited by its
+  line and note alone; a URL hardcoded in one is still named in the finding, as in any file.
+- [UNVAR-198] In free text
   (model output, a quoted line), a private key is masked from its header through the text
   before its `-----END` line only when the built-in rule reports the header: one whose first
   body line reads as a placeholder (`MIIE...`, fewer than 40 base64 characters) is not
@@ -684,8 +718,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   rule, so the row headers in an HTML export's summary tables take its header styling (wash
   background, bold) until the rule is copied from the bundled `report.css`. PDF and Word are
   unaffected.
-- [UNVAR-89] `sast` excerpts are redacted by Unvarnish's own secret rules only: a credential
-  only gitleaks recognises can appear in an Opengrep excerpt.
+- [UNVAR-89] A credential only gitleaks recognises can appear in an Opengrep excerpt
+  (UNVAR-264, above, says what else can).
   `--x-ignore-semgrepignore-files` is marked internal upstream and may disappear, which
   turns the scan into a "not checked" note rather than wrong results. Two rules of a
   consultant's whose ids end in the same word get the same title (the full rule id is in the
@@ -922,7 +956,7 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   redacted only by the secret rules before they are cut to their character sets, so a rule id
   `password:hunter2` shows whole and `password=hunter2` shows as `password_hunter2`. The
   source line beside an imported result is read from the tool's own copy and redacted as
-  `sast` excerpts are (UNVAR-198, above).
+  `sast` excerpts are (UNVAR-264, above).
 - [UNVAR-178] The scan's inputs hash reads at most 256 MiB of SARIF per tool; past that, a
   file counts by its name, size and modification time, so an edit that keeps both is missed
   until `run --phase scan --force`. The config mirror itself always compares the bytes.

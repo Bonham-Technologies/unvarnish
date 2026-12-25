@@ -5106,6 +5106,45 @@ buried.
   before this shows the two findings as new, as with every rule added before. *Cost if wrong:*
   one scan rerun per tool, and two low findings to explain in that delta.
 
+
+## Excerpts mask the commands on a line (UNVAR-264)
+
+`hardcoded_infra` cites the line that names a host, and that line is often a command with its
+credential beside the host. The secret rules and `scrub_text` know a credential by its look, so
+`docker login -u ci -p <value> <host>` was printed whole in findings.md, the scan artifact and
+the SARIF export, while "Running it" masked the same command.
+
+- **One helper, `scanners/line_mask.py`, for the four scanners that quote source lines this
+  way** (`hardcoded_infra`, `sast`, `hygiene`, `external`): `safe_excerpt` finds what of a line
+  is a command, shows it as `mask_command` does, then applies the secret rules, bearer tokens
+  and `mask_named_values`. Masking the whole line with `mask_command` was the other way, and
+  would have hidden most ordinary code. Cost if wrong: a command the line reader does not
+  recognise is shown as before.
+- **A program on the credential list is looked for anywhere on the line, and past other words
+  it counts only with a value that looks generated after it.** The places a command can start
+  (`timeout 60`, `backup() {`, `prod)`, `sh """`) have no end, and `http`, `zip` and `vault` are
+  also words of prose. Cost if wrong: a word-like password in such a place is shown, as
+  `docs/known-issues.md` says.
+- **A `NAME=value` in capitals is a setting wherever it stands, and loses a value that could be
+  a generated one.** `DB_PASS`, `REDIS_AUTH` and `APP_KEY` are no secret names to the redactor,
+  and a longer list of names would always miss one. Cost if wrong: a harmless setting's value
+  is missing from an excerpt.
+- **A quoted string is read too long rather than too short.** A quote closes only where a value
+  can end, so a line with unbalanced quotes loses more text, and a doubled quote (YAML, SQL,
+  PowerShell) or a shell's `'\''` closes nothing. The value of `NAME="value"` alone ends before
+  a space, as in a shell, so that the program after it is seen. A command that starts with a flag
+  (a continued line) shows its flag names alone.
+  Cost if wrong: a few harmless lines are hard to recognise from the excerpt; the reported
+  value and `file:line` are still there.
+- **No scanner quotes a line of an agent's settings, hooks, MCP or Codex config**, except the
+  agent setup pass, whose excerpts leave the values out. The scan phase drops the excerpt, as it
+  does for notebooks and data files, so a new scanner is covered too. The whole file and not
+  only its hook lines: arguments and environment values sit on lines of their own. Cost if
+  wrong: a secret found in `.mcp.json` is cited by line and note, without its redacted line.
+- **The `value:` note is unchanged.** The host or URL is what the finding reports, so it is
+  named even when the line is a hook's.
+- `SCANNER_TEXT_VERSION` moves, so stored scans run once more (no model calls).
+
 ## Unattended one-repo review: JSON estimate and usage, overrides, run outcome (UNVAR-228)
 
 - **One row shape for the quote and the bill, versioned.** `run --dry-run --json` and

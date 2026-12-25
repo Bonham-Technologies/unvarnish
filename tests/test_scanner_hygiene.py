@@ -167,7 +167,7 @@ def test_bearer_token_on_a_todo_line_is_masked_in_json_and_findings_md(
                 if f.title == "High density of TODO/FIXME/HACK markers")
     assert [e.excerpt for e in todo.evidence] == [
         "# HACK Authorization: Bearer …[redacted]",
-        '# TODO curl -H "Authorization: bearer …[redacted]"']
+        '# TODO curl -H …']  # a command's header goes whole (UNVAR-264)
     for path in (ctx.paths.scanner_findings, ctx.paths.findings_doc):
         assert TODO_TOKEN[:8] not in path.read_text(encoding="utf-8")
 
