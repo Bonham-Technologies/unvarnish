@@ -20,6 +20,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
+from unvarnish.scanners.line_mask import safe_excerpt
 from unvarnish.scanners.opengrep import (
     NO_RULES,
     OpengrepRun,
@@ -65,7 +66,7 @@ MESSAGE_CHARS = 400
 
 def _excerpt(text: object) -> str | None:
     line = next((ln.strip() for ln in str(text or "").splitlines() if ln.strip()), "")
-    return redact_text(line)[:EXCERPT_CHARS] or None
+    return safe_excerpt(line)[:EXCERPT_CHARS] or None
 
 
 def _line(pos: object) -> int | None:

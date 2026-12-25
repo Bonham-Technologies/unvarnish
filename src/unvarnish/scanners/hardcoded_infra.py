@@ -13,6 +13,7 @@ from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
+from unvarnish.scanners.line_mask import safe_excerpt
 from unvarnish.scanners.secrets import mask_userinfo, redact_text, shannon_entropy
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.util.plural import plural
@@ -491,7 +492,8 @@ class HardcodedInfraScanner:
             # Whole or hidden: an output's line is the notebook's data, so a value found
             # in an output shows no excerpt, only the value and "in cell output".
             evidence = [Evidence(path=p, cell=cell, line_start=n, line_end=n,
-                                 excerpt=None if output else scrub_text(t.strip())[:200] or None,
+                                 excerpt=(None if output else
+                                          safe_excerpt(t.strip(), scrub_text)[:200] or None),
                                  note=f"value: {code_span(redact_text(v))}"
                                       + (OUTPUT_NOTE if output else ""))
                         for v, p, cell, n, t, output in located[:max_evidence]]

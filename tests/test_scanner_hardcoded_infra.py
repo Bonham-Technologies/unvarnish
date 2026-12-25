@@ -317,3 +317,33 @@ def test_the_cap_note_counts_occurrences_not_locations(engagement, synthetic_rep
     assert "hardcoded at 13 locations" in f.summary, f.summary
     assert "Showing the first 25 of 26 occurrences." in f.summary, f.summary
     assert len(f.evidence) == 25
+
+
+COMMANDS = (  # a credential where each program takes it, beside a host (UNVAR-264)
+    "docker login -u ci -p {v} registry.corp.internal",
+    "wget --password={v} http://dl.corp.internal/a.tgz",
+    "deploytool --token {v} https://api.corp.internal",
+    "curl -u admin:{v} https://api.corp.internal",
+    "redis-cli -h cache.corp.internal -a {v}",
+    "sshpass -p {v} ssh ops@db.corp.internal",
+    "PGPASSWORD={v} psql -h db.corp.internal",
+    "curl -H 'X-Key: {v}' http://api.corp.internal",
+)
+
+
+def test_a_command_s_credential_is_not_in_the_excerpt(engagement, synthetic_repo):
+    value = "Zebra7x"
+    commands = [c.format(v=value) for c in COMMANDS]
+    _, findings = _scan(engagement, synthetic_repo, {
+        "package.json": json.dumps({"scripts": {f"s{i}": c for i, c in enumerate(commands)}},
+                                   indent=2),
+        "ci.yml": "steps:\n" + "".join(f"  - run: {c}\n" for c in commands),
+        "deploy.sh": "\n".join(commands) + "\n",
+        "Dockerfile": "FROM scratch\n" + "".join(f"RUN {c}\n" for c in commands),
+        "Makefile": "all:\n" + "".join(f"\t@{c}\n" for c in commands),
+    })
+    rows = [e for f in findings for e in f.evidence if "corp.internal" in (e.note or "")]
+    for path in ("package.json", "ci.yml", "deploy.sh", "Dockerfile", "Makefile"):
+        assert sum(e.path == path for e in rows) >= len(COMMANDS), path
+    for e in rows:
+        assert e.excerpt and value not in e.excerpt and value not in e.note, e

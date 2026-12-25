@@ -12,6 +12,9 @@ from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_ar
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners import load_scanners
+from unvarnish.scanners.agent_setup import RULES as SETUP_RULES
+from unvarnish.scanners.agent_setup import SCANNER as SETUP_SCANNER
+from unvarnish.scanners.agent_setup import setup_kind
 from unvarnish.scanners.ai_usage import NAME as AI_USAGE
 from unvarnish.scanners.base import ScanContext, Scanner
 from unvarnish.scanners.cwe import CWE_RULES
@@ -43,8 +46,8 @@ from unvarnish.util.plural import is_are, plural
 # UNVAR-194, UNVAR-202, UNVAR-151, UNVAR-171, UNVAR-169, UNVAR-182, UNVAR-168, UNVAR-152,
 # UNVAR-226, UNVAR-227, UNVAR-167, UNVAR-212, UNVAR-215, UNVAR-230, UNVAR-232, UNVAR-236,
 # UNVAR-235, UNVAR-238, UNVAR-231, UNVAR-234, UNVAR-240,
-# UNVAR-243, UNVAR-244, UNVAR-213, UNVAR-253, UNVAR-254).
-SCANNER_TEXT_VERSION = "2026-12-24.2"
+# UNVAR-243, UNVAR-244, UNVAR-213, UNVAR-253, UNVAR-254, UNVAR-264).
+SCANNER_TEXT_VERSION = "2026-12-25.1"
 
 # Scanners that build an inventory artifact, which the scan phase writes beside the findings
 # (UNVAR-91, UNVAR-100, UNVAR-253), and the duplication hash set compare joins (UNVAR-136):
@@ -94,6 +97,24 @@ def hide_data_file_excerpts(findings: list[Finding]) -> None:
     for f in findings:
         for e in f.evidence:
             if e.excerpt is not None and skipped_as_records(e.path):
+                e.excerpt = None
+
+
+def hide_agent_config_excerpts(findings: list[Finding]) -> None:
+    """Drop the excerpt of evidence that cites an AI agent's settings, hooks, MCP or Codex
+    config (UNVAR-264).
+
+    Their lines are command lines, environment values and URLs, and the agent setup pass
+    promises that none is copied into a report. Every other scanner reads those files too: a
+    hook's URL is a hardcoded URL, and its line holds the header beside it. The path, line and
+    note stay (a note may name the URL or host reported, as anywhere else). The pass's own
+    excerpts, written with the values left out, are kept. A skill's file is prose, and is
+    masked as any other file is."""
+    for f in findings:
+        own = any(t.startswith(f"{SETUP_SCANNER}:") and t.split(":", 1)[1] in SETUP_RULES
+                  for t in f.tags)
+        for e in f.evidence:
+            if e.excerpt is not None and not own and setup_kind(e.path) not in (None, "skill"):
                 e.excerpt = None
 
 
@@ -367,6 +388,7 @@ class ScanPhase:
                 path.unlink(missing_ok=True)
         hide_notebook_json_excerpts(findings, ctx.source_root)
         hide_data_file_excerpts(findings)
+        hide_agent_config_excerpts(findings)
         place_workbook_evidence(findings, ctx.source_root)
         place_workflow_evidence(findings, ctx.source_root)
         out = ScannerFindings(tool=ctx.tool, findings=sort_findings(findings), skipped=skipped,

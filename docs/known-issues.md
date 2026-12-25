@@ -202,9 +202,22 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   runs does not fire for it. A test attribute is matched by its path alone, so
   `#[cfg_attr(..., ignore)]` does not mark a test skipped, and a custom runner attribute whose
   last segment is not `test`, `rstest`, `test_case` or `wasm_bindgen_test` is not a test.
-- [UNVAR-198] TODO and swallowed-error excerpts (`hygiene`) are redacted by Unvarnish's own
-  secret rules, as `sast` excerpts are: an unquoted value outside a config file (`# TODO
-  API_TOKEN=abc123def`) or a credential only gitleaks recognises still shows. In free text
+- [UNVAR-264] A `hardcoded_infra`, `sast`, `hygiene` or imported SARIF (`external`) excerpt
+  hides what the secret rules recognise, a bearer token, the value after a secret-named key or
+  flag, and what a command on the line carries. All four show the same shapes still:
+  - what a masked command shows in "Running it" (UNVAR-253, above): a short or word-like value
+    with nothing to mark it (`./db.sh -phunter2`, `./deploy.sh hunter2`);
+  - a value alone on a continued line, when the flag that names it is on the line before;
+  - a command with no flag, no program on the credential list and no `NAME=value` before it,
+    which reads as ordinary text (`net use \\files.corp.internal\x hunter2`);
+  - a value in code that nothing names (`connect("db.corp.internal", "app", "hunter2")`);
+  - a credential only gitleaks recognises.
+  The other way, a line that only looks like a command loses text: an operator written against
+  its operand (`a -b`), a CSS custom property, an `echo` with a message. The file, line and the
+  value reported stay. Evidence in an agent's settings, hooks, MCP or Codex config has no
+  excerpt from any scanner but the agent setup pass, so a secret found there is cited by its
+  line and note alone; a URL hardcoded in one is still named in the finding, as in any file.
+- [UNVAR-198] In free text
   (model output, a quoted line), a private key is masked from its header through the text
   before its `-----END` line only when the built-in rule reports the header: one whose first
   body line reads as a placeholder (`MIIE...`, fewer than 40 base64 characters) is not
@@ -684,8 +697,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   rule, so the row headers in an HTML export's summary tables take its header styling (wash
   background, bold) until the rule is copied from the bundled `report.css`. PDF and Word are
   unaffected.
-- [UNVAR-89] `sast` excerpts are redacted by Unvarnish's own secret rules only: a credential
-  only gitleaks recognises can appear in an Opengrep excerpt.
+- [UNVAR-89] A credential only gitleaks recognises can appear in an Opengrep excerpt
+  (UNVAR-264, above, says what else can).
   `--x-ignore-semgrepignore-files` is marked internal upstream and may disappear, which
   turns the scan into a "not checked" note rather than wrong results. Two rules of a
   consultant's whose ids end in the same word get the same title (the full rule id is in the
@@ -922,7 +935,7 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   redacted only by the secret rules before they are cut to their character sets, so a rule id
   `password:hunter2` shows whole and `password=hunter2` shows as `password_hunter2`. The
   source line beside an imported result is read from the tool's own copy and redacted as
-  `sast` excerpts are (UNVAR-198, above).
+  `sast` excerpts are (UNVAR-264, above).
 - [UNVAR-178] The scan's inputs hash reads at most 256 MiB of SARIF per tool; past that, a
   file counts by its name, size and modification time, so an edit that keeps both is missed
   until `run --phase scan --force`. The config mirror itself always compares the bytes.
