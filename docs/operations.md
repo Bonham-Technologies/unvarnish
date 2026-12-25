@@ -1854,6 +1854,43 @@ field or a label, so a later import can be checked against findings already file
 that would start with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet does not
 evaluate it.
 
+## The tool register
+
+`unvarnish export --format register` writes `exports/register-engagement-<timestamp>.csv` and
+`.json`, one row per tool, from each tool's own artifacts (UNVAR-257). It asks no model and needs
+no pandoc, `all` does not include it, and naming tools limits the rows to them.
+
+| CSV column | JSON key | What it holds |
+|---|---|---|
+| `Tool`, `Origin`, `Commit` | `tool`, `origin`, `commit` | As in `tool.yaml`, URL credentials masked |
+| `ReviewDate` | `review_date` | The UTC day of the newest scan or verified findings |
+| `ModelAnalysed` | `model_analysed` | `yes` only when the model analysis is complete and up to date: `unvarnish run` would have nothing left to ask the model about the code. A failed or refused request, a run that stopped early, or a later change of model or Unvarnish version reads `no`. The brief's own column asks only for a tool model |
+| `Owner`, `Team`, `Users`, `Criticality`, `Status` | the same, lower case | `context` in `engagement.yaml` |
+| `MainLanguages`, `SourceLines` | `main_languages`, `source_lines` | The three languages with the most lines; lines of source files |
+| `CandidateVerdict` | `candidate_verdict`, `merge_into` | From the last `compare` ("Candidate verdicts") |
+| `FindingsCritical` to `FindingsInfo` | `findings_by_severity` | As the brief counts them, without the ones dismissed in triage |
+| `EffortS` to `EffortXL`, `EffortNotEstimated` | `findings_by_effort` | The same findings by remediation-effort band |
+| `SecretsInTree`, `SecretsInHistory` | `secrets_in_tree`, `secrets_in_history` | Credential-like values; "not checked" when the secrets scanner failed, and for history when the tool has no git history |
+| `EndOfLife`, `KnownExploited` | `end_of_life`, `known_exploited` | Runtimes and frameworks past end of life; advisories known to be exploited |
+| `AIProviders`, `SensitiveData` | `ai_providers`, `sensitive_data` | AI providers the code uses; classes of personal or regulated data named by its fields, or by the headers and columns of data files committed with it |
+| `BusFactor`, `ReviewedShare`, `TestsPresent` | `bus_factor`, `reviewed_share`, `tests_present` | From git history (the share is 0 to 1) and the census |
+
+"not recorded" is context nobody entered (or a tool without a commit), "not checked" a measure
+no scan took (`null` in the JSON), and "none" a check that found nothing. Only "0" is a zero. A
+tool that was added but never run keeps its row, "not reviewed", and the command names it. When
+a tool changed since the last `compare`, the command warns that the comparison is out of date:
+only the verdict column comes from it, so run `unvarnish compare` and export again.
+
+**Importing into a CMDB.** Use the CSV with an import set (ServiceNow: System Import Sets > Load
+Data, then a transform map to the application table) or an asset importer (Jira Assets: an
+object type with a CSV import), and match records on `Tool`, which stays the same across
+reviews. Map columns by name; new ones are only ever added at the end. Import the count columns
+as text, or turn "not checked" into an empty value in the mapping, never into 0. A cell that
+starts with `=`, `+`, `-` or `@` carries a leading apostrophe so that a spreadsheet does not run
+it, and a users band is written `10 to 50` because a spreadsheet reads `10-50` as a date; the
+JSON has both as recorded. The file names owners and weaknesses side by side: keep it where the
+findings documents are kept.
+
 ## Known traps
 
 - **"Permission denied" on `/engagement` in a container.** The folder is yours, yet a command
