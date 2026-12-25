@@ -18,6 +18,7 @@ from unvarnish.engagement import Engagement
 from unvarnish.export.findings_data import csv_text, load_findings, sarif_documents
 from unvarnish.export.graphviz import render_with_dot
 from unvarnish.export.pandoc import DEFAULT_AUTHOR, export_markdown, run_pandoc
+from unvarnish.export.register import register_csv, register_json, register_rows
 from unvarnish.export.sbom import cyclonedx_document, licence_status
 from unvarnish.export.tools import (
     check_toolchain,
@@ -26,6 +27,7 @@ from unvarnish.export.tools import (
 )
 from unvarnish.phases.compare import stale_comparison_docs, stale_comparison_warning
 from unvarnish.render.diagram import Diagram
+from unvarnish.scanners.secrets import redact_text
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.inventory import Dependencies
 
@@ -35,6 +37,7 @@ ENGAGEMENT_DOCS = ("comparison", "brief")  # one per engagement, not per tool
 FORMATS = ("docx", "html", "pdf")  # the documents; `--format all` and the default
 DATA_FORMATS = ("sarif", "csv")  # each tool's findings as data; opt-in, no pandoc
 SBOM_FORMATS = ("cyclonedx",)  # each tool's dependencies as an SBOM; opt-in, no pandoc
+REGISTER_FORMATS = ("register",)  # one row per tool, as CSV and JSON; opt-in, no pandoc
 ENGAGEMENT = "engagement"
 
 
@@ -159,14 +162,17 @@ def export_engagement(eng: Engagement, *, formats: Sequence[str], docs: Sequence
                       render: Callable[[str, str], bytes] = render_with_dot,
                       pandoc: str = "pandoc") -> ExportReport:
     """Export every requested document in every requested format, and each tool's findings
-    as SARIF or CSV when asked. Raises ToolsMissing and ValueError before touching exports/;
-    per-file conversion failures are recorded."""
+    as SARIF or CSV, its dependencies as an SBOM and the register of the tools when asked.
+    Raises ToolsMissing and ValueError before touching exports/; per-file conversion failures
+    are recorded."""
     data_formats = [f for f in formats if f in DATA_FORMATS]
     sbom_formats = [f for f in formats if f in SBOM_FORMATS]
-    formats = [f for f in formats if f not in (*DATA_FORMATS, *SBOM_FORMATS)]
+    register = any(f in REGISTER_FORMATS for f in formats)
+    formats = [f for f in formats
+               if f not in (*DATA_FORMATS, *SBOM_FORMATS, *REGISTER_FORMATS)]
     if template is not None and not formats:
-        raise ValueError("--template applies to docx, html and pdf, not to sarif, csv or "
-                         "cyclonedx")
+        raise ValueError("--template applies to docx, html and pdf, not to sarif, csv, "
+                         "cyclonedx or register")
     check_template(template, formats)  # the user's own mistakes first, whatever is installed
     branding, template = resolve_branding(eng, template, formats)
     if formats:  # sarif and csv are written here, without pandoc
@@ -191,13 +197,17 @@ def export_engagement(eng: Engagement, *, formats: Sequence[str], docs: Sequence
     # every tool's artifacts, so it runs only when one of them is asked for, and as a hint it
     # never fails the export.
     asked = [d for d in ENGAGEMENT_DOCS if d in docs] if formats else []
+    if register and "comparison" not in asked:  # its verdicts come from the comparison
+        asked.append("comparison")
     try:
         stale = stale_comparison_docs(eng) if asked else []
     except Exception as exc:  # noqa: BLE001 - a hint must never fail the export
         log.debug("staleness check failed: %r", exc)
         stale = []
     for doc in (d for d in stale if d in asked):
-        if (eng.comparison_doc if doc == "comparison" else eng.brief_doc).exists():
+        # Nothing is stale without a comparison.json; the register reads that file itself.
+        if ((doc == "comparison" and register)
+                or (eng.comparison_doc if doc == "comparison" else eng.brief_doc).exists()):
             report.warnings.append(stale_comparison_warning([doc]))
     for doc, tool, md, diagrams_path in _sources(eng, docs, tools):
         for fmt in formats:
@@ -234,7 +244,38 @@ def export_engagement(eng: Engagement, *, formats: Sequence[str], docs: Sequence
     for tool in tools:  # the SBOM is each tool's dependencies, whichever documents are asked
         for fmt in sbom_formats:
             report.items.append(_export_sbom(eng, tool, fmt, stamp))
+    if register:  # one per engagement, whichever documents are asked for
+        report.items += _export_register(eng, tools, stamp)
     return report
+
+
+def _export_register(eng: Engagement, tools: Sequence[str], stamp: str) -> list[ExportItem]:
+    """exports/register-engagement-<stamp>.csv and .json, one row per tool (UNVAR-257). The
+    detail names the tools without measures and any artifact that could not be read."""
+    fmt = REGISTER_FORMATS[0]
+    written: list[Path] = []
+    try:
+        rows, notes = register_rows(eng, tools)
+        if not rows:
+            return [ExportItem(doc="register", tool=ENGAGEMENT, fmt=fmt, status="skipped",
+                               detail="; ".join(notes) or "no tool has been analysed yet")]
+        for suffix, text in (
+                ("csv", register_csv(rows)),
+                ("json", register_json(rows, client=eng.config.client, at=datetime.now(UTC)))):
+            out = _unique(eng.exports_dir / f"register-{ENGAGEMENT}-{stamp}.{suffix}")
+            written.append(out)
+            out.write_text(text, encoding="utf-8", newline="")
+    except Exception as exc:  # one failed export never kills the others
+        log.exception("export register failed")
+        for out in written:
+            out.unlink(missing_ok=True)
+        return [ExportItem(doc="register", tool=ENGAGEMENT, fmt=fmt, status="failed",
+                           detail=redact_text(str(exc))[:300])]
+    # The notes go on the first file only, so the command prints them once.
+    return [ExportItem(doc="register", tool=ENGAGEMENT, fmt=fmt, status="ok",
+                       detail="; ".join(notes) if n == 0 else "",
+                       path=out.relative_to(eng.root).as_posix())
+            for n, out in enumerate(written)]
 
 
 def _export_sbom(eng: Engagement, tool: str, fmt: str, stamp: str) -> ExportItem:
