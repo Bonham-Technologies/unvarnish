@@ -200,6 +200,8 @@ def _git_dir_escape(child: Path, src_real: Path, *, copied: bool = False) -> str
     return None
 
 
+FILES_GIT_OUTSIDE = ("its .git leads to a git directory outside the folder, which a --files copy "
+                     "would read in place; use --repo to copy that repository too")
 RECHECK_FAILED = "its copy failed the check again"
 CHILD_SYMLINK = "a symlink; add its target by name if meant"
 _URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://|[^/\\]*@[^/\\]+:|[^/\\:]{2,}:")
@@ -346,6 +348,7 @@ def ingest_tool(
             shutil.copytree(src, staging.source, symlinks=True)
             if confine is not None:
                 _recheck_copy(staging.source, confine)
+            _detach_files_copy(staging.source, display)
         if kind == "link":
             target = Path(origin).resolve()
             _require_folder(target)
@@ -560,6 +563,52 @@ def _drop_work_tree(git_dir: Path, *, follow: bool) -> None:
                 raise IngestError(
                     f"git could not drop core.worktree from its copy's {folder.name}/{name}"
                     f"{held}, so the copy might read the folder it came from: {exc}") from exc
+
+
+def _pointed_git_dir(dot: Path) -> Path | None:
+    """The directory a `.git` that is a symlink or a file (a linked worktree's, a submodule's)
+    leads to from where it is now, or None when there is none."""
+    try:
+        if dot.is_symlink():
+            target = dot.resolve()
+        else:
+            text = dot.read_text(encoding="utf-8", errors="surrogateescape")
+            if not text.startswith("gitdir: "):
+                return None
+            target = (dot.parent / text[len("gitdir: "):].rstrip("\r\n")).resolve()
+        return target if target.is_dir() else None
+    except (OSError, RuntimeError, ValueError):  # a symlink loop, a NUL in the path
+        return None
+
+
+def _detach_files_copy(copy: Path, display: str) -> None:
+    """Make git read an `add --files` copy that came with a `.git` as the copy itself, as
+    `--repo` does (UNVAR-259): later phases run git there, and a core.worktree in its config
+    would have them read the client's live folder.
+
+    A `.git` that leads out of the copy names the client's own repository, so the add stops
+    and names `--repo`, which makes that repository's data part of the copy. One that leads
+    nowhere from here (a submodule's folder handed over alone) is kept: git reads nothing
+    through it, and the files are what was asked for. So is a config git cannot parse, for
+    the same reason: `--files` is how a folder with a broken repository is added."""
+    dot = copy / ".git"
+    if not os.path.lexists(dot):
+        return
+    git_dir: Path | None = dot
+    if dot.is_symlink() or not dot.is_dir():
+        git_dir = _pointed_git_dir(dot)
+        if git_dir is None:
+            return
+        if not git_dir.is_relative_to(copy.resolve()):
+            raise IngestError(f"{display}: {FILES_GIT_OUTSIDE}")
+    try:
+        _drop_work_tree(git_dir, follow=True)
+    except IngestError:
+        try:
+            git(["rev-parse", "--show-toplevel"], cwd=copy)
+        except GitError:  # UntrustedRepoError included: no phase can read it either
+            return
+        raise
 
 
 def _copy_local_repo(src: Path, display: str, dest: Path,

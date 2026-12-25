@@ -1,0 +1,1 @@
+- `add --files` on a folder that holds a `.git` no longer leaves a copy that reads the original folder: `core.worktree` is dropped from the copy, as `--repo` does, and a folder whose `.git` leads to a git directory elsewhere (a linked worktree, a symlink) is refused with a pointer to `--repo` (UNVAR-259).

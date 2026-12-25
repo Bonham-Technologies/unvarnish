@@ -1150,6 +1150,109 @@ def test_a_read_only_git_directory_is_added_without_its_work_tree(tmp_path, by_n
     assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
 
 
+# --- `add --files` on a folder that came with a `.git` (UNVAR-259) ------------------------------
+
+def _add_files(tmp_path: Path, folder: Path):
+    eng = _init(tmp_path)
+    before = _files(folder)
+    r = runner.invoke(app, ["add", "tool", "--files", str(folder), "-e", str(eng)],
+                      env={"COLUMNS": "300"})
+    assert _files(folder) == before  # the client's folder, file by file
+    return r, eng / "tools" / "tool" / "source"
+
+
+@pytest.mark.parametrize("name", ["config", "config.worktree"])
+@pytest.mark.parametrize("lock", [False, True])
+def test_a_files_copy_with_a_git_folder_reads_itself(tmp_path, name, lock):
+    """The copy kept core.worktree, so `git ls-files` and the rest read the client's own
+    folder; a lock left beside the config must not keep it there either."""
+    child = _repo(tmp_path / "client" / "tool")
+    if name == "config.worktree":
+        _git(child, "config", "extensions.worktreeConfig", "true")
+        _git(child, "config", "--worktree", "core.worktree", str(child))
+    else:
+        _git(child, "config", "core.worktree", str(child))
+    if lock:
+        (child / ".git" / f"{name}.lock").write_text("", encoding="utf-8")
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code == 0, r.output
+    assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+    assert str(child) not in (copy / ".git" / name).read_text(encoding="utf-8")
+
+
+def test_a_files_copy_git_cannot_be_kept_from_the_original_is_refused(tmp_path):
+    child = _repo(tmp_path / "client" / "tool")
+    _git(child, "config", "core.worktree", str(child))
+    (child / ".git" / "config.lock").mkdir()
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code != 0 and isinstance(r.exception, SystemExit)
+    assert re.search(r"error: .*core\.worktree.*config\.lock", r.output)
+    assert not copy.exists()
+
+
+@pytest.mark.parametrize("pointer", ["worktree", "symlink", "submodule"])
+def test_a_files_folder_whose_git_is_elsewhere_is_refused_not_read_in_place(tmp_path, pointer):
+    """A linked worktree's `.git` file, a symlinked `.git`: the copy's git would be the
+    client's own, HEAD, index and all."""
+    main = _repo(tmp_path / "client" / "main")
+    child = tmp_path / "client" / "tool"
+    if pointer == "worktree":
+        _git(main, "worktree", "add", "-q", str(child), "-b", "side")
+    elif pointer == "symlink":
+        child.mkdir()
+        (child / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (child / ".git").symlink_to(main / ".git")
+    else:  # an old submodule's: an absolute path, and a core.worktree in the directory it names
+        child.mkdir()
+        (child / "a.py").write_text("x = 1\n", encoding="utf-8")
+        _git(main, "config", "core.worktree", str(child))
+        (child / ".git").write_text(f"gitdir: {main / '.git'}\n", encoding="utf-8")
+    before = _files(main)
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code != 0 and isinstance(r.exception, SystemExit)
+    assert "leads to a git directory outside the folder" in r.output and "--repo" in r.output
+    assert not copy.exists()
+    assert _files(main) == before
+
+
+def test_a_files_folder_with_a_git_file_that_leads_nowhere_is_copied(tmp_path):
+    """A submodule's folder handed over alone: there is no repository to read, and `--files` is
+    how it is added."""
+    child = tmp_path / "client" / "tool"
+    child.mkdir(parents=True)
+    (child / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (child / ".git").write_text("gitdir: ../.git/modules/tool\n", encoding="utf-8")
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code == 0, r.output
+    assert _files(copy) == _files(child)
+
+
+def test_a_files_copy_whose_git_file_names_a_folder_in_it_reads_itself(tmp_path):
+    child = _repo(tmp_path / "client" / "tool")
+    (child / ".git").rename(child / "gitdata")
+    (child / ".git").write_text("gitdir: gitdata\n", encoding="utf-8")
+    _git(child, "config", "core.worktree", str(child))
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code == 0, r.output
+    assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+
+
+@pytest.mark.parametrize("git", [None, "broken"])
+def test_a_files_folder_git_cannot_read_is_copied_as_it_is(tmp_path, git):
+    child = tmp_path / "client" / "tool"
+    (child / "docs").mkdir(parents=True)
+    (child / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (child / "docs" / "b.md").write_text("# b\n", encoding="utf-8")
+    (child / "link").symlink_to("a.py")
+    if git:
+        _unreadable_repo(child)
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code == 0, r.output
+    assert _files(copy) == _files(child)
+    assert (copy / "link").is_symlink()
+    assert (copy / "a.py").stat().st_mtime == (child / "a.py").stat().st_mtime
+
+
 def _files(root: Path) -> dict[str, bytes | None]:
     return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None
             for p in root.rglob("*")}

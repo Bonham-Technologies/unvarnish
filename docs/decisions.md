@@ -5616,6 +5616,22 @@ buried.
   taken by a git that was running during the copy is ignored too; git replaces a config whole,
   so the copy has the old one or the new one.
 
+## A `--files` copy with a `.git` reads itself (UNVAR-259)
+
+- **`core.worktree` is dropped from a `--files` copy as from a `--repo` one**, by the same
+  helper, stale lock included. The copy kept the setting, and git then took the client's live
+  folder for its work tree in every step that asks git what is tracked.
+- **A `.git` that leads out of the copy refuses the add, and names `--repo`.** A linked
+  worktree's `.git` file, a symlinked `.git` or an absolute submodule pointer made the copy's
+  git the client's own, HEAD and index included. `--repo` copies that repository's data, so it
+  gives the history too; leaving the `.git` out silently would have hidden that there was one.
+  *Cost if wrong:* a worktree folder that was added with `--files` before is now an error line;
+  `--repo` adds it, or a copy of the folder without its `.git` does.
+- **A `.git` git cannot read is copied as it is**: a pointer that leads nowhere (a submodule's
+  folder handed over alone) or a config that does not parse. No phase can read a repository
+  through it, and `--files` is how such a folder is added.
+- A `.git` further down in the pile is not touched: nothing runs git there.
+
 ## No scanner puts a data file's rows in a finding, with include_tests too (UNVAR-244)
 
 - **The built-in scanners skip the data suffixes.** With `include_tests` on, `hardcoded_infra`,
