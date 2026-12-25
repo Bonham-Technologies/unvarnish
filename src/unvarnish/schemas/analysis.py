@@ -164,6 +164,9 @@ class FailureRecord(BaseModel):
     # Tokens the failed call spent (UNVAR-191); None for a failure that made no model call,
     # and in records written before it.
     usage: Usage | None = None
+    # Where the unit is ("lines 3-20"), when it holds text addressed to automated reviewers
+    # (UNVAR-256): the finding names such a unit the model did not read.
+    reviewer_text: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class Failures(BaseModel):

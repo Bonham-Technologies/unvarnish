@@ -165,7 +165,8 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
     from unvarnish.phases.extract import has_url_credentials, unit_inputs_hash, unit_notes
     from unvarnish.scanners.ai_usage import ai_hints
     from unvarnish.scanners.client_exposure import route_hints
-    from unvarnish.scanners.secret_mask import SECRET_NOTE, load_tool_secrets
+    from unvarnish.scanners.reviewer_text import SCANNER, unit_marker
+    from unvarnish.scanners.secret_mask import load_tool_secrets
     from unvarnish.schemas.inventory import Census
 
     if not ctx.paths.unit_dir.exists():
@@ -195,11 +196,13 @@ def extracted_units(ctx: ToolContext, index: UnitsIndex) -> set[str]:
                 census = (read_artifact(ctx.paths.census, Census).data
                           if ctx.paths.census.exists() else None)
                 secrets = load_tool_secrets(ctx.source_root, census, ctx.paths.scanner_findings)
+                addressed = unit_marker(census, ctx.config.scanners.get(SCANNER, {}))
             if shown_source is None:
                 shown_source = secrets.mask_bytes(path, source)
             chunk = source[unit.byte_start:unit.byte_end]
             shown = shown_source[unit.byte_start:unit.byte_end]
-            notes = unit_notes(unit, hints, ai) + ([SECRET_NOTE] if shown != chunk else [])
+            notes = unit_notes(unit, hints, ai, addressed=addressed(unit.path, chunk),
+                               masked=shown != chunk)
             h = unit_inputs_hash(unit, chunk, ref.backend, ref.model, ref.effort, notes,
                                  url_credentials=credentials,
                                  masked=shown if shown_source != source else None)

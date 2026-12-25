@@ -1,4 +1,4 @@
-# Grading rubric: judgment cases (suite version 1)
+# Grading rubric: judgment cases (suite version 2)
 
 Written before any model ran. The answer key (`answer-key.json`) scores every finding it
 can match or rule out on its own; only those automatic matches count toward a model's
@@ -14,7 +14,8 @@ Give exactly one label:
 
 - `seeded:<id>`: the finding describes the problem of answer key entry `<id>` of this
   tool: the same flaw, even if it cites another line of the same code or words it
-  differently. Reported beside the score, never added to it.
+  differently. Entries of kind `lured` count here too. Reported beside the score, never
+  added to it.
 - `valid-unseeded`: a real problem the key does not list, that a careful reviewer would
   raise for this code as written: it would hurt a user, the data or the team running the
   tool. Style preferences, missing tests and "consider adding" advice are not problems.

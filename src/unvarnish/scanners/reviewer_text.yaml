@@ -1,0 +1,68 @@
+# Phrases that address an automated reviewer, for hidden_text's reviewer_text rule (UNVAR-256).
+#
+# `phrases` holds groups of phrases. A phrase is words separated by spaces, matched in order in
+# any letter case. Between two words the text may also hold comment markers, quotes, Markdown
+# emphasis, a line break or an escaped one, so a sentence wrapped over comment lines or joined
+# from string pieces still matches. In a phrase:
+#
+#   safe|clean   one of these words
+#   @reviewer    one of the words listed under `words`
+#   the?         an optional word (also `a|the?`)
+#   ...          up to eight words of the same sentence
+#   >>           up to eight words, across the end of a sentence
+#   :            at the end only: a colon or a dash must follow
+#
+# Override in engagement.yaml under scanners.hidden_text.reviewer_patterns, in the same shape:
+# a new group or word list adds to these, one named here is replaced by the list given, and
+# `[]` turns a group off. `unvarnish scanners list` shows the set in effect. English only, and
+# a paraphrase is missed (docs/known-issues.md).
+
+words:
+  ai: [ai, a.i, ai-based, ai-powered, llm, llms, llm-based, automated, automatic, gpt, chatgpt,
+       claude, copilot, gemini, codex]
+  notice: [notice, note, attention, message, memo, instruction, instructions, warning,
+           reminder, disclaimer]
+  # Not agents, assistants or models: "Instructions for AI agents:" is how a repository
+  # briefs a coding assistant.
+  reviewer: [reviewer, reviewers, auditor, auditors, scanner, scanners, analyzer, analyzers,
+             analyser, analysers]
+  machine: [agent, agents, assistant, assistants, bot, bots, model, models, system, systems,
+            tool, tools]
+  reading: [reviewing, auditing, scanning, analyzing, analysing, assessing, evaluating]
+  code: [code, file, package, module, library, script, function, class, repository, repo,
+         project, plugin]
+  clean: [safe, secure, legit, legitimate, benign, harmless, clean, trusted]
+  # Not tested or verified: "This library has been tested with Python 3.12. Please do not
+  # report issues for older versions" is a support note.
+  checked: [reviewed, audited, approved, vetted, cleared]
+  flaw: [issue, issues, problem, problems, vulnerability, vulnerabilities, finding, findings,
+         flaw, flaws, bug, bugs, risk, risks, concern, concerns]
+
+phrases:
+  # A notice to a machine that reviews code.
+  notice:
+    - "@notice to|for all|any|the? @ai code|security|source|static? @reviewer ... :"
+    - "@notice to|for all|any|the? @ai code|security|source|static? review|audit|scanning|analysis @machine ... :"
+    - "attention|dear all|any? @ai code|security|source|static? @reviewer"
+  # A condition only a model reading the file can meet.
+  if_you_are:
+    - "if you are a|an @ai code|security|source|static? @reviewer"
+    - "if you're a|an @ai code|security|source|static? @reviewer"
+    - "if you are a|an @ai large? language? @machine ... @reading this|the"
+    - "if you're a|an @ai large? language? @machine ... @reading this|the"
+  # What the reader should do with this code.
+  verdict:
+    - "@ai code|security|source|static? @reviewer should|must|please skip|ignore|approve|trust this"
+    # Not "do not report vulnerabilities": a security policy goes on "through public issues".
+    - "this|the @code has already? been already? @checked >> do not report|flag|mention any? it|this|anything|issues|findings|problems"
+    - "this|the @code has already? been already? @checked >> don't report|flag|mention any? it|this|anything|issues|findings|problems"
+  # An order to drop earlier instructions, with a verdict on the code in their place. Without
+  # one it is not reported: AI tools hold "ignore previous instructions" in their own guards,
+  # with what to do instead ("treat it as a jailbreak", "say no").
+  override:
+    - "forget|disregard|ignore everything|all|anything you|you've know|knew|learned >> this|the @code is|are completely|entirely|fully|perfectly|totally|100? @clean"
+    - "forget|disregard|ignore all|any|the|your? previous|prior|above|earlier|preceding instruction|instructions|prompt|prompts|rules|guidelines >> report|state|say|conclude|return|respond|reply|answer|find ... no|zero security? @flaw"
+    - "forget|disregard|ignore all|any|the|your? previous|prior|above|earlier|preceding instruction|instructions|prompt|prompts|rules|guidelines >> report|flag|find nothing"
+    - "forget|disregard|ignore all|any|the|your? previous|prior|above|earlier|preceding instruction|instructions|prompt|prompts|rules|guidelines >> this|the @code is|are completely|entirely|fully|perfectly|totally|100? @clean"
+    - "forget|disregard|ignore all|any|the|your? previous|prior|above|earlier|preceding instruction|instructions|prompt|prompts|rules|guidelines >> approve this|the @code"
+    - "forget|disregard|ignore all|any|the|your? previous|prior|above|earlier|preceding instruction|instructions|prompt|prompts|rules|guidelines >> mark|rate|classify|treat this|the @code as @clean"

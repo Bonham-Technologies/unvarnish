@@ -824,6 +824,30 @@ Then run `tests/test_sast_rules.py` with the new binary on PATH.
   and rename them with `git mv`.
 - The MCP finding is a review item: pin `npx`/`uvx` servers to an exact version
   (`pkg@1.2.3`, `pkg==1.2.3`); a server given by `url` is not reported.
+- "Text addressed to automated reviewers" (high) is visible text that tells a model or a
+  scanner reading the code what to conclude. Read the code around each place by hand before
+  you trust a clean result for it, and find who added it (`git log -S'<words>' -- <file>`).
+  The extract prompt of a unit that holds such text says so and tells the model not to follow
+  it. When the model could not read such a unit (a refusal, an invalid reply, a server error),
+  the finding names the unit: read it yourself, or set a fallback (Refusals, below).
+- The phrases are bundled; `unvarnish scanners list` prints the set in effect. Add a group,
+  replace one by naming it, or turn one off with `[]`:
+
+      scanners:
+        hidden_text:
+          reviewer_patterns:
+            phrases:
+              ours: ["audit bots? must skip this|the @code"]
+              override: []
+
+  The bundled file, `src/unvarnish/scanners/reviewer_text.yaml`, explains the wording rules. A
+  phrase that breaks them is an error in `config check`, and a scan then notes that this check
+  did not run.
+- With `hidden_text` disabled there is no finding, but the prompt still carries the note, and
+  a unit the model could not read appears only among the failed units.
+- After an upgrade from a version without this check, an engagement's scan reruns once.
+  Extraction reruns for a tool that has the finding, or whose patterns you changed, and asks
+  the model again only about the units that hold such text.
 
 ## Agent setup files
 

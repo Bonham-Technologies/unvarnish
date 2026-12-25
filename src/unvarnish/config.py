@@ -18,15 +18,20 @@ log = logging.getLogger("unvarnish.config")
 
 
 @functools.cache
-def _bundled_sensitive_patterns() -> dict[str, Any]:
-    text = (resources.files("unvarnish").joinpath("scanners", "sensitive_data.yaml")
+def _bundled_patterns(name: str) -> dict[str, Any]:
+    text = (resources.files("unvarnish").joinpath("scanners", name)
             .read_text(encoding="utf-8"))
     return yaml.safe_load(text)
 
 
 def bundled_sensitive_patterns() -> dict[str, Any]:
     """The sensitive_data scanner's bundled pattern set (UNVAR-100), a fresh copy."""
-    return copy.deepcopy(_bundled_sensitive_patterns())
+    return copy.deepcopy(_bundled_patterns("sensitive_data.yaml"))
+
+
+def bundled_reviewer_patterns() -> dict[str, Any]:
+    """The phrases hidden_text's reviewer_text rule looks for (UNVAR-256), a fresh copy."""
+    return copy.deepcopy(_bundled_patterns("reviewer_text.yaml"))
 
 
 DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
@@ -58,7 +63,10 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
     },
     "end_of_life": {"warn_months": 6, "max_data_age_days": 90},
     # Also the agent setup files: settings, skills, MCP, Cursor and Codex (UNVAR-230).
-    "hidden_text": {"long_run": 32, "max_evidence": 25, "include_tests": False},
+    # And visible text addressed to an automated reviewer: engagement.yaml merges into the
+    # bundled phrases (UNVAR-256).
+    "hidden_text": {"long_run": 32, "max_evidence": 25, "include_tests": False,
+                    "reviewer_patterns": bundled_reviewer_patterns()},
     # Opengrep with the bundled rule pack (UNVAR-254), and a local rules directory beside it
     # when one is set (UNVAR-89).
     "sast": {"bundled": True, "rules": "", "max_evidence": 25},
@@ -809,6 +817,14 @@ def scanner_option_problems(scanners: dict[str, Any]) -> list[tuple[str, str]]:
         if problems:
             dotted = "scanners.sensitive_data.patterns"
             out.append((dotted, f"{dotted}: " + "; ".join(problems)))
+    options = scanners.get("hidden_text")
+    if isinstance(options, dict) and "reviewer_patterns" in options:
+        from unvarnish.scanners import reviewer_text  # import cycle
+
+        problems = reviewer_text.pattern_problems(options["reviewer_patterns"])
+        if problems:
+            out.append((reviewer_text.DOTTED,
+                        f"{reviewer_text.DOTTED}: " + "; ".join(problems)))
     return out
 
 

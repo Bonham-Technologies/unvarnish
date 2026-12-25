@@ -91,6 +91,8 @@ NO_CWE: dict[tuple[str, str], str] = {
     ("runtime", "undocumented_env"): "missing documentation, not a weakness in the code",
     ("runtime", "no_error_tracking"): "CWE-778 names missing security logging; this is about "
                                       "failures nobody sees",
+    ("hidden_text", "reviewer_text"): "text meant to sway a review; no CWE names it without "
+                                      "overstating it",
     ("bus_factor", "unreviewed_history"): "a gap in how changes land, not a weakness in the "
                                           "code",
 }
