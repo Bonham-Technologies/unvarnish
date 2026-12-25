@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from unvarnish import __version__
 from unvarnish.analysis.comparison import risk_row
@@ -27,7 +27,8 @@ from unvarnish.engagement import Engagement
 from unvarnish.export.findings_data import _cell
 from unvarnish.phases.compare import ToolInputs, load_tool_inputs
 from unvarnish.phases.ingest import load_tool_meta
-from unvarnish.scanners.secrets import redact_model_text
+from unvarnish.scanners.end_of_life import NAME as END_OF_LIFE
+from unvarnish.scanners.secrets import SecretsScanner, redact_model_text
 from unvarnish.schemas.comparison import Comparison, ToolVerdict
 from unvarnish.schemas.finding import Severity
 from unvarnish.schemas.scan import ScannerFindings
@@ -79,6 +80,13 @@ class Register(BaseModel):
     tools: list[RegisterRow] = Field(default_factory=list)
 
 
+def _why(exc: Exception) -> str:
+    """The kind of error, never its message: a validation error quotes the artifact's own
+    text, cut short, so a secret in it would reach the terminal past the redactor."""
+    name = type(exc).__name__
+    return f"{name} in {exc.title}" if isinstance(exc, ValidationError) else name
+
+
 def _context(ctx: ToolBusinessContext | None) -> dict[str, Any]:
     c = ctx or ToolBusinessContext()
     return {k: NOT_RECORDED if (v := getattr(c, k)) is None else v
@@ -96,15 +104,17 @@ def _review_date(eng: Engagement, i: ToolInputs, complete: bool) -> str:
 
 
 def _sensitive(path: Path, errors: list[str]) -> list[str] | None:
-    """The labels of the data classes found; None when the scanner did not run."""
+    """The labels of the data classes found in field names and in the headers and column
+    names of committed data files (UNVAR-231); None when the scanner did not run."""
     if not path.exists():
         return None
     try:
         sd = read_artifact(path, SensitiveData).data
     except Exception as exc:  # noqa: BLE001 - one unreadable optional artifact costs its cell
-        errors.append(f"{path.name} unreadable: {exc!r}"[:300])
+        errors.append(f"{path.name} unreadable: {_why(exc)}")
         return None
-    return [sd.classes[k] for k in sd.classes_found()]
+    found = {*sd.classes_found(), *(m.data_class for d in sd.data_files for m in d.matches)}
+    return [label for k, label in sd.classes.items() if k in found]
 
 
 def _measures(eng: Engagement, i: ToolInputs) -> dict[str, Any]:
@@ -112,6 +122,9 @@ def _measures(eng: Engagement, i: ToolInputs) -> dict[str, Any]:
                     model_analysed=i.tool_model is not None, ai_usage=i.ai_usage,
                     triage=i.triage, extra=i.extra)
     eol, kev = exposure_checks(i.scan, i.deps, i.triage)
+    # `scanners_run` names a scanner that failed too; its count of 0 is no measure.
+    failed = {s.name for s in i.scan.skipped}
+    secrets_read = SecretsScanner.name not in failed
     languages = sorted(i.census.languages.items(), key=lambda kv: (-kv[1], kv[0]))
     providers = ({p for ps in risk.ai_services.values() for p in ps}
                  if risk.ai_services is not None else None)
@@ -125,8 +138,11 @@ def _measures(eng: Engagement, i: ToolInputs) -> dict[str, Any]:
                                  for s in Severity},
         "findings_by_effort": {**{b: risk.findings_by_effort.get(b, 0) for b in BANDS},
                                UNSIZED: risk.findings_by_effort.get(NOT_ESTIMATED, 0)},
-        "secrets_in_tree": risk.secrets_current, "secrets_in_history": risk.secrets_history,
-        "end_of_life": eol["past"] if eol else None, "known_exploited": kev,
+        "secrets_in_tree": risk.secrets_current if secrets_read else None,
+        "secrets_in_history": (risk.secrets_history if secrets_read and i.git.available
+                               else None),
+        "end_of_life": eol["past"] if eol and END_OF_LIFE not in failed else None,
+        "known_exploited": kev,
         "ai_providers": sorted(providers) if providers is not None else None,
         "sensitive_data": _sensitive(eng.tool_paths(i.tool).sensitive_data, i.errors),
         "bus_factor": risk.bus_factor,
@@ -142,7 +158,7 @@ def _verdicts(eng: Engagement, notes: list[str]) -> dict[str, ToolVerdict]:
     try:
         cmp = read_artifact(eng.comparison_file, Comparison).data
     except Exception as exc:  # noqa: BLE001 - costs the verdict column, not the register
-        notes.append(f"{eng.comparison_file.name} unreadable: {exc!r}"[:300])
+        notes.append(f"{eng.comparison_file.name} unreadable: {_why(exc)}")
         return {}
     return {v.tool: v for v in cmp.verdicts}
 
@@ -151,7 +167,7 @@ def _load(eng: Engagement, tool: str, notes: list[str]) -> ToolInputs | None:
     try:
         return load_tool_inputs(eng, tool)
     except Exception as exc:  # noqa: BLE001 - one unreadable tool keeps its row, unmeasured
-        notes.append(f"{tool}: its artifacts are unreadable: {exc!r}"[:300])
+        notes.append(f"{tool}: its artifacts are unreadable: {_why(exc)}")
         return None
 
 
@@ -173,7 +189,8 @@ def register_rows(eng: Engagement, tools: Sequence[str]) -> tuple[list[RegisterR
         if v is not None:
             row.candidate_verdict, row.merge_into = v.verdict or NO_EVIDENCE, v.merge_into
         if i is not None:
-            notes += [f"{tool}: {e}" for e in i.errors]
+            # compare's own messages end in the exception's text (see _why): the file is enough
+            notes += [f"{tool}: {e.partition(' unreadable:')[0]} unreadable" for e in i.errors]
         rows.append(redact_model_text(row))
     if missing := [t for t, i in inputs.items() if i is None]:
         notes.append(f"listed without measures, as not analysed: {', '.join(missing)}")

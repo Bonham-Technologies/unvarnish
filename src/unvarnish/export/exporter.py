@@ -27,6 +27,7 @@ from unvarnish.export.tools import (
 )
 from unvarnish.phases.compare import stale_comparison_docs, stale_comparison_warning
 from unvarnish.render.diagram import Diagram
+from unvarnish.scanners.secrets import redact_text
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.inventory import Dependencies
 
@@ -269,7 +270,7 @@ def _export_register(eng: Engagement, tools: Sequence[str], stamp: str) -> list[
         for out in written:
             out.unlink(missing_ok=True)
         return [ExportItem(doc="register", tool=ENGAGEMENT, fmt=fmt, status="failed",
-                           detail=str(exc)[:300])]
+                           detail=redact_text(str(exc))[:300])]
     # The notes go on the first file only, so the command prints them once.
     return [ExportItem(doc="register", tool=ENGAGEMENT, fmt=fmt, status="ok",
                        detail="; ".join(notes) if n == 0 else "",

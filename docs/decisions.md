@@ -5412,6 +5412,8 @@ buried.
 - **"not recorded", "not checked" and "none" are words, not blanks**, in number columns too.
   *Cost if wrong:* an importer that maps a count to a number must map those words to empty;
   a blank or a 0 would have told a register's reader that a check passed when it never ran.
+  So a failed secrets or end-of-life scanner, and secrets in the history of a tool without
+  git history, read "not checked" where the brief counts 0.
 - **`ModelAnalysed` is stricter than the brief's column**: a tool model and a verification the
   budget did not stop. A register is read long after the engagement, without the notes the
   documents carry, so a half-finished analysis must not read as finished.

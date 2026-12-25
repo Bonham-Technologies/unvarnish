@@ -1870,9 +1870,9 @@ no pandoc, `all` does not include it, and naming tools limits the rows to them.
 | `CandidateVerdict` | `candidate_verdict`, `merge_into` | From the last `compare` ("Candidate verdicts") |
 | `FindingsCritical` to `FindingsInfo` | `findings_by_severity` | As the brief counts them, without the ones dismissed in triage |
 | `EffortS` to `EffortXL`, `EffortNotEstimated` | `findings_by_effort` | The same findings by remediation-effort band |
-| `SecretsInTree`, `SecretsInHistory` | `secrets_in_tree`, `secrets_in_history` | Credential-like values |
+| `SecretsInTree`, `SecretsInHistory` | `secrets_in_tree`, `secrets_in_history` | Credential-like values; "not checked" when the secrets scanner failed, and for history when the tool has no git history |
 | `EndOfLife`, `KnownExploited` | `end_of_life`, `known_exploited` | Runtimes and frameworks past end of life; advisories known to be exploited |
-| `AIProviders`, `SensitiveData` | `ai_providers`, `sensitive_data` | AI providers the code uses; classes of personal or regulated data its fields name |
+| `AIProviders`, `SensitiveData` | `ai_providers`, `sensitive_data` | AI providers the code uses; classes of personal or regulated data named by its fields, or by the headers and columns of data files committed with it |
 | `BusFactor`, `ReviewedShare`, `TestsPresent` | `bus_factor`, `reviewed_share`, `tests_present` | From git history (the share is 0 to 1) and the census |
 
 "not recorded" is context nobody entered (or a tool without a commit), "not checked" a measure

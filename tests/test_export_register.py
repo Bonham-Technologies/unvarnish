@@ -29,7 +29,9 @@ from unvarnish.phases.ingest import ingest_tool, load_tool_meta
 from unvarnish.render.brief import build_brief_context
 from unvarnish.schemas.comparison import Comparison
 from unvarnish.schemas.finding import Severity
-from unvarnish.schemas.scan import ScannerFindings
+from unvarnish.schemas.git import GitStats
+from unvarnish.schemas.scan import ScannerFindings, SkippedScanner
+from unvarnish.schemas.sensitive_data import DataColumn, DataFile, SensitiveData
 from unvarnish.schemas.verify import ModelFindings
 
 runner = CliRunner()
@@ -166,6 +168,31 @@ def test_a_measure_nobody_took_is_never_a_zero(pair):
     assert doc["tools"][1]["ai_providers"] == [] and rows[1]["AIProviders"] == "none"
 
 
+def test_a_failed_scanner_or_no_git_history_is_not_checked(pair):
+    """`scanners_run` names a scanner that failed as well, so its 0 is no measure."""
+    p = pair.tool_paths("alpha")
+    scan = read_artifact(p.scanner_findings, ScannerFindings).data
+    assert "secrets" in scan.scanners_run
+    scan.skipped = [SkippedScanner(name="secrets", error="boom")]
+    write_artifact(p.scanner_findings, scan, produced_by="scan", inputs_hash="x")
+    write_artifact(pair.tool_paths("beta").git,
+                   GitStats(tool="beta", available=False, reason="not a git repository"),
+                   produced_by="git", inputs_hash="x")
+    rows, doc = _files(pair, _export(pair))
+    assert (rows[0]["SecretsInTree"], rows[0]["SecretsInHistory"]) == ("not checked",) * 2
+    assert rows[1]["SecretsInTree"].isdigit() and rows[1]["SecretsInHistory"] == "not checked"
+    assert doc["tools"][0]["secrets_in_tree"] is None
+
+
+def test_a_committed_data_file_s_headers_count_as_sensitive_data(pair):
+    write_artifact(pair.tool_paths("alpha").sensitive_data, SensitiveData(
+        tool="alpha", classes={"contact": "Contact details", "health": "Health"},
+        data_files=[DataFile(path="patients.csv", kind="csv", header=True, matches=[
+            DataColumn(data_class="health", matched="diagnosis")])]),
+        produced_by="scan", inputs_hash="x")
+    assert _files(pair, _export(pair))[0][0]["SensitiveData"] == "Health"
+
+
 # --- criterion 3: the business context and the triage --------------------------------------
 
 def test_unset_context_reads_not_recorded_and_set_context_is_there(pair):
@@ -214,6 +241,19 @@ def test_no_credential_reaches_either_file(pair):
         text = (pair.root / item.path).read_text(encoding="utf-8")
         assert PASSWORD not in text and TOKEN not in text
         assert "git.example.com/acme/alpha.git" in text  # the rest of the origin stays
+
+
+def test_the_notes_on_unreadable_artifacts_quote_nothing_from_them(pair):
+    """A validation error quotes its input, cut short, where no redactor recognises it."""
+    bad = json.dumps({"meta": TOKEN, "data": TOKEN})
+    pair.comparison_file.write_text(bad, encoding="utf-8")
+    for path in (pair.tool_paths("alpha").sensitive_data, pair.tool_paths("alpha").ai_usage,
+                 pair.tool_paths("beta").census):
+        path.write_text(bad, encoding="utf-8")
+    detail = _export(pair).items[0].detail
+    assert TOKEN[:12] not in detail and TOKEN[-8:] not in detail
+    for name in ("comparison.json", "sensitive-data.json", "ai-usage.json", "Census"):
+        assert name in detail
 
 
 @pytest.mark.parametrize("start", ["=", "+", "-", "@"])
