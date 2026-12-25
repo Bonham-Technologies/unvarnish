@@ -1864,7 +1864,7 @@ no pandoc, `all` does not include it, and naming tools limits the rows to them.
 |---|---|---|
 | `Tool`, `Origin`, `Commit` | `tool`, `origin`, `commit` | As in `tool.yaml`, URL credentials masked |
 | `ReviewDate` | `review_date` | The UTC day of the newest scan or verified findings |
-| `ModelAnalysed` | `model_analysed` | `yes` only when the model analysis is complete: a tool model, and every finding verified. The brief's own column also counts a verification the budget stopped |
+| `ModelAnalysed` | `model_analysed` | `yes` only when the model analysis is complete: every unit read, a tool model, and no request of the analysis left failed or unsent. The brief's own column asks only for a tool model |
 | `Owner`, `Team`, `Users`, `Criticality`, `Status` | the same, lower case | `context` in `engagement.yaml` |
 | `MainLanguages`, `SourceLines` | `main_languages`, `source_lines` | The three languages with the most lines; lines of source files |
 | `CandidateVerdict` | `candidate_verdict`, `merge_into` | From the last `compare` ("Candidate verdicts") |

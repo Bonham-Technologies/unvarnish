@@ -29,6 +29,7 @@ from unvarnish.phases.compare import ToolInputs, load_tool_inputs
 from unvarnish.phases.ingest import load_tool_meta
 from unvarnish.scanners.end_of_life import NAME as END_OF_LIFE
 from unvarnish.scanners.secrets import SecretsScanner, redact_model_text
+from unvarnish.schemas.analysis import ExtractState, Failures
 from unvarnish.schemas.comparison import Comparison, ToolVerdict
 from unvarnish.schemas.finding import Severity
 from unvarnish.schemas.scan import ScannerFindings
@@ -41,6 +42,7 @@ NOT_COMPARED = "not compared"
 NO_EVIDENCE = "not enough evidence"  # the brief's words for a verdict of None
 UNSIZED = "not_estimated"  # the effort key for findings with no band
 MAIN_LANGUAGES = 3
+ANALYSIS_PHASES = {"extract", "rollup_modules", "rollup_tool", "verify"}  # not the prose
 
 
 class RegisterRow(BaseModel):
@@ -50,7 +52,7 @@ class RegisterRow(BaseModel):
     origin: str
     commit: str | None = None
     review_date: str | None = None  # YYYY-MM-DD (UTC), None when the tool was never run
-    model_analysed: bool = False  # the tool model and every finding verified
+    model_analysed: bool = False  # see `_model_analysis_complete`
     owner: str = NOT_RECORDED
     team: str = NOT_RECORDED
     users: int | str = NOT_RECORDED
@@ -93,6 +95,29 @@ def _context(ctx: ToolBusinessContext | None) -> dict[str, Any]:
             for k in ("owner", "team", "users", "criticality", "status")}
 
 
+def _model_analysis_complete(eng: Engagement, i: ToolInputs) -> bool:
+    """Whether the model finished with the tool: it read every unit, wrote the tool model, and
+    no request of an analysis phase is left failed or unsent. A rerun that stopped early leaves
+    the older tool model and findings in place, so extraction's own state is asked as well.
+    Not `ModelFindings.unverified`: that also counts findings that cite no line, which no
+    rerun can verify."""
+    if (i.tool_model is None or i.model_findings is None
+            or i.model_findings.stopped_for_budget):
+        return False
+    p = eng.tool_paths(i.tool)
+    path = p.extract_state
+    try:
+        state = read_artifact(path, ExtractState).data
+        path = p.failures
+        failed = read_artifact(path, Failures).data.items if path.exists() else []
+    except Exception as exc:  # noqa: BLE001 - one unreadable artifact costs its cell
+        i.errors.append(f"{path.name} unreadable: {_why(exc)}")
+        return False
+    return not (state.units_failed or state.stopped_for_budget or state.backend_unreachable
+                or state.units_done < state.units_total
+                or any(f.phase in ANALYSIS_PHASES for f in failed))
+
+
 def _review_date(eng: Engagement, i: ToolInputs, complete: bool) -> str:
     """The day the newest analysis result was written: the scan, or the verified findings
     when the model analysis is complete, as a re-audit dates its baseline."""
@@ -124,12 +149,11 @@ def _measures(eng: Engagement, i: ToolInputs) -> dict[str, Any]:
     eol, kev = exposure_checks(i.scan, i.deps, i.triage)
     # `scanners_run` names a scanner that failed too; its count of 0 is no measure.
     failed = {s.name for s in i.scan.skipped}
-    secrets_read = SecretsScanner.name not in failed
+    secrets_read = SecretsScanner.name in set(i.scan.scanners_run) - failed
     languages = sorted(i.census.languages.items(), key=lambda kv: (-kv[1], kv[0]))
     providers = ({p for ps in risk.ai_services.values() for p in ps}
                  if risk.ai_services is not None else None)
-    complete = (i.tool_model is not None and i.model_findings is not None
-                and not i.model_findings.stopped_for_budget)
+    complete = _model_analysis_complete(eng, i)
     return {
         "review_date": _review_date(eng, i, complete), "model_analysed": complete,
         "main_languages": [name for name, _ in languages[:MAIN_LANGUAGES]],

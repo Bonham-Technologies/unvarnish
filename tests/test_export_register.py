@@ -27,6 +27,7 @@ from unvarnish.export.register import (
 from unvarnish.phases.compare import load_tool_inputs, run_comparison
 from unvarnish.phases.ingest import ingest_tool, load_tool_meta
 from unvarnish.render.brief import build_brief_context
+from unvarnish.schemas.analysis import ExtractState, FailureRecord, Failures
 from unvarnish.schemas.comparison import Comparison
 from unvarnish.schemas.finding import Severity
 from unvarnish.schemas.git import GitStats
@@ -368,12 +369,49 @@ def test_one_unreadable_tool_keeps_its_row_and_the_others_their_numbers(pair):
     assert "alpha: its artifacts are unreadable" in report.items[0].detail
 
 
-def test_a_verification_stopped_by_the_budget_is_not_a_complete_model_analysis(pair):
-    path = pair.tool_paths("alpha").model_findings
-    art = read_artifact(path, ModelFindings)
-    write_artifact(path, art.data.model_copy(update={"stopped_for_budget": True}),
-                   produced_by="verify", inputs_hash="x")
+@pytest.mark.parametrize("name, model, change", [
+    ("model_findings", ModelFindings, {"stopped_for_budget": True}),
+    ("extract_state", ExtractState, {"units_failed": 1}),
+    ("extract_state", ExtractState, {"stopped_for_budget": True}),
+    ("extract_state", ExtractState, {"backend_unreachable": True}),
+    ("extract_state", ExtractState, {"units_done": 0}),
+])
+def test_an_unfinished_model_analysis_does_not_read_as_complete(pair, name, model, change):
+    """A rerun that stopped at extraction leaves the older tool model and findings behind."""
+    assert _files(pair, _export(pair))[0][0]["ModelAnalysed"] == "yes"
+    path = getattr(pair.tool_paths("alpha"), name)
+    art = read_artifact(path, model)
+    write_artifact(path, art.data.model_copy(update=change), produced_by=art.meta.produced_by,
+                   inputs_hash="x")
+    shutil.rmtree(pair.exports_dir)
     assert _files(pair, _export(pair))[0][0]["ModelAnalysed"] == "no"
+
+
+@pytest.mark.parametrize("phase, said", [
+    ("rollup_modules", "no"), ("verify", "no"), ("render", "yes")])
+def test_a_failed_request_of_an_analysis_phase_is_not_complete(pair, phase, said):
+    """A verification that failed leaves its finding in the counts with no ruling; the prose of
+    a document changes no number."""
+    write_artifact(pair.tool_paths("alpha").failures,
+                   Failures(tool="alpha", items=[FailureRecord(phase=phase, error="refused")]),
+                   produced_by=phase, inputs_hash="")
+    assert _files(pair, _export(pair))[0][0]["ModelAnalysed"] == said
+
+
+def test_secrets_are_not_checked_when_the_scanner_is_not_in_the_scan(pair):
+    path = pair.tool_paths("alpha").scanner_findings
+    scan = read_artifact(path, ScannerFindings).data
+    scan.scanners_run = [s for s in scan.scanners_run if s != "secrets"]
+    write_artifact(path, scan, produced_by="scan", inputs_hash="x")
+    row = _files(pair, _export(pair))[0][0]
+    assert row["SecretsInTree"] == row["SecretsInHistory"] == "not checked"
+
+
+def test_an_unreadable_extract_state_is_named_and_not_complete(pair):
+    pair.tool_paths("alpha").extract_state.write_text("{", encoding="utf-8")
+    report = _export(pair)
+    assert _files(pair, report)[0][0]["ModelAnalysed"] == "no"
+    assert "extract-state.json unreadable" in report.items[0].detail
 
 
 def test_a_failure_leaves_no_half_written_register(pair, monkeypatch):

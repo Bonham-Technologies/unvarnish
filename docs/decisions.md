@@ -5414,9 +5414,9 @@ buried.
   a blank or a 0 would have told a register's reader that a check passed when it never ran.
   So a failed secrets or end-of-life scanner, and secrets in the history of a tool without
   git history, read "not checked" where the brief counts 0.
-- **`ModelAnalysed` is stricter than the brief's column**: a tool model and a verification the
-  budget did not stop. A register is read long after the engagement, without the notes the
-  documents carry, so a half-finished analysis must not read as finished.
+- **`ModelAnalysed` is stricter than the brief's column**: every unit read, a tool model, and
+  no failed or unsent request, so one refused unit or a rerun that stopped early reads "no".
+  A register is read long after the engagement, without the notes the documents carry, so a half-finished analysis must not read as finished.
 - **A tool that was added and never run keeps its row.** The register is an inventory first; a
   missing row would read as a tool that does not exist.
 - **Severities and effort bands are a CSV column each**, and columns are only ever appended.

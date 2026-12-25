@@ -520,8 +520,9 @@ accepts, each licence outside it is a compliance finding naming the packages and
 register or CMDB: where the tool came from, its commit and review date, the business context
 you recorded (owner, team, users, criticality, status), languages and source lines, the
 candidate verdict, findings by severity and effort, secrets, end-of-life and known-exploited
-counts, AI providers, sensitive data, bus factor, review share and tests. It counts as the
-brief does, asks no model, needs no pandoc, is opt-in like SARIF and CSV, and ignores `--doc`.
+counts, AI providers, sensitive data, bus factor, review share and tests. It counts findings
+as the brief does, asks no model, needs no pandoc, is opt-in like SARIF and CSV, and ignores
+`--doc`.
 What nobody recorded reads "not recorded" and what no scan measured "not checked", never 0.
 Naming tools limits the rows to them. `docs/operations.md` lists the columns and says how to
 import them.
