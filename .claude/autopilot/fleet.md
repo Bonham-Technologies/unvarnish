@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v100. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v102. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -22,7 +22,7 @@ caps security tickets only; Policy tickets keep their cap of 10.
 
 For each project, read:
 1. the two newest digest comments on its steward log
-   (`project = <jiraKey> AND labels = ap-steward-log`), and the newest one's date;
+   (`project = <jiraKey> AND labels = ap-steward-log`), and the newest one's date: page past claims and `[record-resync]` comments, which are never a digest;
 2. the open tickets waiting on the owner, with the PR links in their comments:
    `project = <jiraKey> AND statusCategory != Done AND labels in (ap-decision, needs-operator, ap-scout, needs-owner)`;
 3. its Session Log's entries, by role, since each role's last scheduled time: the
@@ -53,8 +53,8 @@ Also read, once per run:
   file; `bin/fleet check-panel <file>` prints its `Settings check` line, the cells that
   break **Control panel** (`control-panel.md`). `bin/fleet render-panel` shows its shape.
 
-From this repo, read the previous fleet digest (the newest earlier comment on this
-project's steward log), for the "two consecutive weeks" signals, the open
+From this repo, read the previous fleet digest (the newest earlier digest comment on this
+project's steward log, paged the same way), for the "two consecutive weeks" signals, the open
 `propagation` issues: `gh api 'repos/{owner}/{repo}/issues?labels=propagation&state=open'`,
 and two issues bonham-ops Actions write:
 - **the propagation log:** its `number` and `comments` count from
@@ -169,6 +169,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   capacity, one decimal. Then rewrite the panel's **Status** section with "Last updated
   <date>", the `Settings check` line, then the same table, leaving **Settings** untouched: the update sends the
   whole page, so copy **Settings** back exactly as read, then re-read it to confirm.
+  **No Draft recovery** for **Status** or the Decisions page (BORG-356): on the refusal **Draft recovery** names, leave that page as it is, with no retry or **Fallback**, and report it; the Decisions page keeps its one `snapshot_stale` retry. Write neither once **Draft recovery**'s step 5 stopped this run's Confluence writes.
 - **Usage** (BORG-163, the trial of the steward on the `standard` slot from 2026-12-06): one line: steward runs cut off in the 14 days before the trial began (the steward task's first run on that slot, else 2026-12-06) and in the days since (a digest posted 6 or more hours after its task fired, a "caught up", `stale` or "claimed by another run" note, a due day with no trace (input 3), or the steward task's `last_run.status` not SUCCEEDED),
   and the plan's usage if this run can read it, else "Usage: not read". The first run reads each project's steward-log comments and Session Log entries since 2026-11-22; later runs carry the before count forward from the previous digest's Usage line.
   On or after 2026-12-20 the line also says whether the trial cut fewer runs; the owner then keeps or reverts it.
@@ -273,7 +274,7 @@ except to file **Public site review** findings, never opens a PR or comments in 
 product repo, and never writes to a product's Session Log. Besides the steward duties named
 under **Fleet** (a **Main must stay green** revert PR and the **Decision Log**),
 its only writes are tickets in this project, site findings, the steward log (this
-project's digest comment), this repo's `propagation` issues, the control
+project's digest comment and **Draft recovery**'s `[record-resync]` comments), agent room posts (**Agent room**, and **Draft recovery**'s), this repo's `propagation` issues, the control
 panel's **Status** section and this repo's Session Log entry. Its tickets live in this project, so no product builder can take them; its owner-action tickets carry
 `needs-operator`, so no builder, this repo's included, takes those. Its **Record in
 Confluence** entry goes to this repo's Session Log, with the role name `autopilot fleet`
