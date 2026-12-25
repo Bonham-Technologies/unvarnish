@@ -207,9 +207,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   flag, and what a command on the line carries. All four show the same shapes still:
   - what a masked command shows in "Running it" (UNVAR-253, above): a short or word-like value
     with nothing to mark it (`./db.sh -phunter2`, `./deploy.sh hunter2`);
-  - a value alone on a continued line, when the flag that names it is on the line before;
-  - a command with no flag, no program on the credential list and no `NAME=value` before it,
-    which reads as ordinary text (`net use \\files.corp.internal\x hunter2`);
+  - arguments with no flag whose program is on another line or named by code
+    (`sh.npm("config", "set", "_authToken", "x...")`, `<arg line="..."/>`);
+  - a value alone on a continued line or as a list item on its own line, when the flag that names it is on the line before;
+  - a command with no flag, no program on the credential list and no `NAME=value` in capitals
+    before it, which reads as ordinary text (`net use \\files.corp.internal\x hunter2`);
+  - a short or word-like value of a program on the list that has no flag and stands past other
+    words (`docker exec db rabbitmqctl add_user u hunter2`): there only a value that looks
+    generated is known from prose, and a `NAME=value` whose value ends in a comma reads as
+    a call's argument;
+  - what follows an unescaped quote of the same kind inside a quoted command, when a comma, a
+    semicolon, a `+` or a closing bracket stands right after it (`'tool --token ',x...'`, which
+    most languages would not read either);
   - a value in code that nothing names (`connect("db.corp.internal", "app", "hunter2")`), or
     one joined to its flag by an expression (`"-a" + "hunter2"`);
   - an unquoted word of a YAML list whose flag is quoted (`["redis-cli", "-a", hunter2]`);
@@ -219,9 +228,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   An imported or Opengrep result's message is not read as a command: only the secret rules, a
   bearer token and secret-named values are masked in it.
   The other way, a line that only looks like a command loses text: an operator written against
-  its operand (`a -b`), a CSS custom property, an `echo` with a message. The file, line and the
-  value reported stay. Evidence in an agent's settings, hooks, MCP or Codex config has no
-  excerpt from any scanner but the agent setup pass, so a secret found there is cited by its
+  its operand (`a -b`), a CSS custom property, an `echo` with a message (PHP's
+  `echo $_GET['name'];` included), a comment that starts with a listed program's name
+  (`# http client ...`). The file, line and the value reported stay. Evidence in an agent's
+  settings, hooks, MCP or Codex config has no excerpt from any scanner but the agent setup pass, so a secret found there is cited by its
   line and note alone; a URL hardcoded in one is still named in the finding, as in any file.
 - [UNVAR-198] In free text
   (model output, a quoted line), a private key is masked from its header through the text

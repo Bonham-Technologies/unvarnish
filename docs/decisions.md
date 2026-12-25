@@ -5120,9 +5120,15 @@ the SARIF export, while "Running it" masked the same command.
   and `mask_named_values`. Masking the whole line with `mask_command` was the other way, and
   would have hidden most ordinary code. Cost if wrong: a command the line reader does not
   recognise is shown as before.
+- **A program on the credential list is looked for anywhere on the line, and past other words
+  it counts only with a value that looks generated after it.** The places a command can start
+  (`timeout 60`, `backup() {`, `prod)`, `sh """`) have no end, and `http`, `zip` and `vault` are
+  also words of prose. Cost if wrong: a word-like password in such a place is shown, as
+  `docs/known-issues.md` says.
 - **A quoted string is read too long rather than too short.** A quote closes only where a value
-  can end, so a line with unbalanced quotes loses more text and never shows the rest of a
-  command. A command that starts with a flag (a continued line) shows its flag names alone.
+  can end, so a line with unbalanced quotes loses more text, and a doubled quote (YAML, SQL,
+  PowerShell) or a shell's `'\''` closes nothing. A command that starts with a flag (a continued
+  line) shows its flag names alone.
   Cost if wrong: a few harmless lines are hard to recognise from the excerpt; the reported
   value and `file:line` are still there.
 - **No scanner quotes a line of an agent's settings, hooks, MCP or Codex config**, except the

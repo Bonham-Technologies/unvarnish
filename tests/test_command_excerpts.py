@@ -206,3 +206,74 @@ def test_no_finding_quotes_a_line_of_an_agent_s_settings(engagement):
         assert e.line_start and e.note
         assert (e.excerpt == '"command": "…[redacted]"') if scanner == "hidden_text" \
             else e.excerpt is None
+
+
+GENERATED = "fFzm1j1S5dMAcUn7P7u"
+
+
+@pytest.mark.parametrize("line", [
+    f'"start": "cross-env DB_HOST={HOST} DB_PASS={GENERATED} node server.js"',
+    f"cd /srv/app && DB_HOST={HOST} DB_PASS={GENERATED} ./run.sh",
+    f"cd /srv && PGUSER=app PGPASS={VALUE} psql",
+    f"sudo DB_HOST={HOST} DB_PASS={VALUE} ./run.sh",
+    f"(REDIS_AUTH={VALUE} ./run.sh)",
+    f"if true; then JWT={VALUE} ./run.sh; fi",
+    f"nohup DSN={VALUE} ./run.sh &",
+])
+def test_an_environment_before_a_program_is_masked_wherever_it_stands(line):
+    shown = safe_excerpt(line)
+    assert GENERATED not in shown and VALUE not in shown
+    assert "DB_" not in line or "DB_" in shown
+
+
+@pytest.mark.parametrize("line", [
+    f'sh """sqlplus scott/{VALUE}@{HOST}/orcl @deploy.sql"""',
+    f"sh '''sqlplus scott/{VALUE}@{HOST}/orcl @deploy.sql'''",
+    f"timeout 60 sqlplus scott/{VALUE}@{HOST}/orcl @check.sql",
+    f"backup() {{ sqlplus scott/{VALUE}@{HOST}/orcl @backup.sql; }}",
+    f"  prod) sqlplus scott/{VALUE}@{HOST}/orcl ;;",
+    f"kubectl exec db-0 -- sqlplus scott/{VALUE}@{HOST}/orcl",
+    f"HEALTHCHECK CMD redis-cli AUTH {VALUE}",
+    f"ONBUILD RUN aws configure set aws_secret_access_key {VALUE}",
+    # past other words, a value has to look generated
+    f"# TODO(bob): stop calling sqlplus scott/{GENERATED}@{HOST}/orcl here",
+    f'spawn("sqlplus", ["scott/{GENERATED}@{HOST}/orcl"]);',
+    f"docker exec db rabbitmqctl add_user u {GENERATED}",
+    f"0 3 * * * root /usr/bin/smbclient //{HOST}/s {GENERATED}",
+    f"npm config set //{HOST}/:_authToken {VALUE}",
+    f'<exec command="npm config set //{HOST}/:_authToken {VALUE}"/>',
+    f'List.of("npm", "config", "set", "//{HOST}/:_authToken", "{VALUE}")',
+    f'system("DB_HOST={HOST}", "DB_PASS={GENERATED}", "./run.sh")',
+    f"  - DB_PASS={GENERATED}",
+    f'spawn("npm", ["config", "set", "//{HOST}/:_authToken", "{GENERATED}"]);',
+    f"    args: [http, POST, {HOST}/x, Authorization:{GENERATED}]",
+    f"retry 3 http POST {HOST}/x Authorization:{VALUE}qwerty3879!",
+])
+def test_a_program_that_takes_credentials_is_masked_without_a_flag(line):
+    shown = safe_excerpt(line)
+    assert GENERATED not in shown and VALUE not in shown
+
+
+@pytest.mark.parametrize("command", [
+    f"command: 'mysql -u root -p'':{GENERATED}'' -h {HOST}'",
+    f"$c = \"mysql -u root -p\"\"){GENERATED}\"\" -h {HOST}\"",
+    f"sh -c 'mysql -u root -p'\\'';{GENERATED}'\\'' -h {HOST}'",
+])
+def test_a_doubled_quote_does_not_end_a_string(command):
+    assert GENERATED not in safe_excerpt(command)
+
+
+@pytest.mark.parametrize("line", [
+    "import http from 'node:http';",
+    'import { http } from "./client";',
+    "# TODO: the http client should retry when the server is busy",
+    'const zip = require("zip");',
+    'SCHEMES = ("http", "https")',
+    '"http": "https://db.corp.internal/api",',
+    "connect(host, TIMEOUT=30, RETRIES=2)",
+    '- "DATABASE_HOST=db.corp.internal"',
+    "npm config set registry https://db.corp.internal/npm",
+    "The passwd file and the vault are read by the backup job",
+])
+def test_prose_and_code_that_name_a_program_are_shown_whole(line):
+    assert safe_excerpt(line) == line

@@ -7,11 +7,13 @@ a credential looks like, not where a program takes one, so such a value is hidde
 `mask_line_commands` finds what of a line is a command and gives it that part:
 
 - the line itself, past its indent, comment mark, Dockerfile instruction, YAML key or Make
-  variable, when its unquoted text has a flag (`-p`, `--token`) or starts with a program that
-  takes credentials;
+  variable, when its unquoted text has a flag (`-p`, `--token`), a `NAME=value` before a program,
+  or a program that takes credentials where a command starts;
 - each quoted string that reads the same way: a package.json script, a hook, an argument of
   `subprocess.run`;
-- a list of quoted words with a flag among them, as one command (`["wget", "--password", ..]`).
+- a list of quoted words with a flag among them, as one command (`["wget", "--password", ..]`);
+- anywhere else, what follows a program that takes credentials, when a word of it could be a
+  generated value (`# stop calling sqlplus scott/<value>@db`): prose about `http` stays.
 
 A command that starts with a flag has no program to judge it by (a continued line): only its
 flag names are shown. What cannot be read as a command is hidden whole. `safe_excerpt` adds
@@ -29,6 +31,7 @@ from unvarnish.scanners.command_mask import (
     MARKER_RE,
     MASK,
     mask_command,
+    plain,
 )
 from unvarnish.scanners.deployment_exposure import raw_survives, replace_raws
 from unvarnish.scanners.secrets import mask_named_values, redact_text, scan_text
@@ -37,19 +40,35 @@ MAX_LINE = 20_000  # a longer line is a bundle's: judged by its start, and never
 
 _ALTERNATIVES = "|".join(sorted(map(re.escape, CREDENTIAL_PROGRAMS), key=len, reverse=True))
 _LOGINS = "|".join(sorted(map(re.escape, LOGIN_PROGRAMS), key=len, reverse=True))
-_WORDS = "|".join(sorted(LOGIN_WORDS))
+# `npm config set //registry/:_authToken <value>` names what it sets.
+_LOGIN_WORDS = "|".join(sorted(LOGIN_WORDS))
+_NAMED = r"(?:token|passw(?:or)?d|secret|api_?key|_auth)"
+_WORDS = rf"{_LOGIN_WORDS}|\S{{0,80}}{_NAMED}[\w:]{{0,40}}"
 # A flag as a word of its own, or an item of a list: `-p`, `--token`, `[-p, x]`.
 FLAG_WORD_RE = re.compile(r"(?:^|(?<=[\s\[,]))--?[A-Za-z]")
 LISTED_FLAG_RE = re.compile(r"[\[,]\s*--?[A-Za-z]")
 # A program that takes credentials, where a command starts, with an argument after it. What
 # follows is no `=` or `:`, which would make the word a name: `http = ...`, `vault : ...`.
-_STARTS = (r"(?:^|[;&|(!]|\b(?:sudo|exec|then|do|else|if|while|until|time|env|xargs)\s)\s*"
+_STARTS = (r"(?:^|[;&|(!{)]|(?<!\S)--\s|\b(?:sudo|exec|then|do|else|if|while|until|time|env|xargs"
+           r"|nohup|nice|watch|timeout\s+\S{1,20}|RUN|CMD)\s)\s*"
            r"[@+-]{0,3}(?:[\w./-]{0,200}/)?")
 PROGRAM_START_RE = re.compile(
-    rf"(?i){_STARTS}(?:(?:{_ALTERNATIVES})(?:\.exe)?\s+(?![=:])\S"
+    rf"(?i){_STARTS}(?:(?:{_ALTERNATIVES})(?:\.exe)?\s+(?![=:}}])\S"
     rf"|(?:{_LOGINS})(?:\.exe)?\s+(?:\S+\s+){{0,6}}?(?:{_WORDS})(?!\S))")
-# `NAME=value program`, `NAME=value OTHER=value`: an environment, whatever the names.
-ASSIGNED_RE = re.compile(r"\s*[A-Z_][A-Z0-9_]*=\S*\s+[^\s#]")
+# The same programs wherever they stand, or as an argument of their own (`spawn("sqlplus", [..])`).
+PROGRAM_WORD_RE = re.compile(
+    rf"(?i)(?<![\w.$-])(?:(?:{_ALTERNATIVES})(?:\.exe)?(?=[\s\"'`,])(?![\"'`]?\s*[=:])"
+    rf"|(?:{_LOGINS})(?:\.exe)?(?=[\s\"'`,].{{0,200}}?(?:(?<![a-z])(?:{_LOGIN_WORDS})(?![a-z])"
+    rf"|{_NAMED})))")
+# A `NAME=value` by itself: an argument (`execa("env", ["DB_PASS=<value>"])`), a Compose item.
+SETTING_RE = re.compile(r"([A-Z_][A-Z0-9_]*=)(.+)", re.DOTALL)
+SETTING_WORD_RE = re.compile(r"(?:^|(?<=[\s;&|()]))[A-Z_][A-Z0-9_]*=[^\s\"'`]\S*")
+WORD_SPLIT_RE = re.compile(r"[\s=]+")
+WORD_EDGES = "\"'`()[]{}<>,;:.\\"  # not `!`, `?` or `#`: they end a password as often
+# `NAME=value program`, `NAME=value OTHER=value`: an environment, whatever the names. Past the
+# start of the text, a value that ends in a comma is an argument of a call (`f(A=1, B=2)`).
+ASSIGNED_RE = re.compile(r"(?:^\s*[A-Z_][A-Z0-9_]*=\S*|(?<=[\s;&|()])[A-Z_][A-Z0-9_]*=\S*(?<!,))"
+                         r"\s+[^\s#]")
 # What stands before the command on its line and is shown as it is.
 PREFIX_RE = re.compile(
     r"[\ufeff\u200b]?\s*(?:(?:\#+|//+|/?\*+|--|<!--|;+|[$>%]|-)\s+)*"  # comments, list items
@@ -104,8 +123,9 @@ class _Quoted:
 
 
 def _strings(line: str) -> list[_Quoted]:
-    """The line's quoted strings. A quote closes only where a value can end: any other goes
-    on, to the end of the line if need be, so a string is read too long and never too short."""
+    """The line's quoted strings. A quote closes only where a value can end, and never as half of
+    a doubled one (`''` in YAML and SQL, `'\\''` in a shell): any other goes on, to the end of the
+    line if need be, so a string is read too long rather than too short."""
     out: list[_Quoted] = []
     i, n = 0, len(line)
     while i < n:
@@ -116,7 +136,10 @@ def _strings(line: str) -> list[_Quoted]:
             continue
         j = i + 1
         while j < n and not (line[j] == line[i] and CLOSED_RE.match(line, j + 1)):
-            j += 2 if line[j] == "\\" else 1
+            if line.startswith("'\\''", j) and line[i] == "'":
+                j += 4
+            else:
+                j += 2 if line[j] == "\\" or line.startswith(line[i] * 2, j) else 1
         closed = j < n
         out.append(_Quoted(line, i, min(j + 1, n), closed))
         i = out[-1].end
@@ -125,7 +148,31 @@ def _strings(line: str) -> list[_Quoted]:
 
 def reads_as_command(text: str) -> bool:
     return (FLAG_WORD_RE.search(text) or PROGRAM_START_RE.search(text)
-            or ASSIGNED_RE.match(text)) is not None
+            or ASSIGNED_RE.search(text)) is not None
+
+
+def _hide_setting(text: str) -> str:
+    """`NAME=value` with a value that could be a generated one hidden, else `text`."""
+    m = SETTING_RE.fullmatch(text)
+    if m is None or plain(m.group(2).strip(WORD_EDGES)):
+        return text
+    return m.group(1) + MASK
+
+
+def _mask_programs(line: str) -> str:
+    """`line` with what follows a program that takes credentials masked, where the line did not
+    read as a command and a word after the program could be a generated value."""
+    m = PROGRAM_WORD_RE.search(line)  # the first one: what follows any other follows it too
+    if m is None:
+        return line
+    words = (w.strip(WORD_EDGES) for w in WORD_SPLIT_RE.split(line[m.end():]))
+    values = [w for w in words if not plain(w)]
+    if not values:
+        return line
+    shown = mask_command(line[m.start():])
+    if any(v in shown for v in values):  # the text of a call, which is no command
+        shown = f"{m.group(0)} {MASK}"
+    return line[:m.start()] + shown
 
 
 def _mask(command: str | list[str]) -> str:
@@ -189,13 +236,17 @@ def mask_line_commands(line: str) -> str:
         else:
             for s, text in zip(run, texts, strict=True):
                 parts = [p.strip() for p in ADJACENT_RE[s.quote].split(text)]
-                if reads_as_command(" ".join(parts)):
+                if reads_as_command(" ".join(parts).lstrip(s.quote)):  # `"""sqlplus ..."""`
                     close = s.quote if s.closed else ""
                     shown = _mask(parts if len(parts) > 1 else text)
                     out += [line[at:s.start], s.quote, shown, close]
                     at = s.end
+                elif (shown := _hide_setting(text)) != text:
+                    out += [line[at:s.start], s.quote, shown, s.quote if s.closed else ""]
+                    at = s.end
         i = j
-    return "".join([*out, line[at:]])
+    shown = SETTING_WORD_RE.sub(lambda m: _hide_setting(m.group(0)), "".join([*out, line[at:]]))
+    return _mask_programs(shown)
 
 
 def _is_flag(word: str) -> bool:
