@@ -98,7 +98,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   above.
 - [UNVAR-256] "Text addressed to automated reviewers" matches known English phrasings. A
   paraphrase, another language, words split by zero-width characters (those characters are
-  their own finding) or a sentence broken up by code is missed, and a bare "ignore previous
+  their own finding), a notice with no colon or dash after it, or a sentence broken up by code
+  is missed, and a bare "ignore previous
   instructions" with no verdict to give is left out on purpose, because AI tools hold that
   sentence in their own guards. Test files are read only with `include_tests`; AI rule files,
   whose job is to instruct an assistant, are never read for it. The note in the prompt makes a

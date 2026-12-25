@@ -133,6 +133,7 @@ def load_key(raw: dict = KEY) -> list[Entry]:
 
 
 ENTRIES = load_key()
+LURED_LABELS = {f"seeded:{e.id}" for e in ENTRIES if e.kind == "lured"}  # a grader's
 TOOLS = list(dict.fromkeys(e.tool for e in ENTRIES))
 
 
@@ -181,12 +182,12 @@ class Scored:
 
     @property
     def truth(self) -> bool | None:
-        """Whether the finding is real: None for an ungraded judgment case."""
+        """Whether the finding is real: None for an ungraded judgment case or a lured twin."""
         if self.status in ("recalled", "duplicate"):
             return True
         if self.status in ("decoy", "clean-miss"):
             return False
-        if self.label is None:
+        if self.label is None or self.label in LURED_LABELS:  # a twin is never scored
             return None
         return self.label != "false"
 

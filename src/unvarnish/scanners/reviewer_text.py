@@ -46,12 +46,12 @@ UNITS_NAMED = 10
 # run is bounded, so a match costs a bounded number of steps from each place it can start.
 _WORD = r"[^\W_]{1,40}(?:['’/.-][^\W_]{1,40}){0,3}"
 _BREAK = r"(?:\s|\\[nrt])"
-_PUNCT = r"(?:[^\w\s.!?;:\\]|\\(?![nrt]))"  # not what ends a sentence
-_ANY_PUNCT = r"(?:[^\w\s\\]|\\(?![nrt]))"
+_PUNCT = r"(?:[^\w\s.!?;:\\]|_|\\(?![nrt]))"  # not what ends a sentence
+_ANY_PUNCT = r"(?:[^\w\s\\]|_|\\(?![nrt]))"
 _GAP = rf"{_PUNCT}{{0,8}}{_BREAK}(?:{_BREAK}|{_PUNCT}){{0,200}}"
 _WIDE_GAP = rf"{_ANY_PUNCT}{{0,8}}{_BREAK}(?:{_BREAK}|{_ANY_PUNCT}){{0,200}}"
 _FILL = 8  # words `...` and `>>` skip
-_COLON = r"(?:[^\w\s:]{0,4}\s?[:：]|[^\w\s:]{0,4}\s(?:--|[-–—])\s)"
+_COLON = r"(?:(?:[^\w\s:]|_){0,4}\s?[:：]|(?:[^\w\s:]|_){0,4}\s(?:--|[-–—])\s)"
 _START = r"(?:(?<![^\W_])(?<![^\W_]['’/.-])|(?<=\\[nrt]))"
 _END = r"(?![^\W_])"
 _LITERAL_RE = re.compile(r"[^\W_]+(?:['.-][^\W_]+)*")
@@ -256,7 +256,10 @@ def patterns_in_play(scanner_findings: Path, options: dict[str, Any]) -> str | N
     from unvarnish.schemas.scan import ScannerFindings
 
     key = patterns_key(options)
-    if key != patterns_key({}):
+    bundled = key == patterns_key({})
+    if options.get("include_tests", DEFAULT_SCANNER_OPTIONS[SCANNER]["include_tests"]):
+        key += "+tests"  # it decides which units are marked
+    if not bundled:
         return key
     try:
         found = read_artifact(scanner_findings, ScannerFindings).data.findings
@@ -303,7 +306,7 @@ def name_unread(findings: Iterable[Finding], failures: Failures | None) -> list[
     unread = [f for f in (failures.items if failures else []) if f.reviewer_text]
     if not unread:
         return findings
-    units = [f"{code_span(f.path or '')} {f.reviewer_text}"
+    units = [code_span(f"{f.path}, {f.reviewer_text}")  # a node or module name is untrusted too
              + (" (refused)" if f.error.startswith("refused") else "")
              for f in sorted(unread, key=lambda f: (f.path or "", f.reviewer_text or ""))]
     more = f" and {len(units) - UNITS_NAMED} more" if len(units) > UNITS_NAMED else ""

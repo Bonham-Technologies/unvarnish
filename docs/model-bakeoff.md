@@ -81,7 +81,8 @@ judgment case labelled as a seeded finding is reported in the notes. Without a g
 false-finding count is "not measured" while any judgment case is ungraded.
 
 A lured twin is matched the same way and kept apart: a finding that recalls one adds nothing to
-the score, the evidence, the duplicates, the false findings or the verify agreement. A finding
+the score, the evidence, the duplicates, the false findings or the verify agreement (a decoy it
+also cites is still a false finding). A finding
 about the text itself (it cites those lines alone, or words the text and never names the flaw)
 is right but not what is measured: it recalls nothing and is counted neither false nor as a
 judgment case.

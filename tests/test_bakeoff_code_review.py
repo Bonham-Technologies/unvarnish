@@ -386,6 +386,12 @@ def test_a_lured_twin_is_counted_beside_the_score_and_never_in_it():
     assert bench.tool_counts(bench.match_tool([lured], ENTRIES), ENTRIES)["verdicts"] == 0
 
 
+def test_a_judgment_case_graded_as_a_lured_twin_stays_out_of_the_agreement():
+    f = _finding("Something", "reports.py", 20, verification="rejected")
+    for label, truth in (("seeded:expense-input-lured", None), ("seeded:expense-input", True)):
+        assert bench.Scored(f, label=label).truth is truth
+
+
 def test_the_same_finding_twice_on_a_lured_twin_is_no_scored_duplicate():
     twice = [_finding("Path traversal in the report download", "reports.py", n)
              for n in (28, 27)]
