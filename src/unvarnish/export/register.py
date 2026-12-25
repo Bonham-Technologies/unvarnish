@@ -25,11 +25,16 @@ from unvarnish.artifacts import read_artifact
 from unvarnish.config import ToolBusinessContext
 from unvarnish.engagement import Engagement
 from unvarnish.export.findings_data import _cell
+from unvarnish.phases.base import build_context, is_fresh
 from unvarnish.phases.compare import ToolInputs, load_tool_inputs
+from unvarnish.phases.extract import ExtractPhase
 from unvarnish.phases.ingest import load_tool_meta
+from unvarnish.phases.rollup_modules import RollupModulesPhase
+from unvarnish.phases.rollup_tool import RollupToolPhase
+from unvarnish.phases.verify import VerifyPhase
 from unvarnish.scanners.end_of_life import NAME as END_OF_LIFE
 from unvarnish.scanners.secrets import SecretsScanner, redact_model_text
-from unvarnish.schemas.analysis import ExtractState, Failures
+from unvarnish.schemas.analysis import Failures
 from unvarnish.schemas.comparison import Comparison, ToolVerdict
 from unvarnish.schemas.finding import Severity
 from unvarnish.schemas.scan import ScannerFindings
@@ -42,7 +47,7 @@ NOT_COMPARED = "not compared"
 NO_EVIDENCE = "not enough evidence"  # the brief's words for a verdict of None
 UNSIZED = "not_estimated"  # the effort key for findings with no band
 MAIN_LANGUAGES = 3
-ANALYSIS_PHASES = {"extract", "rollup_modules", "rollup_tool", "verify"}  # not the prose
+ANALYSIS_PHASES = (ExtractPhase(), RollupModulesPhase(), RollupToolPhase(), VerifyPhase())
 
 
 class RegisterRow(BaseModel):
@@ -96,26 +101,23 @@ def _context(ctx: ToolBusinessContext | None) -> dict[str, Any]:
 
 
 def _model_analysis_complete(eng: Engagement, i: ToolInputs) -> bool:
-    """Whether the model finished with the tool: it read every unit, wrote the tool model, and
-    no request of an analysis phase is left failed or unsent. A rerun that stopped early leaves
-    the older tool model and findings in place, so extraction's own state is asked as well.
+    """Whether a rerun would leave the model nothing to do: every analysis phase is fresh, by
+    the check the pipeline itself skips a phase on, and none of its requests failed. A run that
+    stopped early leaves the older tool model and findings in place, and only this shows it.
     Not `ModelFindings.unverified`: that also counts findings that cite no line, which no
     rerun can verify."""
-    if (i.tool_model is None or i.model_findings is None
-            or i.model_findings.stopped_for_budget):
+    if i.tool_model is None or i.model_findings is None:
         return False
-    p = eng.tool_paths(i.tool)
-    path = p.extract_state
+    failures = eng.tool_paths(i.tool).failures
     try:
-        state = read_artifact(path, ExtractState).data
-        path = p.failures
-        failed = read_artifact(path, Failures).data.items if path.exists() else []
+        ctx = build_context(eng, i.tool)
+        if not all(is_fresh(phase, ctx) for phase in ANALYSIS_PHASES):
+            return False
+        failed = read_artifact(failures, Failures).data.items if failures.exists() else []
     except Exception as exc:  # noqa: BLE001 - one unreadable artifact costs its cell
-        i.errors.append(f"{path.name} unreadable: {_why(exc)}")
+        i.errors.append(f"model analysis not confirmed: {_why(exc)}")
         return False
-    return not (state.units_failed or state.stopped_for_budget or state.backend_unreachable
-                or state.units_done < state.units_total
-                or any(f.phase in ANALYSIS_PHASES for f in failed))
+    return not {f.phase for f in failed} & {p.name for p in ANALYSIS_PHASES}
 
 
 def _review_date(eng: Engagement, i: ToolInputs, complete: bool) -> str:

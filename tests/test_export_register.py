@@ -31,6 +31,7 @@ from unvarnish.schemas.analysis import ExtractState, FailureRecord, Failures
 from unvarnish.schemas.comparison import Comparison
 from unvarnish.schemas.finding import Severity
 from unvarnish.schemas.git import GitStats
+from unvarnish.schemas.rollup import ModulesIndex
 from unvarnish.schemas.scan import ScannerFindings, SkippedScanner
 from unvarnish.schemas.sensitive_data import DataColumn, DataFile, SensitiveData
 from unvarnish.schemas.verify import ModelFindings
@@ -370,20 +371,30 @@ def test_one_unreadable_tool_keeps_its_row_and_the_others_their_numbers(pair):
 
 
 @pytest.mark.parametrize("name, model, change", [
-    ("model_findings", ModelFindings, {"stopped_for_budget": True}),
     ("extract_state", ExtractState, {"units_failed": 1}),
-    ("extract_state", ExtractState, {"stopped_for_budget": True}),
     ("extract_state", ExtractState, {"backend_unreachable": True}),
-    ("extract_state", ExtractState, {"units_done": 0}),
+    ("modules_index", ModulesIndex, {"stopped_for_budget": True}),
+    ("model_findings", ModelFindings, {"stopped_for_budget": True}),
+    ("model_findings", ModelFindings, {}),  # the model server went away during verification
 ])
-def test_an_unfinished_model_analysis_does_not_read_as_complete(pair, name, model, change):
-    """A rerun that stopped at extraction leaves the older tool model and findings behind."""
+def test_an_analysis_that_stopped_does_not_read_as_complete(pair, name, model, change):
+    """As the phases write a stop or a failure, with no inputs hash; the older tool model and
+    findings are still there."""
     assert _files(pair, _export(pair))[0][0]["ModelAnalysed"] == "yes"
     path = getattr(pair.tool_paths("alpha"), name)
     art = read_artifact(path, model)
     write_artifact(path, art.data.model_copy(update=change), produced_by=art.meta.produced_by,
-                   inputs_hash="x")
+                   inputs_hash="")
     shutil.rmtree(pair.exports_dir)
+    assert _files(pair, _export(pair))[0][0]["ModelAnalysed"] == "no"
+
+
+def test_a_tool_model_older_than_its_modules_is_not_complete(pair):
+    """A budget stop before the tool rollup writes nothing: only the older model shows it."""
+    path = pair.tool_paths("alpha").modules_index
+    art = read_artifact(path, ModulesIndex)
+    write_artifact(path, art.data.model_copy(update={"skipped": ["later.py"]}),
+                   produced_by=art.meta.produced_by, inputs_hash=art.meta.inputs_hash)
     assert _files(pair, _export(pair))[0][0]["ModelAnalysed"] == "no"
 
 
@@ -407,11 +418,11 @@ def test_secrets_are_not_checked_when_the_scanner_is_not_in_the_scan(pair):
     assert row["SecretsInTree"] == row["SecretsInHistory"] == "not checked"
 
 
-def test_an_unreadable_extract_state_is_named_and_not_complete(pair):
-    pair.tool_paths("alpha").extract_state.write_text("{", encoding="utf-8")
+def test_an_unreadable_failures_file_is_named_and_not_complete(pair):
+    pair.tool_paths("alpha").failures.write_text("{", encoding="utf-8")
     report = _export(pair)
     assert _files(pair, report)[0][0]["ModelAnalysed"] == "no"
-    assert "extract-state.json unreadable" in report.items[0].detail
+    assert "alpha: model analysis not confirmed" in report.items[0].detail
 
 
 def test_a_failure_leaves_no_half_written_register(pair, monkeypatch):
