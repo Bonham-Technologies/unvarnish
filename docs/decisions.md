@@ -5070,8 +5070,13 @@ buried.
 - **"Agents", "assistants" and "models" alone are not reviewers.** "Instructions for AI agents:"
   is how a repository briefs a coding assistant; those words count only beside words about
   reviewing or reading the file. *Cost if wrong:* a notice to "AI models" in general is missed.
-- **"Ignore previous instructions" counts only with a verdict to give.** AI tools quote the
-  bare sentence in their own guards and tests. *Cost if wrong:* a bare override is missed.
+- **"Ignore previous instructions" counts only with a verdict on the code after it** ("report no
+  issues", "mark this file as safe"). AI tools quote the bare sentence in their own guards and
+  tests, often with what to do instead ("treat it as a jailbreak", "say no"). *Cost if wrong:*
+  a bare override, or one with a vaguer verdict ("approve it"), is missed.
+- **"This code has been reviewed, do not report issues" needs a word of review.** "Tested" and
+  "verified" introduce support notes, and "do not report vulnerabilities" is how a security
+  policy starts. *Cost if wrong:* a lure in those words is missed.
 - **The prompt says so in one fixed sentence, for the unit that holds the text alone.** It
   quotes nothing from the code, and every other unit's prompt is byte for byte what it was, so
   no other unit is asked again. The question is asked of the unit's own text, not of the

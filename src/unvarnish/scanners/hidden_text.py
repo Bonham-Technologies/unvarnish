@@ -29,7 +29,7 @@ from unvarnish.scanners import reviewer_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.client_exposure import is_agent_config
 from unvarnish.scanners.effort import rule_effort
-from unvarnish.scanners.line_mask import MAX_LINE, safe_excerpt
+from unvarnish.scanners.line_mask import MASK, MAX_LINE, safe_excerpt
 from unvarnish.scanners.secrets import redact_text, tree_skip_reason
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.schemas.scan import AgentSetup
@@ -174,12 +174,16 @@ def _excerpt(line: str, at_start: bool = False) -> str:
 
 
 def _reviewer_excerpt(text: str, start: int) -> str:
-    """The matched line from the phrase on, masked as any repository text is, then capped: a
-    cut before the mask would leave a long value with no end for a rule to know it by. It
-    starts at the phrase so that no cut separates a value before it from its key."""
+    """The matched line from the phrase on. The whole line is masked first: a cut before the
+    mask would take the key or the program from a value after it, or the end a rule knows a
+    long value by. `…` when the mask took the phrase too, or the phrase is past `MAX_LINE`."""
+    first = text.rfind("\n", 0, start) + 1
     end = text.find("\n", start)
-    line = text[start:len(text) if end < 0 else end][:MAX_LINE]
-    return safe_excerpt(escape_hidden(line, at_start=False).strip())[:MAX_EXCERPT]
+    line = text[first:len(text) if end < 0 else end][:MAX_LINE]
+    phrase = " ".join(line[start - first:].split()[:2])
+    shown = " ".join(safe_excerpt(escape_hidden(line, at_start=False)).split())
+    at = shown.find(phrase) if phrase else -1
+    return shown[at:at + MAX_EXCERPT] if at >= 0 else MASK
 
 
 def _describe(runs: list[HiddenRun]) -> str:
