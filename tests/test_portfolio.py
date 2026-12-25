@@ -1237,6 +1237,52 @@ def test_a_files_copy_whose_git_file_names_a_folder_in_it_reads_itself(tmp_path)
     assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
 
 
+@pytest.mark.parametrize("form", ["commondir", "nul", "carriage return"])
+def test_a_files_copy_git_would_read_elsewhere_is_refused_in_any_form(tmp_path, form):
+    """git takes these where a plain reading of the `.git` file does not: git itself is asked
+    what the copy reads."""
+    main = _repo(tmp_path / "client" / ("ma\rin" if form == "carriage return" else "main"))
+    child = tmp_path / "client" / "tool"
+    child.mkdir()
+    (child / "a.py").write_text("x = 1\n", encoding="utf-8")
+    if form == "commondir":
+        (child / ".git").mkdir()
+        (child / ".git" / "HEAD").write_bytes((main / ".git" / "HEAD").read_bytes())
+        (child / ".git" / "commondir").write_text(f"{main / '.git'}\n", encoding="utf-8")
+        _git(main, "config", "extensions.worktreeConfig", "true")
+        _git(main, "config", "core.worktree", str(main))
+    else:
+        end = b"\0x\n" if form == "nul" else b"\n"
+        (child / ".git").write_bytes(b"gitdir: " + str(main / ".git").encode() + end)
+    assert _out(child, "rev-parse", "HEAD") == _out(main, "rev-parse", "HEAD")
+    before = _files(main)
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code != 0 and isinstance(r.exception, SystemExit)
+    assert "git reads its copy from a folder or git directory outside the copy" in r.output
+    assert not copy.exists()
+    assert _files(main) == before
+
+
+def test_a_files_folder_with_a_lock_git_cannot_remove_but_no_work_tree_is_added(tmp_path):
+    child = _repo(tmp_path / "client" / "tool")
+    (child / ".git" / "config.lock").mkdir()
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code == 0, r.output
+    assert Path(_out(copy, "rev-parse", "--show-toplevel")) == copy.resolve()
+
+
+@pytest.mark.parametrize("pointer", ["gitdir: \n", "gitdir: src\n"])
+def test_a_files_folder_keeps_a_config_that_is_not_gits(tmp_path, pointer):
+    child = tmp_path / "client" / "tool"
+    (child / "src").mkdir(parents=True)
+    for folder in (child, child / "src"):
+        (folder / "config").write_text("[core]\n\tworktree = x\n", encoding="utf-8")
+    (child / ".git").write_text(pointer, encoding="utf-8")
+    r, copy = _add_files(tmp_path, child)
+    assert r.exit_code == 0, r.output
+    assert _files(copy) == _files(child)
+
+
 @pytest.mark.parametrize("git", [None, "broken"])
 def test_a_files_folder_git_cannot_read_is_copied_as_it_is(tmp_path, git):
     child = tmp_path / "client" / "tool"

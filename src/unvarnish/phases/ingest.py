@@ -202,6 +202,8 @@ def _git_dir_escape(child: Path, src_real: Path, *, copied: bool = False) -> str
 
 FILES_GIT_OUTSIDE = ("its .git leads to a git directory outside the folder, which a --files copy "
                      "would read in place; use --repo to copy that repository too")
+FILES_GIT_READS_OUTSIDE = ("git reads its copy from a folder or git directory outside the copy; "
+                           "add a copy of the folder without its .git")
 RECHECK_FAILED = "its copy failed the check again"
 CHILD_SYMLINK = "a symlink; add its target by name if meant"
 _URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://|[^/\\]*@[^/\\]+:|[^/\\:]{2,}:")
@@ -581,6 +583,30 @@ def _pointed_git_dir(dot: Path) -> Path | None:
         return None
 
 
+def _reads_outside(copy: Path) -> bool:
+    """Whether git, asked about the copy's own `.git`, names a git directory, a common directory
+    or a work tree that is not the copy's. git answers, not a reading of its files here: it
+    takes a `.git` file and a `commondir` in forms _pointed_git_dir does not. False when git
+    cannot read it at all. `--git-dir` keeps git from going up to a repository around the copy."""
+    top = copy.resolve()
+
+    def ask(*what: str) -> list[Path]:
+        try:
+            out = git(["--git-dir", str(top / ".git"), "rev-parse", "--path-format=absolute",
+                       *what], cwd=copy)
+        except GitError:  # UntrustedRepoError included: no phase can read it either
+            return []
+        return [Path(line).resolve() for line in out.split("\n") if line]
+
+    def is_top(path: Path) -> bool:  # the same folder, however a case-blind disk spells it
+        return path.exists() and path.samefile(top)
+
+    # apart: a bare repository has no work tree to name
+    return (any(not any(map(is_top, (path, *path.parents)))
+                for path in ask("--git-dir", "--git-common-dir"))
+            or not all(map(is_top, ask("--show-toplevel"))))
+
+
 def _detach_files_copy(copy: Path, display: str) -> None:
     """Make git read an `add --files` copy that came with a `.git` as the copy itself, as
     `--repo` does (UNVAR-259): later phases run git there, and a core.worktree in its config
@@ -590,25 +616,25 @@ def _detach_files_copy(copy: Path, display: str) -> None:
     and names `--repo`, which makes that repository's data part of the copy. One that leads
     nowhere from here (a submodule's folder handed over alone) is kept: git reads nothing
     through it, and the files are what was asked for. So is a config git cannot parse, for
-    the same reason: `--files` is how a folder with a broken repository is added."""
+    the same reason: `--files` is how a folder with a broken repository is added. Last, git
+    says what it reads the copy as, and anything outside the copy stops the add too."""
     dot = copy / ".git"
     if not os.path.lexists(dot):
         return
     git_dir: Path | None = dot
     if dot.is_symlink() or not dot.is_dir():
         git_dir = _pointed_git_dir(dot)
-        if git_dir is None:
-            return
-        if not git_dir.is_relative_to(copy.resolve()):
+        if git_dir is not None and not git_dir.is_relative_to(copy.resolve()):
             raise IngestError(f"{display}: {FILES_GIT_OUTSIDE}")
-    try:
-        _drop_work_tree(git_dir, follow=True)
-    except IngestError:
+    failed: IngestError | None = None
+    # without a HEAD it is no git directory, and a `config` in it is one of the tool's files
+    if git_dir is not None and os.path.lexists(git_dir / "HEAD"):
         try:
-            git(["rev-parse", "--show-toplevel"], cwd=copy)
-        except GitError:  # UntrustedRepoError included: no phase can read it either
-            return
-        raise
+            _drop_work_tree(git_dir, follow=True)
+        except IngestError as exc:  # matters only if git still reads another folder
+            failed = exc
+    if _reads_outside(copy):
+        raise failed or IngestError(f"{display}: {FILES_GIT_READS_OUTSIDE}")
 
 
 def _copy_local_repo(src: Path, display: str, dest: Path,

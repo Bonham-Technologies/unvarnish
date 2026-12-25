@@ -5630,6 +5630,9 @@ buried.
 - **A `.git` git cannot read is copied as it is**: a pointer that leads nowhere (a submodule's
   folder handed over alone) or a config that does not parse. No phase can read a repository
   through it, and `--files` is how such a folder is added.
+- **Git has the last word**: once `core.worktree` is gone, git is asked which git directory,
+  common directory and work tree the copy has, and any outside the copy refuses the add (a
+  `commondir` file, a `.git` file in a form only git reads). `--repo` has no such check.
 - A `.git` further down in the pile is not touched: nothing runs git there.
 
 ## No scanner puts a data file's rows in a finding, with include_tests too (UNVAR-244)
