@@ -5402,6 +5402,25 @@ buried.
 - **Reruns.** `GIT_STATS_VERSION` is `review.1` and `SCANNER_TEXT_VERSION` is 2026-12-19.3, so
   stored git stats and scans rerun once (deterministic, no model calls).
 
+## A register of the reviewed tools (UNVAR-257)
+
+- **CSV and JSON from one `--format register`, no XLSX** (the owner's option A). Asset
+  registers and CMDBs import CSV; XLSX would add a dependency for the same table.
+- **Counted live from each tool's artifacts, as the brief counts**, not read from
+  `comparison.json`: a register works before any `compare`, and its numbers match the brief's.
+  Only the verdict comes from the comparison, so only a stale comparison warns.
+- **"not recorded", "not checked" and "none" are words, not blanks**, in number columns too.
+  *Cost if wrong:* an importer that maps a count to a number must map those words to empty;
+  a blank or a 0 would have told a register's reader that a check passed when it never ran.
+- **`ModelAnalysed` is stricter than the brief's column**: a tool model and a verification the
+  budget did not stop. A register is read long after the engagement, without the notes the
+  documents carry, so a half-finished analysis must not read as finished.
+- **A tool that was added and never run keeps its row.** The register is an inventory first; a
+  missing row would read as a tool that does not exist.
+- **Severities and effort bands are a CSV column each**, and columns are only ever appended.
+- The docs page on unvarnish.tech does not list the format yet: a new claim there is the
+  owner's to approve.
+
 ## A clone in a macro workbook is cited by module, across modules (UNVAR-240)
 
 - **One location system.** The duplication scanner reads a workbook's view, so its places are

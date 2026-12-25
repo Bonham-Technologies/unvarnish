@@ -512,6 +512,20 @@ and says "licences: not checked" in its metadata, as the findings document does 
 analysed". With `scanners.dependencies.licences` set to the SPDX identifiers the client
 accepts, each licence outside it is a compliance finding naming the packages and manifest.
 
+### A register of the tools
+
+    unvarnish export --format register       # exports/register-engagement-<timestamp>.csv and .json
+
+`register` writes the inventory of the reviewed tools, one row per tool, for the client's asset
+register or CMDB: where the tool came from, its commit and review date, the business context
+you recorded (owner, team, users, criticality, status), languages and source lines, the
+candidate verdict, findings by severity and effort, secrets, end-of-life and known-exploited
+counts, AI providers, sensitive data, bus factor, review share and tests. It counts as the
+brief does, asks no model, needs no pandoc, is opt-in like SARIF and CSV, and ignores `--doc`.
+What nobody recorded reads "not recorded" and what no scan measured "not checked", never 0.
+Naming tools limits the rows to them. `docs/operations.md` lists the columns and says how to
+import them.
+
 ## Docker
 
     docker build -t unvarnish .

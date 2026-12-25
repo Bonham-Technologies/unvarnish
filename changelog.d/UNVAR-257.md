@@ -1,0 +1,1 @@
+- `unvarnish export --format register` writes a register of the reviewed tools as CSV and JSON, one row per tool, for the client's asset register or CMDB (UNVAR-257).
