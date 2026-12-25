@@ -52,14 +52,24 @@ PROGRAM_START_RE = re.compile(
 ASSIGNED_RE = re.compile(r"\s*[A-Z_][A-Z0-9_]*=\S*\s+[^\s#]")
 # What stands before the command on its line and is shown as it is.
 PREFIX_RE = re.compile(
-    r"\s*(?:(?:\#+|//+|/?\*+|--|<!--|;+|[$>%]|-)\s+)*"  # comment marks, prompts, a list item
+    r"[\ufeff\u200b]?\s*(?:(?:\#+|//+|/?\*+|--|<!--|;+|[$>%]|-)\s+)*"  # comments, list items
     r"(?:(?:RUN|CMD|ENTRYPOINT|SHELL|ENV|ARG|export)\s+)?"
-    r"(?:[\"']?[\w.-]{1,80}[\"']?\s*(?::|[:?+]?=)\s+)?"  # a YAML key, a Make variable
+    r"(?:[\"']?[\w.-]{1,80}[\"']?\s*(?::|[:?+]?=)\s+"  # a YAML key, a Make variable
+    # `ExecStart=/usr/bin/curl ...`, `<command>curl ...`: nothing between the name and a program
+    r"|(?:[\w.-]{1,80}[:?+]?=|<[\w:.-]{1,80}>)(?=[@+-]{0,3}(?:[\w./-]{0,200}/)?(?:"
+    + _ALTERNATIVES + "|" + _LOGINS + r")(?:\.exe)?\s))?"
     r"(?:-\s+)?(?:@\s*|-(?=(?:" + _ALTERNATIVES + "|" + _LOGINS + r")\s))?")
+# `("http", "https")`: a list of these is no HTTPie or ftp command.
+SCHEMES = frozenset({"http", "https", "ftp", "ftps", "sftp", "ws", "wss", "file"})
 # After a closing quote: the end of a value, never more of a word or another argument.
 CLOSED_RE = re.compile(r"\s*(?:$|[,\])};:+])")
 ESCAPED_QUOTE_RE = re.compile(r"\\([\"'`])")
-LIST_COMMA_RE = re.compile(r"\s*,\s*")
+# Between two words of one list: a comma, or a builder's next call (`.arg("-p").arg("x")`), then
+# a string prefix (`f"..."`, `@"..."`).
+LIST_COMMA_RE = re.compile(r"(?:\s*,\s*|\s*\)\s*\.\s*arg\(\s*)(?:[frbuFRBU]{1,2}|[$@]{1,2})?")
+# Between two quoted strings with only space between them: the words of a shell command
+# (`"curl" "-u" "a:x"`), or strings a language joins.
+ADJACENT_RE = {q: re.compile(rf"{q}\s+{q}") for q in "\"'`"}
 KEY_END_RE = re.compile(r"\s*:")
 # A bearer token (`# HACK Authorization: Bearer ...`), which no secrets rule knows by its shape
 # (UNVAR-202). A letters-only word under 20 characters after "bearer", less any full stops
@@ -159,7 +169,7 @@ def mask_line_commands(line: str) -> str:
     out: list[str] = []
     at = i = 0
     while i < len(strings):
-        # The words of a list: strings with nothing but a comma between them. One with a `:`
+        # The words of a list: strings with nothing but a separator between them. One with a `:`
         # after it is the next key of a JSON object.
         j = i + 1
         while (j < len(strings)
@@ -170,16 +180,19 @@ def mask_line_commands(line: str) -> str:
         texts = [ESCAPED_QUOTE_RE.sub(r"\1", s.text) for s in run]
         spaced = any(re.search(r"\s", t) for t in texts)
         if (any(map(_is_flag, texts)) and (len(run) > 1 or not spaced)
-                or len(run) > 1 and not spaced and PROGRAM_START_RE.search(" ".join(texts))):
+                or len(run) > 1 and not spaced and not SCHEMES.issuperset(texts)
+                and PROGRAM_START_RE.search(" ".join(texts))):
             first, last = run[0], run[-1]
             close = last.quote if last.closed else ""
             out += [line[at:first.start], first.quote, _mask(texts), close]
             at = last.end
         else:
             for s, text in zip(run, texts, strict=True):
-                if reads_as_command(text):
+                parts = [p.strip() for p in ADJACENT_RE[s.quote].split(text)]
+                if reads_as_command(" ".join(parts)):
                     close = s.quote if s.closed else ""
-                    out += [line[at:s.start], s.quote, _mask(text), close]
+                    shown = _mask(parts if len(parts) > 1 else text)
+                    out += [line[at:s.start], s.quote, shown, close]
                     at = s.end
         i = j
     return "".join([*out, line[at:]])

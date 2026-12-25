@@ -210,8 +210,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   - a value alone on a continued line, when the flag that names it is on the line before;
   - a command with no flag, no program on the credential list and no `NAME=value` before it,
     which reads as ordinary text (`net use \\files.corp.internal\x hunter2`);
-  - a value in code that nothing names (`connect("db.corp.internal", "app", "hunter2")`);
+  - a value in code that nothing names (`connect("db.corp.internal", "app", "hunter2")`), or
+    one joined to its flag by an expression (`"-a" + "hunter2"`);
+  - an unquoted word of a YAML list whose flag is quoted (`["redis-cli", "-a", hunter2]`);
+  - what a flag that names no credential takes, when the program stands against other text
+    (`login->redis-cli -a hunter2`);
   - a credential only gitleaks recognises.
+  An imported or Opengrep result's message is not read as a command: only the secret rules, a
+  bearer token and secret-named values are masked in it.
   The other way, a line that only looks like a command loses text: an operator written against
   its operand (`a -b`), a CSS custom property, an `echo` with a message. The file, line and the
   value reported stay. Evidence in an agent's settings, hooks, MCP or Codex config has no

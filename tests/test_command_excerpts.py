@@ -57,6 +57,16 @@ LINES = {
     "comment": lambda c: f"# TODO: {c}",
     "python": lambda c: f"subprocess.run({json.dumps(c)}, shell=True)",
     "python list": lambda c: f"subprocess.run({words(c)!r})",
+    "python list, prefixed strings": lambda c: f"run([{', '.join(f'f{w!r}' for w in words(c))}])",
+    "csharp list": lambda c: "new[] {" + ", ".join("@" + json.dumps(w) for w in words(c)) + "}",
+    "rust builder": lambda c: "Command::new({}){}".format(
+        json.dumps(words(c)[0]), "".join(f".arg({json.dumps(w)})" for w in words(c)[1:])),
+    "shell all quoted": lambda c: " ".join(map(json.dumps, words(c))),
+    "python adjacent strings": lambda c: 'run("{} " "{}")'.format(*c.split(" ", 1)),
+    "makefile variable, no space": lambda c: f"LOGIN?={c}",
+    "ini or unit file": lambda c: f"ExecStart=/usr/bin/{c}",
+    "xml element": lambda c: f"  <command>{c}</command>",
+    "byte order mark": lambda c: f"\ufeff{c}",
 }
 
 
@@ -96,6 +106,7 @@ def test_the_program_and_its_flags_stay_readable():
     'http = "https://x.corp.internal"',
     "const hosts = ['a.corp.internal', 'b.corp.internal']",
     "git clone https://git.corp.internal/a.git",
+    'ok = url.scheme in ("http", "https") and url.host == "db.corp.internal"',
     'cursor.execute(f"SELECT * FROM t WHERE id = {x}")',
     "except Exception:\n    pass",
 ])
