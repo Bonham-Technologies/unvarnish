@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from tests.test_compare_phase import _compare_stub, _two_tools
@@ -336,3 +338,19 @@ def test_a_constraint_change_reruns_compare_not_extract(engagement, synthetic_re
     assert "| `beta` | **retire**" in engagement.comparison_doc.read_text(encoding="utf-8")
     assert results["render_brief"] == PhaseStatus.ok  # comparison.json is one of its inputs
     assert "- `beta`: **retire**." in engagement.brief_doc.read_text(encoding="utf-8")
+
+
+def test_a_tool_with_no_code_is_not_told_to_wait_for_a_model():
+    """UNVAR-265: rule 5 still, no verdict, but the reason is that there is no code."""
+    inputs = [replace(_inp("a", model=False), no_code=True), _inp("b", model=False)]
+    a, b = tool_verdicts(inputs, [], None, normalised=False)
+    assert (a.verdict, a.rule, a.no_code, a.label) == (None, 5, True, "no source code")
+    assert "no source or test file" in a.why and "model" not in a.why
+    assert not any("model" in f for f in a.facts)
+    assert "no source or test file, so no code to analyse" in a.facts
+    assert (b.verdict, b.rule, b.no_code, b.label) == (None, 5, False, "not enough evidence")
+    assert "Without a complete model analysis" in b.why
+    # findings still decide first, and a constraint before them
+    leak = replace(_inp("a", high=1, model=False), no_code=True)
+    fix = _one(tool_verdicts([leak, _inp("b")], [], None, normalised=False), "a")
+    assert (fix.verdict, fix.label) == ("fix", "fix")

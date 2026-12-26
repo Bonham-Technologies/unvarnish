@@ -50,6 +50,33 @@ def test_well_kept_tool_has_no_hygiene_findings(engagement: Engagement, tmp_path
     assert out.findings == []
 
 
+PROCESS_TITLES = {"No automated tests", "No continuous integration configuration",
+                  "No linter or formatter configuration"}
+
+
+def test_a_folder_with_no_code_gets_no_test_ci_or_linter_finding(engagement: Engagement,
+                                                                  tmp_path: Path):
+    """UNVAR-265: a data drop, a folder of documents and an empty folder have nothing to test,
+    build or lint; one source or test file and the findings are back."""
+    piles = {"empty": {}, "data": {"rows.csv": "id,total\n1,2\n"},
+             "docs": {"notes.md": "# notes\n", "settings.yaml": "a: 1\n"},
+             "code": {"app.py": "x = 1\n"}, "tests-only": {"tests/test_x.py": "x = 1\n"}}
+    raised = {}
+    for name, files in piles.items():
+        root = tmp_path / name
+        root.mkdir()
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        ingest_tool(engagement, name, str(root), "files")
+        titles = {f.title for f in _scan(engagement, name).findings}
+        assert "No license file" in titles  # the other presence rules are as before
+        raised[name] = titles & PROCESS_TITLES
+    assert raised["empty"] == raised["data"] == raised["docs"] == set()
+    assert raised["code"] == PROCESS_TITLES
+    assert raised["tests-only"] == PROCESS_TITLES - {"No automated tests"}
+
+
 def test_todo_density_and_empty_handlers(engagement: Engagement, tmp_path: Path):
     pile = tmp_path / "pile"
     pile.mkdir()

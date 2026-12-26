@@ -44,7 +44,7 @@ from unvarnish.schemas.verify import ModelFindings
 NOT_CHECKED = "not checked"
 NOT_REVIEWED = "not reviewed"
 NOT_COMPARED = "not compared"
-NO_EVIDENCE = "not enough evidence"  # the brief's words for a verdict of None
+NO_EVIDENCE = "not enough evidence"  # any verdict of None, a tool with no code too (UNVAR-265)
 UNSIZED = "not_estimated"  # the effort key for findings with no band
 MAIN_LANGUAGES = 3
 ANALYSIS_PHASES = (ExtractPhase(), RollupModulesPhase(), RollupToolPhase(), VerifyPhase())

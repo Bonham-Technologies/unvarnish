@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 # Joins compare's inputs hash: a change to the rules reruns compare (its model calls come
 # from the cache) so every comparison carries verdicts from the current rules.
-VERDICT_RULES_VERSION = "2026-12-10.1"
+VERDICT_RULES_VERSION = "2026-12-26.1"
 LARGE_BANDS = (Effort.L, Effort.XL)  # the brief's "large" bands (UNVAR-99)
 # A merge verdict cites the code it shares with its partner from this share of the smaller
 # tool's lines (UNVAR-136). Cited evidence only: shared code never changes a verdict.
@@ -45,6 +45,9 @@ WHY = {
     7: "It has critical findings and {reason}, so retiring it is likely to cost less than "
        "fixing or rebuilding it; confirm nobody relies on it first.",
 }
+# Rule 5's why line for a tool with no code (UNVAR-265): it is not waiting for a model.
+WHY_NO_CODE = ("It has no source or test file, so there is no code to judge, and the scanners "
+               "found nothing critical or high.")
 # Rule 2's why line when recorded criticality, not the ranking, set the direction (UNVAR-166).
 WHY_CRITICALITY = (
     "Most of its capabilities already exist in `{into}`, whose criticality ({to}) is above its "
@@ -73,6 +76,7 @@ class VerdictInputs:
     test_lines: int | None = None
     test_functions: int | None = None
     assertion_free_tests: int | None = None
+    no_code: bool = False  # the tool holds no code (UNVAR-265)
 
 
 def exposure_checks(scan: ScannerFindings, deps: Dependencies,
@@ -99,7 +103,8 @@ def verdict_inputs(i: ToolInputs, risk: RiskRow) -> VerdictInputs:
                            if f.severity == Severity.critical and f.effort in LARGE_BANDS),
         kev=kev, eol_past=eol["past"] if eol else None, bus_factor=risk.bus_factor,
         context=i.context, source_lines=risk.source_lines, test_lines=risk.test_lines,
-        test_functions=risk.test_functions, assertion_free_tests=risk.assertion_free_tests)
+        test_functions=risk.test_functions, assertion_free_tests=risk.assertion_free_tests,
+        no_code=risk.has_code is False)
 
 
 def _named(tool: str, names: list[str]) -> bool:
@@ -252,7 +257,9 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         facts.append(sev)
         facts.append(f"known-exploited advisories: {_checked(i.kev)}, "
                      f"past end-of-life runtimes: {_checked(i.eol_past)}")
-        if not i.model_analysed:
+        if not i.model_analysed and i.no_code:
+            facts.append("no source or test file, so no code to analyse")
+        elif not i.model_analysed:
             facts.append("no model analysis: capabilities and code findings unknown")
         elif not mine:
             facts.append("capabilities not compared across tools")
@@ -266,6 +273,8 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         facts.append("bus factor unknown" if i.bus_factor is None
                      else f"bus factor {i.bus_factor}")
         why = WHY[rule].format(into=partner, reason=reason)
+        if rule == 5 and i.no_code:
+            why = WHY_NO_CODE
         if rule == 2 and rank(partner) > rank(i.tool):  # criticality chose the direction
             why = WHY_CRITICALITY.format(into=partner, to=by_tool[partner].context.criticality,
                                          own=i.context.criticality)
@@ -286,7 +295,7 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         out.append(ToolVerdict(
             tool=i.tool, verdict=VERDICTS[rule], rule=rule,  # type: ignore[arg-type]
             why=why, facts=facts,
-            merge_into=partner if rule == 2 else None))
+            merge_into=partner if rule == 2 else None, no_code=i.no_code))
     # A merge target may itself be merge or replace (UNVAR-128). The chain is not collapsed:
     # the overlap fact names the target's own verdict, so the reader can follow it.
     verdict_of = {v.tool: v for v in out}

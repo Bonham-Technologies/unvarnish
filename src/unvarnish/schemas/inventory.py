@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.languages import CONFIG_LANGS, DOC_LANGS, Classification
 
 
 class HtmlBreakdown(BaseModel):
@@ -74,6 +74,15 @@ class Census(BaseModel):
     # data is unchanged (UNVAR-34), and scan and split read the source, so an edit that keeps
     # every size and line count must still change the census.
     content_digest: str = ""
+
+    def has_code(self) -> bool:
+        """Whether the tool holds a source or test file, or generated code, analysed or
+        excluded. False for a folder of data, documents or configuration alone, which has no
+        code for a model to review (UNVAR-265)."""
+        return any(f.classification in (Classification.source, Classification.test)
+                   or (f.classification == Classification.generated and f.language is not None
+                       and f.language not in CONFIG_LANGS | DOC_LANGS)
+                   for f in self.files)
 
 
 class Metrics(BaseModel):

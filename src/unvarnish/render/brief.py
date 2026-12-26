@@ -129,6 +129,7 @@ def _tool_row(i: ToolInputs, days: EffortDays | None) -> tuple[dict, list[Findin
         bucket_effort[key].append(f)
     row = {
         "tool": i.tool, "model_analysed": i.model_findings is not None,
+        "no_code": risk.has_code is False and i.model_findings is None,
         "files": risk.files_analysed, "by_severity": by_sev, "total": len(findings),
         "secrets_current": risk.secrets_current, "secrets_history": risk.secrets_history,
         "exposed": risk.client_exposed_credentials, "eol": eol, "kev": kev,
@@ -219,7 +220,9 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
                         if r["buckets"][b.key]],
             "effort": days_cell(counts, days) or effort_text(counts)})
 
-    scanner_only = [r["tool"] for r in rows if not r["model_analysed"]]
+    # A tool with no code is not waiting for a model analysis (UNVAR-265).
+    no_code = [r["tool"] for r in rows if r["no_code"]]
+    scanner_only = [r["tool"] for r in rows if not r["model_analysed"] and not r["no_code"]]
     prose_facts = {"portfolio_summary": {
         "client": eng.config.client,
         "tools_reviewed": tools, "tools_not_reviewed": not_run,
@@ -228,6 +231,7 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
                    r["by_severity"]["critical"] + r["by_severity"]["high"],
                    "model_analysed": r["model_analysed"], "effort_to_fix": r["effort_text"],
                    "trend": r["trend"],
+                   **({"no_source_code": True} if r["no_code"] else {}),
                    # Facts only, and only when recorded: the payload is otherwise as before.
                    **({"business_context": facts} if (facts := prompt_facts(i.context))
                       else {})}
@@ -242,7 +246,8 @@ def build_brief_context(eng: Engagement, inputs: list[ToolInputs], not_run: list
     return {
         "client": eng.config.client, "consultant": eng.config.consultant,
         "generated_at": generated_at(), "tools": tools, "not_run": not_run,
-        "scanner_only": scanner_only, "severities": SEVERITIES, "totals": totals,
+        "scanner_only": scanner_only, "no_code": no_code, "severities": SEVERITIES,
+        "totals": totals,
         "rows": rows, "trends": bool(trends), "top": top, "plan": plan,
         "days": days is not None, "prose_facts": prose_facts,
         "verdicts": [v for v in comparison_verdicts(eng) if v.tool in tools],

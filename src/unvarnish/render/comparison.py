@@ -78,6 +78,13 @@ def _review_cell(r: RiskRow) -> str:
     return f"{r.reviewed_share:.0%} ({r.pr_share:.0%} by pull request)"
 
 
+def model_analysis_cell(r: RiskRow) -> str:
+    """"no source code" for a tool with no code: no model analysis is missing (UNVAR-265)."""
+    if r.model_analysed:
+        return "yes"
+    return "no source code" if r.has_code is False else "**no**"
+
+
 def _checked(count: int | None) -> str:
     return "not checked" if count is None else str(count)
 
@@ -86,7 +93,7 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
     rows = cmp.risk_table
     severities = ("critical", "high", "medium", "low", "info")
     measures: list[tuple[str, list[str]]] = [
-        ("Model analysis", ["yes" if r.model_analysed else "**no**" for r in rows]),
+        ("Model analysis", [model_analysis_cell(r) for r in rows]),
         ("Files analysed", [f"{r.files_analysed:,}" for r in rows]),
         ("Source lines", [f"{r.source_lines:,}" for r in rows]),
         ("Largest file (lines)", [f"{r.largest_file_lines:,}" for r in rows]),
@@ -125,13 +132,14 @@ def _risk_measures(cmp: Comparison, days: EffortDays | None = None) -> list[dict
 
 REVIEW_FIRST_SEVERITIES = ("critical", "high", "medium", "low")
 PROSE_EXCLUDED_RISK_FIELDS = {"scanner_findings_by_severity", "reviewed_share", "pr_share",
-                              "review_history", "undocumented_env", "schedules"}
+                              "review_history", "undocumented_env", "schedules", "has_code"}
 
 
 def review_first_rows(cmp: Comparison) -> list[dict] | None:
     """The review-first order (UNVAR-233): the tools by their scanner findings, most critical
     first, then high, medium and low, ties by tool name; info findings and model findings do
-    not count. None for a comparison written before the counts existed."""
+    not count. A tool with no code comes after every tool with some, since there is no code to
+    spend the review on (UNVAR-265). None for a comparison written before the counts existed."""
     if any(r.scanner_findings_by_severity is None for r in cmp.risk_table):
         return None
 
@@ -139,10 +147,11 @@ def review_first_rows(cmp: Comparison) -> list[dict] | None:
         by_sev = r.scanner_findings_by_severity or {}
         return [by_sev.get(sev, 0) for sev in REVIEW_FIRST_SEVERITIES]
 
-    ranked = sorted(cmp.risk_table, key=lambda r: ([-n for n in counts(r)], r.tool))
+    ranked = sorted(cmp.risk_table, key=lambda r: (r.has_code is False,
+                                                   [-n for n in counts(r)], r.tool))
     return [{"order": n, "tool": r.tool,
              **dict(zip(REVIEW_FIRST_SEVERITIES, counts(r), strict=True)),
-             "model_analysed": r.model_analysed}
+             "model_analysed": r.model_analysed, "no_code": r.has_code is False}
             for n, r in enumerate(ranked, start=1)]
 
 
@@ -205,6 +214,10 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
     if contexts:  # facts only, and only when recorded: the payload is otherwise as before
         tools_reviewed["business_context"] = {
             s.tool: prompt_facts(contexts.get(s.tool)) for s in cmp.summaries}
+    # Only when there is one, so any other prose request is the one it was (UNVAR-265).
+    no_code = [r.tool for r in cmp.risk_table if r.has_code is False]
+    if no_code:
+        tools_reviewed["tools_with_no_source_code"] = no_code
     prose_facts = {
         "tools_reviewed": tools_reviewed,
         "consolidation_proposal": {
@@ -227,7 +240,7 @@ def build_comparison_context(eng: Engagement, cmp: Comparison) -> dict:
         "analysis_mode": analysis_mode, "prose_facts": prose_facts,
         "trends": tool_trends(eng, cmp.tools),
         "shared_code_rows": shared_code_rows(cmp),
-        "review_first": review_first_rows(cmp),
+        "review_first": review_first_rows(cmp), "no_code": no_code,
         # The business context (UNVAR-135), from comparison.json: Owner, Users and
         # Criticality columns when any tool has one, and the status and notes below them.
         "context_columns": any(c.owner or c.team or c.users is not None or c.criticality

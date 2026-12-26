@@ -129,6 +129,9 @@ class RiskRow(BaseModel):
     reviewed_share: float | None = None
     pr_share: float | None = None
     review_history: bool | None = None
+    # Whether the tool holds any code (`Census.has_code`, UNVAR-265); None in a comparison
+    # written before it, which reads as code.
+    has_code: bool | None = None
 
 
 class AbstractRequirement(BaseModel):
@@ -160,11 +163,17 @@ class ToolVerdict(BaseModel):
     """A rule-based candidate verdict for one tool (UNVAR-102), never written by a model."""
 
     tool: str
-    verdict: Verdict | None = None  # None: not enough evidence (no complete model analysis)
+    verdict: Verdict | None = None  # None: no complete model analysis, or no code
     rule: int  # the rule that matched, numbered as in docs/operations.md
     why: str
     facts: list[str] = Field(default_factory=list)
     merge_into: str | None = None
+    no_code: bool = False  # the tool holds no code, so no model analysis is missing (UNVAR-265)
+
+    @property
+    def label(self) -> str:
+        """The verdict as the documents write it."""
+        return self.verdict or ("no source code" if self.no_code else "not enough evidence")
 
 
 class SharedCode(BaseModel):
