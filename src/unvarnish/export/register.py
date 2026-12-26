@@ -140,8 +140,7 @@ def _sensitive(path: Path, errors: list[str]) -> list[str] | None:
     except Exception as exc:  # noqa: BLE001 - one unreadable optional artifact costs its cell
         errors.append(f"{path.name} unreadable: {_why(exc)}")
         return None
-    found = {*sd.classes_found(), *(m.data_class for d in sd.data_files for m in d.matches)}
-    return [label for k, label in sd.classes.items() if k in found]
+    return [sd.classes[k] for k in sd.all_classes_found()]
 
 
 def _measures(eng: Engagement, i: ToolInputs) -> dict[str, Any]:

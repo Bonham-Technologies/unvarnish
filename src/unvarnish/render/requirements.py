@@ -110,6 +110,11 @@ def sensitive_context(inp: RenderInputs) -> dict | None:
             "destinations": destinations[:DESTINATION_ROWS], "more_destinations": max(0, more),
             "tool_model": tm is not None, "ai_usage": usage is not None,
             "unparsed": sd.unparsed, "not_read": sd.not_read,
+            # For the summary (UNVAR-266): the files whose names matched, their classes, and the
+            # classes of fields and files together.
+            "matched_files": sum(1 for d in sd.data_files if d.matches),
+            "file_classes": len(sd.data_file_classes_found()),
+            "all_classes": len(sd.all_classes_found()),
             "data_files": data_files[:DATA_FILE_ROWS],
             "more_data_files": max(0, len(data_files) - DATA_FILE_ROWS),
             "data_files_history": any(d.location == "history" for d in sd.data_files)}
