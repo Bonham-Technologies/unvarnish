@@ -1,0 +1,1 @@
+- Repository checks: seven made-up credentials in the masking and SARIF import tests are listed in `.gitleaksignore` as confirmed fixtures, so a secret scan of the history stops reporting them (UNVAR-262).
