@@ -18,6 +18,10 @@ Not reviewed yet, so not counted: {% for t in not_run %}{{ t | code_span }}{{ ",
 
 Scanner findings only (no model analysis): {% for t in scanner_only %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 {% endif %}
+{% if no_code %}
+
+No source code, so there is no code for a model to analyse: {% for t in no_code %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}.
+{% endif %}
 
 ## Summary
 
@@ -60,7 +64,7 @@ Effort bands: S up to half a day, M up to two days, L up to a week, XL weeks.{% 
 The consultant's starting point, not a decision: fixed rules over the findings, the capabilities the tools share and the consultant's constraints. The comparison document lists the facts behind each.
 
 {% for v in verdicts %}
-- {{ v.tool | code_span }}: **{{ v.verdict or "not enough evidence" }}**{% if v.merge_into %} into {{ v.merge_into | code_span }}{% endif %}. {{ v.why | cell }}
+- {{ v.tool | code_span }}: **{{ v.label }}**{% if v.merge_into %} into {{ v.merge_into | code_span }}{% endif %}. {{ v.why | cell }}
 {% endfor %}
 {% endif %}
 

@@ -25,11 +25,12 @@ from unvarnish.model.budget import BudgetTracker
 from unvarnish.phases.base import PhaseRunner, PhaseStatus, build_context
 from unvarnish.phases.compare import load_tool_inputs
 from unvarnish.phases.git import GitPhase
-from unvarnish.phases.inventory import InventoryPhase
+from unvarnish.phases.inventory import InventoryPhase, census_files
 from unvarnish.phases.scan import ScanPhase
 from unvarnish.render.comparison import build_comparison_context, review_first_rows
 from unvarnish.schemas.comparison import Comparison, RiskRow
 from unvarnish.schemas.finding import Evidence, Finding
+from unvarnish.schemas.inventory import Census, CensusTotals, FileRecord
 from unvarnish.schemas.verify import ModelFindings
 from unvarnish.util import gitcmd
 
@@ -722,9 +723,110 @@ def test_review_first_orders_by_critical_then_high_medium_low_and_name():
     assert [r["tool"] for r in rows] == ["a", "b", "c", "d", "e", "f"]
     assert [r["order"] for r in rows] == [1, 2, 3, 4, 5, 6]
     assert rows[1] == {"order": 2, "tool": "b", "critical": 0, "high": 2, "medium": 1, "low": 0,
-                       "model_analysed": False}
+                       "model_analysed": False, "no_code": False}
     ties = _cmp(["zeta", "alpha"], [_row("zeta", {"high": 1}), _row("alpha", {"high": 1})])
     assert [r["tool"] for r in review_first_rows(ties)] == ["alpha", "zeta"]
+
+
+def test_review_first_puts_a_tool_with_no_code_after_the_tools_with_code():
+    """UNVAR-265: there is no code to spend the model review on, whatever its findings."""
+    cmp = _cmp(["data", "quiet", "docs", "old"], [
+        _row("data", {"high": 1, "medium": 3}, has_code=False),
+        _row("quiet", {"low": 1}, has_code=True),
+        _row("docs", {}, has_code=False),
+        _row("old", {"medium": 1}),  # a comparison written before the field: as before
+    ])
+    rows = review_first_rows(cmp)
+    assert [(r["order"], r["tool"], r["no_code"]) for r in rows] == [
+        (1, "old", False), (2, "quiet", False), (3, "data", True), (4, "docs", True)]
+
+
+def test_what_counts_as_code():
+    """UNVAR-265: generated code and code left out of the analysis are still code; a lockfile
+    or a data file is not."""
+    def census(classification: str, language: str | None, excluded: bool = False) -> Census:
+        return Census(tool="t", totals=CensusTotals(), files=[FileRecord(
+            path="f", bytes=1, lines=1, language=language, classification=classification,
+            excluded=excluded, exclusion_reason=None)])
+
+    assert census("source", "python").has_code() and census("test", "python").has_code()
+    assert census("source", "python", excluded=True).has_code()
+    assert census("generated", "html").has_code()
+    assert not census("generated", "json").has_code()
+    assert not census("config", "yaml").has_code() and not census("data", None).has_code()
+    assert not census("vendored", "javascript", excluded=True).has_code()
+    assert not Census(tool="t", totals=CensusTotals(), files=[]).has_code()
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("nightly.bat", True), ("Load.VBS", True), ("report.pl", True), ("model.sas", True),
+    ("main.tf", True),  # infrastructure as code: the model phases read it
+    ("rows.csv", False), ("values.yaml", False), ("app.log", False), ("LICENSE", False),
+])
+def test_code_the_census_cannot_name_is_still_code(tmp_path, path, expected):
+    """UNVAR-265: a tool of batch, VBScript, Perl or SAS files is not told it has no source
+    code because the census has no language for them."""
+    (tmp_path / path).write_text("x\n", encoding="utf-8")
+    census = Census(tool="t", totals=CensusTotals(), files=census_files(tmp_path))
+    assert census.has_code() is expected
+
+
+def test_a_macro_workbook_that_cannot_be_read_is_not_called_no_code(tmp_path):
+    """UNVAR-265: one that is encrypted or damaged may hold macros nobody has seen."""
+    (tmp_path / "book.xlsm").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 600)
+    (tmp_path / "rows.xlsx").write_bytes(b"PK\3\4" + b"\0" * 60)
+    files = census_files(tmp_path)
+    assert not any(f.classification == "source" for f in files)
+    assert Census(tool="t", totals=CensusTotals(), files=files).has_code()
+    assert not Census(tool="t", totals=CensusTotals(), files=[
+        f for f in files if f.path == "rows.xlsx"]).has_code()
+
+
+def test_a_folder_with_no_code_is_marked_and_not_said_to_await_a_model(tmp_path):
+    """UNVAR-265: the steward's drop, end to end: a CSV, a document and a real tool."""
+    eng = _init(tmp_path)
+    drop = tmp_path / "drop"
+    for rel, text in {"exports/people.csv": "id,email\n1,x\n", "manuals/guide.md": "# guide\n",
+                      "realtool/app.py": "def main():\n    return 1\n"}.items():
+        (drop / rel).parent.mkdir(parents=True)
+        (drop / rel).write_text(text, encoding="utf-8")
+    (drop / "emptydir").mkdir()
+    added = runner.invoke(app, ["add", "--from-dir", str(drop), "-e", str(eng)],
+                          env={"COLUMNS": "200"})
+    assert added.exit_code == 0, added.output
+    assert "Skipped emptydir: empty (no files in it)" in added.output
+    assert sorted(Engagement.load(eng).tool_names()) == ["exports", "manuals", "realtool"]
+    for cmd in ("run", "compare"):
+        r = runner.invoke(app, [cmd, "--no-model", "-e", str(eng)])
+        assert r.exit_code == 0, r.output
+
+    scan = json.loads((eng / "tools" / "exports" / "inventory" / "scanner-findings.json")
+                      .read_text(encoding="utf-8"))["data"]
+    assert [f["title"] for f in scan["findings"] if f["scanner"] == "sensitive_data"]  # kept
+
+    doc = (eng / "comparison" / "comparison.md").read_text(encoding="utf-8")
+    table = doc.split("### Review first", 1)[1].split("###", 1)[0]
+    ranked = re.findall(r"^\| (\d) \| `([a-z]+)` \|.*\| (.+?) \|$", table, re.MULTILINE)
+    assert ranked[0] == ("1", "realtool", "**no**")
+    assert {(t, cell) for _, t, cell in ranked[1:]} == {
+        ("exports", "no source code"), ("manuals", "no source code")}
+    tools = doc.split("## 1. Tools reviewed", 1)[1].split("## 2.", 1)[0]
+    assert re.search(r"\| `exports` \| \*no source code\* \|.*\| no source code \|", tools)
+    assert re.search(r"\| `realtool` \| \*not model-analysed\* \|.*\| \*\*no\*\* \|", tools)
+
+    verdicts = doc.split("### Candidate verdict per tool", 1)[1]
+    brief = (eng / "comparison" / "brief.md").read_text(encoding="utf-8")
+    for text, mark in ((verdicts, "| `{}` | **{}**"), (brief, "- `{}`: **{}**")):
+        assert mark.format("exports", "no source code") in text
+        assert mark.format("manuals", "no source code") in text
+        assert mark.format("realtool", "not enough evidence") in text
+        line = next(ln for ln in text.splitlines() if ln.startswith(mark.format("exports", "no")
+                                                                    .rstrip("*")))
+        assert "model analysis" not in line and "no source or test file" in line
+    assert "Scanner findings only (no model analysis): `realtool`." in brief
+    assert "No source code, so there is no code for a model to analyse: `exports`, `manuals`." \
+        in brief
+    assert "XL" not in next(ln for ln in brief.splitlines() if ln.startswith("| `exports` |"))
 
 
 def test_review_first_is_absent_from_a_comparison_written_before_it():

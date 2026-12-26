@@ -1,0 +1,1 @@
+- Portfolio triage: a folder with no source code no longer gets "No automated tests", "No CI" or "No linter" findings, comes last in "Review first", and is marked "no source code" in the comparison and the brief; `add --from-dir` skips an empty folder (UNVAR-265).
