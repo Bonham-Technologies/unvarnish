@@ -4,7 +4,16 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.languages import (
+    CONFIG_LANGS,
+    DOC_LANGS,
+    Classification,
+    is_unread_code,
+)
+
+# Office formats that exist to hold macros. One still classed as binary or data is one whose
+# macros could not be read, not one known to have none.
+MACRO_FORMATS = (".xlsm", ".docm")
 
 
 class HtmlBreakdown(BaseModel):
@@ -74,6 +83,20 @@ class Census(BaseModel):
     # data is unchanged (UNVAR-34), and scan and split read the source, so an edit that keeps
     # every size and line count must still change the census.
     content_digest: str = ""
+
+    def has_code(self) -> bool:
+        """Whether the tool holds a source or test file, or generated code, analysed or
+        excluded; infrastructure as code (HCL), code in a language the census cannot name and
+        a macro workbook nobody could read count too. False for a folder of data, documents or
+        configuration alone, which has no code for a model to review (UNVAR-265)."""
+        return any(f.classification in (Classification.source, Classification.test)
+                   or (f.classification == Classification.generated and f.language is not None
+                       and f.language not in CONFIG_LANGS | DOC_LANGS)
+                   or (f.classification == Classification.config and f.language == "hcl")
+                   or is_unread_code(f.path, f.classification)
+                   or (f.classification in (Classification.binary, Classification.data)
+                       and f.path.lower().endswith(MACRO_FORMATS))
+                   for f in self.files)
 
 
 class Metrics(BaseModel):

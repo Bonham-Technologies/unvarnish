@@ -612,6 +612,66 @@ def test_requirements_md_lists_the_data_files_of_a_csv_only_tool(engagement):
         assert value not in section
 
 
+def _summary(engagement, name: str, files: dict) -> str:
+    """The sensitive data section's text above its first table and its file list."""
+    ctx = _engagement_run(engagement, name, files, [*_scan_phases(), RenderPhase()])
+    section = _section(ctx.paths.requirements_doc.read_text(encoding="utf-8"))
+    return section.strip().split("\n\nClassification is by name alone", 1)[0]
+
+
+THREE_CLASSES = ("CREATE TABLE people (id int, ssn text, email text, last_name text);\n")
+
+
+def test_the_summary_of_a_tool_with_only_a_matching_csv_is_not_none(engagement):
+    summary = _summary(engagement, "exports", {"customers.csv": CUSTOMERS,
+                                               "totals.csv": "id,total\n1,2\n"})
+    assert "none of the sensitive data classes" not in summary
+    assert summary == (
+        "The header and schema names of 1 data file committed with the tool suggest 3 classes "
+        "of sensitive data; no field of the tables, models and types read (0) matched the "
+        "pattern set.")
+
+
+def test_the_summary_counts_the_classes_of_fields_and_data_files(engagement):
+    summary = _summary(engagement, "both", {
+        "m.sql": THREE_CLASSES, "a.tsv": "id\tdiagnosis\n1\tx\n",
+        "b.csv": "email,diagnosis\na,b\n"})
+    assert summary == (
+        "Names suggest 4 classes of sensitive data: the tool stores 3 classes, in 3 fields, and "
+        "the header and schema names of 2 data files committed with it match 2 classes.")
+
+
+def test_the_summary_splits_the_fields_beside_a_data_file(engagement):
+    summary = _summary(engagement, "split", {
+        "m.sql": THREE_CLASSES, "t.ts": "export interface Visit { diagnosis: string }\n",
+        "a.csv": "id,diagnosis\n1,x\n"})
+    assert summary == (
+        "Names suggest 4 classes of sensitive data: the tool stores or handles 4 classes, in 4 "
+        "fields, and the header and schema names of 1 data file committed with it match 1 "
+        "class. Of the fields, 3 are in tables, models and documents that persist data and 1 is "
+        "in types and schemas for data in memory or in transit.")
+
+
+@pytest.mark.parametrize("fields, said", [
+    ("diagnosis: string", "The field is in types"),
+    ("diagnosis: string; ssn: string", "The fields are all in types")])
+def test_the_summary_of_fields_only_in_transit_beside_a_data_file(engagement, fields, said):
+    summary = _summary(engagement, "transit", {
+        "t.ts": f"export interface Visit {{ {fields} }}\n", "a.csv": "id,diagnosis\n1,x\n"})
+    assert "the tool handles " in summary
+    assert summary.endswith(f"{said} and schemas for data in memory or in transit.")
+
+
+def test_the_summary_is_unchanged_when_no_data_file_matches(engagement):
+    totals = {"totals.csv": "id,total\n1,2\n"}
+    assert _summary(engagement, "none", totals) == (
+        "Field names suggest none of the sensitive data classes: no field of the tables, models "
+        "and types read (0) matched the pattern set.")
+    fields = "Field names suggest the tool stores 3 classes of sensitive data, in 3 fields."
+    assert _summary(engagement, "fields", {"m.sql": THREE_CLASSES}) == fields
+    assert _summary(engagement, "fields-totals", {"m.sql": THREE_CLASSES, **totals}) == fields
+
+
 def test_requirements_md_shows_25_data_files_then_points_to_the_inventory(engagement):
     files = {f"exports/e{i:02d}.csv": "id\n1\n" for i in range(30)}
     ctx = _engagement_run(engagement, "many", files, [*_scan_phases(), RenderPhase()])

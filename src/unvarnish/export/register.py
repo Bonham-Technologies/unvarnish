@@ -44,7 +44,7 @@ from unvarnish.schemas.verify import ModelFindings
 NOT_CHECKED = "not checked"
 NOT_REVIEWED = "not reviewed"
 NOT_COMPARED = "not compared"
-NO_EVIDENCE = "not enough evidence"  # the brief's words for a verdict of None
+NO_EVIDENCE = "not enough evidence"  # any verdict of None, a tool with no code too (UNVAR-265)
 UNSIZED = "not_estimated"  # the effort key for findings with no band
 MAIN_LANGUAGES = 3
 ANALYSIS_PHASES = (ExtractPhase(), RollupModulesPhase(), RollupToolPhase(), VerifyPhase())
@@ -140,8 +140,7 @@ def _sensitive(path: Path, errors: list[str]) -> list[str] | None:
     except Exception as exc:  # noqa: BLE001 - one unreadable optional artifact costs its cell
         errors.append(f"{path.name} unreadable: {_why(exc)}")
         return None
-    found = {*sd.classes_found(), *(m.data_class for d in sd.data_files for m in d.matches)}
-    return [label for k, label in sd.classes.items() if k in found]
+    return [sd.classes[k] for k in sd.all_classes_found()]
 
 
 def _measures(eng: Engagement, i: ToolInputs) -> dict[str, Any]:
