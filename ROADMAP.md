@@ -5,24 +5,36 @@ hand from our tracker each week; dates are not promises.
 
 ## Now
 
-- Data and model files committed with the code (database files, CSV exports, pickles)
-  are reported by their headers and schema names only, never their contents.
+- A scanners-only run's architecture document lists the AI agent setup files, AI services
+  and hardcoded values the scanners found, as a run with a model does.
+- Each report says which version of Unvarnish and which models wrote it.
 
 ## Next
 
-- One command adds every repository in a folder to an engagement, and a scanners-only
-  pass ranks which tools deserve the model review first.
-- The report says how much of each tool's code a second person reviewed, from the git
-  history alone.
-- A model bake-off: seeded fixture tools with an answer key score any model's findings,
-  with the cost per reviewed tool.
-- Scanner results imported from SARIF that cite a line past the end of the file get a
-  note instead of a silent excerpt.
-- Fewer duplication false alarms: data literals are no longer counted as copied code.
 - unvarnish.tech moves onto the shared Bonham Technologies design system.
 
 ## Recently shipped
 
+- Unvarnish's own rules look for code flaws, such as injection and unsafe calls, offline,
+  and the Docker image carries the engine that runs them.
+- Text in a tool's code or documents that is written to sway an AI reviewer is reported,
+  and the model is told not to follow it.
+- A register of the reviewed tools, one row per tool, exports to CSV and JSON.
+- A folder that holds only data or documents is marked as having no source code, and the
+  requirements summary counts the kinds of sensitive data that committed data files match.
+- Each report says what it takes to run the tool.
+- The air-gapped site kit runs under rootless Podman.
+- Data and model files committed with the code (database files, CSV exports, pickles) are
+  reported by their headers and schema names only, never their contents.
+- One command adds every repository in a folder to an engagement, and a scanners-only
+  pass ranks which tools deserve the model review first.
+- The report says how many of each tool's changes went through a pull request or a second
+  person, from the git history alone.
+- A model bake-off: seeded fixture tools with an answer key score any model's findings,
+  with the cost per reviewed tool.
+- Scanner results imported from SARIF that cite a line past the end of the file get a note
+  instead of a silent excerpt.
+- Fewer duplication false alarms: data literals are no longer counted as copied code.
 - Each tool's report says what its AI agent setup files let an agent do: permissions,
   hooks, skills and the commands that start MCP servers.
 - Workflow automations exported from n8n are analysed as tools, node by node.
