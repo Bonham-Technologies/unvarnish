@@ -689,10 +689,14 @@ cannot be read.
   reads the scanned root's `.gitleaksignore` itself, and a hit it lists (same path, rule and
   line, and the same commit for a history hit) is shown at low severity, tagged `suppressed`,
   with "suppressed by the repository" in its note (UNVAR-172).
-- This repository's `.gitleaksignore` lists one fingerprint (UNVAR-105): the AI-usage
-  scanner's fake `curl -u` credential in its tests, which the owner confirmed is a fixture. Check the repo with
-  `gitleaks git . --redact` and `gitleaks dir . --redact`; both should say "no leaks found" (a
-  shallow clone scans only what it has, so fetch full history first). Run `gitleaks dir` on a
+- This repository's `.gitleaksignore` lists only fingerprints confirmed as test fixtures: the
+  AI-usage scanner's fake `curl -u` credential (UNVAR-105), two pytest ids (UNVAR-189), and the
+  made-up values the masking tests feed in (UNVAR-262). Each hides one rule on one line of one
+  commit. Check the repo with
+  `gitleaks git . --redact` and `gitleaks dir . --redact`. The first scans only the history a
+  clone has, so fetch full history first; a finding it reports is a new leak or a fixture not
+  confirmed yet. The second reads files, not commits, so it still reports the fixtures listed
+  by commit. Run `gitleaks dir` on a
   clean checkout: it ignores `.gitignore`, and after a test run the bytecode in `__pycache__`
   holds fixtures whole, because Python joins string fragments when it compiles them. A new
   finding means a new leak or a whole-token fixture: fragment the fixture as UNVAR-36 did. A
