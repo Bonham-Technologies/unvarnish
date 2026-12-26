@@ -337,12 +337,18 @@ def test_gitleaksignore_names_no_archive_only_commit():
 
 
 # Fingerprints confirmed as deliberate test fixtures, not credentials (UNVAR-105 by the owner,
-# UNVAR-189 by QC). Each must sit under tests/ and be named in .gitleaksignore with a comment
-# naming its ticket.
+# UNVAR-189 and UNVAR-262 by QC). Each must sit under tests/ and be named in .gitleaksignore
+# with a comment naming its ticket.
 CONFIRMED_FIXTURE_FINGERPRINTS = {
     "afe8f37a6c57d59a1e1f1da8891d3f472aed386d:tests/test_scanner_ai_usage.py:curl-auth-user:407",
     "7ed94b9d37fb6123e1cd33d0fe019a8384c63a3c:tests/test_scanner_deployment_exposure.py:"
     "generic-api-key:579",
+    *(f"b112d91849f974f1c5b7c4eea412d87ad0aac489:tests/{where}" for where in (
+        "test_command_mask.py:curl-auth-user:25", "test_command_mask.py:curl-auth-user:26",
+        "test_command_mask.py:curl-auth-user:27", "test_command_mask.py:curl-auth-user:318",
+        "test_scanner_runtime.py:curl-auth-user:704",
+        "test_scanner_runtime.py:curl-auth-user:706")),
+    "7231bad469bb246cc0178f398551849e3c1c51c4:tests/test_sarif_import.py:generic-api-key:485",
 }
 
 
@@ -356,7 +362,7 @@ def test_gitleaksignore_allowlists_only_confirmed_test_fixtures():
     assert entries == CONFIRMED_FIXTURE_FINGERPRINTS
     assert all(e.split(":")[1].startswith("tests/") for e in entries)
     comments = [line for line in lines if line.startswith("#")]
-    for ticket in ("UNVAR-105", "UNVAR-189"):
+    for ticket in ("UNVAR-105", "UNVAR-189", "UNVAR-262"):
         assert any(ticket in line for line in comments), (ticket, comments)
 
 

@@ -5,3 +5,13 @@ afe8f37a6c57d59a1e1f1da8891d3f472aed386d:tests/test_scanner_ai_usage.py:curl-aut
 # UNVAR-189: the deployment-exposure scanner's tests name a parametrized test's cases with
 # pytest ids; gitleaks reads two labels (escaped-key, escaped-key-column-0) as a key and value.
 7ed94b9d37fb6123e1cd33d0fe019a8384c63a3c:tests/test_scanner_deployment_exposure.py:generic-api-key:579
+# UNVAR-262: the command-masking and runtime scanner tests write `curl -u` lines whose password
+# is a placeholder for a made-up constant, and the SARIF import test writes a rule description
+# with made-up values. Each test asserts that the value is masked; none is a credential.
+b112d91849f974f1c5b7c4eea412d87ad0aac489:tests/test_command_mask.py:curl-auth-user:25
+b112d91849f974f1c5b7c4eea412d87ad0aac489:tests/test_command_mask.py:curl-auth-user:26
+b112d91849f974f1c5b7c4eea412d87ad0aac489:tests/test_command_mask.py:curl-auth-user:27
+b112d91849f974f1c5b7c4eea412d87ad0aac489:tests/test_command_mask.py:curl-auth-user:318
+b112d91849f974f1c5b7c4eea412d87ad0aac489:tests/test_scanner_runtime.py:curl-auth-user:704
+b112d91849f974f1c5b7c4eea412d87ad0aac489:tests/test_scanner_runtime.py:curl-auth-user:706
+7231bad469bb246cc0178f398551849e3c1c51c4:tests/test_sarif_import.py:generic-api-key:485
