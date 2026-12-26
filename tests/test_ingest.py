@@ -10,6 +10,7 @@ from unvarnish.phases.ingest import (
     IngestError,
     ingest_tool,
     load_tool_meta,
+    plan_from_dir,
     resolve_source_root,
 )
 
@@ -410,3 +411,20 @@ def test_cli_add_stray_argument_after_a_source_is_named_as_such(engagement: Enga
     assert "unexpected argument extra" in out
     assert "--link takes no path" not in out and "name the source" not in out
     assert not engagement.tool_names()
+
+
+def test_plan_from_dir_skips_a_folder_that_holds_no_file(tmp_path: Path):
+    """UNVAR-265: an empty folder, or one of empty folders, is no tool; a folder with any file
+    is still planned, whatever the file is."""
+    src = tmp_path / "drop"
+    (src / "emptydir").mkdir(parents=True)
+    (src / "nested" / "a" / "b").mkdir(parents=True)
+    (src / "deep" / "a").mkdir(parents=True)
+    (src / "deep" / "a" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (src / "docs-only").mkdir()
+    (src / "docs-only" / "note.txt").write_text("hello\n", encoding="utf-8")
+    for link in (False, True):
+        plans = {p.folder.name: p for p in plan_from_dir(src, [], tmp_path / "eng", link=link)}
+        assert {n: p.skip for n, p in plans.items()} == {
+            "emptydir": "empty (no files in it)", "nested": "empty (no files in it)",
+            "deep": None, "docs-only": None}

@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 
-from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.languages import Classification, is_unread_code
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.testquality import (
     SuiteMeasure,
@@ -111,7 +111,13 @@ class HygieneScanner:
         except Exception as exc:
             measure = None
             log.warning("hygiene: test quality not checked for %s: %r", ctx.tool, exc)
-        no_tests = not any(f.classification == Classification.test for f in files) and not (
+        # Tests, CI and a linter are asked of code: a folder of data or documents, or an empty
+        # one, has none to check (UNVAR-265). A script in a language the census cannot name is
+        # code.
+        has_code = any(f.classification in (Classification.source, Classification.test)
+                       or is_unread_code(f.path, f.classification) for f in files)
+        no_tests = has_code and not any(
+            f.classification == Classification.test for f in files) and not (
             measure is not None and measure.functions)
         if no_tests:
             findings.append(self._presence(
@@ -120,7 +126,7 @@ class HygieneScanner:
                 "Every change is verified by hand or not at all; regressions reach users.",
                 "Add a test runner and cover the main paths before any further change.",
             ))
-        if not any((root / p).exists() for p in CI_PATHS):
+        if has_code and not any((root / p).exists() for p in CI_PATHS):
             findings.append(self._presence(
                 ctx, "no_ci", "No continuous integration configuration", Severity.medium,
                 Category.process,
@@ -146,7 +152,7 @@ class HygieneScanner:
             ))
         linter_names = set(LINTER_CONFIGS)
         has_linter = any(f.path.rsplit("/", 1)[-1] in linter_names for f in files)
-        if not has_linter and not _pyproject_has_linter(ctx):
+        if has_code and not has_linter and not _pyproject_has_linter(ctx):
             findings.append(self._presence(
                 ctx, "no_linter", "No linter or formatter configuration", Severity.low,
                 Category.maintainability,

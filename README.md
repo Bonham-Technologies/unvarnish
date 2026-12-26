@@ -115,13 +115,14 @@ before spending on the model review:
 each other folder like `--files`, under a tool name made from the folder's name, and prints
 what it renamed (to fit the tool-name rule or to avoid a clash) and what it skipped (hidden
 folders, symlinks, plain files, folders already registered, a repo whose `.git` points outside the
-folder or that fetches missing objects from a remote). Rerun it to add folders that arrived later;
-`--link` records the paths instead of copying. `--no-model` runs the deterministic phases only:
+folder or that fetches missing objects from a remote, and folders with no file in them). Rerun it
+to add folders that arrived later; `--link` records the paths instead of copying. `--no-model` runs the deterministic phases only:
 model phases are skipped and the documents carry no model-written text (a warning names any
 tool that already had its model review, whose documents lose the prose until a plain `run`, and
 `compare --no-model` warns likewise over a model-written comparison). In
 `comparison/comparison.md`, "Review first (scanner findings only)" under the risk comparison
-orders the tools by their scanner findings, most critical first, then high, medium and low.
+orders the tools by their scanner findings, most critical first, then high, medium and low;
+a tool with no source code comes last.
 See `docs/operations.md`, "Portfolio triage".
 
 ## Scanners

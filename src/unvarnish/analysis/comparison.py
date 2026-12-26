@@ -142,8 +142,9 @@ def integration_map(models: dict[str, ToolModel],
 # table is recomputed (UNVAR-188: credential-like values count credential matches only;
 # UNVAR-180: test lines and test functions; UNVAR-227: Rust's inline test functions make tests
 # present; UNVAR-233: scanner findings per severity for the review-first order; UNVAR-234: the
-# review trail's shares; UNVAR-253: undocumented environment variables and schedules).
-RISK_ROW_VERSION = "2026-12-24.1"
+# review trail's shares; UNVAR-253: undocumented environment variables and schedules;
+# UNVAR-265: whether the tool holds code).
+RISK_ROW_VERSION = "2026-12-26.1"
 
 
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
@@ -193,6 +194,7 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         reviewed_share=review.reviewed_share if review else None,
         pr_share=review.pr_share if review else None,
         review_history=(False if not git.available else None if review is None else True),
+        has_code=census.has_code(),
     )
 
 

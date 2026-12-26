@@ -206,6 +206,7 @@ FILES_GIT_READS_OUTSIDE = ("git reads its copy from a folder or git directory ou
                            "add a copy of the folder without its .git")
 RECHECK_FAILED = "its copy failed the check again"
 CHILD_SYMLINK = "a symlink; add its target by name if meant"
+EMPTY_FOLDER = "empty (no files in it)"
 _URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://|[^/\\]*@[^/\\]+:|[^/\\:]{2,}:")
 
 
@@ -246,6 +247,13 @@ def registered_origins(eng: Engagement) -> dict[str, str]:
     return origins
 
 
+def _holds_a_file(folder: Path) -> bool:
+    """Whether any file is under `folder`, a link to one included (no link is followed). A
+    folder that cannot be listed counts as holding one, so adding it reports why."""
+    unread: list[OSError] = []
+    return any(files for _, _, files in os.walk(folder, onerror=unread.append)) or bool(unread)
+
+
 def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *,
                   link: bool = False, origins: Mapping[str, str] | None = None
                   ) -> list[FolderPlan]:
@@ -255,7 +263,8 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
     symlinks, plain files, a folder that is or holds the engagement, one already registered
     (its folder name or linked path among `origins`, from registered_origins), one whose name
     leaves no tool name, one whose tool name is already registered (so a rerun adds only what
-    is new), and one whose git data lies outside `src` (_git_dir_escape). Two folders that
+    is new), one whose git data lies outside `src` (_git_dir_escape), and one with no file in
+    it (UNVAR-265). Two folders that
     come to the same name: the later one gets `-2`, `-3` ..."""
     registered = set(registered)
     origins = origins or {}
@@ -298,6 +307,9 @@ def plan_from_dir(src: Path, registered: Iterable[str], engagement_root: Path, *
             outside = GIT_DIR_UNREADABLE
         if outside is not None:
             plans.append(FolderPlan(child, skip=outside))
+            continue
+        if not _holds_a_file(child):
+            plans.append(FolderPlan(child, skip=EMPTY_FOLDER))
             continue
         renamed = None if name == child.name else "to fit the tool-name rule"
         if name in taken:

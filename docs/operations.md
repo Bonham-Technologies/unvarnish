@@ -271,7 +271,8 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    engagement`, or `its .git points outside the folder given` (a `.git` file, link,
    `commondir`, alternates entry or symlink that leads out of the folder, other than to a
    sibling's or the folder's own `.git`: add such a repo with `--repo` if you mean it, UNVAR-242),
-   or `its .git fetches missing objects from a remote (a partial clone)`.
+   `its .git fetches missing objects from a remote (a partial clone)`, or `empty (no files in
+   it)`, for a folder that holds no file at any depth (UNVAR-265).
    A rerun adds only the folders not yet registered, known by the folder name or linked path
    each tool recorded, then by tool name. A folder that cannot be added
    (a repo with no commits, a file it cannot read) is an error line; the rest are added and
@@ -295,7 +296,13 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    model call. Under "4. Risk comparison", **Review first (scanner findings only)** lists the
    tools in order: most critical scanner findings first, then high, medium and low compared in
    turn, ties by tool name. Model findings, info findings and business-context findings do not
-   count, and the reviewer's triage (dismissals, severity overrides) applies.
+   count, and the reviewer's triage (dismissals, severity overrides) applies. A tool with no
+   source, test or generated code file (a data drop, a folder of documents; Terraform,
+   scripts in a language the census has no name for and unreadable macro workbooks count as
+   code) comes after every tool with some, whatever its findings, and its "Model analysis"
+   cell reads "no source code": there is no code to review. Its findings, those on data
+   files included, still count in its row, the totals and the brief, which lists it on its
+   own line (UNVAR-265).
 4. Review the top of the order with the model: `unvarnish run --dry-run --json TOOL...` for
    the quote, then `unvarnish run TOOL...`, then `unvarnish compare` for the full comparison.
 
@@ -1400,7 +1407,7 @@ rules run in order and the first that matches wins:
 | 7 | At least one critical finding, and its business context gives criticality `low` or status `abandoned`, and its criticality is not `high` | retire |
 | 3 | At least one critical finding has effort L or XL | replace |
 | 4 | At least one critical or high finding | fix |
-| 5 | No complete model analysis: no tool model, or no model findings because `verify` did not finish (scanner findings only) | none: "not enough evidence" |
+| 5 | No complete model analysis: no tool model, or no model findings because `verify` did not finish (scanner findings only) | none: "not enough evidence", or "no source code" for a tool that holds no code |
 | 6 | Otherwise | keep |
 
 - **Names.** A tool is named in a constraint when an entry equals its name, ignoring case and
