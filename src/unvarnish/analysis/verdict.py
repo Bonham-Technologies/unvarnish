@@ -257,7 +257,10 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         facts.append(sev)
         facts.append(f"known-exploited advisories: {_checked(i.kev)}, "
                      f"past end-of-life runtimes: {_checked(i.eol_past)}")
-        if not i.model_analysed and i.no_code:
+        # The model phases read documents and configuration too: once they ran, an analysis
+        # that is not complete is missing, whatever the tool holds.
+        no_code = i.no_code and not i.model_analysed
+        if no_code:
             facts.append("no source or test file, so no code to analyse")
         elif not i.model_analysed:
             facts.append("no model analysis: capabilities and code findings unknown")
@@ -273,7 +276,7 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         facts.append("bus factor unknown" if i.bus_factor is None
                      else f"bus factor {i.bus_factor}")
         why = WHY[rule].format(into=partner, reason=reason)
-        if rule == 5 and i.no_code:
+        if rule == 5 and no_code:
             why = WHY_NO_CODE
         if rule == 2 and rank(partner) > rank(i.tool):  # criticality chose the direction
             why = WHY_CRITICALITY.format(into=partner, to=by_tool[partner].context.criticality,
@@ -295,7 +298,7 @@ def tool_verdicts(inputs: list[VerdictInputs], matrix: list[MatrixRow],
         out.append(ToolVerdict(
             tool=i.tool, verdict=VERDICTS[rule], rule=rule,  # type: ignore[arg-type]
             why=why, facts=facts,
-            merge_into=partner if rule == 2 else None, no_code=i.no_code))
+            merge_into=partner if rule == 2 else None, no_code=no_code))
     # A merge target may itself be merge or replace (UNVAR-128). The chain is not collapsed:
     # the overlap fact names the target's own verdict, so the reader can follow it.
     verdict_of = {v.tool: v for v in out}

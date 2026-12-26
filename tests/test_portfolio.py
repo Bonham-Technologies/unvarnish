@@ -25,7 +25,7 @@ from unvarnish.model.budget import BudgetTracker
 from unvarnish.phases.base import PhaseRunner, PhaseStatus, build_context
 from unvarnish.phases.compare import load_tool_inputs
 from unvarnish.phases.git import GitPhase
-from unvarnish.phases.inventory import InventoryPhase
+from unvarnish.phases.inventory import InventoryPhase, census_files
 from unvarnish.phases.scan import ScanPhase
 from unvarnish.render.comparison import build_comparison_context, review_first_rows
 from unvarnish.schemas.comparison import Comparison, RiskRow
@@ -756,6 +756,30 @@ def test_what_counts_as_code():
     assert not census("config", "yaml").has_code() and not census("data", None).has_code()
     assert not census("vendored", "javascript", excluded=True).has_code()
     assert not Census(tool="t", totals=CensusTotals(), files=[]).has_code()
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("nightly.bat", True), ("Load.VBS", True), ("report.pl", True), ("model.sas", True),
+    ("main.tf", True),  # infrastructure as code: the model phases read it
+    ("rows.csv", False), ("values.yaml", False), ("app.log", False), ("LICENSE", False),
+])
+def test_code_the_census_cannot_name_is_still_code(tmp_path, path, expected):
+    """UNVAR-265: a tool of batch, VBScript, Perl or SAS files is not told it has no source
+    code because the census has no language for them."""
+    (tmp_path / path).write_text("x\n", encoding="utf-8")
+    census = Census(tool="t", totals=CensusTotals(), files=census_files(tmp_path))
+    assert census.has_code() is expected
+
+
+def test_a_macro_workbook_that_cannot_be_read_is_not_called_no_code(tmp_path):
+    """UNVAR-265: one that is encrypted or damaged may hold macros nobody has seen."""
+    (tmp_path / "book.xlsm").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 600)
+    (tmp_path / "rows.xlsx").write_bytes(b"PK\3\4" + b"\0" * 60)
+    files = census_files(tmp_path)
+    assert not any(f.classification == "source" for f in files)
+    assert Census(tool="t", totals=CensusTotals(), files=files).has_code()
+    assert not Census(tool="t", totals=CensusTotals(), files=[
+        f for f in files if f.path == "rows.xlsx"]).has_code()
 
 
 def test_a_folder_with_no_code_is_marked_and_not_said_to_await_a_model(tmp_path):

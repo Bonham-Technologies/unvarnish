@@ -58,6 +58,17 @@ DOC_LANGS = {"markdown", "rst", "text"}
 DATA_EXTS = {".csv", ".tsv", ".parquet", ".sqlite", ".sqlite3", ".db", ".db3", ".xlsx", ".xls",
              ".pkl", ".pickle", ".pt", ".joblib", ".npy", ".npz", ".jsonl", ".ndjson", ".avro",
              ".feather", ".h5", ".hdf5"}
+# Code in languages EXTENSION_MAP has no name for. The census classes such a file as data and
+# no phase reads it, but a tool made of them is not a folder with no code (UNVAR-265).
+UNREAD_CODE_EXTS = {
+    ".bat", ".cmd", ".psm1", ".vbs", ".vb", ".vba", ".bas", ".cls", ".frm", ".wsf", ".hta",
+    ".ahk", ".au3", ".applescript", ".gs", ".pl", ".pm", ".tcl", ".awk", ".ksh", ".csh",
+    ".fish", ".groovy", ".gradle", ".jl", ".sas", ".do", ".ado", ".sps", ".rmd", ".qmd", ".pq",
+    ".cob", ".cbl", ".f", ".for", ".f90", ".f95", ".pas", ".dpr", ".hs", ".clj", ".cljs",
+    ".erl", ".fs", ".fsx", ".ml", ".lisp", ".scm", ".nim", ".zig", ".cxx", ".hh", ".hxx", ".mm",
+    ".sol", ".coffee", ".sass", ".astro", ".asp", ".aspx", ".ascx", ".cshtml", ".razor",
+    ".jsp", ".cfm", ".pks", ".pkb", ".abap",
+}
 MANIFEST_NAMES = {
     "package.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt",
     "Pipfile", "go.mod", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
@@ -220,6 +231,13 @@ def classify(relpath: PurePosixPath, language: str | None, sample: bytes) -> Cla
     if language is not None:
         return Classification.source
     return Classification.data
+
+
+def is_unread_code(path: str, classification: Classification) -> bool:
+    """True for a file the census classed as data only because it has no name for the file's
+    programming language (UNREAD_CODE_EXTS, UNVAR-265)."""
+    return (classification == Classification.data
+            and PurePosixPath(path).suffix.lower() in UNREAD_CODE_EXTS)
 
 
 def is_source_build_candidate(parts: tuple[str, ...], i: int) -> bool:

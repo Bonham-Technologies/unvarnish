@@ -5826,24 +5826,31 @@ the SARIF export, while "Running it" masked the same command.
 
 - **No test, CI or linter finding without code.** `no_tests`, `no_ci` and `no_linter` are
   raised only when the census has an analysed source or test file, as `runtime` already does
-  for its own rule. A folder of exports or documents has nothing to test, build or lint, and
-  the three added weeks of effort to the brief. `no_readme` and `no_license` stay: both apply
-  to a folder of data. *Cost if wrong:* a folder of configuration alone (Terraform, Kubernetes
-  manifests), or one whose code is all marked generated, no longer hears that it has no CI.
+  for its own rule, or a script in a language the census cannot name (batch, VBScript, Perl,
+  SAS: `UNREAD_CODE_EXTS`), which it classes as data. A folder of exports or documents has
+  nothing to test, build or lint, and the three added weeks of effort to the brief.
+  `no_readme` and `no_license` stay: both apply to a folder of data. *Cost if wrong:* a folder
+  of configuration alone (Terraform, Kubernetes manifests), or one whose code is all marked
+  generated, no longer hears that it has no CI.
 - **What "no source code" means in the comparison.** A tool with no source or test file and no
   generated code, files left out of the analysis included (`Census.has_code`). It is wider
   than the hygiene guard on purpose: a one-file app that says it was generated, or a tool whose
-  code was excluded by a pattern, is still code and must not be waved past the review. *Cost if
-  wrong:* a configuration-only repository reads "no source code"; its findings still show.
+  code was excluded by a pattern, is still code and must not be waved past the review. So are
+  Terraform (HCL), which the model phases read, code in a language the census cannot name, and
+  an `.xlsm` or `.docm` whose macros could not be read. *Cost if wrong:* a repository of YAML
+  alone (Kubernetes manifests), or code with a suffix not in the list, reads "no source code";
+  its findings still show.
 - **Such a tool comes last in "Review first".** The table is the order in which to spend the
   model review, and there is no code there to review, so no finding moves it above a tool with
   code. *Cost if wrong:* a data drop with a critical finding is at the end of that table; the
   finding is still in its row, the brief's highest findings and the action plan.
 - **The verdict stays rule 5, with its own words.** No new rule number: no verdict, "no source
-  code" in place of "not enough evidence", and a why line that names no model. Critical or high
-  findings still give fix, replace or retire. The register export keeps "not enough evidence"
-  for every tool without a verdict, since its values are a format other files are built on.
-  *Cost if wrong:* the register and the brief use two phrases for one tool.
+  code" in place of "not enough evidence", and a why line that names no model. Once a model
+  has analysed the tool (it reads documents and configuration too) and `verify` did not
+  finish, the words are "not enough evidence" as for any tool. Critical or high findings still
+  give fix, replace or retire. The register export keeps "not enough evidence" for every tool
+  without a verdict, since its values are a format other files are built on. *Cost if wrong:*
+  the register and the brief use two phrases for one tool.
 - **An empty folder is skipped, one with any file is not.** `add --from-dir` skips a folder
   that holds no file at any depth and says so. A folder of documents is still added: only the
   consultant knows whether it belongs to a tool. *Cost if wrong:* add it by name with `--files`.

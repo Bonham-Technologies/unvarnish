@@ -60,7 +60,9 @@ def test_a_folder_with_no_code_gets_no_test_ci_or_linter_finding(engagement: Eng
     build or lint; one source or test file and the findings are back."""
     piles = {"empty": {}, "data": {"rows.csv": "id,total\n1,2\n"},
              "docs": {"notes.md": "# notes\n", "settings.yaml": "a: 1\n"},
-             "code": {"app.py": "x = 1\n"}, "tests-only": {"tests/test_x.py": "x = 1\n"}}
+             "code": {"app.py": "x = 1\n"}, "tests-only": {"tests/test_x.py": "x = 1\n"},
+             # code in languages the census has no name for, so it classes them as data
+             "scripts": {"nightly.bat": "echo hi\n", "load.vbs": "Dim x\n"}}
     raised = {}
     for name, files in piles.items():
         root = tmp_path / name
@@ -73,7 +75,7 @@ def test_a_folder_with_no_code_gets_no_test_ci_or_linter_finding(engagement: Eng
         assert "No license file" in titles  # the other presence rules are as before
         raised[name] = titles & PROCESS_TITLES
     assert raised["empty"] == raised["data"] == raised["docs"] == set()
-    assert raised["code"] == PROCESS_TITLES
+    assert raised["code"] == raised["scripts"] == PROCESS_TITLES
     assert raised["tests-only"] == PROCESS_TITLES - {"No automated tests"}
 
 

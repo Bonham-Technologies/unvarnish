@@ -354,3 +354,13 @@ def test_a_tool_with_no_code_is_not_told_to_wait_for_a_model():
     leak = replace(_inp("a", high=1, model=False), no_code=True)
     fix = _one(tool_verdicts([leak, _inp("b")], [], None, normalised=False), "a")
     assert (fix.verdict, fix.label) == ("fix", "fix")
+
+
+def test_a_tool_with_no_code_whose_model_run_stopped_is_not_called_complete():
+    """UNVAR-265: the model phases read documents and configuration too, so a run that stopped
+    before `verify` leaves an analysis that is missing, whatever the tool holds."""
+    v = _one(tool_verdicts([replace(_inp("a", findings=False), no_code=True), _inp("b")], [],
+                           None, normalised=False), "a")
+    assert (v.verdict, v.rule, v.label) == (None, 5, "not enough evidence")
+    assert "Without a complete model analysis" in v.why
+    assert "`verify` did not finish" in v.facts[0]

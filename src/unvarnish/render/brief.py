@@ -129,7 +129,8 @@ def _tool_row(i: ToolInputs, days: EffortDays | None) -> tuple[dict, list[Findin
         bucket_effort[key].append(f)
     row = {
         "tool": i.tool, "model_analysed": i.model_findings is not None,
-        "no_code": risk.has_code is False and i.model_findings is None,
+        "no_code": (risk.has_code is False and i.model_findings is None
+                    and i.tool_model is None),
         "files": risk.files_analysed, "by_severity": by_sev, "total": len(findings),
         "secrets_current": risk.secrets_current, "secrets_history": risk.secrets_history,
         "exposed": risk.client_exposed_credentials, "eol": eol, "kev": kev,

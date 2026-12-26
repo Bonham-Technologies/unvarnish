@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 
-from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.languages import Classification, is_unread_code
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.testquality import (
     SuiteMeasure,
@@ -112,9 +112,10 @@ class HygieneScanner:
             measure = None
             log.warning("hygiene: test quality not checked for %s: %r", ctx.tool, exc)
         # Tests, CI and a linter are asked of code: a folder of data or documents, or an empty
-        # one, has none to check (UNVAR-265).
+        # one, has none to check (UNVAR-265). A script in a language the census cannot name is
+        # code.
         has_code = any(f.classification in (Classification.source, Classification.test)
-                       for f in files)
+                       or is_unread_code(f.path, f.classification) for f in files)
         no_tests = has_code and not any(
             f.classification == Classification.test for f in files) and not (
             measure is not None and measure.functions)
