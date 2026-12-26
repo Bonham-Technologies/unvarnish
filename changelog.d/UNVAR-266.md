@@ -1,0 +1,1 @@
+- Requirements document: the sensitive data summary now counts committed data files whose header or schema names match, so a tool whose only match is a CSV no longer reads "none of the sensitive data classes" (UNVAR-266).

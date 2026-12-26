@@ -86,3 +86,13 @@ class SensitiveData(BaseModel):
         """The data classes with at least one field, in the pattern set's order."""
         found = {f.data_class for f in self.fields}
         return [k for k in self.classes if k in found]
+
+    def data_file_classes_found(self) -> list[str]:
+        """The data classes a data file's header or schema names match, in the same order."""
+        found = {m.data_class for d in self.data_files for m in d.matches}
+        return [k for k in self.classes if k in found]
+
+    def all_classes_found(self) -> list[str]:
+        """The classes of the fields and of the data files, each once, in the same order."""
+        found = {*self.classes_found(), *self.data_file_classes_found()}
+        return [k for k in self.classes if k in found]
