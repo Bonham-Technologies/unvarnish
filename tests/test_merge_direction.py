@@ -24,7 +24,7 @@ def _pair(alpha_crit, beta_crit, *, matrix=BOTH, constraints=None, beta_complete
 
 
 def test_the_rules_version_moved():
-    assert VERDICT_RULES_VERSION == "2026-12-10.1"
+    assert VERDICT_RULES_VERSION == "2026-12-26.1"
 
 
 @pytest.mark.parametrize(("low", "high"), [("low", "high"), ("medium", "high"),

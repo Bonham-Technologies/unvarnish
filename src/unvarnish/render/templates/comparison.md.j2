@@ -23,7 +23,7 @@ Skipped: {{ cmp.skipped_reason }}.
 |---|{% if context_columns %}---|---:|---|{% endif %}---|---|---:|---:|---|{% if trends %}---|{% endif %}{{ "" }}
 {% for s in cmp.summaries %}
 {% set c = context_cells[s.tool] %}
-| {{ s.tool | code_span | cell }} | {% if context_columns %}{{ c.owner | plain }} | {{ c.users | plain }} | {{ c.criticality }} | {% endif %}{{ s.purpose | first_sentence | cell if s.purpose else "*not model-analysed*" }} | {{ s.actors | join(", ") | cell if s.actors else "—" }} | {{ s.capabilities }} | {{ s.source_lines | fmt_int }} | {{ "yes" if s.model_analysed else "**no**" }} |{% if trends %} {{ trends.get(s.tool, "—") }} |{% endif %}{{ "" }}
+| {{ s.tool | code_span | cell }} | {% if context_columns %}{{ c.owner | plain }} | {{ c.users | plain }} | {{ c.criticality }} | {% endif %}{{ s.purpose | first_sentence | cell if s.purpose else ("*no source code*" if s.tool in no_code else "*not model-analysed*") }} | {{ s.actors | join(", ") | cell if s.actors else "—" }} | {{ s.capabilities }} | {{ s.source_lines | fmt_int }} | {{ "yes" if s.model_analysed else ("no source code" if s.tool in no_code else "**no**") }} |{% if trends %} {{ trends.get(s.tool, "—") }} |{% endif %}{{ "" }}
 {% endfor %}
 {% if context_notes %}
 
@@ -88,12 +88,12 @@ No capability matrix{% if cmp.skipped_reason %} ({{ cmp.skipped_reason }}){% end
 {% if review_first is none %}
 Not in this comparison: run `unvarnish compare` again to add it.
 {% else %}
-The order in which to spend the model review, from scanner findings only: the most critical findings first, then high, medium and low; ties go by tool name. Model findings and info findings do not count, so a tool keeps its place when its model review runs. Review the top tools with `unvarnish run <tool>`.
+The order in which to spend the model review, from scanner findings only: the most critical findings first, then high, medium and low; ties go by tool name.{% if no_code %} A tool with no source code comes last, whatever its findings: there is no code to review.{% endif %} Model findings and info findings do not count, so a tool keeps its place when its model review runs. Review the top tools with `unvarnish run <tool>`.
 
 | Order | Tool | Critical | High | Medium | Low | Model analysis |
 |---:|---|---:|---:|---:|---:|---|
 {% for r in review_first %}
-| {{ r.order }} | {{ r.tool | code_span | cell }} | {{ r.critical }} | {{ r.high }} | {{ r.medium }} | {{ r.low }} | {{ "yes" if r.model_analysed else "**no**" }} |
+| {{ r.order }} | {{ r.tool | code_span | cell }} | {{ r.critical }} | {{ r.high }} | {{ r.medium }} | {{ r.low }} | {{ "yes" if r.model_analysed else ("no source code" if r.no_code else "**no**") }} |
 {% endfor %}
 {% endif %}
 
@@ -206,7 +206,7 @@ The consultant's starting point, not a decision: each verdict comes from fixed r
 | Tool | Candidate verdict | Why | Facts |
 |---|---|---|---|
 {% for v in cmp.verdicts %}
-| {{ v.tool | code_span | cell }} | **{{ v.verdict or "not enough evidence" }}**{% if v.merge_into %} into {{ v.merge_into | code_span | cell }}{% endif %} (rule {{ v.rule }}) | {{ v.why | cell }} | {{ v.facts | join("; ") | cell }} |
+| {{ v.tool | code_span | cell }} | **{{ v.label }}**{% if v.merge_into %} into {{ v.merge_into | code_span | cell }}{% endif %} (rule {{ v.rule }}) | {{ v.why | cell }} | {{ v.facts | join("; ") | cell }} |
 {% endfor %}
 {% else %}
 No candidate verdicts in this comparison; run `unvarnish compare` again to add them.
