@@ -18,7 +18,11 @@ from unvarnish.model.budget import BudgetTracker, record_cost
 from unvarnish.model.registry import NoModelConfigured, resolve_backend, resolve_model_ref
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.phases.modelrun import batch_first_calls, merge_failures
-from unvarnish.render.architecture import build_architecture_context
+from unvarnish.render.architecture import (
+    build_architecture_context,
+    has_scanner_tables,
+    uses_ai,
+)
 from unvarnish.render.findings import build_findings_context, selftest_note_for
 from unvarnish.render.inputs import RenderInputs, _optional, load_render_inputs
 from unvarnish.render.markdown import (
@@ -30,12 +34,14 @@ from unvarnish.render.markdown import (
 )
 from unvarnish.render.prose import PROSE_PROMPT_VERSION, first_prose_requests, generate_prose
 from unvarnish.render.requirements import build_requirements_context
+from unvarnish.schemas.ai_usage import AIUsage
 from unvarnish.schemas.analysis import ExtractState, FailureRecord
 from unvarnish.schemas.cost import CostEntry, Usage
 from unvarnish.schemas.delta import DELTA_SCHEMA_VERSION, BaselineSnapshot, Delta
 from unvarnish.schemas.diagrams import DiagramSet
 from unvarnish.schemas.render import RenderState
 from unvarnish.schemas.runtime import RuntimeInventory
+from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.selftest import ModelSelftest
 from unvarnish.schemas.sensitive_data import SensitiveData
 
@@ -48,11 +54,12 @@ Needs = Callable[[RenderInputs], bool] | None
 ARCHITECTURE = "architecture.md.j2"
 DOCUMENTS: list[tuple[str, str, Builder, Needs]] = [
     ("findings.md.j2", "findings_doc", build_findings_context, None),
-    # Without a model, architecture.md holds only "Running it", written when the code says
-    # anything about how the tool is run (UNVAR-253), and never through a template override
-    # (`_withheld`).
+    # Without a model, architecture.md holds only what the scanners read: "Running it"
+    # (UNVAR-253), hardcoded values, AI services and agent setup files (UNVAR-267). It is
+    # written when there is any, and never through a template override (`_withheld`).
     (ARCHITECTURE, "architecture_doc", build_architecture_context,
-     lambda inp: inp.tool_model is not None or has_running_it(inp.runtime)),
+     lambda inp: (inp.tool_model is not None or has_running_it(inp.runtime)
+                  or uses_ai(inp.ai_usage) or has_scanner_tables(inp.scan))),
     # Without a model, requirements.md holds only the sensitive data section, written when
     # field names suggest any (UNVAR-100) or data files are committed (UNVAR-231).
     ("requirements.md.j2", "requirements_doc", build_requirements_context,
@@ -163,8 +170,11 @@ class RenderPhase:
         out = [p.render_state, p.findings_doc]
         if p.baseline.exists():
             out.append(p.delta)
-        if p.tool_model.exists() or (_holds(p.runtime, RuntimeInventory, has_running_it)
-                                     and not is_overridden(self._env(ctx), ARCHITECTURE)):
+        if p.tool_model.exists() or (
+                (_holds(p.runtime, RuntimeInventory, has_running_it)
+                 or _holds(p.ai_usage, AIUsage, uses_ai)
+                 or _holds(p.scanner_findings, ScannerFindings, has_scanner_tables))
+                and not is_overridden(self._env(ctx), ARCHITECTURE)):
             out.append(p.architecture_doc)
         if p.capabilities.exists() or _holds(p.sensitive_data, SensitiveData,
                                              has_sensitive_fields):
@@ -173,9 +183,9 @@ class RenderPhase:
 
     @staticmethod
     def _withheld(env, template: str, inp: RenderInputs) -> bool:
-        """Whether a document is left out because only "Running it" could be written and the
-        template is an override: one written before UNVAR-253 may take a tool model for
-        granted, and the client's own layout is not swapped for the bundled one."""
+        """Whether a document is left out because only what the scanners read could be written
+        and the template is an override: one written before UNVAR-253 may take a tool model
+        for granted, and the client's own layout is not swapped for the bundled one."""
         return (template == ARCHITECTURE and inp.tool_model is None
                 and is_overridden(env, template))
 

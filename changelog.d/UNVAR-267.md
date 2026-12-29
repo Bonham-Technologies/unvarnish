@@ -1,0 +1,1 @@
+- Without a model, architecture.md now also lists the values hardcoded in the source, the AI services the code uses and the AI agent setup files with what they permit, next to "Running it"; it is written when any of them has something to list. (UNVAR-267)

@@ -18,7 +18,7 @@ from unvarnish.artifacts import read_artifact
 from unvarnish.cli import app
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.model.estimate import tool_prose_block_count
-from unvarnish.phases.base import PhaseRunner, PhaseStatus
+from unvarnish.phases.base import PhaseRunner, PhaseStatus, is_fresh
 from unvarnish.phases.compare import run_comparison
 from unvarnish.phases.inventory import census_files
 from unvarnish.phases.render import RenderPhase
@@ -674,6 +674,68 @@ def test_an_architecture_override_is_left_alone_without_a_model(tmp_path):
     override.write_text(OVERRIDE, encoding="utf-8")
     _run(eng, "run", "--no-model")
     assert not doc.exists()
+
+
+# Files that fill one of the other scanner tables and leave "Running it" empty (UNVAR-267).
+AGENT_ONLY = {".claude/settings.json": '{"permissions": {"allow": ["Bash(rm:*)"]}}\n',
+              "notes.md": "x\n"}
+SCANNER_TABLES = {
+    "**Hardcoded in source (scanner)**": (
+        {"app.py": 'URL = "https://billing.internal.corp/api"\n'}, "billing.internal.corp"),
+    "**AI services used (scanner)**": (
+        {"app.py": 'import ollama\n\nollama.chat(model="llama3.1:8b", messages=[])\n'},
+        "llama3.1:8b"),
+    "**AI agent setup files (scanner)**": (AGENT_ONLY, "`.claude/settings.json`"),
+}
+
+
+@pytest.mark.parametrize("title", SCANNER_TABLES)
+def test_a_scanner_table_alone_is_written_without_a_model(engagement, title):
+    files, listed = SCANNER_TABLES[title]
+    ctx = _engagement_run(engagement, "app", files, [*_scan_phases(), RenderPhase()])
+    doc = ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    assert "the model-written parts are missing" in doc
+    assert [ln for ln in doc.splitlines() if ln.startswith("#")] == [
+        "# app: Architecture", "## Found in the code by the scanners"]
+    assert [t for t in SCANNER_TABLES if t in doc] == [title]  # nothing "not checked" or empty
+    assert listed in doc.split(title, 1)[1]
+    assert "\n\n\n" not in doc.split("## Found", 1)[1]
+    assert is_fresh(RenderPhase(), ctx)
+    # Listed as an output, so a deleted document is written again.
+    assert ctx.paths.architecture_doc in RenderPhase().outputs(ctx)
+
+
+def test_scanner_tables_without_a_model_are_one_blank_line_apart(engagement):
+    """Hardcoded values, then agent setup files, with no AI service between them."""
+    files = {**SCANNER_TABLES["**Hardcoded in source (scanner)**"][0], **AGENT_ONLY}
+    ctx = _engagement_run(engagement, "app", files, [*_scan_phases(), RenderPhase()])
+    found = ctx.paths.architecture_doc.read_text(encoding="utf-8").split("## Found", 1)[1]
+    assert [t for t in SCANNER_TABLES if t in found] == [
+        "**Hardcoded in source (scanner)**", "**AI agent setup files (scanner)**"]
+    assert "\n\n\n" not in found
+
+
+def test_the_scanner_tables_follow_running_it_without_a_model(engagement):
+    files = {**ENV_FILES, **AGENT_ONLY}
+    ctx = _engagement_run(engagement, "app", files, [*_scan_phases(), RenderPhase()])
+    doc = ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    assert doc.index("## Running it") < doc.index("## Found in the code by the scanners")
+    assert "**Environment variables**" in doc and "**AI agent setup files (scanner)**" in doc
+
+
+def test_an_override_is_left_alone_when_only_a_scanner_table_has_content(tmp_path):
+    eng = _init(tmp_path, app=AGENT_ONLY)
+    override = eng / "templates" / "architecture.md.j2"
+    override.parent.mkdir(exist_ok=True)
+    override.write_text(OVERRIDE, encoding="utf-8")
+    first = _run(eng, "run", "--no-model")
+    assert "architecture.md not written: its template is an override" in " ".join(first.split())
+    assert not _architecture(eng, "app").exists()
+    assert "wrote" not in _run(eng, "run", "--no-model")
+    override.unlink()
+    _run(eng, "run", "--no-model")
+    assert "**AI agent setup files (scanner)**" in _architecture(eng, "app").read_text(
+        encoding="utf-8")
 
 
 def test_an_architecture_override_still_renders_with_a_tool_model(engagement):

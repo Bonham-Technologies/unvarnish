@@ -290,8 +290,9 @@ model, and reaches the network only where a plain run would (grammars, advisorie
 2. `unvarnish run --no-model` runs `inventory`, `git`, `scan`, `split` and `render` for every
    tool, even when a model is configured: `extract`, `rollup_modules`, `rollup_tool` and
    `verify` are skipped as with no model, and `findings.md` holds the scanner findings with no
-   model-written text; `architecture.md` holds "Running it" alone (below). The configured model is never changed on disk. `--dry-run` shows what
-   would run, with no estimate rows; `--model` with `--no-model` exits 2.
+   model-written text; `architecture.md` holds only what the scanners read ("Running it", below).
+   The configured model is never changed on disk. `--dry-run` shows what would run, with no
+   estimate rows; `--model` with `--no-model` exits 2.
 3. `unvarnish compare --no-model` writes `comparison/comparison.md` and `brief.md` without a
    model call. Under "4. Risk comparison", **Review first (scanner findings only)** lists the
    tools in order: most critical scanner findings first, then high, medium and low compared in
@@ -874,8 +875,8 @@ Then run `tests/test_sast_rules.py` with the new binary on PATH.
   and one that downloads a script are the same rule. Ask who added each setting
   (`git log -p -- .claude/settings.json`) and whether every person who opens the repository
   should get it.
-- architecture.md's "AI agent setup files" section appears only when a tool has such files;
-  a tool without them renders as before. The inventory is kept in `inventory/scanner-findings.json`
+- architecture.md's "AI agent setup files" section appears only when a tool has such files,
+  with or without a model; a tool without them renders as before. The inventory is kept in `inventory/scanner-findings.json`
   under `agent_setup`.
 
 ## AI usage
@@ -983,12 +984,15 @@ Then run `tests/test_sast_rules.py` with the new binary on PATH.
   architecture.md, with a table each for commands, environment variables and schedules (one
   with no rows is left out) and a line on error tracking, logging and the Dockerfile health
   check. When no model ran, or its analysis of the tool as a whole failed, architecture.md holds
-  that section alone, says at the top that the model-written parts are missing, and is written
-  only when there is something to list.
+  only what the scanners read: that section, then "Found in the code by the scanners" with
+  hardcoded values, AI services and AI agent setup files. It says at the top that the
+  model-written parts are missing, leaves out a section with nothing to list, and is not
+  written when all of them are empty.
 - An override of `architecture.md.j2` is not used for that short document, since it may take a
   tool model for granted: architecture.md is then left unwritten and the run says so on the
-  render line; `inventory/runtime.json` still has the lists. With a tool model the override is
-  used as before, and can show the section from `running` (none when there is nothing to list).
+  render line; `inventory/runtime.json`, `ai-usage.json` and `scanner-findings.json` still have
+  the lists. With a tool model the override is used as before, and can show the section from
+  `running` (none when there is nothing to list).
 - **Environment variables** are the literal names Python, JavaScript, TypeScript, Go, Ruby,
   PHP, C# and Rust code asks for, each with every `file:line` and whether some read of it has
   a default. The default itself is never kept. A name counts as documented when a
