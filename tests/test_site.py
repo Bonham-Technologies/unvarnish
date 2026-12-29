@@ -762,3 +762,15 @@ def test_home_page_software_application_data_is_complete():
     assert data.get("image") == page.meta["og:image"]
     assert (SITE / urlparse(data["image"]).path.lstrip("/")).is_file()
     assert "https://github.com/Bonham-Technologies/unvarnish" in data.get("sameAs", [])
+
+
+def test_the_site_readme_names_each_file_and_section_once():
+    """An old merge left both sides of a table and of a heading (UNVAR-252)."""
+    text = (SITE / "README.md").read_text(encoding="utf-8")
+    table = text.split("\n|---|---|\n", 1)[1].split("\n## ", 1)[0].strip()
+    rows = table.split("\n")
+    assert all(row.startswith("| `") for row in rows), "the files table is broken in two"
+    files = [name for row in rows for name in re.findall(r"`([^`]+)`", row.split(" | ")[0])]
+    assert len(files) == len(set(files)), files
+    headings = [re.sub(r" \(UNVAR-.*", "", h) for h in re.findall(r"(?m)^## (.+)$", text)]
+    assert len(headings) == len(set(headings)), headings
