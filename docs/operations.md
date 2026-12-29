@@ -380,6 +380,8 @@ cannot be read.
 - On Linux hosts run with `--user "$(id -u):$(id -g)"` so files in the mounted engagement stay
   yours; the image marks every directory as a git `safe.directory` and sets `HOME=/tmp`.
 - `docker save unvarnish | gzip > unvarnish.tar.gz` moves the image to an air-gapped site.
+  To hand it to a client, give them the whole site kit ("Air-gapped site kit", below), not the
+  image alone: it holds the source Opengrep's licence asks for (UNVAR-274).
 - Tools added with `--link` are invisible inside the container; use `--repo` or `--files`.
 - CI's `docker` job builds the image and runs it on `tests/data/docker-smoke/` with no
   network, on every push to `main` and on pull requests that change the image's inputs
@@ -758,7 +760,9 @@ cannot be read.
   within each file only (two runs of each, with other work on the machine).
 
 To bump Opengrep, edit `docker/opengrep.txt` as its header says; Dependabot does not read it.
-Then run `tests/test_sast_rules.py` with the new binary on PATH.
+Then run `tests/test_sast_rules.py` with the new binary on PATH. The header also says how to pin
+the new release's source for the site kit; look at its `.gitmodules` for a new submodule whose
+licence does not allow passing it on, and name it in `NOTICE` and `docker/opengrep-source.sh`.
 
 ## SARIF import
 
@@ -1219,8 +1223,10 @@ Then run `tests/test_sast_rules.py` with the new binary on PATH.
 
 Build with `scripts/site-kit.sh` on a connected machine (`CONTAINER=podman` builds, checks and
 saves it with Podman); it writes `dist/site-kit-<version>/`
-with the image tarball, checksums, `RUNBOOK.md` (from `docs/site-kit.md`), and an on-prem
-engagement example. Rebuild before each engagement so the advisory databases are current; the
+with the image tarball, Opengrep's source, `NOTICE`, checksums, `RUNBOOK.md` (from
+`docs/site-kit.md`), and an on-prem engagement example. The source comes from GitHub through
+`docker/opengrep-source.sh`, which needs git; the build stops if the tag has moved or the source
+does not match the SHA-256 in `docker/opengrep.txt`. Rebuild before each engagement so the advisory databases are current; the
 report states their date. Lockfile entries without a registry source are never matched by
 osv-scanner (they are local packages), so test fixtures need real `resolved` URLs.
 

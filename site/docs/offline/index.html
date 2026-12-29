@@ -84,6 +84,14 @@ same user docs that unvarnish.tech/docs/ is built from:</p>
 <td>The container image, for Docker or Podman: Unvarnish with its tree-sitter grammars, gitleaks, osv-scanner, Opengrep, pandoc, Graphviz, offline advisory databases for PyPI, npm, Go, Maven, crates.io, NuGet, RubyGems, and Packagist, endoflife.date's end-of-life dates for runtimes and frameworks, and CISA's known exploited vulnerabilities with FIRST's EPSS scores</td>
 </tr>
 <tr>
+<td><code>opengrep-&lt;version&gt;-source.tar.gz</code></td>
+<td>The source of the Opengrep in the image, with its submodules except <code>tests/semgrep-rules</code> (see <code>NOTICE</code>)</td>
+</tr>
+<tr>
+<td><code>NOTICE</code></td>
+<td>Copyright, and Opengrep's licence: the GNU LGPL, version 2.1</td>
+</tr>
+<tr>
 <td><code>engagement-onprem.yaml</code></td>
 <td>Model settings for the client's own model server</td>
 </tr>
@@ -112,7 +120,9 @@ same user docs that unvarnish.tech/docs/ is built from:</p>
 </div>
 <p>Build it on a connected machine with <code>scripts/site-kit.sh</code> (about 2 GB), or with
 <code>CONTAINER=podman scripts/site-kit.sh</code> where Podman takes Docker's place; Docker and Podman both
-load either kit. The advisory databases, the end-of-life data and the exploit data are dated: the
+load either kit. If you hand Unvarnish to anyone, give them the whole kit, not the image alone:
+Opengrep's licence asks that its source go with it. The build stops if that source does not match
+its pinned checksum. The advisory databases, the end-of-life data and the exploit data are dated: the
 build prints every date, then runs <code>unvarnish doctor</code> in the image, and reports state the dates
 beside the vulnerability, end-of-life and known-exploited counts.</p>
 <h2 id="1-before-you-go">1. Before you go</h2>

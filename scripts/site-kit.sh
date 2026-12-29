@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Build the air-gapped site kit: an Unvarnish image with every common ecosystem's offline
 # advisory database, the end-of-life data bundle and the exploit data bundle (CISA KEV and
-# EPSS), saved as a tarball with checksums, a runbook, the user docs, and an example on-prem
-# engagement config. Run on a machine with internet access; carry dist/site-kit-<version>/
-# to the client site. CONTAINER=podman builds it with Podman; either runtime loads the kit.
+# EPSS), saved as a tarball with checksums, the source of the Opengrep in the image, a runbook,
+# the user docs, and an example on-prem engagement config. Run on a machine with internet access;
+# carry dist/site-kit-<version>/ to the client site. CONTAINER=podman builds it with Podman;
+# either runtime loads the kit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,6 +31,13 @@ command -v "$CONTAINER" >/dev/null || {
 }
 
 mkdir -p "$OUT"
+# LGPL-2.1: whoever gets the image's Opengrep gets its source too (UNVAR-274). First, so that a
+# source that does not match its pin stops the build before the image does its work.
+OPENGREP="$(sed -n 's/^version //p' docker/opengrep.txt)"
+echo "Fetching the source of Opengrep $OPENGREP"
+find "$OUT" -name 'opengrep-*-source.tar.gz' -delete  # an earlier build's
+sh docker/opengrep-source.sh "$OUT/opengrep-$OPENGREP-source.tar.gz"
+
 echo "Building $IMAGE with end-of-life data, exploit data and offline advisories for:" \
     "$ECOSYSTEMS"
 "$CONTAINER" build --build-arg OSV_ECOSYSTEMS="$ECOSYSTEMS" --build-arg EOL_DATA=fetch \
@@ -57,6 +65,7 @@ echo "Checking the image"
 echo "Saving the image"
 "$CONTAINER" "${SAVE[@]}" "$IMAGE" | gzip > "$OUT/unvarnish-$VERSION.tar.gz"
 cp docs/site-kit.md "$OUT/RUNBOOK.md"
+cp NOTICE "$OUT/NOTICE"
 cp examples/engagement-onprem.yaml "$OUT/engagement-onprem.yaml"
 # The user docs unvarnish.tech/docs/ is built from, for a site that cannot reach it: README.md
 # at the root and the rest under docs/, so README's links to docs/operations.md resolve.

@@ -756,6 +756,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   cross-file run walk the whole machine's folders until its 15 minutes are up. Nothing outside
   the source is reported; the rules then run within each file, and a note says so.
 - [UNVAR-254] With `scanners.sast.rules` set, Opengrep runs twice, once per rule set.
+- [UNVAR-274] The Opengrep source in the site kit is its repository with the submodules. What its
+  build downloads and links into the binary is not in it: the OCaml libraries that its
+  `opam/*.opam` files name, and the tree-sitter C runtime that
+  `libs/ocaml-tree-sitter-core/scripts/download-tree-sitter` fetches. The archive was made and
+  checked on Linux only, not on a Mac.
+- [UNVAR-274] That source still holds rules marked "Commons Clause" that Opengrep's own repository
+  carries, though `tests/semgrep-rules` is left out for that licence: most are in
+  `tests/precommit_dogfooding/` (`python.yml`, `bandit.yml`), with single ones elsewhere under
+  `tests/` and `perf/`.
 
 - [UNVAR-92] An engagement extracted before the hidden-text escaping keeps those extractions:
   the extract phase reruns only when its units, model or prompt change, so a unit with hidden
