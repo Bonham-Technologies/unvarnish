@@ -345,6 +345,8 @@ def test_documents_and_exports_hold_no_raw_hidden_characters(engagement, tmp_pat
     written = [engagement.root / i.path for i in report.items if i.status == "ok"]
     assert {p.suffix for p in written} >= {f".{f}" for f in formats}
     for p in written:
+        # architecture.md lists .mcp.json here (UNVAR-267) and quotes no code.
+        quotes = not p.name.startswith("architecture-")
         if p.suffix == ".docx":
             # numbering.xml is pandoc's list scaffolding: pandoc 3.7 writes its Symbol-font
             # bullet glyphs (U+F0B7, U+F0A7) as private-use characters, which are not content
@@ -352,7 +354,7 @@ def test_documents_and_exports_hold_no_raw_hidden_characters(engagement, tmp_pat
                 text = "".join(z.read(n).decode("utf-8", errors="replace")
                                for n in z.namelist()
                                if n.endswith(".xml") and n != "word/numbering.xml")
-            assert "U+202E" in text, p.name
+            assert "U+202E" in text or not quotes, p.name
         elif p.suffix == ".pdf":
             if not shutil.which("pdftotext"):
                 continue
@@ -361,7 +363,7 @@ def test_documents_and_exports_hold_no_raw_hidden_characters(engagement, tmp_pat
         else:
             text = p.read_text(encoding="utf-8")
         assert _raw_free(text), p.name
-        if p.suffix in (".sarif", ".csv", ".html"):
+        if quotes and p.suffix in (".sarif", ".csv", ".html"):
             assert "U+202E" in text, p.name
 
 
