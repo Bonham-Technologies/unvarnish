@@ -18,11 +18,8 @@ launch is a recorded walkthrough plus static sample output, with no live model c
 | `brand/` | The mark's one source drawing and the lock of what was generated from it; not served |
 | `../scripts/build_site_icons.py` | The generator for the mark's icons and manifest |
 | `404.html` | The not-found page Vercel serves, with status 404, for any path no file answers (see Not found, below) |
-| `robots.txt`, `sitemap.xml` | Crawling: the sitemap lists the pages, with no hand-typed dates |
-| `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, the `index.html` redirects, and the ignored-build step |
-
 | `robots.txt`, `sitemap.xml` | Crawling: the sitemap is generated, with each page's computed `lastmod` (see Search, below) |
-| `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, and the ignored-build step |
+| `vercel.json` | Security headers and CSP, `noindex` on the raw demo report files, the `index.html` redirects, and the ignored-build step |
 | `.vercelignore` | Keeps this README and `brand/` off the deployed site |
 
 ## Design (UNVAR-74)
@@ -122,8 +119,6 @@ Coglossa and ESCAPE Suite (class `foot-more`). The docs pages take it from `FOOT
 `scripts/build_site_docs.py`; rerun that script after editing it. The raw demo export has no
 footer. `test_footer_links_the_other_bonham_products` pins the three links and the footer's
 external hosts.
-
-## Search (UNVAR-160)
 
 ## Search (UNVAR-160, UNVAR-170, UNVAR-204)
 
