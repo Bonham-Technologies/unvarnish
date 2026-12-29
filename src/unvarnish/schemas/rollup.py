@@ -66,5 +66,9 @@ class ModulesIndex(BaseModel):
     modules: list[ModuleDigest] = Field(default_factory=list)
     failed: list[str] = Field(default_factory=list)  # module paths whose rollup call failed
     skipped: list[str] = Field(default_factory=list)  # modules with no extracted units
+    # The model behind the rollups (UNVAR-268); None when every module was derived from its one
+    # unit, and in artifacts written before this.
+    backend: str | None = None
+    model: str | None = None
     usage: Usage = Field(default_factory=Usage)
     stopped_for_budget: bool = False

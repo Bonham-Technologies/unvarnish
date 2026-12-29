@@ -5879,3 +5879,33 @@ the SARIF export, while "Running it" masked the same command.
   setup or an AI service is all there is to show. *Cost if wrong:* as in UNVAR-253.
 - **Reruns.** The template changed, so documents render once more. No prose block was added, so
   no model request changes.
+
+## The version and every model in the document headers (UNVAR-268)
+
+- **The version follows the date, in all five documents.** The date alone did not say which
+  Unvarnish wrote a document, and a new version can add checks. The version is in no phase's
+  inputs hash: an upgrade alone re-renders nothing, so a header names the version that wrote
+  that file, not the one installed. This change to the templates re-renders each tool's
+  documents once. An overridden template does not show the version until it uses
+  `unvarnish_version`. *Cost if wrong:* a reader takes the header for the installed version.
+- **The models are grouped, and one model is still named once.** `stub/a` when every phase used
+  it, otherwise `extraction: stub/a; tool rollup and prose: stub/b`. It named the extraction
+  model alone, so a review whose findings were checked by another model did not say so. The
+  literal "scanners only" stays, since templates compare against it. The requirements and
+  architecture documents show the same text in their notes. *Cost if wrong:* the line is long
+  when five phases use five models.
+- **A phase is named only where its artifact says so.** `modules.json` and `findings.json`
+  gain `backend` and `model`. They are null when no model was used (every file rolled up from
+  its one unit, no finding verified) and absent from older artifacts, and either way the phase
+  is left out rather than guessed from the configuration, which may have changed since. File
+  rollups reused from disk count: their hash holds the same backend and model. *Cost if
+  wrong:* a tool analysed before this names fewer phases until it is analysed again.
+- **The prose model is the one the render phase asked.** It is named even when a call failed
+  and the document holds fallback text; the phase stays stale then, and the next run asks
+  again. A template override with no prose block names no prose model. *Cost if wrong:* one
+  draft names a model that wrote none of its text.
+- **A refusal fallback is not named.** The header names the model each phase is configured to
+  ask. An answer from `models.refusal_fallback` is not recorded apart from the others; the log
+  has a warning for each. *Cost if wrong:* a few answers came from a model the header omits.
+- **No model request changes.** The line is in no prose block's facts, and the tool rollup
+  reads only the modules from `modules.json`.

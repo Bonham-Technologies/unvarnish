@@ -1,6 +1,6 @@
 # alpha: Findings
 
-**Client:** Acme · **Prepared by:** Bonham Technologies · **Generated:** 2026-11-08 12:00 UTC\
+**Client:** Acme · **Prepared by:** Bonham Technologies · **Generated:** 2026-11-08 12:00 UTC by Unvarnish <version>\
 **Source:** repo `expense-bot` at `7cbb0dce7e55`
 
 > Produced by Unvarnish's deterministic scanners and model-assisted analysis (stub/stub-model).

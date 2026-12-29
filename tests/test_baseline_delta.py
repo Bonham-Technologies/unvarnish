@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_render_documents import _phases, _stub
+from unvarnish import __version__
 from unvarnish.analysis.delta import (
     BaselineError,
     compute_delta,
@@ -53,7 +54,9 @@ def _freeze(monkeypatch) -> None:
 
 
 def _normalise(text: str, origin: Path) -> str:
-    return text.replace(str(origin), "<origin>")
+    # The version in the header changes with every release (UNVAR-268).
+    return text.replace(str(origin), "<origin>").replace(
+        f"by Unvarnish {__version__}", "by Unvarnish <version>")
 
 
 def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkeypatch):
@@ -72,7 +75,8 @@ def test_documents_unchanged_without_baseline(engagement, synthetic_repo, monkey
     first (scanner findings only)" table (UNVAR-233), and the review trail (UNVAR-234:
     findings.md's "Review trail" row and the comparison's "Reviewed (from history)" row), and
     what it takes to run a tool (UNVAR-253: two low findings, and the comparison's
-    "Undocumented env vars" and "Schedules" rows).
+    "Undocumented env vars" and "Schedules" rows), and the Unvarnish version in the header
+    (UNVAR-268).
     Regenerate them (UNVARNISH_UPDATE_GOLDEN=1) only for a deliberate template change."""
     _freeze(monkeypatch)
     stub = _compare_stub()

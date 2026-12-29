@@ -34,8 +34,11 @@ from unvarnish.schemas.finding import (
 )
 from unvarnish.schemas.git import GitStats
 from unvarnish.schemas.inventory import Census, Dependencies
+from unvarnish.schemas.rollup import ModulesIndex
 from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.schemas.selftest import ModelSelftest, SelftestDimension
+from unvarnish.schemas.toolmodel import ToolModel
+from unvarnish.schemas.verify import ModelFindings
 from unvarnish.util.plural import plural
 
 EXAMPLES_PER_REASON = 5
@@ -128,9 +131,27 @@ def hardcoded_counts(findings: list[Finding]) -> dict[str, int]:
 
 
 def analysis_mode(inp: RenderInputs) -> str:
+    """The models behind the document, for its header: `backend/model` when every phase used
+    the same one, else each with its phases (UNVAR-268). A phase whose artifact names no model
+    (it asked none, or an older Unvarnish wrote it) is left out."""
     if inp.extract_state is None:
         return "scanners only"
-    return f"{inp.extract_state.backend}/{inp.extract_state.model}"
+    steps: list[tuple[str, ExtractState | ModulesIndex | ToolModel | ModelFindings | None]] = [
+        ("extraction", inp.extract_state), ("file rollup", inp.modules),
+        ("tool rollup", inp.tool_model), ("verification", inp.model_findings)]
+    by_model: dict[str, list[str]] = {}
+    for step, art in steps:
+        if art is not None and art.model is not None:
+            by_model.setdefault(f"{art.backend}/{art.model}", []).append(step)
+    if inp.prose_model is not None:
+        by_model.setdefault(inp.prose_model, []).append("prose")
+    if len(by_model) == 1:
+        return next(iter(by_model))
+    return "; ".join(f"{_and(names)}: {model}" for model, names in by_model.items())
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def generated_at() -> str:

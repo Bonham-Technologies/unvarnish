@@ -49,6 +49,9 @@ class RenderInputs:
     runtime: RuntimeInventory | None = None  # None when it was not read (UNVAR-253)
     delta: Delta | None = None  # set by the render phase when there is a baseline (UNVAR-40)
     model_selftest: ModelSelftest | None = None  # the engagement's latest (UNVAR-103)
+    # The model asked for the documents' prose, as "backend/model"; set by the render phase
+    # when one is configured (UNVAR-268).
+    prose_model: str | None = None
     triage: TriageConfig | None = None  # the reviewer's triage; None without any (UNVAR-132)
     # Findings the business context implies, such as "No named owner recorded" (UNVAR-135).
     extra_findings: list[Finding] = field(default_factory=list)

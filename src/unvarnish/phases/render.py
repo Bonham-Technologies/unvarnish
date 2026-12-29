@@ -237,9 +237,13 @@ class RenderPhase:
                              "override, which needs a tool model")
                 continue
             try:
+                names = prose_block_names(env, template)
+                # Named only in a document that asks for prose: an override may ask for none.
+                inp.prose_model = (f"{backend.name}/{backend.model}"
+                                   if backend is not None and names else None)
                 context = builder(ctx, inp)
-                # A document built without its model inputs shows no prose (UNVAR-100).
-                names = [] if context.get("no_prose") else prose_block_names(env, template)
+                if context.get("no_prose"):  # built without its model inputs (UNVAR-100)
+                    names = []
                 prepared[template] = (context, {n: context["prose_facts"].get(n, {})
                                                 for n in names})
             except BackendUnavailable:
