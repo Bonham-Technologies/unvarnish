@@ -1,1 +1,1 @@
-- Every document's header names the Unvarnish version that wrote it, and `findings.md` names every model behind it with its phases, not only the extraction model. Each tool's documents render again once. (UNVAR-268)
+- Every document's header names the Unvarnish version that wrote it, and `findings.md` names the model of each phase, not only the extraction model. Each tool's documents render again once. (UNVAR-268)

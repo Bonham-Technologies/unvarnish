@@ -119,3 +119,16 @@ def test_a_scanners_only_document_names_the_version_and_no_model(ingested):
     text = ctx.paths.findings_doc.read_text(encoding="utf-8")
     assert f"by Unvarnish {__version__}" in text.splitlines()[2]
     assert "model-assisted analysis (" not in text
+
+
+def test_a_template_without_prose_names_no_prose_model(ingested):
+    """An override may drop every prose block: no model wrote anything in that document."""
+    eng, tool = ingested
+    ctx = _run(eng, tool, prose="other")
+    folder = eng.root / "templates"
+    folder.mkdir(exist_ok=True)
+    (folder / "findings.md.j2").write_text(
+        "model-assisted analysis ({{ numbers.analysis_mode }}).\n", encoding="utf-8")
+    assert RenderPhase(backend=_named("other")).run(ctx).status == PhaseStatus.ok
+    assert "stub/other" not in _analysis(ctx)
+    assert "prose: stub/other" in ctx.paths.architecture_doc.read_text(encoding="utf-8")

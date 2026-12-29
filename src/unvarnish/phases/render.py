@@ -202,8 +202,6 @@ class RenderPhase:
         inp = load_render_inputs(ctx)
         env = self._env(ctx)
         backend = self._resolve(ctx)
-        if backend is not None:
-            inp.prose_model = f"{backend.name}/{backend.model}"
         ref = resolve_model_ref(ctx.config, self.name)
         effort = ref.effort if ref else None
         budget = ctx.budget or BudgetTracker(ctx.config.budget.max_tokens)
@@ -229,9 +227,13 @@ class RenderPhase:
                              "override, which needs a tool model")
                 continue
             try:
+                names = prose_block_names(env, template)
+                # Named only in a document that asks for prose: an override may ask for none.
+                inp.prose_model = (f"{backend.name}/{backend.model}"
+                                   if backend is not None and names else None)
                 context = builder(ctx, inp)
-                # A document built without its model inputs shows no prose (UNVAR-100).
-                names = [] if context.get("no_prose") else prose_block_names(env, template)
+                if context.get("no_prose"):  # built without its model inputs (UNVAR-100)
+                    names = []
                 prepared[template] = (context, {n: context["prose_facts"].get(n, {})
                                                 for n in names})
             except BackendUnavailable:

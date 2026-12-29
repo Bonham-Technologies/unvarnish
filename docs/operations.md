@@ -1994,5 +1994,7 @@ model behind it: one `backend/model` when every phase used the same, otherwise e
 phases (extraction, file rollup, tool rollup, verification, prose). To compare two reviews of
 one tool, compare those two lines first: another version or model can add or drop findings
 that the code did not. A phase is left out when it asked no model, and when its artifact was
-written before Unvarnish recorded the model (UNVAR-268); `run --force` records it. A template
-override shows the version only if it uses `{{ unvarnish_version }}`.
+written before Unvarnish recorded the model (UNVAR-268); `run --force` records it, and asks a
+model again only for what the engagement's response cache does not hold. A model that answered
+only as `models.refusal_fallback` is not named; the log has a warning for each such answer. A
+template override shows the version only if it uses `{{ unvarnish_version }}`.
