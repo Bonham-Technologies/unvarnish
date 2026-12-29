@@ -701,6 +701,18 @@ def test_a_scanner_table_alone_is_written_without_a_model(engagement, title):
     assert listed in doc.split(title, 1)[1]
     assert "\n\n\n" not in doc.split("## Found", 1)[1]
     assert is_fresh(RenderPhase(), ctx)
+    # Listed as an output, so a deleted document is written again.
+    assert ctx.paths.architecture_doc in RenderPhase().outputs(ctx)
+
+
+def test_scanner_tables_without_a_model_are_one_blank_line_apart(engagement):
+    """Hardcoded values, then agent setup files, with no AI service between them."""
+    files = {**SCANNER_TABLES["**Hardcoded in source (scanner)**"][0], **AGENT_ONLY}
+    ctx = _engagement_run(engagement, "app", files, [*_scan_phases(), RenderPhase()])
+    found = ctx.paths.architecture_doc.read_text(encoding="utf-8").split("## Found", 1)[1]
+    assert [t for t in SCANNER_TABLES if t in found] == [
+        "**Hardcoded in source (scanner)**", "**AI agent setup files (scanner)**"]
+    assert "\n\n\n" not in found
 
 
 def test_the_scanner_tables_follow_running_it_without_a_model(engagement):
