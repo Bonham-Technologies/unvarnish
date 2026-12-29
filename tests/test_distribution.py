@@ -99,7 +99,7 @@ needs_repo = pytest.mark.skipif(not PINS.exists(), reason="needs the repository 
 
 
 def _opengrep_pins() -> dict[str, list[str]]:
-    """docker/opengrep.txt by its first word: `version`, then one line per architecture."""
+    """docker/opengrep.txt by its first word: `version`, one per architecture, and `source`."""
     lines = [ln.split() for ln in PINS.read_text(encoding="utf-8").splitlines()
              if ln.strip() and not ln.startswith("#")]
     return {first: rest for first, *rest in lines}
@@ -108,11 +108,32 @@ def _opengrep_pins() -> dict[str, list[str]]:
 @needs_repo
 def test_opengrep_is_pinned_by_version_and_hash_for_both_architectures():
     pins = _opengrep_pins()
-    assert set(pins) == {"version", "amd64", "arm64"}
+    assert set(pins) == {"version", "amd64", "arm64", "source"}
     assert re.fullmatch(r"\d+\.\d+\.\d+", pins["version"][0])
     for arch, asset in (("amd64", "opengrep_linux_x86"), ("arm64", "opengrep_linux_aarch64")):
         name, digest = pins[arch]
         assert name == asset and re.fullmatch(r"[0-9a-f]{64}", digest)
+
+
+@needs_repo
+def test_the_pinned_source_is_of_the_pinned_opengrep():
+    """The kit's source archive must be the source of the binary beside it (UNVAR-274)."""
+    pins = _opengrep_pins()
+    version, commit, digest = pins["source"]
+    assert version == pins["version"][0], "docker/opengrep.txt: source and binary differ"
+    assert re.fullmatch(r"[0-9a-f]{40}", commit) and re.fullmatch(r"[0-9a-f]{64}", digest)
+
+
+@needs_repo
+def test_the_notice_and_the_runbook_name_the_source_archive():
+    archive = f"opengrep-{_opengrep_pins()['version'][0]}-source.tar.gz"
+    notice = " ".join((ROOT / "NOTICE").read_text(encoding="utf-8").split())
+    assert archive in notice and "tests/semgrep-rules" in notice
+    runbook = " ".join((ROOT / "docs" / "site-kit.md").read_text(encoding="utf-8").split())
+    assert "`opengrep-<version>-source.tar.gz`" in runbook and "tests/semgrep-rules" in runbook
+    for rel in ("docs/site-kit.md", "README.md", "docs/operations.md"):
+        text = " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+        assert "not the image alone" in text, rel
 
 
 @needs_repo

@@ -1,0 +1,1 @@
+- The air-gapped site kit now holds the source of the Opengrep in its image (`opengrep-<version>-source.tar.gz`, checked against a pinned SHA-256) and `NOTICE`, as Opengrep's licence asks; hand over the whole kit, not the image alone (UNVAR-274).

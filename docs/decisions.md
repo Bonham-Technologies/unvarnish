@@ -5909,3 +5909,25 @@ the SARIF export, while "Running it" masked the same command.
   has a warning for each. *Cost if wrong:* a few answers came from a model the header omits.
 - **No model request changes.** The line is in no prose block's facts, and the tool rollup
   reads only the modules from `modules.json`.
+
+## Opengrep's source in the site kit (UNVAR-274)
+
+- **The kit carries the source, the image does not (owner, 2026-12-24: "Ship the source with
+  the image").** The image holds an LGPL-2.1 binary, and an air-gapped client cannot open the
+  link in `NOTICE`. `scripts/site-kit.sh` puts `opengrep-<version>-source.tar.gz` (45 MB) beside
+  the saved image, with `NOTICE`, and the docs say to hand over the kit, not the image alone.
+  This is our reading of the licence, not legal advice. *Cost if wrong:* someone passes on a bare
+  image, which still has only the link.
+- **We make the archive, since GitHub's download of a tag leaves the submodules out.**
+  `docker/opengrep-source.sh` fetches the tag, adds each submodule at the commit the tag's tree
+  names, and writes a tar that is the same on every machine. `docker/opengrep.txt` pins its
+  version, the tag's commit and the tar's SHA-256; a difference in any of them stops the build.
+  The checksum is not the `.gz`'s, since gzip versions differ. *Cost if wrong:* a git release
+  that writes tars differently fails the kit build until the pin is refreshed; the commit pin
+  still says which source it is.
+- **`tests/semgrep-rules` is left out, and `NOTICE` says so.** It is semgrep's public rule set at
+  an old commit, under LGPL-2.1 with the Commons Clause, which does not allow selling it, and a
+  kit goes to paying clients. Only Opengrep's test suite reads it; the binary is built without
+  it. *Cost if wrong:* a client who wants to run Opengrep's own tests fetches it from GitHub.
+  Opengrep's repository also holds a few rules marked with the same licence among its own test
+  files; they stay, so the rest is the repository as released (`docs/known-issues.md`).

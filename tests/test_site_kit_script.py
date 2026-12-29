@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import os
 import shutil
 import subprocess
@@ -16,21 +17,30 @@ STUB = """#!/bin/bash
 { printf '%s' "${0##*/}"; printf '|%s' "$@"; printf '\\n--\\n'; } >> "$CALLS"
 if [ "$1" = save ]; then echo "archive from ${0##*/}"; fi
 """
+# Stands in for docker/opengrep-source.sh, which downloads (tests/test_opengrep_source.py).
+SOURCE = """printf 'source|%s\\n--\\n' "$1" >> "$CALLS"
+echo source > "$1"
+"""
+OPENGREP = "7.8.9"
 
 
-def _site_kit(tmp_path: Path, *installed: str, **env: str
+def _site_kit(tmp_path: Path, *installed: str, source: str = SOURCE, **env: str
               ) -> tuple[subprocess.CompletedProcess, list[list[str]], Path]:
     repo = tmp_path / "repo"
     (repo / "docs").mkdir(parents=True)
     for rel in ("scripts/site-kit.sh", "docs/site-kit.md", "docs/faq.md", "docs/operations.md",
-                "README.md", "examples/engagement-onprem.yaml"):
+                "README.md", "NOTICE", "examples/engagement-onprem.yaml"):
         (repo / rel).parent.mkdir(exist_ok=True)
         shutil.copy(ROOT / rel, repo / rel)
+    (repo / "docker").mkdir()
+    (repo / "docker/opengrep.txt").write_text(
+        f"# pins\nversion {OPENGREP}\nsource {OPENGREP} c0 d0\n", encoding="utf-8")
+    (repo / "docker/opengrep-source.sh").write_text(source, encoding="utf-8")
     bindir = tmp_path / "bin"
     bindir.mkdir()
     # Only what the script uses, so a real docker or podman on this machine is out of reach.
     for name in ("bash", "dirname", "sed", "mkdir", "gzip", "cp", "find", "sort", "xargs",
-                 "sha256sum", "ls"):
+                 "sha256sum", "ls", "sh"):
         (bindir / name).symlink_to(shutil.which(name))
     (bindir / "git").write_text("#!/bin/bash\necho abc1234\n", encoding="utf-8")
     (bindir / "git").chmod(0o755)
@@ -54,12 +64,17 @@ def _build(command: str, image: str) -> list[str]:
             "--label", "org.opencontainers.image.revision=abc1234", "-t", image, "."]
 
 
+def _source() -> list[str]:
+    return ["source", f"dist/site-kit-{VERSION}/opengrep-{OPENGREP}-source.tar.gz"]
+
+
 @pytest.mark.parametrize("env", [{}, {"CONTAINER": ""}, {"CONTAINER": "docker"}])
 def test_the_kit_is_built_with_docker_by_default(tmp_path: Path, env):
     result, calls, dist = _site_kit(tmp_path, "docker", "podman", **env)
     assert result.returncode == 0, result.stderr
     image = f"unvarnish:{VERSION}"
-    build, check, save = calls
+    source, build, check, save = calls
+    assert source == _source()
     assert build == _build("docker", image)
     assert check[:8] == ["docker", "run", "--rm", "--network", "none", "--entrypoint", "sh",
                          image]
@@ -74,7 +89,8 @@ def test_the_kit_is_built_checked_and_saved_with_podman(tmp_path: Path):
     # Podman would save `unvarnish:<v>` as `localhost/unvarnish:<v>`, a name `docker run
     # unvarnish:<v>` does not find once the kit is loaded in Docker.
     image = f"docker.io/library/unvarnish:{VERSION}"
-    build, check, save = calls
+    source, build, check, save = calls
+    assert source == _source()
     assert build == _build("podman", image)
     assert check[:8] == ["podman", "run", "--rm", "--network", "none", "--entrypoint", "sh",
                          image]
@@ -99,3 +115,26 @@ def test_a_missing_container_command_is_a_clear_error(tmp_path: Path, command: s
     assert f"error: {command} is not on PATH" in result.stderr
     assert f"CONTAINER={other}" in result.stderr
     assert not calls and not dist.exists()
+
+
+def test_the_kit_holds_the_pinned_opengreps_source_and_its_checksum(tmp_path: Path):
+    """LGPL-2.1: the binary in the image goes out with its source (UNVAR-274)."""
+    kit = tmp_path / "repo" / "dist" / f"site-kit-{VERSION}"
+    kit.mkdir(parents=True)
+    # An earlier build with another Opengrep: its source must not stay in the kit.
+    (kit / "opengrep-1.0.0-source.tar.gz").write_text("old", encoding="utf-8")
+    result, _, _ = _site_kit(tmp_path, "docker")
+    assert result.returncode == 0, result.stderr
+    name = f"opengrep-{OPENGREP}-source.tar.gz"
+    assert [p.name for p in kit.glob("opengrep-*")] == [name]
+    assert (kit / "NOTICE").read_bytes() == (ROOT / "NOTICE").read_bytes()
+    sums = dict(reversed(ln.split(maxsplit=1)) for ln in
+                (kit / "SHA256SUMS").read_text(encoding="utf-8").splitlines())
+    assert sums[f"./{name}"] == hashlib.sha256((kit / name).read_bytes()).hexdigest()
+    assert "./NOTICE" in sums and "./opengrep-1.0.0-source.tar.gz" not in sums
+
+
+def test_a_source_that_does_not_match_its_pin_stops_the_kit(tmp_path: Path):
+    result, calls, dist = _site_kit(tmp_path, "docker", source="echo mismatch >&2; exit 1\n")
+    assert result.returncode == 1 and "mismatch" in result.stderr
+    assert not calls and not (dist / f"site-kit-{VERSION}" / "SHA256SUMS").exists()

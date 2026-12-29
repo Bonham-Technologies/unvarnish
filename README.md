@@ -554,7 +554,9 @@ gitleaks, osv-scanner, Opengrep (an unmodified release under LGPL-2.1, see [NOTI
 endoflife.date's end-of-life dates and the CISA KEV and EPSS exploit data, fetched at build
 time (`--build-arg EOL_DATA=skip` or `--build-arg EXPLOIT_DATA=skip` builds without one; runs
 then report it as "not checked"). `docker run --rm unvarnish doctor` shows what an image holds.
-`docker save unvarnish | gzip > unvarnish.tar.gz` moves it to an air-gapped site. Keys are
+`docker save unvarnish | gzip > unvarnish.tar.gz` moves it to an air-gapped site of your
+own. To hand it to a client, build the site kit ([docs/site-kit.md](docs/site-kit.md)) and give
+them all of it, not the image alone: the kit holds Opengrep's source. Keys are
 passed as environment variables; nothing is baked into the image or the engagement.
 
 ### Tone and templates

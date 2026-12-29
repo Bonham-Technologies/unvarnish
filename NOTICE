@@ -6,3 +6,11 @@ Opengrep project's releases, licensed under the GNU Lesser General Public Licens
 (LGPL-2.1). Unvarnish runs it as a separate program. Its licence is in the image at
 /usr/local/share/licenses/opengrep/LICENSE and in this repository at docker/opengrep-LICENSE.
 Source code: https://github.com/opengrep/opengrep/tree/v2.2.0
+
+The air-gapped site kit (scripts/site-kit.sh) holds that source beside the image, as
+opengrep-2.2.0-source.tar.gz: the release's own repository with its submodules, which GitHub's
+download of the tag leaves out. One submodule is not in it, tests/semgrep-rules: rules that
+Opengrep's test suite reads and its build does not, under a licence that does not allow selling
+them (LGPL-2.1 with the Commons Clause). Some test files in Opengrep's own repository hold rules
+marked with that licence too; they are in the archive as Opengrep publishes them. Give others
+the kit, not the image alone.
