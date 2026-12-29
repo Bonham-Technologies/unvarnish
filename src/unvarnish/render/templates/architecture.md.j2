@@ -44,6 +44,67 @@
 
 {{ running.health }}
 {% endmacro %}
+{% macro hardcoded_section(hardcoded) %}
+{% if hardcoded %}
+**Hardcoded in source (scanner)**
+
+| Kind | Value | Location |
+|---|---|---|
+{% for h in hardcoded %}
+| {{ h.kind }} | {{ h.value | code_span | cell }} | {{ h.location | code_span | cell }} |
+{% endfor %}
+
+{% endif %}
+{% endmacro %}
+{% macro ai_section(ai_services) %}
+**AI services used (scanner)**
+
+{% if ai_services is none %}
+Not checked: the ai_usage scanner did not run for this tool.
+{% else %}
+| Provider | Model | Location | Hosting |
+|---|---|---|---|
+{% for a in ai_services.rows %}
+| {{ a.provider | cell }} | {{ a.model | code_span | cell if a.model else "—" }} | {{ a.location | code_span | cell }} | {{ a.hosting }} |
+{% else %}
+| — | — | None found | — |
+{% endfor %}
+{% if ai_services.more %}
+
+{{ ai_services.more }} more in `inventory/ai-usage.json`.
+{% endif %}
+{% if ai_services.tools %}
+
+Tools and agents handed to a model: {{ ai_services.tools | join(", ") }}{% if ai_services.more_tools %}, and {{ ai_services.more_tools }} more{% endif %}.
+{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro agent_section(agent_setup) %}
+{% if agent_setup %}
+
+**AI agent setup files (scanner)**
+
+What each file lets an AI assistant do on the machine of whoever opens the repository, read from the file alone; values, URLs and command lines are not shown.
+
+{% if agent_setup.files %}
+| File | Kind | What it permits |
+|---|---|---|
+{% for f in agent_setup.files %}
+| {{ f.path | code_span | cell }} | {{ f.kind }} | {{ f.permits | join("; ") | cell }} |
+{% endfor %}
+{% endif %}
+{% if agent_setup.skills %}
+{% if agent_setup.files %}
+
+{% endif %}
+| Skill | Location | Declared tools | Bundled scripts |
+|---|---|---|---|
+{% for s in agent_setup.skills %}
+| {{ s.name | code_span | cell }} | {{ s.path | code_span | cell }} | {% for t in s.allowed_tools %}{{ t | code_span | cell }}{{ ", " if not loop.last }}{% else %}none declared{% endfor %} | {% for p in s.scripts %}{{ p | code_span | cell }}{{ ", " if not loop.last }}{% else %}none{% endfor %} |
+{% endfor %}
+{% endif %}
+{% endif %}
+{% endmacro %}
 {% set running_note = "Read from the code by the scanners, without a model and without running anything. What looks like a credential in a command is shown as `…`; a short or word-like one can still show, so read the commands before you share this." %}
 # {{ tool.name }}: Architecture
 
@@ -57,10 +118,17 @@
 > modules, data stores and flows and deployment are not here. What follows was read from the code
 > by the scanners.
 
+{% if running %}
 ## Running it
 
 {{ running_note }}
 {{ running_tables(running) }}
+{% endif %}
+{% if hardcoded or ai_services or agent_setup %}
+## Found in the code by the scanners
+
+{{ [hardcoded_section(hardcoded), ai_section(ai_services) if ai_services else "", agent_section(agent_setup)] | map("trim") | select | join("\n\n") }}
+{% endif %}
 {% else %}
 {% if analysis_mode == "scanners only" %}
 > Rendered from Unvarnish's analysis artifacts. No prose was written: no model ran (scanners only);
@@ -117,62 +185,7 @@
 {{ more(tm.external_systems) }}
 {% endif %}
 
-{% if hardcoded %}
-**Hardcoded in source (scanner)**
-
-| Kind | Value | Location |
-|---|---|---|
-{% for h in hardcoded %}
-| {{ h.kind }} | {{ h.value | code_span | cell }} | {{ h.location | code_span | cell }} |
-{% endfor %}
-
-{% endif %}
-**AI services used (scanner)**
-
-{% if ai_services is none %}
-Not checked: the ai_usage scanner did not run for this tool.
-{% else %}
-| Provider | Model | Location | Hosting |
-|---|---|---|---|
-{% for a in ai_services.rows %}
-| {{ a.provider | cell }} | {{ a.model | code_span | cell if a.model else "—" }} | {{ a.location | code_span | cell }} | {{ a.hosting }} |
-{% else %}
-| — | — | None found | — |
-{% endfor %}
-{% if ai_services.more %}
-
-{{ ai_services.more }} more in `inventory/ai-usage.json`.
-{% endif %}
-{% if ai_services.tools %}
-
-Tools and agents handed to a model: {{ ai_services.tools | join(", ") }}{% if ai_services.more_tools %}, and {{ ai_services.more_tools }} more{% endif %}.
-{% endif %}
-{% endif %}
-{% if agent_setup %}
-
-**AI agent setup files (scanner)**
-
-What each file lets an AI assistant do on the machine of whoever opens the repository, read from the file alone; values, URLs and command lines are not shown.
-
-{% if agent_setup.files %}
-| File | Kind | What it permits |
-|---|---|---|
-{% for f in agent_setup.files %}
-| {{ f.path | code_span | cell }} | {{ f.kind }} | {{ f.permits | join("; ") | cell }} |
-{% endfor %}
-{% endif %}
-{% if agent_setup.skills %}
-{% if agent_setup.files %}
-
-{% endif %}
-| Skill | Location | Declared tools | Bundled scripts |
-|---|---|---|---|
-{% for s in agent_setup.skills %}
-| {{ s.name | code_span | cell }} | {{ s.path | code_span | cell }} | {% for t in s.allowed_tools %}{{ t | code_span | cell }}{{ ", " if not loop.last }}{% else %}none declared{% endfor %} | {% for p in s.scripts %}{{ p | code_span | cell }}{{ ", " if not loop.last }}{% else %}none{% endfor %} |
-{% endfor %}
-{% endif %}
-{% endif %}
-
+{{ hardcoded_section(hardcoded) }}{{ ai_section(ai_services) }}{{ agent_section(agent_setup) }}
 ## 3. Internal stack
 
 | Layer | Value |

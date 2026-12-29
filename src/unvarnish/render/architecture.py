@@ -8,9 +8,10 @@ from unvarnish.render.markdown import code_span
 from unvarnish.scanners.deployment_exposure import FAMILIES, FAMILY_NOUNS, PIPELINE_FAMILIES
 from unvarnish.scanners.deployment_exposure import NAME as DEPLOYMENT
 from unvarnish.scanners.hardcoded_infra import OUTPUT_NOTE
-from unvarnish.schemas.ai_usage import row_location
+from unvarnish.schemas.ai_usage import AIUsage, row_location
 from unvarnish.schemas.finding import evidence_location
 from unvarnish.schemas.runtime import Place, RuntimeInventory
+from unvarnish.schemas.scan import ScannerFindings
 from unvarnish.util.plural import plural
 
 TOP_AUTHORS = 5
@@ -56,10 +57,13 @@ def workflow_node_rows(units: list, module_rows: list[dict], digests: dict) -> l
 def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     tm = inp.tool_model
     running = running_it(inp.runtime)
-    if tm is None:  # no model ran, or its rollup failed: "Running it" alone (UNVAR-253)
+    if tm is None:  # no model ran, or its rollup failed: what the scanners read (UNVAR-267)
         return {"tool": ctx.meta, "client": ctx.config.client,
                 "consultant": ctx.config.consultant, "generated_at": generated_at(), "tm": None,
-                "running": running, "analysis_mode": analysis_mode(inp), "no_prose": True,
+                "running": running, "hardcoded": hardcoded_rows(inp.scan),
+                "ai_services": _ai_services(inp) if uses_ai(inp.ai_usage) else None,
+                "agent_setup": inp.scan.agent_setup,
+                "analysis_mode": analysis_mode(inp), "no_prose": True,
                 "prose_facts": {}, "diagrams": {}}
     digests = {d.path: d for d in inp.modules.modules} if inp.modules else {}
     module_rows = []
@@ -83,24 +87,7 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "modules_without_units": len(inp.modules.skipped) if inp.modules else 0,
         "skipped_split": len(units.skipped) if units else 0,
     }
-    hardcoded = []
-    for f in inp.scan.findings:
-        kind = next((t.split(":", 1)[1] for t in f.tags if t.startswith("hardcoded:")), None)
-        if kind is None:
-            continue
-        for e in f.evidence:
-            if len(hardcoded) >= HARDCODED_ROWS:
-                break
-            # A value found in a notebook's output: the note ends "; in cell output",
-            # which the location says instead (UNVAR-133).
-            value = (e.note or "").removeprefix("value: ")
-            output = value.endswith(OUTPUT_NOTE)
-            location = evidence_location(e, end=False)
-            value = value.removesuffix(OUTPUT_NOTE)
-            if len(value) > 1 and value[0] == value[-1] == "`":  # the note's code span
-                value = value[1:-1]
-            hardcoded.append({"kind": kind, "value": value,
-                              "location": f"{location}, output" if output else location})
+    hardcoded = hardcoded_rows(inp.scan)
     ai_services = _ai_services(inp)
     git = inp.git
     languages = sorted(inp.census.languages.items(), key=lambda kv: -kv[1])[:8]
@@ -150,6 +137,41 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "agent_setup": inp.scan.agent_setup,
         "running": running, "analysis_mode": analysis_mode(inp), "prose_facts": prose_facts,
     }
+
+
+def hardcoded_rows(scan: ScannerFindings) -> list[dict]:
+    """The "Hardcoded in source" table: each value a finding tagged `hardcoded:` cites, up to
+    HARDCODED_ROWS."""
+    rows: list[dict] = []
+    for f in scan.findings:
+        kind = next((t.split(":", 1)[1] for t in f.tags if t.startswith("hardcoded:")), None)
+        if kind is None:
+            continue
+        for e in f.evidence:
+            if len(rows) >= HARDCODED_ROWS:
+                break
+            # A value found in a notebook's output: the note ends "; in cell output",
+            # which the location says instead (UNVAR-133).
+            value = (e.note or "").removeprefix("value: ")
+            output = value.endswith(OUTPUT_NOTE)
+            location = evidence_location(e, end=False)
+            value = value.removesuffix(OUTPUT_NOTE)
+            if len(value) > 1 and value[0] == value[-1] == "`":  # the note's code span
+                value = value[1:-1]
+            rows.append({"kind": kind, "value": value,
+                         "location": f"{location}, output" if output else location})
+    return rows
+
+
+def uses_ai(usage: AIUsage | None) -> bool:
+    """Whether the AI services section has anything to list."""
+    return usage is not None and bool(usage.services or usage.tool_definitions)
+
+
+def has_scanner_tables(scan: ScannerFindings) -> bool:
+    """Whether the scan alone fills one of the scanner tables: hardcoded values, or agent
+    setup files and skills."""
+    return bool(hardcoded_rows(scan)) or scan.agent_setup is not None
 
 
 def running_it(runtime: RuntimeInventory | None) -> dict | None:

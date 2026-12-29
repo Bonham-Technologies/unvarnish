@@ -83,7 +83,8 @@ it out).</li>
 <li><code>architecture.md</code>: purpose and users, context diagram, internal stack, module map and
 interaction diagram (Mermaid), data stores and flows, deployment assumptions, &quot;Running it&quot;
 (commands, environment variables, schedules, error tracking), build history, and analysis
-coverage. Without a model it is written with &quot;Running it&quot; alone, when there is any.</li>
+coverage. Without a model it is written with what the scanners read, when there is any:
+&quot;Running it&quot;, values hardcoded in the source, AI services and AI agent setup files.</li>
 <li><code>requirements.md</code>: actors, the &quot;actor can action object&quot; capability inventory with implicit
 capabilities flagged, data inventory, the sensitive data field names suggest and where it
 may go, business rules found in code, and open questions for stakeholder interviews.
@@ -94,7 +95,7 @@ only the prose blocks marked <code>{% prose &quot;name&quot; %}</code> in the te
 <code>purpose_and_users</code>, <code>deployment</code>, <code>build_history</code>, <code>open_questions</code>), from a facts payload
 drawn from the same JSON. Without a model configured, <code>findings.md</code> is still produced with
 scanner findings and a fallback sentence in each prose block, and <code>architecture.md</code> and
-<code>requirements.md</code> with the one section each that needs no model.</p>
+<code>requirements.md</code> with the sections that need no model.</p>
 <h2 id="exporting">Exporting</h2>
 <pre><code>unvarnish export                         # every rendered document, docx + html + pdf
 unvarnish export --format docx expense-bot

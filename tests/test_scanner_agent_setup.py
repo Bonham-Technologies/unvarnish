@@ -9,13 +9,14 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from tests.test_scanner_ai_usage import _engagement_run, _scan_phases, _write_tool_model
 from unvarnish.artifacts import read_artifact
 from unvarnish.cli import app
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
-from unvarnish.phases.base import PhaseRunner, PhaseStatus
+from unvarnish.phases.base import PhaseRunner, PhaseStatus, is_fresh
 from unvarnish.phases.inventory import census_files
 from unvarnish.phases.scan import SCANNER_TEXT_VERSION
 from unvarnish.scanners.agent_setup import RULES
@@ -269,7 +270,9 @@ def test_skills_are_listed_with_scripts_and_tools(tmp_path: Path):
         (".claude/skills/release-notes/SKILL.md", 4)]
 
 
-def test_architecture_lists_setup_files_and_skills_without_a_verdict(engagement):
+@pytest.mark.parametrize("tool_model", [True, False])
+def test_architecture_lists_setup_files_and_skills_without_a_verdict(engagement, tool_model):
+    """With the tool model, and without one, where it is all the document holds (UNVAR-267)."""
     from unvarnish.phases.render import RenderPhase
 
     ctx = _engagement_run(engagement, "agent", {
@@ -278,9 +281,12 @@ def test_architecture_lists_setup_files_and_skills_without_a_verdict(engagement)
         ".claude/skills/release-notes/SKILL.md": SKILL,
         ".claude/skills/release-notes/scripts/draft.py": "print(1)\n",
         "app.py": "print(1)\n"}, _scan_phases())
-    _write_tool_model(ctx)
+    if tool_model:
+        _write_tool_model(ctx)
     assert PhaseRunner([RenderPhase()]).run(ctx)[0].status == PhaseStatus.ok
+    assert is_fresh(RenderPhase(), ctx)
     arch = ctx.paths.architecture_doc.read_text(encoding="utf-8")
+    assert ("the model-written parts are missing" in arch) is not tool_model
     section = arch.split("**AI agent setup files (scanner)**", 1)[1].split("\n## ", 1)[0]
     assert "| File | Kind | What it permits |" in section
     row = next(ln for ln in section.splitlines() if ln.startswith("| `.claude/settings.json`"))
