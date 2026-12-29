@@ -5857,3 +5857,25 @@ the SARIF export, while "Running it" masked the same command.
 - **Reruns.** `SCANNER_TEXT_VERSION`, `RISK_ROW_VERSION` and `VERDICT_RULES_VERSION` are
   2026-12-26.1, so stored scans and comparisons rerun once. The model's requests change only
   for an engagement that holds such a tool.
+
+
+## architecture.md without a model lists what the scanners read (UNVAR-267)
+
+- **This widens the UNVAR-253 ruling.** Without a tool model, architecture.md held "Running it"
+  alone. Hardcoded values, AI services and AI agent setup files come from the scanners too, and
+  the README said the document lists them, but they were left out. A first pass over a folder of
+  tools runs without a model, and there the reader saw what an agent setup permits only as
+  separate findings. The short document now holds all four, and is written when any has content:
+  a tool with only an agent setup gets one. *Cost if wrong:* a short architecture.md in more
+  scanners-only folders.
+- **Only what has content.** The full document says "None found" or "Not checked" for AI
+  services. The short one leaves the section out, since it is a list of what was found and
+  already says at the top that it is incomplete. *Cost if wrong:* a reader of the short
+  document alone cannot tell "none" from "not checked"; the scan notes in findings.md can.
+- **Deployment exposure and the internal stack stay out.** Both are deterministic, but the first
+  repeats findings in findings.md and the second is mostly the model's. *Cost if wrong:* the
+  reader opens findings.md, or a follow-up adds them.
+- **A template override is still never used for the short document**, now also when an agent
+  setup or an AI service is all there is to show. *Cost if wrong:* as in UNVAR-253.
+- **Reruns.** The template changed, so documents render once more. No prose block was added, so
+  no model request changes.
