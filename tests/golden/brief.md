@@ -1,6 +1,6 @@
 # Acme: Leadership Brief
 
-**Prepared by:** Bonham Technologies · **Generated:** 2026-11-08 12:00 UTC · **Tools:** `alpha`, `beta`
+**Prepared by:** Bonham Technologies · **Generated:** 2026-11-08 12:00 UTC by Unvarnish <version> · **Tools:** `alpha`, `beta`
 
 > Every number in this brief is counted from the per-tool scanner and analysis results; only the
 > summary paragraph is model-written. Each tool's findings document holds the detail behind its

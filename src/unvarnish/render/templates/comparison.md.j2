@@ -1,6 +1,6 @@
 # {{ (client or "Engagement") | plain }}: Tool Comparison
 
-{% if consultant %}**Prepared by:** {{ consultant | plain }} · {% endif %}**Generated:** {{ generated_at }} · **Tools:** {% for t in tools %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}
+{% if consultant %}**Prepared by:** {{ consultant | plain }} · {% endif %}**Generated:** {{ generated_at }} by Unvarnish {{ unvarnish_version }} · **Tools:** {% for t in tools %}{{ t | code_span }}{{ ", " if not loop.last }}{% endfor %}
 
 {{ "" }}
 > Rendered from `comparison/comparison.json`. {% if analysis_mode == "scanners only" %}No prose was written: no model ran (scanners only);{% else %}Prose sections are model-written ({{ analysis_mode }});{% endif %}{{ "" }}

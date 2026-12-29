@@ -35,5 +35,9 @@ class ModelFindings(BaseModel):
     # counted as `findings` holds them, one per root-cause group (UNVAR-185). For the CLI's
     # status; the documents count them from the triaged findings.
     documentation_only: int = 0
+    # The model that checked them (UNVAR-268); None when it gave no verdict, and in artifacts
+    # written before this.
+    backend: str | None = None
+    model: str | None = None
     usage: Usage = Field(default_factory=Usage)
     stopped_for_budget: bool = False

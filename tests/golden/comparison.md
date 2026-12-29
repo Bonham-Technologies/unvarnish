@@ -1,6 +1,6 @@
 # Acme: Tool Comparison
 
-**Prepared by:** Bonham Technologies · **Generated:** 2026-11-08 12:00 UTC · **Tools:** `alpha`, `beta`
+**Prepared by:** Bonham Technologies · **Generated:** 2026-11-08 12:00 UTC by Unvarnish <version> · **Tools:** `alpha`, `beta`
 
 > Rendered from `comparison/comparison.json`. Prose sections are model-written (stub/stub-model);
 > every table and diagram is generated directly from the per-tool analysis. Tools without a model

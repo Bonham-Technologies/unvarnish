@@ -15,6 +15,7 @@ from jinja2 import (
 )
 from jinja2.ext import Extension
 
+from unvarnish import __version__
 from unvarnish.artifacts import hash_inputs
 from unvarnish.schemas.finding import capped_from, evidence_location
 from unvarnish.util.hidden_text import escape_hidden
@@ -235,6 +236,7 @@ def make_env(override_dirs: Sequence[Path] = ()) -> Environment:
     env.filters["cap"] = lambda seq, n=LIST_CAP: list(seq)[:n]
     env.globals["more"] = more
     env.globals["LIST_CAP"] = LIST_CAP
+    env.globals["unvarnish_version"] = __version__  # in every document's header (UNVAR-268)
     env.filters["code_span"] = code_span
     env.filters["location"] = evidence_location
     env.filters["capped_from"] = capped_from

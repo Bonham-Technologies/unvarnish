@@ -673,6 +673,7 @@ class VerifyPhase:
             adjust_effort(f, verdict)
             if verdict.verdict == "downgraded":
                 f.severity = downgrade(f.severity)
+        judged = any(v is not None for v, _ in verdicts.values())
         # The counts above and in the message are of findings as reported; the artifact holds
         # one finding per root cause, each with what it stands for under also_seen_at.
         reported = len(findings)
@@ -687,6 +688,8 @@ class VerifyPhase:
                            # also_seen_at no longer rests on documentation alone
                            documentation_only=sum(1 for f in findings
                                                   if f.basis == DOCUMENTATION),
+                           backend=backend.name if judged else None,
+                           model=backend.model if judged else None,
                            usage=usage,
                            stopped_for_budget=outcome.stopped_for_budget)
         write_artifact(ctx.paths.model_findings, mf, produced_by=self.name,

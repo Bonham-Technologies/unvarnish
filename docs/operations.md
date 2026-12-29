@@ -1988,3 +1988,11 @@ A 0 from the second means Vercel's page came back, or the heading changed.
 
 Engagement reports are kept outside the repository, for example
 `~/Projects/unvarnish-reports/<tool>-<date>/`. The repository holds no client material.
+
+Every document's header names the Unvarnish version that wrote it, and `findings.md` names each
+model behind it: one `backend/model` when every phase used the same, otherwise each with its
+phases (extraction, file rollup, tool rollup, verification, prose). To compare two reviews of
+one tool, compare those two lines first: another version or model can add or drop findings
+that the code did not. A phase is left out when it asked no model, and when its artifact was
+written before Unvarnish recorded the model (UNVAR-268); `run --force` records it. A template
+override shows the version only if it uses `{{ unvarnish_version }}`.

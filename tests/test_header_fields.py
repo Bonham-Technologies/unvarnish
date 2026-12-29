@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from typer.testing import CliRunner
 
 from tests.test_compare_phase import _compare_stub, _two_tools
+from unvarnish import __version__
 from unvarnish.cli import app
 from unvarnish.engagement import Engagement
 from unvarnish.phases.compare import run_comparison
@@ -53,6 +55,16 @@ def test_headers_keep_only_the_fields_given(tmp_path, synthetic_repo):
         assert "Prepared by:" not in header and "—" not in header, name
         if name != "comparison":  # the comparison names the client in its title
             assert header.startswith("**Client:** Acme · **Generated:**"), name
+
+
+def test_every_document_names_the_unvarnish_version(engagement, synthetic_repo):
+    """UNVAR-268: a reviewer comparing two reviews of one tool needs to know what wrote each."""
+    docs = _render(engagement, synthetic_repo)
+    docs["brief"] = engagement.brief_doc.read_text(encoding="utf-8")
+    for name, text in docs.items():
+        header = _header(text)
+        assert re.search(rf"\*\*Generated:\*\* .+ by Unvarnish {re.escape(__version__)}\b",
+                         header), (name, header)
 
 
 def test_init_without_client_hints_documents_carry_no_name(tmp_path):

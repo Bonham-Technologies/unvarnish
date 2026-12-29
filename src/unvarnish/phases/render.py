@@ -202,6 +202,8 @@ class RenderPhase:
         inp = load_render_inputs(ctx)
         env = self._env(ctx)
         backend = self._resolve(ctx)
+        if backend is not None:
+            inp.prose_model = f"{backend.name}/{backend.model}"
         ref = resolve_model_ref(ctx.config, self.name)
         effort = ref.effort if ref else None
         budget = ctx.budget or BudgetTracker(ctx.config.budget.max_tokens)

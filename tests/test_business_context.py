@@ -13,6 +13,7 @@ import yaml
 from tests.test_compare_phase import _compare_stub, _two_tools
 from tests.test_render_documents import _phases
 from tests.test_verdicts import SHARED, _inp, _matrix, _one
+from unvarnish import __version__
 from unvarnish.analysis.context import (
     OWNER_TITLE,
     context_findings,
@@ -140,7 +141,7 @@ def test_documents_are_byte_identical_with_empty_context(engagement, synthetic_r
     groups, findings.md for UNVAR-184's README.md finding folded into a code finding, and
     comparison.md for UNVAR-233's review-first table, findings.md and comparison.md for
     UNVAR-234's review trail rows, both and brief.md for UNVAR-253's two low findings and two
-    risk rows),
+    risk rows, and all three for the version in the header, UNVAR-268),
     and nothing reruns when an empty context is added."""
     _freeze(monkeypatch)
     stub = _compare_stub()
@@ -158,7 +159,8 @@ def test_documents_are_byte_identical_with_empty_context(engagement, synthetic_r
     docs = {"findings.md": engagement.tool_paths("alpha").findings_doc,
             "comparison.md": engagement.comparison_doc, "brief.md": engagement.brief_doc}
     for name, path in docs.items():
-        text = path.read_text(encoding="utf-8").replace(str(synthetic_repo), "<origin>")
+        text = path.read_text(encoding="utf-8").replace(str(synthetic_repo), "<origin>").replace(
+            f"by Unvarnish {__version__}", "by Unvarnish <version>")
         golden = GOLDEN / name
         if os.environ.get("UNVARNISH_UPDATE_GOLDEN") == "1":
             golden.write_text(text, encoding="utf-8")

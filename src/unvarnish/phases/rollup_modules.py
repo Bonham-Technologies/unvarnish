@@ -269,7 +269,13 @@ class RollupModulesPhase:
         outcome = run_parallel(work, worker, workers=ctx.config.pipeline.concurrency,
                                budget=budget, phase=self.name)
         failed = sorted({f.path for f in outcome.failures if f.path})
+        # Named when any module here came from the model, a reused one included: its hash holds
+        # this backend and model.
+        single = {path for path, results, _ in work if derive_single and len(results) == 1}
+        modelled = any(d.path not in single for d in outcome.results)
         idx = ModulesIndex(tool=ctx.tool, modules=sorted(outcome.results, key=lambda d: d.path),
+                           backend=backend.name if modelled else None,
+                           model=backend.model if modelled else None,
                            failed=failed, skipped=skipped, usage=outcome.usage,
                            stopped_for_budget=outcome.stopped_for_budget)
         # An empty inputs_hash keeps the phase stale after a stop or a failed module, so a
