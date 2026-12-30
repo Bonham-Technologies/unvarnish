@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v102. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v103. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -10,7 +10,7 @@ The fleet role runs as bonham-ops's steward, in place of the dimension sweep und
 **Steward**. The run still starts with **Main must stay green** and **Reconcile**, and
 everything else in `steward.md` still applies: **Security sweep** of this repo, **Watch
 tickets**, **Duet intake** and **GPT intake** (`steward.md`) for this project,
-**Decision Log** and **Record in Confluence**; the **Fleet digest** below
+**Decision Log** (its query runs once more for ideas, in any project: `labels = ap-idea` in place of its project clause) and **Record in Confluence**; the **Fleet digest** below
 replaces the **Weekly digest**. bonham-ops is the only repo where the role runs. The
 projects are the `autopilot` entries of `autopilot/fleet.json` in this checkout; skip the
 entry with `"fleet": true`, which is this repo. `on-request` and `tracked` entries
@@ -24,14 +24,14 @@ For each project, read:
 1. the two newest digest comments on its steward log
    (`project = <jiraKey> AND labels = ap-steward-log`), and the newest one's date: page past claims and `[record-resync]` comments, which are never a digest;
 2. the open tickets waiting on the owner, with the PR links in their comments:
-   `project = <jiraKey> AND statusCategory != Done AND labels in (ap-decision, needs-operator, ap-scout, needs-owner)`;
+   `project = <jiraKey> AND statusCategory != Done AND labels in (ap-decision, needs-operator, ap-scout, needs-owner)`. Separately, once across all projects, page through `labels = ap-idea AND statusCategory != Done` for every open idea, including prototypes awaiting a test. Keep ideas in their own group, deduplicate by ticket key and count the raw ideas `bin/hopper jql`'s search finds (waiting for research).
 3. its Session Log's entries, by role, since each role's last scheduled time: the
    steward's and scout's last day by panel `Steward days` and `Scout days` (else
    `fleet.json`'s `stewardDays` and `scoutDays`), and the builder's two most recent scheduled nights
    (`space = OPS AND type = page AND title = "<record> — Session Log"`);
 4. the week's counts, over the last 7 days:
    - tickets filed: `project = <jiraKey> AND created >= -7d AND (labels is EMPTY OR labels not in (ap-steward-log, agent-room))`;
-   - decisions answered: the `ap-asked` query under **Decision Log**, with `updated >= -7d`;
+   - decisions answered: the `ap-asked` query under **Decision Log**, with `updated >= -7d`, ideas included;
 5. the ready backlog, split `ap-auto` / `ap-owner-merge` / `ap-feature-*` (a feature
    ticket counts only under feature):
    `project = <jiraKey> AND statusCategory != Done AND labels in (ap-auto, ap-owner-merge) AND labels not in (ap-decision, ap-watch, needs-operator, needs-owner, needs-review, ap-triage, ap-merging) AND (labels not in (duet, claude-duet) OR labels = duet-verified) AND (labels not in (gpt, gpt-brief-suggestion) OR labels = gpt-verified)`, less any ticket with another label starting `gpt` and no `gpt-verified`;
@@ -124,14 +124,14 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   tickets, merged-off-main PRs, stuck reviews (BORG-331) and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
   policy ticket under the project it concerns, and this repo's external
-  PRs (**Weekly digest**). This is the owner's inbox.
+  PRs (**Weekly digest**). Ideas (label `ap-idea`, in any project, this one included) are their own group, listed once: give each pitch, go or no-go and current stage (decision, prototype underway, ready to test, or being promoted, with its PR), then the count waiting for research. This is the owner's inbox.
 - **Decided this week:** the "Decisions" rows of the last 7 days (**Decisions**), each with
   its scope and follow-through: landed (Done, merged, published), open (linked) or not needed;
   or "none". File each "for the fleet run" now (unless BORG has it: search its link), as **Decisions** routes it, and link it here.
 - **From Duet**, as **Weekly digest** gives it, for BORG, with the `duet` pages listed once; every other project's tickets come from its digest.
 - **From GPT**, as **Weekly digest** gives it, for BORG; every other project's tickets come from its digest.
 - **External PRs**, as **Weekly digest** gives it, for BORG; every other project's come from its digest.
-- **Agent room:** one line per `autopilot` project: its room's posts this week, by agent and status, and each `blocked` or `starting` post (not an `all` one) older than 48 hours with no later `done` or `released` (or, for `starting`, `blocked`) for each of its tickets; "no room" where none is open. After the counts, it quotes each `note` and `blocked` post of the week (its first body line, linked) and lists, per agent, the week's posts whose first line doesn't match the header grammar (**Agent room**). No run edits or deletes a post. It also lists as **unanswered** each `note`, `blocked` or `needs-review` post by `duet` or `chatgpt` of the week that names a key, or is an `all` post in the BORG room, is older than 48 hours and has no reply (**Answer once**) in that room or the next month's, however far past the 72-hour read it is.
+- **Agent room:** one line per `autopilot` project: its rooms' posts this week (`labels = agent-room AND (labels = "room:<jiraKey>" OR project = <jiraKey>) AND updated >= -7d`, open or Done, less any room labelled `room:` only for another key), by agent and status, and each `blocked` or `starting` post (not an `all` one) older than 48 hours with no later `done` or `released` (or, for `starting`, `blocked`) for each of its tickets; "no room" where no open one is found (the same search without the week). After the counts, it quotes each `note` and `blocked` post of the week (its first body line, linked) and lists, per agent, the week's posts whose first line doesn't match the header grammar (**Agent room**). No run edits or deletes a post. It also lists as **unanswered** each `note`, `blocked` or `needs-review` post by `duet` or `chatgpt` of the week that names a key, or is an `all` post in the operations room, is older than 48 hours and has no reply (**Answer once**) in that room or one that replaced it, however far past the 72-hour read it is.
 - **Plan checks** (BORG-192, a pilot reviewed in BORG-203): one line per `autopilot` project, "Plan checks: N checked, M blocked" for the week, from `project = <jiraKey> AND updated >= -7d` and those tickets' comments of the last 7 days: N tickets with a `<!-- autopilot:plan-check -->` comment, M those whose latest says `Verdict: block`.
 - **Missed runs.** A task whose `last_run.status` is not `ROUTINE_RUN_STATUS_SUCCEEDED`,
   or whose last run is older than its previous scheduled time (a builder's `builder` cron, the shared
