@@ -1,0 +1,1 @@
+- An Opengrep scan that reaches its time limit now ends with every process it started (Opengrep 1.x went on scanning in the background); Ctrl-C during a scan stops it at once, and an interrupted scan is never kept as a finished one. (UNVAR-260)

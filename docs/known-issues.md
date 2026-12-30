@@ -756,6 +756,11 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   cross-file run walk the whole machine's folders until its 15 minutes are up. Nothing outside
   the source is reported; the rules then run within each file, and a note says so.
 - [UNVAR-254] With `scanners.sast.rules` set, Opengrep runs twice, once per rule set.
+- [UNVAR-260] Opengrep runs in a process group of its own, so only Unvarnish stops it. If
+  Unvarnish itself is killed (`kill`, or its terminal window closed) during a scan, Opengrep
+  runs on until it finishes, and its temporary folder stays; `pkill opengrep` ends it. The
+  folder (`unvarnish-opengrep-*`) also stays, with no note, if it cannot be removed after a
+  scan; Opengrep 1.x's log in it quotes the source.
 - [UNVAR-269] `config check` knows the models that need 30-day data retention from a fixed list,
   so it says nothing of one released later, or of a model named differently behind a gateway.
   The API's own refusal is still shown.

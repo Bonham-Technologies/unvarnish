@@ -5932,6 +5932,22 @@ the SARIF export, while "Running it" masked the same command.
   Opengrep's repository also holds a few rules marked with the same licence among its own test
   files; they stay, so the rest is the repository as released (`docs/known-issues.md`).
 
+## Stopping a scan with everything it started (UNVAR-260)
+
+- **Opengrep runs in a process group of its own, and the whole group is killed at the limit.**
+  Opengrep 1.x is a wrapper that starts the scan as a second process. Python's own time limit
+  kills the first one only, so the scan went on in the background until it was done. It was
+  seen with 1.27.1, not with the image's 2.2.0, which is stopped the same way.
+  *Cost if wrong:* closing the terminal window during a scan no longer ends Opengrep with
+  Unvarnish (`docs/known-issues.md`).
+- **Ctrl-C reaches the scan through the run's own stop flag.** A terminal's Ctrl-C does not
+  reach another group, so the wait looks at the flag four times a second. *Cost if wrong:* a
+  scan goes on after Ctrl-C, until its time limit.
+- **An interrupted scan stops the phase instead of leaving a note.** The scan phase records any
+  other scanner error and finishes; doing that here would store results without `sast` as a
+  finished scan, and the next run would skip it as fresh. *Cost if wrong:* the other scanners,
+  which take seconds, run again.
+
 ## Models that need 30-day data retention (UNVAR-269)
 
 - **`config check` prints a note from a fixed list; nothing is blocked.** The API does not say
