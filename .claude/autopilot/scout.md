@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v102. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v103. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: scout role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -24,7 +24,7 @@ Post the claim (**Resumed runs**, `control-panel.md`) before the research.
   `space = OPS AND type = page AND title = "Bonham.Tech — Brand realignment: agent-built software (2026-10)"`;
 - the repo's `README.md`;
 - the latest digest: page back on the steward log ticket to the newest digest, skipping claims and `[record-resync]` comments;
-- the room's posts of the last 72 hours, with the BORG room's `all` posts (**Agent room**).
+- the room's posts of the last 72 hours, with the operations room's `all` posts (**Agent room**).
 
 **Then research on the web:**
 - competing and adjacent tools: what they do that this product doesn't, and what they
@@ -42,7 +42,7 @@ Post the claim (**Resumed runs**, `control-panel.md`) before the research.
 - a priority, as a suggestion for the owner.
 
 Stay inside the charter and the company direction. A proposal that would change either
-says so in its first line. A new-product idea outside every registered repo's charter goes to the hopper (`hopper.md`), never to a repo's Jira: a text file in `hopper/inbox/` with `Kind: agent` and `Author: scout`, taking no proposal slot; if that folder can't be reached, list it under **Hopper ideas** in its summary and Session Log entry, never mocked.
+says so in its first line. A new-product idea outside every registered repo's charter goes to the hopper, never to a repo's Jira project: read `hopper.project` from bonham-ops `autopilot/fleet.json` on main. If absent or inaccessible, give the full idea in the summary and Session Log and file nothing. Otherwise file one issue in that project, labels `idea` and `idea-agent` and no other, priority Low, a description starting `Author: scout`, `Kind: agent` and `Link: <source>`, a line each, then the idea, taking no proposal slot, unless an open issue there or an open `ap-idea` ticket already has it (then a comment on that one). Its summary and Session Log entry link each under **Hopper ideas**; if the run is utah-neat's, which is kept apart, or Jira can't be reached, nothing is filed and they give the idea in full, never only its title.
 
 **Deduplicate** before filing. Search open tickets and those closed in the last 90 days,
 by keywords from the summary:

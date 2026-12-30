@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v102. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v103. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot policy
 
 This repository is on autopilot. Claude finds improvements, files them, builds them and
@@ -24,7 +24,7 @@ Each run plays the roles named in its prompt, in the order given.
   steward's sweep where `autopilot.local.md` says so.
 - **social** (bonham-ops only, the Bonham Social project's "social drafts" task, BORG-229): once a week drafts the coming week's social posts as unscheduled
   drafts and starts that week's Post Log page. Writes no code; schedules, publishes and replies to nothing.
-- **hopper** (bonham-ops only, BORG-239): turns plain-language ideas from people and agents into BORG idea tickets with a brief, from a thread when the owner asks. Triage writes no code; each idea is researched first (go or no-go, BORG-428), and one the owner approves, or a high-confidence go, is prototyped only in the hopper's sandbox, never in a repo (BORG-240).
+- **hopper** (bonham-ops only, BORG-239): turns plain-language ideas from people and agents into idea tickets with a brief in the project set by `hopper.project` when enabled, from a thread when the owner asks. Triage writes no code; each idea is researched first (go or no-go, BORG-428), and one the owner approves, or a high-confidence go, is prototyped only in the hopper's sandbox, never in a repo (BORG-240).
 - **curator** (bonham-ops only, BORG-249): keeps OPS pages, repo docs and memory consistent with decisions and code, editing only what it can source. Writes no code and never deletes.
 
 Every steward, builder and dependabot run starts with **Main must stay green** and then
@@ -85,7 +85,7 @@ if they arrive, go on and put `Atlassian tools: late` in the summary. If not, wr
 - Comments and PRs post under the **owner's own** GitHub and Jira identity, so the author never tells you whether autopilot wrote something. Use the fixed markers in the role files to recognise autopilot's own comments.
 
 **Jira statuses.** The projects have only **To Do**, **In Progress** and **Done**. Use no other status. Labels are free-form: the class labels, `needs-owner`, `needs-operator`,
-`ap-steward-log`, `agent-room`, `ap-asked`, `ap-scout`, `ap-security`, `claude-duet`, `duet`, `duet-verified`, `gpt`, `gpt-brief-suggestion`, `gpt-verified`, `ap-ignore`, `ap-merging`, `needs-review`, `owner-scope`, `ap-site-review`, `ap-seo`, `ap-idea`, `ap-idea-agent`, `ap-idea-build` and `ap-feature-<slug>` need no setup; a feature label groups a feature's tickets and never replaces a class label.
+`ap-steward-log`, `agent-room`, `room:<KEY>`, `ap-asked`, `ap-scout`, `ap-security`, `claude-duet`, `duet`, `duet-verified`, `gpt`, `gpt-brief-suggestion`, `gpt-verified`, `ap-ignore`, `ap-merging`, `needs-review`, `owner-scope`, `ap-site-review`, `ap-seo`, `ap-idea`, `ap-idea-agent`, `ap-idea-build` and `ap-feature-<slug>` need no setup; a feature label groups a feature's tickets and never replaces a class label.
 
 **Ticket priority.** Set a ticket's P1 to P4 in Jira's own priority field, on the call that files it (`priority`), not only in its text: P1 is `Highest`, P2 `High`, P3 `Medium` and P4 `Low`. A ticket filed without it gets the site's default, and the builder can't tell it from any other. Where the site refuses one of these names, use the site's own (its answer or the project's create fields list them), in the same order from the most urgent; with fewer than four, the least urgent share the last. Where a project has no priority field, leave it out, keep P1 to P4 in the text and say so in the run summary. The steward log and a room need none. When you pick by priority, a ticket still at the default whose text names a P1 to P4 counts as what its text says.
 
@@ -99,7 +99,7 @@ Apply it with `gh api repos/{owner}/{repo}/issues/{n}/labels -f 'labels[]=needs-
 
 ## Ticket classes
 
-Every ticket carries exactly one class label. The steward log, the rooms (**Agent room**) and idea tickets approved or auto-built (`ap-idea-build`, bonham-ops `hopper.md`) are the only exceptions.
+Every ticket carries exactly one class label. The steward log, the rooms (**Agent room**), a new idea (`idea`) and idea tickets approved or auto-built (`ap-idea-build`, bonham-ops `hopper.md`) are the only exceptions.
 
 | Label | Meaning | Who acts |
 |---|---|---|
