@@ -5947,3 +5947,19 @@ the SARIF export, while "Running it" masked the same command.
   other scanner error and finishes; doing that here would store results without `sast` as a
   finished scan, and the next run would skip it as fresh. *Cost if wrong:* the other scanners,
   which take seconds, run again.
+
+## Models that need 30-day data retention (UNVAR-269)
+
+- **`config check` prints a note from a fixed list; nothing is blocked.** The API does not say
+  which models need the retention, or which organizations are approved without it, so a note is
+  all we can state. *Cost if wrong:* an approved organization reads a note it does not need, and
+  a new model has none until the list is updated.
+- **A request refused for data retention stops the phase.** It came back as an error of one
+  unit, so a run asked again for every unit and recorded each as a failure. No later request
+  can succeed, so it is now treated like a wrong key. The refusal fallback is the exception:
+  only that model is closed, so the request stays refused and the run goes on. A Mythos
+  fallback that is "not found" still stops it, as any model name the API does not know does.
+  *Cost if wrong:* if the API refused only some requests this way, the others would wait for
+  the next run.
+- **The refusal is recognised by the API's own sentence, not by the model.** *Cost if wrong:* if
+  Anthropic rewords it, the run goes back to one failure per unit, with the new words in each.

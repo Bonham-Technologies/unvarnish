@@ -1264,6 +1264,27 @@ set a fallback model for a second refusal:
 
 Refusals that remain are recorded in failures.json and the run continues.
 
+## Models that need 30-day data retention
+
+Anthropic serves some models only to an organization or workspace with 30-day data retention,
+unless it has approved the organization to use them with zero data retention: Claude Opus 5.6;
+Fable 5, 5.1 and 5.2; and Mythos 5, 5.1 and 5.2 (read on 2026-12-30 from [its data retention
+page](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention), which also
+says how to turn retention on for one workspace; that then covers the workspace's requests to
+every model). An organization with standard retention already meets this. Check it before a
+review under a zero-retention agreement.
+
+- `config check` prints a note for each such model that `models` names on an `anthropic`
+  backend. The note is for information: nothing is blocked, and the exit code is the same.
+- The API refuses a request from an organization without the retention. A run stops when it
+  meets one, once the requests in flight have ended, and shows the API's reason. When only
+  `models.refusal_fallback` is refused, the run goes on: the request is recorded as refused,
+  and the log gives the reason. For a Mythos model the API says "not found", which can also
+  mean that the organization has no access to the model. The error names both, and the run
+  stops, also when that model is only the fallback.
+- The list is in `src/unvarnish/model/retention.py`. Compare it with the page when a new model
+  comes out.
+
 ## Constraining the consolidation proposal
 
 Add a `consolidation:` section to engagement.yaml (see the README), then run

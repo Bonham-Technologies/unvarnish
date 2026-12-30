@@ -70,6 +70,7 @@ from unvarnish.model.registry import (
     resolve_backend,
     resolve_model_ref,
 )
+from unvarnish.model.retention import retention_notes
 from unvarnish.model.selftest import run_selftest, selftest_target
 from unvarnish.model.structured import StructuredOutputError, complete_structured
 from unvarnish.phases import default_phases
@@ -1889,6 +1890,8 @@ def config_check(
         if cfg.batch:
             console.print(f"note: {escape(RETENTION_NOTICE.format(name=name))}",
                           highlight=False, soft_wrap=True)
+    for note in retention_notes(eng.config):  # and what some models require (UNVAR-269)
+        console.print(f"note: {escape(note)}", highlight=False, soft_wrap=True)
     _print_errors(errors)
     if failed:
         raise typer.Exit(code=2)

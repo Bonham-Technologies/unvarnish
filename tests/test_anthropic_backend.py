@@ -1,9 +1,14 @@
 import pytest
+from typer.testing import CliRunner
 
 from tests.fake_llm import FakeLLM, anthropic_message
-from unvarnish.config import BackendCapabilities
+from tests.test_cli_compare import _engagement as _run_engagement
+from unvarnish.cli import app
+from unvarnish.config import BackendCapabilities, EngagementConfig
 from unvarnish.model.anthropic_backend import AnthropicBackend
 from unvarnish.model.base import BackendError, BackendUnavailable, CompletionRequest, Message
+from unvarnish.model.refusal import RefusalRetryBackend
+from unvarnish.model.retention import RETENTION_URL
 
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"],
           "additionalProperties": False}
@@ -111,3 +116,80 @@ def test_rate_limit_ceiling_raises_unavailable(fake_llm: FakeLLM):
     with pytest.raises(BackendUnavailable, match="rate limit"):
         b.complete(_req())
     assert len(fake_llm.requests) == 2
+
+
+# --- UNVAR-269: a model refused for the organization's data retention -----------------------
+RETENTION_400 = {"status": 400, "body": {"type": "error", "error": {
+    "type": "invalid_request_error",
+    "message": "In order to access this model, your organization or workspace must have data "
+               "retention enabled."}}}
+
+
+def _covered(fake: FakeLLM, model: str) -> AnthropicBackend:
+    return AnthropicBackend(name="a", model=model, api_key="test", base_url=fake.url,
+                            capabilities=BackendCapabilities(), max_retries=2)
+
+
+def test_a_model_refused_for_data_retention_stops_with_the_reason(fake_llm: FakeLLM):
+    fake_llm.script(RETENTION_400)
+    with pytest.raises(BackendUnavailable) as caught:  # no later call can succeed
+        _covered(fake_llm, "claude-opus-5-6").complete(_req())
+    message = str(caught.value)
+    assert "must have data retention enabled" in message and "claude-opus-5-6" in message
+    assert "30-day data retention" in message and RETENTION_URL in message
+    assert len(fake_llm.requests) == 1
+
+
+def test_a_fallback_refused_for_data_retention_does_not_stop_the_run(fake_llm: FakeLLM):
+    """Only the fallback is closed to the organization; the primary answers other requests."""
+    refused = anthropic_message("", model="claude-sonnet-5-5", stop_reason="refusal")
+    fake_llm.script(refused, refused, RETENTION_400)
+    resp = RefusalRetryBackend(_covered(fake_llm, "claude-sonnet-5-5"),
+                               _covered(fake_llm, "claude-opus-5-6")).complete(_req())
+    assert resp.refusal_category is not None  # recorded as this request's refusal
+    assert resp.usage.input_tokens == 200  # both refused calls are still counted
+    assert len(fake_llm.requests) == 3
+
+
+def test_a_mythos_model_not_found_says_both_reasons(fake_llm: FakeLLM):
+    fake_llm.script({"status": 404, "body": {"type": "error", "error": {
+        "type": "not_found_error", "message": "model: claude-mythos-5-2"}}})
+    with pytest.raises(BackendUnavailable) as caught:
+        _covered(fake_llm, "claude-mythos-5-2").complete(_req())
+    message = str(caught.value)
+    assert "access" in message and "30-day data retention" in message
+    assert len(fake_llm.requests) == 1
+
+
+def test_a_mythos_fallback_not_found_stops_the_run(fake_llm: FakeLLM):
+    """"Not found" can also be a wrong name or no access, so it is not passed over."""
+    refused = anthropic_message("", model="claude-sonnet-5-5", stop_reason="refusal")
+    fake_llm.script(refused, refused, {"status": 404, "body": {"type": "error", "error": {
+        "type": "not_found_error", "message": "model: claude-mythos-5-2"}}})
+    with pytest.raises(BackendUnavailable, match="30-day data retention"):
+        RefusalRetryBackend(_covered(fake_llm, "claude-sonnet-5-5"),
+                            _covered(fake_llm, "claude-mythos-5-2")).complete(_req())
+    assert len(fake_llm.requests) == 3
+
+
+@pytest.mark.parametrize("model", ["claude-opus-9", "claude-opus-5-6"])
+def test_another_model_not_found_says_nothing_of_retention(fake_llm: FakeLLM, model):
+    fake_llm.script({"status": 404, "body": {"type": "error", "error": {
+        "type": "not_found_error", "message": f"model: {model}"}}})
+    with pytest.raises(BackendUnavailable) as caught:
+        _covered(fake_llm, model).complete(_req())
+    assert model in str(caught.value) and "retention" not in str(caught.value)
+
+
+def test_a_run_refused_for_data_retention_stops_instead_of_asking_for_every_unit(
+        tmp_path, synthetic_repo, fake_llm: FakeLLM, monkeypatch):
+    eng = _run_engagement(tmp_path, synthetic_repo, fake_llm, tools=("alpha",))
+    data = eng.config.model_dump()
+    data["pipeline"]["concurrency"] = 1
+    eng.config = EngagementConfig.model_validate(data)
+    eng.save_config()
+    monkeypatch.setattr(fake_llm, "_next", lambda: RETENTION_400)
+    out = CliRunner().invoke(app, ["run", "-e", str(eng.root)])
+    assert out.exit_code != 0
+    assert "must have data retention enabled" in " ".join(out.output.split())
+    assert len(fake_llm.requests) == 1

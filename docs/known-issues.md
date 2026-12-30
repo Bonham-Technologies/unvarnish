@@ -761,6 +761,9 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   runs on until it finishes, and its temporary folder stays; `pkill opengrep` ends it. The
   folder (`unvarnish-opengrep-*`) also stays, with no note, if it cannot be removed after a
   scan; Opengrep 1.x's log in it quotes the source.
+- [UNVAR-269] `config check` knows the models that need 30-day data retention from a fixed list,
+  so it says nothing of one released later, or of a model named differently behind a gateway.
+  The API's own refusal is still shown.
 - [UNVAR-274] The Opengrep source in the site kit is its repository with the submodules. What its
   build downloads and links into the binary is not in it: the OCaml libraries that its
   `opam/*.opam` files name, and the tree-sitter C runtime that
