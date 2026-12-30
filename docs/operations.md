@@ -1280,7 +1280,8 @@ review under a zero-retention agreement.
   meets one, once the requests in flight have ended, and shows the API's reason. When only
   `models.refusal_fallback` is refused, the run goes on: the request is recorded as refused,
   and the log gives the reason. For a Mythos model the API says "not found", which can also
-  mean that the organization has no access to the model; the error names both.
+  mean that the organization has no access to the model. The error names both, and the run
+  stops, also when that model is only the fallback.
 - The list is in `src/unvarnish/model/retention.py`. Compare it with the page when a new model
   comes out.
 

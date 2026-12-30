@@ -161,6 +161,17 @@ def test_a_mythos_model_not_found_says_both_reasons(fake_llm: FakeLLM):
     assert len(fake_llm.requests) == 1
 
 
+def test_a_mythos_fallback_not_found_stops_the_run(fake_llm: FakeLLM):
+    """"Not found" can also be a wrong name or no access, so it is not passed over."""
+    refused = anthropic_message("", model="claude-sonnet-5-5", stop_reason="refusal")
+    fake_llm.script(refused, refused, {"status": 404, "body": {"type": "error", "error": {
+        "type": "not_found_error", "message": "model: claude-mythos-5-2"}}})
+    with pytest.raises(BackendUnavailable, match="30-day data retention"):
+        RefusalRetryBackend(_covered(fake_llm, "claude-sonnet-5-5"),
+                            _covered(fake_llm, "claude-mythos-5-2")).complete(_req())
+    assert len(fake_llm.requests) == 3
+
+
 @pytest.mark.parametrize("model", ["claude-opus-9", "claude-opus-5-6"])
 def test_another_model_not_found_says_nothing_of_retention(fake_llm: FakeLLM, model):
     fake_llm.script({"status": 404, "body": {"type": "error", "error": {
