@@ -756,6 +756,11 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   cross-file run walk the whole machine's folders until its 15 minutes are up. Nothing outside
   the source is reported; the rules then run within each file, and a note says so.
 - [UNVAR-254] With `scanners.sast.rules` set, Opengrep runs twice, once per rule set.
+- [UNVAR-260] Opengrep runs in a process group of its own, so only Unvarnish stops it. If
+  Unvarnish itself is killed (`kill`, or its terminal window closed) during a scan, Opengrep
+  runs on until it finishes, and its temporary folder stays; `pkill opengrep` ends it. The
+  folder (`unvarnish-opengrep-*`) also stays, with no note, if it cannot be removed after a
+  scan; Opengrep 1.x's log in it quotes the source.
 - [UNVAR-274] The Opengrep source in the site kit is its repository with the submodules. What its
   build downloads and links into the binary is not in it: the OCaml libraries that its
   `opam/*.opam` files name, and the tree-sitter C runtime that

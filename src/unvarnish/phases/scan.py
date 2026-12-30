@@ -9,6 +9,7 @@ from unvarnish.analysis.notebooks import is_notebook, load_notebook
 from unvarnish.analysis.workbooks import Workbook, is_workbook, load_workbook
 from unvarnish.analysis.workflows import Workflow, is_workflow_name, load_workflow
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
+from unvarnish.model.budget import RunInterrupted
 from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners import load_scanners
@@ -355,6 +356,8 @@ class ScanPhase:
                     test_quality = quality  # hygiene (UNVAR-180)
                 if (setup := getattr(scanner, "agent_setup", None)) is not None:
                     agent_setup = setup  # hidden_text's agent setup pass (UNVAR-230)
+            except RunInterrupted:  # Ctrl-C: the phase stays stale, so the next run scans
+                raise
             except Exception as exc:  # a broken scanner is recorded, never fatal
                 skipped.append(SkippedScanner(name=scanner.name, error=repr(exc)))
             notes.extend(getattr(scanner, "notes", None) or [])
