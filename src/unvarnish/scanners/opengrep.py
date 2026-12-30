@@ -18,9 +18,12 @@ from pathlib import Path
 import yaml
 
 from unvarnish.analysis.languages import VENDORED_DIRS
+from unvarnish.model.budget import RunInterrupted
+from unvarnish.model.limit import new_calls_stopped
 from unvarnish.scanners.gitleaks import _relative
 from unvarnish.util.env import env_flag
 from unvarnish.util.gitcmd import GitError, git_env
+from unvarnish.util.process import run_group
 
 DISABLE_ENV = "UNVARNISH_DISABLE_OPENGREP"
 
@@ -237,11 +240,22 @@ class OpengrepRun:
     interfile_failed: bool = False
 
 
+def _stop_when_interrupted() -> None:
+    if new_calls_stopped():
+        raise RunInterrupted("interrupted")
+
+
+# Opengrep 1.x is a wrapper that starts the scan as a second process, so a scan is stopped as a
+# group (UNVAR-260). The tools of a run are scanned off the main thread, where only the run's
+# stop flag says Ctrl-C.
+run_scan = functools.partial(run_group, check=_stop_when_interrupted)
+
+
 def run_bundled(root: Path, *, which: Callable[[str], str | None] = shutil.which,
-                run: Callable[..., subprocess.CompletedProcess] = subprocess.run
+                run: Callable[..., subprocess.CompletedProcess] = run_scan
                 ) -> OpengrepRun:
-    """The bundled rule pack over `root`, each result's `check_id` the rule's own id. Never
-    raises."""
+    """The bundled rule pack over `root`, each result's `check_id` the rule's own id. Raises
+    only `RunInterrupted`, on Ctrl-C."""
     def pack(tmp: Path) -> str:
         (tmp / BUNDLED_CONFIG).mkdir()
         for p in rule_files(BUNDLED_RULES):
@@ -258,9 +272,10 @@ def run_bundled(root: Path, *, which: Callable[[str], str | None] = shutil.which
 
 def run_opengrep(root: Path, rules: object, *, base: Path | None = None,
                  which: Callable[[str], str | None] = shutil.which,
-                 run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                 run: Callable[..., subprocess.CompletedProcess] = run_scan,
                  ) -> OpengrepRun:
-    """The rules directory `scanners.sast.rules` names over `root`. Never raises."""
+    """The rules directory `scanners.sast.rules` names over `root`. Raises only
+    `RunInterrupted`, on Ctrl-C."""
     rules_dir, note = resolve_rules(rules, base)
     if rules_dir is None:
         return OpengrepRun(note=note)
@@ -296,7 +311,9 @@ def _once(root: Path, config: Callable[[Path], str],
         return OpengrepRun(note=f"opengrep not run: {exc}"[:300])
     root = root.resolve()  # Opengrep runs in its own folder, so a relative root would break
     try:
-        with tempfile.TemporaryDirectory(prefix="unvarnish-opengrep-") as tmp:
+        # A process still dying may write here: a failed removal must not hide a stop.
+        with tempfile.TemporaryDirectory(prefix="unvarnish-opengrep-",
+                                         ignore_cleanup_errors=True) as tmp:
             # A working directory of its own: no ignore file of the consultant's folder applies.
             command = opengrep_command(root, config(Path(tmp)), interfile)
             # Opengrep 1.x writes a debug log that quotes the source, by default in the user's
