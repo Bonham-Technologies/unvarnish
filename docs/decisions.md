@@ -5931,3 +5931,17 @@ the SARIF export, while "Running it" masked the same command.
   it. *Cost if wrong:* a client who wants to run Opengrep's own tests fetches it from GitHub.
   Opengrep's repository also holds a few rules marked with the same licence among its own test
   files; they stay, so the rest is the repository as released (`docs/known-issues.md`).
+
+## Models that need 30-day data retention (UNVAR-269)
+
+- **`config check` prints a note from a fixed list; nothing is blocked.** The API does not say
+  which models need the retention, or which organizations are approved without it, so a note is
+  all we can state. *Cost if wrong:* an approved organization reads a note it does not need, and
+  a new model has none until the list is updated.
+- **A request refused for data retention stops the phase.** It came back as an error of one
+  unit, so a run asked again for every unit and recorded each as a failure. No later request
+  can succeed, so it is now treated like a wrong key. The refusal fallback is the exception:
+  only that model is closed, so the request stays refused and the run goes on. *Cost if wrong:*
+  if the API refused only some requests this way, the others would wait for the next run.
+- **The refusal is recognised by the API's own sentence, not by the model.** *Cost if wrong:* if
+  Anthropic rewords it, the run goes back to one failure per unit, with the new words in each.

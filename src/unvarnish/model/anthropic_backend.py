@@ -17,6 +17,7 @@ from unvarnish.model.base import (
     retry_rate_limited,
 )
 from unvarnish.model.batch import BatchResult, BatchRetryLater
+from unvarnish.model.retention import not_found_reason, refusal_reason, refused_for_retention
 from unvarnish.model.structured import schema_properties
 from unvarnish.schemas.cost import Usage
 
@@ -113,9 +114,15 @@ class AnthropicBackend:
                 sleep=self._sleep, name=self.name,
             )
         except anthropic.BadRequestError as exc:
+            if refused_for_retention(exc.message):  # true of every later call too: stop here
+                raise BackendUnavailable(
+                    f"{self.name}: {exc.message}; {refusal_reason(self.model)}") from exc
             raise BackendError(f"{self.name}: bad request: {exc.message}") from exc
-        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError,
-                anthropic.NotFoundError) as exc:
+        except anthropic.NotFoundError as exc:
+            why = not_found_reason(self.model)
+            raise BackendUnavailable(f"{self.name}: {exc.message}"
+                                     + (f"; {why}" if why else "")) from exc
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
             raise BackendUnavailable(f"{self.name}: {exc.message}") from exc
         except anthropic.RateLimitError as exc:
             raise BackendUnavailable(

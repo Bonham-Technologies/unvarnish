@@ -1,0 +1,1 @@
+- `config check` notes a configured Anthropic model that requires 30-day data retention, and a run the API refuses for it stops with the reason instead of failing unit by unit. (UNVAR-269)

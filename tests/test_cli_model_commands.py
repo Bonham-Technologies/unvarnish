@@ -151,3 +151,42 @@ def test_config_check_probe_usage_reaches_the_cost_ledger(tmp_path, fake_llm: Fa
     assert sum(e.usage.input_tokens for e in entries) >= 200
     shown = runner.invoke(app, ["cost", "-e", str(eng.root)])
     assert "config-check" in shown.output and "(engagement)" in shown.output
+
+
+# --- UNVAR-269: models the provider ties to 30-day data retention ---------------------------
+def _retention_notes(eng: Engagement) -> list[str]:
+    r = runner.invoke(app, ["config", "check", "--no-probe", "-e", str(eng.root)])
+    assert r.exit_code == 0, r.output
+    return [line for line in r.output.splitlines() if "30-day" in line]
+
+
+def test_config_check_names_a_model_that_needs_data_retention(tmp_path, fake_llm: FakeLLM):
+    eng = _engagement(tmp_path, **model_config(fake_llm, model="claude-opus-5-6"))
+    (note,) = _retention_notes(eng)
+    assert note.startswith("note: ") and "'fake'" in note and "claude-opus-5-6" in note
+    assert "zero data retention" in note
+    assert not fake_llm.requests  # known from the name: nothing is asked
+
+
+def test_config_check_has_no_retention_note_for_other_models(tmp_path, fake_llm: FakeLLM):
+    eng = _engagement(tmp_path, **model_config(fake_llm, model="claude-opus-5-5"))
+    assert _retention_notes(eng) == []
+
+
+def test_config_check_has_no_retention_note_for_another_kind_of_server(tmp_path,
+                                                                       fake_llm: FakeLLM):
+    """What a gateway or a local server keeps is not the provider's rule to state."""
+    eng = _engagement(tmp_path, **model_config(fake_llm, kind="openai_compatible",
+                                               model="claude-opus-5-6"))
+    assert _retention_notes(eng) == []
+
+
+def test_config_check_notes_retention_once_for_each_model_in_use(tmp_path, fake_llm: FakeLLM):
+    config = model_config(fake_llm, model="claude-opus-5-6")
+    config["models"]["phases"] = {
+        "extract": {"backend": "fake", "model": "claude-sonnet-5-5"},
+        "verify": {"backend": "fake", "model": "claude-opus-5-6"}}
+    config["models"]["refusal_fallback"] = {"backend": "fake", "model": "claude-fable-5-2"}
+    notes = _retention_notes(_engagement(tmp_path, **config))
+    assert len(notes) == 2
+    assert "claude-opus-5-6" in notes[0] and "claude-fable-5-2" in notes[1]

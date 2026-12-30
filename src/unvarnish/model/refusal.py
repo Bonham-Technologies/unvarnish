@@ -5,10 +5,12 @@ import logging
 from unvarnish.config import BackendCapabilities
 from unvarnish.model.base import (
     Backend,
+    BackendUnavailable,
     CompletionRequest,
     CompletionResponse,
     native_schema_fits,
 )
+from unvarnish.model.retention import refused_for_retention
 
 log = logging.getLogger("unvarnish.model")
 
@@ -50,6 +52,14 @@ class RefusalRetryBackend:
                 break
             log.warning("%s: refused (%s); %s on %s", self.primary.name,
                         resp.refusal_category, label, backend.model)
-            resp = backend.complete(req)
+            try:
+                resp = backend.complete(req)
+            except BackendUnavailable as exc:
+                if backend is self.primary or not refused_for_retention(str(exc)):
+                    raise
+                # Only the fallback is closed to this organization: the primary still answers,
+                # so the request stays refused and the run goes on (UNVAR-269).
+                log.warning("fallback not used: %s", exc)
+                break
             usage = usage + resp.usage
         return resp.model_copy(update={"usage": usage})
