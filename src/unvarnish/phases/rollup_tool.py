@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from unvarnish.analysis.datafiles import analysed_files
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.tokens import estimate_tokens
 from unvarnish.artifacts import hash_files, hash_inputs, read_artifact, write_artifact
@@ -117,7 +118,7 @@ def tool_facts(ctx: ToolContext, census: Census, git: GitStats) -> ToolFacts:
     live = [f for f in census.files if not f.excluded]
     return ToolFacts(
         tool=ctx.tool, languages=dict(census.languages), frameworks=list(census.frameworks),
-        files_analysed=sum(1 for f in live if f.classification != Classification.binary),
+        files_analysed=len(analysed_files(census.files)),
         source_lines=sum(f.lines for f in live if f.classification == Classification.source),
         **git_facts(git),
     )

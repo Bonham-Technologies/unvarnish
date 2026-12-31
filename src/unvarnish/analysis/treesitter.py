@@ -95,6 +95,7 @@ def grammar_languages() -> list[str]:
     The pack (2.x) ships no grammars: it downloads them from GitHub on first use. This is the
     list `unvarnish grammars fetch` downloads ahead of time, for CI, the image and laptops."""
     from unvarnish.analysis.languages import EXTENSION_MAP, FILENAME_MAP, SHEBANG_MAP
+    # NAMED_BY_EXTENSION adds none: its languages are named here already or have no grammar
 
     ids = set(EXTENSION_MAP.values()) | set(FILENAME_MAP.values()) | set(SHEBANG_MAP.values())
     return sorted({pack_name(i) for i in ids - NO_GRAMMAR})

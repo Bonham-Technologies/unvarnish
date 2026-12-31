@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 
 from unvarnish.analysis.datafiles import skipped_as_records
-from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.languages import TEMPLATE_LANGUAGES, Classification
 from unvarnish.analysis.notebooks import Notebook, is_notebook, load_notebook
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.render.markdown import code_span
@@ -39,7 +39,8 @@ CODE_IDENTIFIERS = {"self", "this", "cls", "threading", "settings", "env", "conf
 FILE_SUFFIX_TLDS = {"png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "bmp", "js", "mjs", "cjs",
                     "ts", "tsx", "jsx", "css", "scss", "json", "map", "py", "md", "txt", "html",
                     "woff", "woff2", "ttf", "pdf", "zip", "gz", "lock", "yaml", "yml"}
-WEB_LANGUAGES = {"javascript", "typescript", "tsx", "html", "vue", "svelte", "css", "scss"}
+WEB_LANGUAGES = {"javascript", "typescript", "tsx", "html", "vue", "svelte", "css", "scss",
+                 "sass", *TEMPLATE_LANGUAGES}
 WEBHOOK_HOSTS = ("hooks.slack.com", "webhook.office.com", "hooks.zapier.com",
                  "api.telegram.org")
 DOC_HOST_PREFIXES = ("docs.", "developer.", "developers.")
@@ -82,6 +83,29 @@ HOST_FULL_RE = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
 HOST_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
 MAX_HOST_CHARS = 253
 COMMENT_LINE_RE = re.compile(r"^\s*(?:#|//|/\*|\*|<!--|--\s)")
+# How a comment starts in the languages UNVAR-280 named, where no mark above does.
+_BASIC_COMMENT_RE = re.compile(r"(?i)^\s*(?:'|rem\s)")
+_SEMICOLON_COMMENT_RE = re.compile(r"^\s*;")
+_SERVER_COMMENT_RE = re.compile(r"^\s*<%(?:--|#)")
+COMMENTS_BY_LANGUAGE: dict[str, re.Pattern[str]] = {
+    "batch": re.compile(r"(?i)^\s*@?(?:rem\s|::)"),
+    **dict.fromkeys(("vbscript", "visual_basic", "vba", "hta"), _BASIC_COMMENT_RE),
+    **dict.fromkeys(("autohotkey", "autoit", "lisp", "scheme", "clojure"), _SEMICOLON_COMMENT_RE),
+    **dict.fromkeys(("asp_net", "jsp", "erb", "ejs"), _SERVER_COMMENT_RE),
+    "asp": re.compile(r"(?i)^\s*(?:<%--|<%\s*'|'|rem\s)"),
+    "razor": re.compile(r"^\s*@\*"),
+    "jinja": re.compile(r"^\s*\{#"), "twig": re.compile(r"^\s*\{#"),
+    "handlebars": re.compile(r"^\s*\{\{!"),
+    "fortran": re.compile(r"^\s*!"), "erlang": re.compile(r"^\s*%"),
+    "haskell": re.compile(r"^\s*\{-"), "pascal": re.compile(r"^\s*(?:\{|\(\*)"),
+    "ocaml": re.compile(r"^\s*\(\*"), "fsharp": re.compile(r"^\s*\(\*"),
+}
+
+
+def comment_line(line: str, language: str | None) -> bool:
+    """Whether a line starts as a comment, in a file of this language."""
+    own = COMMENTS_BY_LANGUAGE.get(language or "")
+    return bool(COMMENT_LINE_RE.match(line) or (own and own.match(line)))
 
 
 class _Span:
@@ -397,7 +421,7 @@ def find_infra(text: str, path: str = "",
         mask = masks[n - 1] if masks is not None else None
         taken: list[tuple[int, int]] = []
         # Schema declarations name identifiers, and URLs in comments are documentation links.
-        schema_line = bool(SCHEMA_DECLARATION_RE.search(line) or COMMENT_LINE_RE.match(line))
+        schema_line = bool(SCHEMA_DECLARATION_RE.search(line) or comment_line(line, language))
         for m in URL_RE.finditer(line):
             value = m.group(0).rstrip(".,;")
             taken.append((m.start(), m.end()))

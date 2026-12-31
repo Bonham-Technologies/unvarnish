@@ -28,6 +28,7 @@ from unvarnish.phases.base import PhaseResult, PhaseStatus, ToolContext
 from unvarnish.phases.modelrun import has_failures, merge_failures
 from unvarnish.scanners.ai_usage import ai_hints
 from unvarnish.scanners.client_exposure import route_hints
+from unvarnish.scanners.positional_mask import mask_positional_text
 from unvarnish.scanners.reviewer_text import (
     SCANNER,
     patterns_in_play,
@@ -64,6 +65,11 @@ from unvarnish.util.plural import plural
 log = logging.getLogger("unvarnish.extract")
 
 
+def _excerpt(text: str | None) -> str | None:
+    """A model's quote as it is stored: no secret, nor a password given by its place."""
+    return redact_text(mask_positional_text(text or ""))[:200] or None
+
+
 def to_findings(
     cands: list[CandidateFinding], unit: Unit, tool: str, model: str
 ) -> tuple[list[Finding], int]:
@@ -85,7 +91,7 @@ def to_findings(
             evidence=[Evidence(path=unit.path, cell=unit.cell, vba_module=unit.vba_module,
                                workflow_node=unit.workflow_node, line_start=c.line_start,
                                line_end=c.line_end,
-                               excerpt=redact_text(c.excerpt or "")[:200] or None)],
+                               excerpt=_excerpt(c.excerpt))],
             source=Source.model, model=model, confidence=c.confidence,
             effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
         ))
@@ -307,7 +313,7 @@ class ExtractPhase:
                     res.parsed = redact_model_text(res.parsed)  # stored extraction: no secrets
                     for c in res.parsed.candidate_findings:  # stored extraction: no raw secrets
                         if c.excerpt:
-                            c.excerpt = redact_text(c.excerpt)
+                            c.excerpt = redact_text(mask_positional_text(c.excerpt))
                     findings, dropped = to_findings(res.parsed.candidate_findings, unit, ctx.tool,
                                                     backend.model)
                     result = UnitResult(

@@ -667,6 +667,15 @@ class RuntimeScanner:
 
 # --- helpers ----------------------------------------------------------------------------------
 
+def reads_by_name(path: str) -> bool:
+    """Whether `RuntimeScanner._file` opens a file of this name, whatever its language."""
+    name = PurePosixPath(path).name
+    low = name.lower()
+    return (is_template(name) or low.startswith(("readme", "procfile."))
+            or low in MAKEFILES | {"package.json", "pyproject.toml", "procfile"}
+            or _is_crontab(path) or TEXT_MANIFEST_RE.fullmatch(name) is not None)
+
+
 def _is_crontab(path: str) -> bool:
     pure = PurePosixPath(path)
     name = pure.name.lower()

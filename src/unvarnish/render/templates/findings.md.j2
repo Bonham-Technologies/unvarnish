@@ -107,7 +107,7 @@ Reviewer's triage (`triage` in `engagement.yaml`): {{ triage.added }} added by t
 {% if numbers.longest_function %}
 | Longest source function | {{ numbers.longest_function.max_function_name | code_span | cell }} in {{ numbers.longest_function.path | code_span | cell }} ({{ numbers.longest_function.max_function_lines | fmt_int }} {{ "line" if numbers.longest_function.max_function_lines == 1 else "lines" }}) |
 {% endif %}
-| Languages (source lines) | {% for lang, n in numbers.languages %}{{ lang }} {{ n | fmt_int }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
+| Languages (source lines) | {% for lang, n in numbers.languages %}{{ lang }} {{ n | fmt_int }}{{ " (lines only)" if lang in numbers.lines_only }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
 | Frameworks | {{ census.frameworks | join(", ") if census.frameworks else "none detected" }} |
 | Automated tests | {{ "present" if numbers.tests_present else "**none**" }} |
 | Test lines / source lines | {{ numbers.tests.lines }} |
@@ -302,6 +302,17 @@ Analysed although a `.gitignore` rule matches them, because they are tracked in 
 Binary files ({{ binaries | length }}): {% for p in binaries[:10] %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}{% if binaries | length > 10 %}, …{% endif %}{{ "" }}
 
 {% endif %}
+{% if unread %}
+Text files no scanner or model analysed, by extension: data files, whose rows are never read (of a CSV or TSV file, at most the column names), and formats Unvarnish has no name for. They are not counted as analysed. The secrets scanner still read those up to 5 MB.
+
+{% for g in unread[:20] %}
+- {{ g.extension | code_span if g.extension else "no extension" }}: {{ g.count | plural("file") }}, e.g. {% for p in g.examples %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}{{ "" }}
+{% endfor %}
+{% if unread | length > 20 %}
+- {{ (unread | length - 20) | plural("more extension") }}: {{ unread[20:] | sum(attribute="count") | plural("file") }}
+{% endif %}
+
+{% endif %}
 {% if census.failures %}
 Files that could not be read or measured:
 
@@ -351,7 +362,7 @@ Hardcoded-infrastructure scanning reads the first 4,000 characters of each line.
 
 {% endif %}
 {% if model_gaps.windowed.count %}
-Windowed regions: {{ model_gaps.windowed.count | plural("unit") }} {{ "was" if model_gaps.windowed.count == 1 else "were" }} analysed as fixed-size windows because no structural boundary fit, so findings there may lack context — e.g. {% for p in model_gaps.windowed.examples %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
+Windowed regions: {{ model_gaps.windowed.count | plural("unit") }} {{ "was" if model_gaps.windowed.count == 1 else "were" }} analysed as fixed-size windows because no structural boundary fit or no grammar reads the language, so findings there may lack context — e.g. {% for p in model_gaps.windowed.examples %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if model_gaps.failed_units %}

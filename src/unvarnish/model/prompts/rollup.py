@@ -10,7 +10,7 @@ from unvarnish.analysis.tokens import estimate_tokens
 from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
 from unvarnish.model.structured import prompt_schema, strict_schema
-from unvarnish.schemas.analysis import UnitResult
+from unvarnish.schemas.analysis import UnitKind, UnitResult
 from unvarnish.schemas.finding import Category, Finding, Severity, node_label
 from unvarnish.schemas.rollup import ModuleDigest, ModuleRollup
 from unvarnish.schemas.toolmodel import DirectoryRollup, ToolRollup
@@ -68,7 +68,7 @@ def _view_lines(r: UnitResult, f: Finding) -> str:
 def unit_text(r: UnitResult) -> str:
     u, e = r.unit, r.extraction
     label = u.kind.value + (f" {u.name}" if u.name else "")
-    window = " (window)" if u.split_method == "windowed" else ""
+    window = " (window)" if u.kind == UnitKind.window else ""
     # A notebook unit is placed by the notebook's view lines, which a module finding cites,
     # and named by its cell (UNVAR-133).
     cell = f" (cell {u.cell})" if u.cell is not None else ""

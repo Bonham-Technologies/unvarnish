@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from unvarnish.analysis.languages import WINDOWED_LANGUAGES
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.diagram import context_diagram, module_diagram, to_mermaid
 from unvarnish.render.findings import ai_indicators, analysis_mode, generated_at
@@ -9,6 +10,7 @@ from unvarnish.scanners.deployment_exposure import FAMILIES, FAMILY_NOUNS, PIPEL
 from unvarnish.scanners.deployment_exposure import NAME as DEPLOYMENT
 from unvarnish.scanners.hardcoded_infra import OUTPUT_NOTE
 from unvarnish.schemas.ai_usage import AIUsage, row_location
+from unvarnish.schemas.analysis import UnitKind
 from unvarnish.schemas.finding import evidence_location
 from unvarnish.schemas.runtime import Place, RuntimeInventory
 from unvarnish.schemas.scan import ScannerFindings
@@ -81,7 +83,7 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "units_total": len(units.units) if units else 0,
         "units_done": st.units_done if st else 0,
         "units_failed": st.units_failed if st else 0,
-        "windowed": sum(1 for u in units.units if u.split_method == "windowed") if units else 0,
+        "windowed": sum(1 for u in units.units if u.kind == UnitKind.window) if units else 0,
         "modules_rolled": len(inp.modules.modules) if inp.modules else 0,
         "modules_failed": len(inp.modules.failed) if inp.modules else 0,
         "modules_without_units": len(inp.modules.skipped) if inp.modules else 0,
@@ -125,8 +127,8 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     return {
         "tool": ctx.meta, "client": ctx.config.client, "consultant": ctx.config.consultant,
         "generated_at": generated_at(), "tm": tm, "census": inp.census, "deps": inp.deps,
-        "git": git, "languages": languages, "module_rows": module_rows,
-        "workflow_nodes": workflow_nodes,
+        "git": git, "languages": languages, "lines_only": WINDOWED_LANGUAGES,
+        "module_rows": module_rows, "workflow_nodes": workflow_nodes,
         "context_mermaid": to_mermaid(ctx_diagram),
         "module_mermaid": module_mermaid_or_none(tm, mod_diagram),
         "module_diagram_note": mod_diagram.note,

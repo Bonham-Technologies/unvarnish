@@ -17,7 +17,8 @@ a credential looks like, not where a program takes one, so such a value is hidde
 
 A command that starts with a flag has no program to judge it by (a continued line): only its
 flag names are shown. What cannot be read as a command is hidden whole. `safe_excerpt` adds
-the secret rules, bearer tokens and secret-named values, for a stored excerpt."""
+the secret rules, bearer tokens and secret-named values, for a stored excerpt, and first the
+passwords `positional_mask` finds by their place alone (`net use`, `MapNetworkDrive`)."""
 
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ from unvarnish.scanners.command_mask import (
     plain,
 )
 from unvarnish.scanners.deployment_exposure import raw_survives, replace_raws
+from unvarnish.scanners.positional_mask import mask_positional
 from unvarnish.scanners.secrets import mask_named_values, redact_text, scan_text
 
 MAX_LINE = 20_000  # a longer line is a bundle's: judged by its start, and never shown past it
@@ -276,7 +278,7 @@ def safe_excerpt(text: str, redact: Callable[[str], str] = redact_text) -> str:
     rules, a bearer token or a secret-named key or flag marks. `redact` is the caller's own
     pass over free text (`scrub_text` makes URLs safe too)."""
     lines = text.split("\n")
-    masked = [mask_line_commands(ln) for ln in lines]
+    masked = [mask_line_commands(mask_positional(ln)) for ln in lines]
     raws = [m.raw for m in scan_text("", text, mask=True)]
     out = mask_bearer_tokens(redact("\n".join(masked)))
     out = "\n".join(mask_named_values(ln) for ln in out.split("\n"))

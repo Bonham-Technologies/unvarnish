@@ -56,7 +56,10 @@ RUST_SUFFIXES = {".rs"}
 # Source languages that declare data structures this pass does not read: reported as
 # "not analysed" with their file counts. Rust joins them in a run without its grammar on disk.
 UNREAD_LANGUAGES = {"go", "java", "kotlin", "ruby", "php", "c_sharp", "swift",
-                    "scala", "dart", "elixir", "graphql", "proto", "vue", "svelte"}
+                    "scala", "dart", "elixir", "graphql", "proto", "vue", "svelte",
+                    "visual_basic", "razor", "asp_net", "jsp", "apps_script", "fsharp",
+                    "ocaml", "haskell", "clojure", "erlang", "cobol", "pascal", "julia", "nim",
+                    "zig", "solidity", "sas", "stata", "abap"}
 
 
 MAX_EVIDENCE = 25  # files listed in one finding (notebooks UNVAR-133, data files UNVAR-231)

@@ -30,6 +30,7 @@ from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.client_exposure import is_agent_config
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.line_mask import MASK, MAX_LINE, safe_excerpt
+from unvarnish.scanners.positional_mask import mask_positional
 from unvarnish.scanners.secrets import redact_text, tree_skip_reason
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.schemas.scan import AgentSetup
@@ -165,7 +166,7 @@ def is_rtl_locale(path: str) -> bool:
 
 
 def _excerpt(line: str, at_start: bool = False) -> str:
-    out = escape_hidden(line, at_start=at_start).strip()
+    out = mask_positional(escape_hidden(line, at_start=at_start)).strip()
     if len(out) > MAX_EXCERPT:
         i = out.find("[U+")
         start = max(0, i - 60)
