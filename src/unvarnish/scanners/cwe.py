@@ -34,6 +34,11 @@ CWE_RULES: dict[str, dict[str, tuple[str, ...]]] = {
         "policy_without_check": ("CWE-863",),
         "unauthenticated_routes": ("CWE-306",),
         "public_secret_var": ("CWE-200",), "firebase_config": ("CWE-200",),
+        # Firebase Security Rules (UNVAR-281): no check of who asks, or one too weak.
+        "firestore_rules_open": ("CWE-862",), "database_rules_open": ("CWE-862",),
+        "storage_rules_open": ("CWE-862",), "firebase_rules_dated": ("CWE-862",),
+        "firebase_rules_public_path": ("CWE-862",), "firebase_rules_expired": ("CWE-862",),
+        "firebase_rules_signed_in": ("CWE-863",),
     },
     "ai_usage": {
         "prompt_injection": ("CWE-1427",),

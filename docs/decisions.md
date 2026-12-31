@@ -6007,3 +6007,30 @@ the SARIF export, while "Running it" masked the same command.
 - **Each named language's own comment marks are known**, so a documentation link after `REM`,
   `'` or `@*` is no hardcoded endpoint. *Cost if wrong:* an endpoint in a commented-out line
   is not reported, as in every other language.
+
+## Firebase Security Rules in client_exposure (UNVAR-281)
+
+- **Only conditions written out are judged.** `true`, no condition, a signed-in check and a
+  date are read through `&&`, `||` and brackets; anything else counts as a real check. *Cost if
+  wrong:* a helper function that always returns true is missed, which every such finding's
+  text and the docs say.
+- **What is high.** Any access on a Firestore recursive wildcard, on the root of the Realtime
+  Database or on a whole Storage bucket, and any open write, update or delete anywhere. A
+  public read, or a public `create`, on a single path is medium: feeds and contact forms are
+  often meant to be public. Storage differs from Firestore on purpose: `/public/{file=**}`
+  open for reading is how sites serve their images. *Cost if wrong:* a public Firestore
+  subtree meant to be read is reported high.
+- **A signed-in check alone is one low review finding per file, on any wildcard**, `{id}`
+  included. *Cost if wrong:* an app whose members may all read a collection gets one low
+  finding to dismiss.
+- **A date is compared with the day of the scan.** Before it the rule is as serious as one
+  with no condition, because the data is open now; after it the rule is low, because it
+  refuses everyone. *Cost if wrong:* a
+  stored scan says "until" a date that has since passed, and still names the date.
+- **Open rules count in "Client-exposed credentials / open tables"**, one per path. The medium
+  and low ones do not, as `policy_readable` does not. *Cost if wrong:* the row understates a
+  tool whose only open data is a public read.
+- **The scanner has a rule table and `ignore_rules`**, for its older rules too. *Cost if
+  wrong:* a switched-off rule hides a real finding, by the engagement's own choice.
+- **No rules file is a note, not a finding.** The rules may exist in the project alone. It is
+  raised when a file sets up a Firebase client, wherever its key comes from.

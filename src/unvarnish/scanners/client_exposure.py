@@ -3,7 +3,8 @@
 The failure modes of AI-built web apps: a Supabase service-role key in client code, a
 secret behind a `NEXT_PUBLIC_` name, tables without row level security, CORS that accepts
 any origin with credentials, committed `.env` and MCP config files holding credentials,
-and API routes with no authentication check. Offline and deterministic."""
+Firebase Security Rules that let anyone in (`firebase_rules.py`), and API routes with no
+authentication check. Offline and deterministic."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -20,6 +22,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
+from unvarnish.scanners import firebase_rules
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.positional_mask import mask_positional
@@ -117,6 +120,92 @@ TAG_OPEN_TABLE = f"{NAME}:open_table"
 TAG_ROUTES = f"{NAME}:routes"
 ROTATE = ("Rotate the credential now, move it to server-side configuration or a secret "
           "manager, and purge it from git history before the repository moves anywhere.")
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One kind of finding, as `scanners list` shows it; each can be switched off with
+    `scanners.client_exposure.ignore_rules` (UNVAR-281)."""
+    id: str
+    family: str
+    severity: Severity
+
+
+RULES: dict[str, Rule] = {r.id: r for r in (
+    Rule("service_role_key", "keys", Severity.critical),
+    Rule("public_secret_var", "keys", Severity.high),
+    Rule("firebase_config", "keys", Severity.low),
+    Rule("credentials_file", "keys", Severity.critical),
+    Rule("table_without_rls", "sql", Severity.high),
+    Rule("rls_disabled", "sql", Severity.high),
+    Rule("anon_key_open_tables", "sql", Severity.critical),
+    Rule("policy_open", "sql", Severity.high),
+    Rule("policy_readable", "sql", Severity.medium),
+    Rule("policy_without_check", "sql", Severity.medium),
+    Rule("firestore_rules_open", "firebase", Severity.high),
+    Rule("database_rules_open", "firebase", Severity.high),
+    Rule("storage_rules_open", "firebase", Severity.high),
+    Rule("firebase_rules_dated", "firebase", Severity.high),
+    Rule("firebase_rules_public_path", "firebase", Severity.medium),
+    Rule("firebase_rules_signed_in", "firebase", Severity.low),
+    Rule("firebase_rules_expired", "firebase", Severity.low),
+    Rule("cors_any_origin", "routes", Severity.high),
+    Rule("unauthenticated_routes", "routes", Severity.medium),
+)}
+
+SCOPE_RULE = ("Require `request.auth` and compare it with the owner of the data (`auth` in "
+              "Realtime Database rules), and deny everything else by default.")
+# Title, what the rules let happen, the impact and the fix, per Firebase rule.
+FIREBASE_TEXTS: dict[str, tuple[str, str, str, str]] = {
+    "firestore_rules_open": (
+        "Firestore rules open to anyone",
+        "lets anyone in, without signing in",
+        "Anyone who has the app's public configuration can use the open paths straight from a "
+        "browser: read, change or delete the documents there, as each rule allows.",
+        SCOPE_RULE),
+    "database_rules_open": (
+        "Realtime Database rules open to anyone",
+        "lets anyone in, without signing in",
+        "Anyone who knows the database's address can read or change what is below the open "
+        "paths. A rule deeper in the tree cannot take back what one above it allows.",
+        SCOPE_RULE),
+    "storage_rules_open": (
+        "Cloud Storage rules open to anyone",
+        "lets anyone in, without signing in",
+        "Anyone who has the app's public configuration can download, replace, delete or upload "
+        "files on the open paths, as each rule allows.",
+        SCOPE_RULE),
+    "firebase_rules_dated": (
+        "Firebase rules open to anyone until a date",
+        "checks the date and nothing else",
+        "Until then anyone can use the open paths without signing in. After it every request "
+        "is refused, and the usual quick fix is a later date.",
+        SCOPE_RULE),
+    "firebase_rules_public_path": (
+        "Firebase path anyone can read or add to",
+        "lets anyone read, or add to, single paths without signing in",
+        "Everything stored there is public, and a path open to `create` can be filled by "
+        "anyone.",
+        "Confirm that everything below the path is meant to be public; otherwise require "
+        "`request.auth` (`auth` in Realtime Database rules) and compare it with the owner."),
+    "firebase_rules_signed_in": (
+        "Firebase rules that only ask for a signed-in user",
+        "asks for a signed-in user and nothing else",
+        "Every account gets the same access to every document or file there. When the app "
+        "lets people sign up, or signs them in anonymously, that is close to anyone.",
+        "Review who can hold an account, and compare `request.auth.uid` (`auth.uid` in "
+        "Realtime Database rules) with the owner of the data where it belongs to one user."),
+    "firebase_rules_expired": (
+        "Firebase rules left on an expired test date",
+        "allows access until a date that has passed",
+        "The rule refuses every request now. The app's own access is broken or runs through "
+        "another rule, and moving the date would open the data again.",
+        "Remove the dated rule and write the access the app needs."),
+}
+FIREBASE_OPEN = frozenset({"firestore_rules_open", "database_rules_open", "storage_rules_open",
+                           "firebase_rules_dated"})
+MAX_RULE_PATH = 120
+MAX_RULE_LINE = 2_000  # characters of a rules line that is still quoted
 
 
 def _option(ctx: ScanContext, key: str) -> Any:
@@ -238,6 +327,8 @@ class _Scan:
     # created without RLS is an ordinary Postgres, MySQL or SQLite schema, not an open table.
     rls_used: bool = False
     supabase_sql: bool = False
+    firebase_client: str | None = None  # the first file that sets up a Firebase client
+    firebase_rules: int = 0  # rules files found
 
 
 def _routes_summary(routes: list, max_shown: int) -> str:
@@ -256,8 +347,20 @@ def _routes_summary(routes: list, max_shown: int) -> str:
 class ClientExposureScanner:
     name = NAME
     category = Category.security
+    rules = RULES
+
+    def __init__(self, today: date | None = None) -> None:
+        self._today = today
+        self.notes: list[str] = []
 
     def run(self, ctx: ScanContext) -> list[Finding]:
+        ignored = [str(r) for r in (_option(ctx, "ignore_rules") or [])]
+        unknown = [r for r in ignored if r not in RULES]
+        if unknown:
+            raise ValueError(f"scanners.{NAME}.ignore_rules: unknown rule {unknown[0]!r}; "
+                             "rules: " + ", ".join(RULES))
+        self.notes = []
+        self._rule_of: dict[int, str] = {}  # id of a finding built by `_finding` -> its rule
         self._ctx = ctx
         self._max = int(_option(ctx, "max_evidence"))
         roots = list(_option(ctx, "client_roots"))
@@ -267,16 +370,31 @@ class ClientExposureScanner:
         if _option(ctx, "include_tests"):
             classes.add(Classification.test)
         s = _Scan()
+        named = self._configured_rules(ctx)
         self._supabase_dep = any("supabase" in d.name.lower()
                                  for d in ctx.dependencies.dependencies)
         for rec in ctx.census.files:
-            if (tree_skip_reason(rec) or rec.exclusion_reason == "gitignore"
-                    or rec.classification not in classes or skipped_as_records(rec.path)):
+            if tree_skip_reason(rec) or rec.exclusion_reason == "gitignore":
+                continue
+            service = firebase_rules.rules_service(rec.path, named)
+            # A `.rules` file has no language, so the census calls it data.
+            if rec.classification not in ({*classes, Classification.data} if service
+                                          else classes) or skipped_as_records(rec.path):
                 continue
             try:
                 text = read_file_text(ctx.source_root / rec.path)
             except OSError:
                 continue
+            if service and rec.bytes > firebase_rules.MAX_RULES_BYTES:
+                s.firebase_rules += 1
+                self.notes.append(f"{NAME}: Firebase Security Rules not checked in "
+                                  f"{code_span(rec.path)}: too large to be a ruleset")
+            elif service:
+                self._firebase_rules(s, rec.path, text, service)
+            if rec.classification == Classification.data:
+                continue
+            if s.firebase_client is None and firebase_rules.is_client_config(text):
+                s.firebase_client = rec.path
             lines = text.split("\n")
             if in_client_root(rec.path, roots, extensions):
                 self._client_keys(s, rec.path, text, lines)
@@ -293,15 +411,82 @@ class ClientExposureScanner:
             self._cors(s, rec.path, lines, int(_option(ctx, "cors_window")))
             self._routes(s, rec.path, rec.language, text, lines,
                          int(_option(ctx, "auth_window")))
-        return s.findings + self._collect(s)
+        self._rules_note(s, sorted(set(named) - {r.path for r in ctx.census.files}))
+        return [f for f in s.findings + self._collect(s) if self._rule_of[id(f)] not in ignored]
+
+    # (g) Firebase Security Rules (UNVAR-281)
+    @staticmethod
+    def _configured_rules(ctx: ScanContext) -> dict[str, str]:
+        """The rules files every `firebase.json` of the tool names."""
+        named: dict[str, str] = {}
+        for rec in ctx.census.files:
+            if (PurePosixPath(rec.path).name != firebase_rules.CONFIG_NAME
+                    or tree_skip_reason(rec) or rec.exclusion_reason == "gitignore"
+                    or rec.bytes > firebase_rules.MAX_RULES_BYTES):
+                continue
+            try:
+                text = read_file_text(ctx.source_root / rec.path)
+            except OSError:
+                continue
+            named |= firebase_rules.configured_rules(text, rec.path)
+        return named
+
+    def _firebase_rules(self, s: _Scan, path: str, text: str, service: str) -> None:
+        s.firebase_rules += 1
+        lines = text.split("\n")
+        today = self._today or datetime.now(UTC).date()
+        grants = firebase_rules.read_grants(text, service, today)
+        for rule, places in firebase_rules.rule_places(grants, today).items():
+            title, does, impact, fix = FIREBASE_TEXTS[rule]
+            paths = {g.path: "" for g in places}
+            for p in paths:
+                paths[p] = redact_text(p)[:MAX_RULE_PATH]
+            word = "expired on" if rule == "firebase_rules_expired" else "until"
+            located = []
+            for g in places[:self._max]:  # a hostile file holds thousands on one long line
+                line = lines[g.line - 1]
+                until = f", {word} {g.access.until.date().isoformat()}" if g.access.until else ""
+                # A line this long starts with something else, and each excerpt reads it all.
+                shown_line = excerpt(line) if len(line) <= MAX_RULE_LINE else ""
+                located.append(_Located(path=path, line=g.line, excerpt=shown_line,
+                                        note=f"{', '.join(g.methods)} on "
+                                             f"{code_span(paths[g.path])}{until}"))
+            tables = [f"table:{g.service}:{paths[g.path]}" for g in places]
+            shown = f" Showing the first {self._max}." if len(places) > self._max else ""
+            s.findings.append(self._finding(
+                rule, RULES[rule].severity, title,
+                f"{code_span(path)} {does}, in {plural(len(places), 'rule')}. Only conditions "
+                f"written out in the rule are judged, not what a function returns.{shown}",
+                impact, fix, located,
+                [TAG_OPEN_TABLE, *dict.fromkeys(tables)] if rule in FIREBASE_OPEN
+                else [f"{NAME}:firebase", *(["review"] if rule == "firebase_rules_signed_in"
+                                            else [])]))
+
+    def _rules_note(self, s: _Scan, missing: list[str]) -> None:
+        """What "Not analysed" says about rules that are not in the source."""
+        if missing:
+            shown = ", ".join(
+                code_span(redact_text(firebase_rules.printable(p))[:MAX_RULE_PATH])
+                for p in missing[:5])
+            self.notes.append(f"{NAME}: Firebase Security Rules not checked in "
+                              f"{plural(len(missing), 'file')} `firebase.json` names and the "
+                              f"source does not hold: {shown}{', …' if len(missing) > 5 else ''}")
+        elif s.firebase_client and not s.firebase_rules:
+            self.notes.append(
+                f"{NAME}: Firebase Security Rules not checked: {code_span(s.firebase_client)} "
+                "sets up a Firebase client, and the source holds no `firestore.rules`, "
+                "`storage.rules` or `database.rules.json`. Ask for the rules deployed to the "
+                "project")
 
     def _finding(self, rule: str, severity: Severity, title: str, summary: str, impact: str,
                  remediation: str, located: list[_Located], tags: list[str]) -> Finding:
-        return Finding(tool=self._ctx.tool, category=self.category, severity=severity,
-                       title=title, summary=summary, impact=impact, remediation=remediation,
-                       evidence=[x.evidence() for x in located[:self._max]],
-                       source=Source.scanner, scanner=self.name, tags=tags,
-                       **rule_effort(self._ctx, self.name, rule))
+        found = Finding(tool=self._ctx.tool, category=self.category, severity=severity,
+                        title=title, summary=summary, impact=impact, remediation=remediation,
+                        evidence=[x.evidence() for x in located[:self._max]],
+                        source=Source.scanner, scanner=self.name, tags=tags,
+                        **rule_effort(self._ctx, self.name, rule))
+        self._rule_of[id(found)] = rule
+        return found
 
     # (a) Supabase keys and Firebase config in browser-facing files
     def _client_keys(self, s: _Scan, path: str, text: str, lines: list[str]) -> None:

@@ -59,7 +59,8 @@ DEFAULT_SCANNER_OPTIONS: dict[str, dict[str, Any]] = {
         # Names public by design: matched as substrings of a NEXT_PUBLIC_/VITE_/... name.
         "public_names": ["ANON_KEY", "PUBLISHABLE", "PUBLIC_KEY", "SITE_KEY",
                          "FIREBASE_API_KEY", "MAPS_API_KEY", "MAPBOX_TOKEN", "POSTHOG_KEY"],
-        "auth_window": 15, "cors_window": 10, "max_evidence": 25, "include_tests": False,
+        "auth_window": 15, "cors_window": 10, "ignore_rules": [], "max_evidence": 25,
+        "include_tests": False,
     },
     "end_of_life": {"warn_months": 6, "max_data_age_days": 90},
     # Also the agent setup files: settings, skills, MCP, Cursor and Codex (UNVAR-230).

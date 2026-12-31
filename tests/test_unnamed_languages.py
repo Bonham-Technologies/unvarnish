@@ -141,7 +141,7 @@ def test_a_text_file_no_phase_reads_is_listed_and_not_counted(engagement: Engage
 @pytest.mark.parametrize("name", [
     "Procfile", "crontab", "env.example", "README", "App.csproj", "App.vbproj",
     "packages.config", "Dockerfile.prod", "api.dockerfile", "schema.prisma",
-    ".cursor/rules/style.mdc"])
+    "firestore.rules", "storage.rules", ".cursor/rules/style.mdc"])
 def test_a_file_a_scanner_reads_by_its_name_is_analysed(name: str):
     """The census has no language for these, but a scanner opens each one by its name, so
     "no scanner or model analysed" would be false of it."""
