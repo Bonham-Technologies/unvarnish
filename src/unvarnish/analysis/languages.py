@@ -221,12 +221,12 @@ def detect_language(relpath: PurePosixPath, sample: bytes) -> str | None:
     suffix = relpath.suffix.lower()
     lang = (EXTENSION_MAP.get(relpath.suffix) or EXTENSION_MAP.get(suffix)
             or NAMED_BY_EXTENSION.get(suffix))
-    if lang:
-        return lang
+    if lang and not (lang in TEMPLATE_LANGUAGES and sample.startswith(b"#!")):
+        return lang  # `deploy.sh.j2` is the script its first line names
     if sample.startswith(b"#!"):
         first = sample.split(b"\n", 1)[0].decode("utf-8", errors="replace")
         token = first.split()[-1].rsplit("/", 1)[-1] if first.split() else ""
-        return SHEBANG_MAP.get(token)
+        return SHEBANG_MAP.get(token) or lang
     return None
 
 

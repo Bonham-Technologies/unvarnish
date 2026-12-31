@@ -24,6 +24,17 @@ HOST = "files.corp.internal"
     rf"net use X: \\{HOST}\a /user:a b1 && net use Y: \\{HOST}\b /user:b {VALUE}",
     rf'sh.Run "net use Z: \\{HOST}\share {VALUE} /user:svc", 0, True',
     rf"net user svc {VALUE} /add & ping {HOST}",
+    rf"net user %1 {VALUE} /add & ping {HOST}",
+    rf"net user %USERNAME% {VALUE} & ping {HOST}",
+    rf"net user %%u {VALUE} /add /domain & ping {HOST}",
+    rf"net user !NAME! {VALUE} & ping {HOST}",
+    rf"net user $user {VALUE}; ping {HOST}",
+    rf'net user "%1" {VALUE} & ping {HOST}',
+    rf"net user /add svc {VALUE} & ping {HOST}",
+    rf"net use LPT1: \\{HOST}\printer {VALUE} /user:svc",
+    rf"net use Z: \\{HOST}\share 2>nul {VALUE} /user:svc",
+    rf"net use Z: \\{HOST}\share 2> nul {VALUE} /user:svc",
+    f"winrs /r:{HOST} /u:svc /p:{VALUE} ipconfig",
     f"schtasks /create /S {HOST} /U svc /P {VALUE} /TN nightly",
     f"schtasks /create /S {HOST} /RU svc /RP {VALUE}",
     f"cmdkey /add:{HOST} /user:svc /pass:{VALUE}",
@@ -53,6 +64,9 @@ def test_an_escaped_quote_in_a_password_shows_nothing_of_it():
 @pytest.mark.parametrize("line", [
     rf"net use Z: \\{HOST}\share /user:svc /persistent:no",
     rf'net use Z: "\\{HOST}\share name" %PASS% /user:svc',
+    rf"net use Z: \\{HOST}\share %PASS% /user:svc > nul 2>&1",
+    "net user %1 %PASS% /add",
+    "net user svc /delete >nul",
     "# net use of memory grows with each report",
     "The net user count rose.",
     'open(my $fh, "<", "/srv/app/list.txt") or die;',
@@ -72,6 +86,21 @@ def test_a_long_line_is_read_in_bounded_time(unit):
     start = time.perf_counter()
     mask_positional(unit * (200_000 // len(unit)))
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize("command", ["net use * ", "&net user %a% ", "net use %a% "])
+@pytest.mark.parametrize("word", ["/a ", "%b% ", "\\\\x ", "2>nul "])
+def test_a_line_of_many_commands_is_read_in_bounded_time(command, word):
+    """Words that are shown move nothing on, so each command would read them all again."""
+    line = (command * 1000)[:10_000] + word * (10_000 // len(word))
+    start = time.perf_counter()
+    mask_positional(line)
+    assert time.perf_counter() - start < 0.5
+
+
+def test_a_line_of_too_many_commands_is_hidden_from_where_reading_stops():
+    line = "net use * /a " * 1500 + f'& net use Z: \\\\{HOST}\\s {VALUE}'
+    assert VALUE not in mask_positional(line)
 
 
 def test_a_line_of_too_many_calls_is_hidden_from_where_reading_stops():

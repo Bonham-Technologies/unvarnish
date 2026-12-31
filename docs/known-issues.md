@@ -22,7 +22,8 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   they hold. A data file saved with a code suffix is sent to the model as code. An excerpt
   hides a password given by position only in the forms `positional_mask.py` lists (`net use`,
   `net user`, `/pass` and `/rp` switches, `MapNetworkDrive`, `NetworkCredential`,
-  `SetCredentials`, `ConnectServer`, `OpenDSObject`, `open` and `connect` calls), on one line, and only as a literal.
+  `SetCredentials`, `ConnectServer`, `OpenDSObject`, `open` and `connect` calls), on one line,
+  and only as a literal; one that looks like a variable (`$ecret1`, `!pass!`) is shown.
 - [UNVAR-231] Data files: a semicolon-delimited CSV (common in European locales) and a
   header with non-ASCII names (`Straße`, `Teléfono`) fall to "no header row recognised", so
   their names are not matched. The headers of files only in git history are not read. A

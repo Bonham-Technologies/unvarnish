@@ -4,7 +4,7 @@ a text file no phase reads is listed instead of being counted as analysed."""
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from typer.testing import CliRunner
@@ -16,6 +16,7 @@ from unvarnish.analysis.languages import (
     NAMED_BY_EXTENSION,
     WINDOWED_LANGUAGES,
     Classification,
+    detect_language,
 )
 from unvarnish.analysis.split import split_file
 from unvarnish.analysis.treesitter import grammar_languages, pack_name
@@ -149,6 +150,13 @@ def test_a_file_a_scanner_reads_by_its_name_is_analysed(name: str):
                      exclusion_reason=None)
     assert not is_unread_text(rec)
     assert analysed_files([rec]) == [rec]
+
+
+def test_a_template_with_a_shebang_keeps_the_language_it_names():
+    path = PurePosixPath("deploy.sh.j2")
+    assert detect_language(path, b"#!/bin/bash\necho {{ x }}\n") == "bash"
+    assert detect_language(path, b"#!/opt/unknown\n") == "jinja"
+    assert detect_language(path, b"echo {{ x }}\n") == "jinja"
 
 
 def test_a_script_read_whole_is_not_called_a_window(engagement: Engagement, tmp_path: Path):

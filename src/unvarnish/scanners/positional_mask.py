@@ -11,7 +11,8 @@ secret rule and no flag marks such a value, so each form is listed here:
   string literal. It is hidden to the last such quote on the line, so an escaped quote inside
   it shows nothing of it.
 
-Everything is read once from left to right: a line may be a whole bundle."""
+Reading has a limit for each line, since a line may be a whole bundle or be written to be slow:
+past it the rest of the line is hidden."""
 
 from __future__ import annotations
 
@@ -23,21 +24,24 @@ from unvarnish.scanners.command_mask import MASK
 _WORD_RE = re.compile(r'(?:"[^"]*"?|[^\s"])+')
 # Prose says "net use" too: what follows is a device, a share, a switch or a variable.
 _NET_USE_RE = re.compile(
-    r"(?i)\bnet1?(?:\.exe)?\"?\s+use\s+(?=[a-z]:(?:\s|$)|\*|\"?\\\\|/|%|!|\$)")
+    r"(?i)\bnet1?(?:\.exe)?\"?\s+use\s+(?=(?:[a-z]|lpt\d):(?:\s|$)|\*|\"?\\\\|/|%|!|\$)")
 _NET_USER_RE = re.compile(
     r"(?i)(?:^\s*@?|[&|(\"'`]\s*|/[ck]\s+|\b(?:do|else|call|start|runas)\s+)"
     r"(?:[\w%:\\]{1,80}\\)?net1?(?:\.exe)?\s+user\s+")
 _VARIABLE = r"(?:%[^%\s]{1,80}%|%%?~?\w|![^!\s]{1,80}!|\$\{?[\w:]{1,80}\}?)"
 _SHOWN_RE = re.compile(
-    rf"(?i)(?:[a-z]:|\*|\"?\\\\.*|\"?/[a-z].*|\"?{_VARIABLE}(?:\\.*)?\"?|[&|]{{1,2}})", re.DOTALL)
-_END_RE = re.compile(r"&&?|\|\|?|\d?>.*|\)", re.DOTALL)
+    rf"(?i)(?:(?:[a-z]|lpt\d):|\*|\"?\\\\.*|\"?/[a-z].*|"
+    rf"\"?{_VARIABLE}(?:\\.*)?\"?|[&|]{{1,2}})",
+    re.DOTALL)
+_END_RE = re.compile(r"&&?|\|\|?|\)")
+_REDIRECT_RE = re.compile(r"\d?>>?(.*)", re.DOTALL)
 _SWITCH_RE = re.compile(
     r"(?i)((?<=[\s\"'])/(?:rp|pass|password|pwd)(?:\s*[:=]\s*|\s+))(?![/\s%!$])"
     r"(\"[^\"]*\"?|[^\s\"]+)")
-_P_SWITCH_RE = re.compile(r"(?i)((?<=\s)/p\s+)(?![/\s%!$])(\"[^\"]*\"?|[^\s\"]+)")
+_P_SWITCH_RE = re.compile(r"(?i)((?<=\s)[/-]p(?:\s*:\s*|\s+))(?![/\s%!$])(\"[^\"]*\"?|[^\s\"]+)")
 _P_PROGRAM_RE = re.compile(
     r"(?i)\b(?:schtasks|taskkill|tasklist|systeminfo|getmac|driverquery|openfiles|gpresult"
-    r"|eventcreate|waitfor)\b")
+    r"|eventcreate|waitfor|winrs)\b")
 # The call, and which of its arguments (from 0) is a password when it is a string:
 # `conn.Open dsn, user, password`, `http.open(method, url, async, user, password)`.
 _CALLS: dict[str, tuple[int, ...]] = {
@@ -55,6 +59,8 @@ MAX_CALL = 2_000  # how far a call's arguments are read
 # How much of a line's calls is read in all: calls that never close would each be followed for
 # MAX_CALL. Past it the rest of the line is hidden, since nothing there was judged.
 MAX_CALLS = 5 * MAX_LINE
+# The same for `net` commands that nothing ends: each would be followed to the line's end.
+MAX_COMMANDS = 2 * MAX_LINE
 
 
 def _hide(word: str) -> str:
@@ -64,21 +70,32 @@ def _hide(word: str) -> str:
 
 
 def _mask_words(line: str, command: re.Pattern[str], names: int) -> str:
-    """Each `net` command of the line, with all but `names` of its plain words hidden."""
-    out, at = [], 0
+    """Each `net` command of the line, with every word hidden that is neither one of its first
+    `names` words, switches aside, nor known to be harmless."""
+    out, at, spent = [], 0, 0
     for start in command.finditer(line):
-        left = names
-        for m in _WORD_RE.finditer(line, max(at, start.end())):
-            word = m.group(0)
+        begin = read = max(at, start.end())
+        if spent > MAX_COMMANDS:
+            return "".join([*out, line[at:start.end()], MASK])
+        left, file_next = names, False
+        for m in _WORD_RE.finditer(line, begin):
+            word, read = m.group(0), m.end()
             if _END_RE.fullmatch(word):
                 break
-            if _SHOWN_RE.fullmatch(word):
+            if file_next:  # `2> nul`
+                file_next = False
                 continue
-            if left:
-                left -= 1
+            if redirect := _REDIRECT_RE.fullmatch(word):
+                file_next = not redirect.group(1)
+                continue
+            if left and not word.lstrip('"').startswith("/"):
+                left -= 1  # the name, which may be a variable (`net user %1 <password>`)
+                continue
+            if _SHOWN_RE.fullmatch(word):
                 continue
             out += [line[at:m.start()], _hide(word)]
             at = m.end()
+        spent += read - begin
     return "".join([*out, line[at:]])
 
 
