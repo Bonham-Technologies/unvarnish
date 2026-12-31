@@ -415,7 +415,7 @@ def _is_dockerfile(name: str) -> bool:
             or name.lower().endswith(".dockerfile"))
 
 
-def _may_declare(path: str) -> bool:
+def may_declare(path: str) -> bool:
     """Whether the file's name is one `_declared_in` reads, so other files are never read."""
     p = PurePosixPath(path)
     return (p.name in VERSION_FILES or p.name in MANIFESTS
@@ -515,7 +515,7 @@ class EndOfLifeScanner:
                 tests.add(rec.path)
             if (rec.excluded or rec.classification in (Classification.test,
                                                        Classification.binary)
-                    or rec.bytes > MAX_BYTES or not _may_declare(rec.path)):
+                    or rec.bytes > MAX_BYTES or not may_declare(rec.path)):
                 continue
             try:
                 text = read_file_text(ctx.source_root / rec.path)

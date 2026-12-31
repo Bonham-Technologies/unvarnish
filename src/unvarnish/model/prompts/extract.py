@@ -7,7 +7,7 @@ from importlib import resources
 from unvarnish.model.base import CompletionRequest, Message
 from unvarnish.model.prompts.effort import EFFORT_GUIDE
 from unvarnish.model.structured import prompt_schema, strict_schema
-from unvarnish.schemas.analysis import Unit, UnitExtraction
+from unvarnish.schemas.analysis import Unit, UnitExtraction, UnitKind
 from unvarnish.schemas.finding import Category, Severity, node_label
 
 PROMPT_VERSION = "2026-12-15.1"  # bump whenever the system prompt or unit message changes
@@ -68,7 +68,7 @@ def build_unit_message(unit: Unit, source: str, *, frameworks: Sequence[str],
         f"Language: {unit.language or 'unknown'}",
         f"Frameworks: {', '.join(frameworks) if frameworks else 'none detected'}",
     ]
-    if unit.split_method == "windowed":
+    if unit.kind == UnitKind.window:
         parts.append("Note: this is a window of a larger region; boundaries may cut constructs.")
     if unit.generated:
         parts.append(GENERATED_INSTRUCTION)

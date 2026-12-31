@@ -5974,7 +5974,8 @@ the SARIF export, while "Running it" masked the same command.
   way.
 - **No new grammar.** Perl, PowerShell modules, Groovy, C++ and Objective-C suffixes use the
   grammars already wired in; everything else is split into fixed windows, always tagged
-  `windowed`, and measured by its lines. *Cost if wrong:* a function cut across two windows
+  `windowed`, and measured by its lines. A file that fits one unit is tagged so too, but is no
+  window of a larger one, so neither the model nor the documents are told its context is cut. *Cost if wrong:* a function cut across two windows
   gives weaker findings, and these languages have no function lengths.
 - **A data suffix always wins.** A `.csv` or `.jsonl` file never becomes a unit, whatever it
   holds (UNVAR-231). A file with a code suffix that holds data is read as code, so its text
@@ -5982,7 +5983,8 @@ the SARIF export, while "Running it" masked the same command.
   saved as `.bas` or `.gs` reach the model.
 - **"Files analysed" leaves out text no phase reads, and "Not analysed" lists it by suffix.**
   That is every data file and every format without a name, so also a `LICENSE` or a CSV whose
-  header was read. *Cost if wrong:* the count drops on a tool where nothing changed; the
+  header was read, but not a file a scanner opens by its name (`Procfile`, `Dockerfile.prod`,
+  `App.csproj`, a Prisma schema). *Cost if wrong:* the count drops on a tool where nothing changed; the
   comparison's risk rows are built again so both documents agree.
 - **The languages table shows eight languages, not five**, and marks the windowed ones "lines
   only". Its rows keep their shape, so an overridden template still works, without the mark.
@@ -5991,7 +5993,7 @@ the SARIF export, while "Running it" masked the same command.
   wrong:* a tool with none of them scans again for the same result, which calls no model.
 - **Excerpts hide a password given by its place.** Windows scripts are now quoted as evidence,
   and `net use Z: \\host\share <password>` marks its password with no flag or name. The forms
-  are a list (`positional_mask.py`). *Cost if wrong:* a form not on the list is shown
+  are a list (`positional_mask.py`), applied to the scanners' excerpts and to a model's quotes. *Cost if wrong:* a form not on the list is shown
   (`docs/known-issues.md`), and a harmless third argument of a call named `open` or `connect`
   is hidden.
 - **Each named language's own comment marks are known**, so a documentation link after `REM`,

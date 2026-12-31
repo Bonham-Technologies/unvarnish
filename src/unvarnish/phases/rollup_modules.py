@@ -24,6 +24,7 @@ from unvarnish.phases.modelrun import (
     merge_failures,
     run_parallel,
 )
+from unvarnish.scanners.positional_mask import mask_positional_text
 from unvarnish.scanners.secrets import redact_model_text, redact_text
 from unvarnish.schemas.analysis import CandidateFinding, Unit, UnitResult, UnitsIndex
 from unvarnish.schemas.cost import CostEntry, Usage, tokens_text
@@ -75,6 +76,11 @@ def _in_cell(spans: list[tuple[int, int, Part]], start: int,
     return None
 
 
+def _excerpt(text: str | None) -> str | None:
+    """A model's quote as it is stored: no secret, nor a password given by its place."""
+    return redact_text(mask_positional_text(text or ""))[:200] or None
+
+
 def to_module_findings(cands: list[CandidateFinding], path: str, file_lines: int, tool: str,
                        model: str, units: Sequence[Unit] = ()) -> tuple[list[Finding], int]:
     findings: list[Finding] = []
@@ -104,7 +110,7 @@ def to_module_findings(cands: list[CandidateFinding], path: str, file_lines: int
             evidence=[Evidence(path=path, cell=cell, vba_module=module, workflow_node=node,
                                line_start=start,
                                line_end=end,
-                               excerpt=redact_text(c.excerpt or "")[:200] or None)],
+                               excerpt=_excerpt(c.excerpt))],
             source=Source.model, model=model, confidence=c.confidence,
             effort=c.effort, effort_note=c.effort_note, cwe=list(c.cwe),
         ))
@@ -251,7 +257,7 @@ class RollupModulesPhase:
             res.parsed = redact_model_text(res.parsed)
             for c in res.parsed.candidate_findings:  # the stored rollup must not hold secrets
                 if c.excerpt:
-                    c.excerpt = redact_text(c.excerpt)
+                    c.excerpt = redact_text(mask_positional_text(c.excerpt))
             findings, dropped = to_module_findings(res.parsed.candidate_findings, path, lines,
                                                    ctx.tool, backend.model,
                                                    [r.unit for r in results])

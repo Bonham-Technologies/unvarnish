@@ -24,6 +24,7 @@ from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.hardcoded_infra import comment_line
+from unvarnish.scanners.positional_mask import mask_positional
 from unvarnish.scanners.secrets import clip_masked, mask_userinfo, redact_text
 from unvarnish.schemas.ai_usage import AICall, AIService, AIToolDefinition, AIUsage
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
@@ -401,7 +402,7 @@ def scrub(text: str, language: str | None = None) -> str:
     trailing comment. What remains can still show a credential with none of these shapes: a
     short or letters-only value with no secret-like name, passed positionally or written
     into shell text. A key beside a call is the secrets scanner's finding, not ours."""
-    text = redact_text(clip_masked(text, SCRUB_CHARS))
+    text = redact_text(mask_positional(clip_masked(text, SCRUB_CHARS)))
     text = _drop_comment(text, language)
     text = mask_userinfo(text, R)  # the shared last-"@" rule (UNVAR-127)
     text = URL_QUERY_RE.sub(lambda m: f"{m.group(1)}{R}", text)

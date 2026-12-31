@@ -336,7 +336,10 @@ def split_file(source: bytes, path: str, language: str | None, unit_tokens: int,
     if language == "html":
         spans: list[Span] | None = html_spans(source, unit_tokens)
     elif language in WINDOWED_LANGUAGES and source:  # one window when it fits (UNVAR-280)
+        method = "windowed"
         spans = window_spans(source, unit_tokens)
+        if len(spans) == 1:  # the whole file: no window of a larger one
+            spans[0].kind = UnitKind.file
     else:
         spans = structural_spans(source, language, unit_tokens) if language else None
     if spans is None:

@@ -10,6 +10,7 @@ from unvarnish.scanners.deployment_exposure import FAMILIES, FAMILY_NOUNS, PIPEL
 from unvarnish.scanners.deployment_exposure import NAME as DEPLOYMENT
 from unvarnish.scanners.hardcoded_infra import OUTPUT_NOTE
 from unvarnish.schemas.ai_usage import AIUsage, row_location
+from unvarnish.schemas.analysis import UnitKind
 from unvarnish.schemas.finding import evidence_location
 from unvarnish.schemas.runtime import Place, RuntimeInventory
 from unvarnish.schemas.scan import ScannerFindings
@@ -82,7 +83,7 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "units_total": len(units.units) if units else 0,
         "units_done": st.units_done if st else 0,
         "units_failed": st.units_failed if st else 0,
-        "windowed": sum(1 for u in units.units if u.split_method == "windowed") if units else 0,
+        "windowed": sum(1 for u in units.units if u.kind == UnitKind.window) if units else 0,
         "modules_rolled": len(inp.modules.modules) if inp.modules else 0,
         "modules_failed": len(inp.modules.failed) if inp.modules else 0,
         "modules_without_units": len(inp.modules.skipped) if inp.modules else 0,

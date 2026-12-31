@@ -362,7 +362,7 @@ Hardcoded-infrastructure scanning reads the first 4,000 characters of each line.
 
 {% endif %}
 {% if model_gaps.windowed.count %}
-Windowed regions: {{ model_gaps.windowed.count | plural("unit") }} {{ "was" if model_gaps.windowed.count == 1 else "were" }} analysed as fixed-size windows because no structural boundary fit, so findings there may lack context — e.g. {% for p in model_gaps.windowed.examples %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
+Windowed regions: {{ model_gaps.windowed.count | plural("unit") }} {{ "was" if model_gaps.windowed.count == 1 else "were" }} analysed as fixed-size windows because no structural boundary fit or no grammar reads the language, so findings there may lack context — e.g. {% for p in model_gaps.windowed.examples %}{{ p | code_span }}{{ ", " if not loop.last }}{% endfor %}.
 
 {% endif %}
 {% if model_gaps.failed_units %}

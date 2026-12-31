@@ -16,13 +16,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   cut in two, no function length is measured, and the scanners that need a grammar or know a
   language's calls (routes, sinks, imports, duplication by tokens) see little in them. Still
   not read by any phase, and listed under "Not analysed": a text file with no suffix, name or
-  shebang the census knows (`Procfile`), template formats such as `.haml`, `.slim`, `.pug`,
+  shebang the census or a scanner knows (`LICENSE`), template formats such as `.haml`, `.slim`, `.pug`,
   `.liquid`, `.mustache` and `.njk`, any suffix missing from `NAMED_BY_EXTENSION`, and the
   rows of data files. `.cls`, `.pl` and `.pq` are taken as VBA, Perl and Power Query whatever
   they hold. A data file saved with a code suffix is sent to the model as code. An excerpt
   hides a password given by position only in the forms `positional_mask.py` lists (`net use`,
-  `net user`, `/pass` and `/rp` switches, `MapNetworkDrive`, `NetworkCredential`, `open` and
-  `connect` calls), on one line, and only as a literal.
+  `net user`, `/pass` and `/rp` switches, `MapNetworkDrive`, `NetworkCredential`,
+  `SetCredentials`, `ConnectServer`, `OpenDSObject`, `open` and `connect` calls), on one line, and only as a literal.
 - [UNVAR-231] Data files: a semicolon-delimited CSV (common in European locales) and a
   header with non-ASCII names (`Straße`, `Teléfono`) fall to "no header row recognised", so
   their names are not matched. The headers of files only in git history are not read. A

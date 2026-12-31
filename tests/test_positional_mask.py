@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from unvarnish.scanners import ai_usage, client_exposure, hidden_text
 from unvarnish.scanners.hardcoded_infra import comment_line, find_infra, scrub_text
 from unvarnish.scanners.line_mask import safe_excerpt
 from unvarnish.scanners.positional_mask import mask_positional
@@ -32,6 +33,9 @@ HOST = "files.corp.internal"
     f'http.open "GET", "http://{HOST}/x", False, "svc", "{VALUE}"',
     f"$dbh = DBI->connect('dbi:Pg:host={HOST}', 'svc', '{VALUE}', {{ RaiseError => 1 }});",
     f'c.Credentials = New NetworkCredential("svc", "{VALUE}", "{HOST}")',
+    f'Set s = locator.ConnectServer("{HOST}", "root\\cimv2", "svc", "{VALUE}")',
+    f'Set o = ns.OpenDSObject("LDAP://{HOST}", "svc", "{VALUE}", 1)',
+    f'http.SetCredentials "svc", "{VALUE}", 0 \' {HOST}',
     f'a.connect("{HOST}", "u", "x"); b.connect(\'{HOST}\', \'u\', \'{VALUE}\')',
 ])
 def test_a_password_known_by_its_place_is_hidden(line):
@@ -63,11 +67,22 @@ def test_an_ordinary_line_is_unchanged(line):
 
 
 @pytest.mark.parametrize("unit", ["open(", 'open("a",', "net use Z: ", "/pass ", 'connect("\\"',
-                                  "net user a ", '"'])
+                                  "net user a ", '"', 'open(\\"', 'connect(\\"'])
 def test_a_long_line_is_read_in_bounded_time(unit):
     start = time.perf_counter()
     mask_positional(unit * (200_000 // len(unit)))
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 1
+
+
+def test_a_line_of_too_many_calls_is_hidden_from_where_reading_stops():
+    line = "open(" * 4000 + f'http.open("GET", "http://{HOST}", 0, "svc", "{VALUE}")'
+    assert VALUE not in mask_positional(line)
+
+
+@pytest.mark.parametrize("show", [ai_usage.scrub, client_exposure.excerpt, hidden_text._excerpt])
+def test_the_scanners_own_excerpts_hide_it_too(show):
+    shown = show(rf"net use Z: \\{HOST}\share {VALUE} /user:svc")
+    assert "Passw0rd" not in shown and HOST in shown
 
 
 @pytest.mark.parametrize("language,line", [

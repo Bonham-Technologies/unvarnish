@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from unvarnish.analysis.datafiles import analysed_files, is_unread_text
 from unvarnish.analysis.languages import (
     DATA_EXTS,
     EXTENSION_MAP,
@@ -16,19 +17,24 @@ from unvarnish.analysis.languages import (
     WINDOWED_LANGUAGES,
     Classification,
 )
+from unvarnish.analysis.split import split_file
 from unvarnish.analysis.treesitter import grammar_languages, pack_name
 from unvarnish.artifacts import read_artifact
 from unvarnish.cli import app
 from unvarnish.engagement import Engagement
 from unvarnish.model.estimate import estimate_extract, planned_units
+from unvarnish.model.prompts.extract import build_unit_message
 from unvarnish.phases.base import PhaseStatus, build_context, is_fresh
+from unvarnish.phases.extract import to_findings
 from unvarnish.phases.git import GitPhase
 from unvarnish.phases.ingest import ingest_tool
 from unvarnish.phases.inventory import InventoryPhase, census_files
+from unvarnish.phases.rollup_modules import to_module_findings
 from unvarnish.phases.scan import ScanPhase
 from unvarnish.phases.split import SplitPhase
-from unvarnish.schemas.analysis import UnitsIndex
-from unvarnish.schemas.inventory import Census, Metrics
+from unvarnish.phases.verify import is_verbatim
+from unvarnish.schemas.analysis import CandidateFinding, UnitKind, UnitsIndex
+from unvarnish.schemas.inventory import Census, FileRecord, Metrics
 
 runner = CliRunner()
 
@@ -119,7 +125,7 @@ def test_the_languages_row_says_which_were_measured_by_lines(engagement: Engagem
 
 def test_a_text_file_no_phase_reads_is_listed_and_not_counted(engagement: Engagement,
                                                               tmp_path: Path):
-    files = {"app.py": "x = 1\n", "a.weird": "one\n", "b.weird": "two\n", "Procfile": "web: x\n",
+    files = {"app.py": "x = 1\n", "a.weird": "one\n", "b.weird": "two\n", "LICENSE": "MIT\n",
              "rows.csv": "id,total\n1,2\n", "tests/fixture.csv": "id\n1\n",
              "docs/table.csv": "id\n1\n"}
     ingest_tool(engagement, "t", str(_pile(tmp_path / "t", files)), "files")
@@ -128,7 +134,49 @@ def test_a_text_file_no_phase_reads_is_listed_and_not_counted(engagement: Engage
     section = doc.split("## Not analysed", 1)[1]
     assert "- `.weird`: 2 files, e.g. `a.weird`, `b.weird`" in section
     assert "- `.csv`: 3 files, e.g. " in section
-    assert "- no extension: 1 file, e.g. `Procfile`" in section
+    assert "- no extension: 1 file, e.g. `LICENSE`" in section
+
+
+@pytest.mark.parametrize("name", [
+    "Procfile", "crontab", "env.example", "README", "App.csproj", "App.vbproj",
+    "packages.config", "Dockerfile.prod", "api.dockerfile", "schema.prisma",
+    ".cursor/rules/style.mdc"])
+def test_a_file_a_scanner_reads_by_its_name_is_analysed(name: str):
+    """The census has no language for these, but a scanner opens each one by its name, so
+    "no scanner or model analysed" would be false of it."""
+    rec = FileRecord(path=name, bytes=1, lines=1, language=None,
+                     classification=Classification.data, excluded=False,
+                     exclusion_reason=None)
+    assert not is_unread_text(rec)
+    assert analysed_files([rec]) == [rec]
+
+
+def test_a_script_read_whole_is_not_called_a_window(engagement: Engagement, tmp_path: Path):
+    files = {"small.bat": "echo hi\n", "large.bat": "echo a longer line\n" * 5000}
+    ctx, index = _split(engagement, _pile(tmp_path / "t", files))
+    small = [u for u in index.units if u.path == "small.bat"]
+    large = [u for u in index.units if u.path == "large.bat"]
+    assert [(u.kind, u.split_method) for u in small] == [(UnitKind.file, "windowed")]
+    assert len(large) > 1 and {u.kind for u in large} == {UnitKind.window}
+    note = "window of a larger region"
+    assert note not in build_unit_message(small[0], "echo hi\n", frameworks=[],
+                                          neighbourhood=[])
+    assert note in build_unit_message(large[0], "echo\n", frameworks=[], neighbourhood=[])
+
+
+def test_a_model_finding_hides_a_password_given_by_position():
+    value = "Passw0rd" + "!Q9"
+    source = f"echo off\nnet use Z: \\\\files\\share {value} /user:svc\n"
+    unit = split_file(source.encode(), "map.bat", "batch", 1000, tool="t")[0]
+    cand = CandidateFinding(
+        category="security", severity="high", title="Password in a script", summary="s",
+        impact="i", remediation="r", line_start=1, line_end=2, excerpt=source.strip(),
+        confidence=0.9)
+    for findings, _ in (to_findings([cand], unit, "t", "m"),
+                        to_module_findings([cand], "map.bat", 2, "t", "m", [unit])):
+        shown = findings[0].evidence[0].excerpt
+        assert "Passw0rd" not in shown and "…" in shown
+        assert is_verbatim(shown, source)
 
 
 def test_the_comparison_counts_the_same_files(engagement: Engagement, tmp_path: Path):

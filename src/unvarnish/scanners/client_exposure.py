@@ -22,6 +22,7 @@ from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
+from unvarnish.scanners.positional_mask import mask_positional
 from unvarnish.scanners.secrets import (
     fingerprint,
     has_url_password,
@@ -165,7 +166,7 @@ def plausible_value(value: str) -> bool:
 def excerpt(line: str, raws: tuple[str, ...] | list[str] = (), anchor: str | None = None) -> str:
     """The line with every raw value and every recognised secret redacted, cut to a window
     around `anchor` (or the first redaction) on long lines such as minified bundles."""
-    out = line
+    out = mask_positional(line)
     raws = set(raws) | set(KEY_SHAPED_RE.findall(line))
     for raw in sorted(raws, key=len, reverse=True):
         out = out.replace(raw, f"…[redacted {len(raw)} chars]")

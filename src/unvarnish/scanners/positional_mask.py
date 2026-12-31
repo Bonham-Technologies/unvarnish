@@ -41,7 +41,8 @@ _P_PROGRAM_RE = re.compile(
 # The call, and which of its arguments (from 0) is a password when it is a string:
 # `conn.Open dsn, user, password`, `http.open(method, url, async, user, password)`.
 _CALLS: dict[str, tuple[int, ...]] = {
-    "mapnetworkdrive": (4,), "networkcredential": (1,), "open": (2, 4), "connect": (2,)}
+    "mapnetworkdrive": (4,), "networkcredential": (1,), "setcredentials": (1,),
+    "connectserver": (3,), "opendsobject": (2,), "open": (2, 4), "connect": (2,)}
 _CALL_RE = re.compile(
     rf"(?i)(?<![\w$])(?<!window\.)(?:{'|'.join(_CALLS)})(?=\s*\(|\s+[\"\w])[ \t]*\(?")
 _CLOSES_RE = re.compile(r"\s*(?:[,);]|$)")
@@ -51,6 +52,9 @@ _QUOTES = "\"'"
 _MODE_RE = re.compile(r"[<>+|-]{1,3}[^\"']*|[rwabxt+]{1,3}")
 MAX_LINE = 20_000  # nothing past it is ever shown (`line_mask.MAX_LINE`)
 MAX_CALL = 2_000  # how far a call's arguments are read
+# How much of a line's calls is read in all: calls that never close would each be followed for
+# MAX_CALL. Past it the rest of the line is hidden, since nothing there was judged.
+MAX_CALLS = 5 * MAX_LINE
 
 
 def _hide(word: str) -> str:
@@ -78,11 +82,12 @@ def _mask_words(line: str, command: re.Pattern[str], names: int) -> str:
     return "".join([*out, line[at:]])
 
 
-def _string_end(line: str, start: int) -> int:
-    """Just past the string literal that opens at `start`. A backslash escapes a quote only
-    when the string goes on after it: Visual Basic paths end in one (`"C:\\share\\"`)."""
+def _string_end(line: str, start: int, stop: int) -> int:
+    """Just past the string literal that opens at `start`, or `stop` when it goes on past it.
+    A backslash escapes a quote only when the string goes on after it: Visual Basic paths end
+    in one (`"C:\\share\\"`)."""
     quote, i = line[start], start + 1
-    while i < len(line):
+    while i < stop:
         if line[i] == "\\" and i + 1 < len(line):
             if line[i + 1] != quote or not _CLOSES_RE.match(line, i + 2):
                 i += 2
@@ -93,22 +98,25 @@ def _string_end(line: str, start: int) -> int:
                 return i + 1
             i += 1  # a doubled quote is one quote of the text
         i += 1
-    return len(line)
+    return stop
 
 
-def _call_password(line: str, start: int, places: tuple[int, ...]) -> tuple[int, int] | None:
-    """Where the text of a call's password literal is, from its first argument at `start`."""
+def _call_password(line: str, start: int,
+                   places: tuple[int, ...]) -> tuple[tuple[int, int] | None, int]:
+    """Where the text of a call's password literal is, from its first argument at `start`, and
+    how far the line was read to tell."""
     argument, depth, i = 0, 0, start
     blank = True  # nothing of this argument read yet
-    while i < min(len(line), start + MAX_CALL):
+    stop = min(len(line), start + MAX_CALL)
+    while i < stop:
         c = line[i]
         if c in _QUOTES:
             if blank and argument in places:
                 end = line.rfind(c, i + 1)
-                return i + 1, end if end > i else len(line)
-            end = _string_end(line, i)
+                return (i + 1, end if end > i else len(line)), i
+            end = _string_end(line, i, stop)
             if blank and argument == 1 and _MODE_RE.fullmatch(line, i + 1, end - 1):
-                return None
+                return None, i
             i, blank = end, False
             continue
         if c in "([{":
@@ -116,17 +124,17 @@ def _call_password(line: str, start: int, places: tuple[int, ...]) -> tuple[int,
         elif c in ")]}":
             depth -= 1
             if depth < 0:
-                return None
+                return None, i
         elif c == "," and not depth:
             argument, blank = argument + 1, True
             if argument > places[-1]:
-                return None
+                return None, i
         elif c == ";" and not depth:
-            return None
+            return None, i
         if c != "," and not c.isspace():
             blank = False
         i += 1
-    return None
+    return None, i
 
 
 def mask_positional(line: str) -> str:
@@ -137,12 +145,20 @@ def mask_positional(line: str) -> str:
         line = _SWITCH_RE.sub(lambda m: m.group(1) + _hide(m.group(2)), line)
         if _P_PROGRAM_RE.search(line):
             line = _P_SWITCH_RE.sub(lambda m: m.group(1) + _hide(m.group(2)), line)
-    at = 0
+    at = spent = 0
     while m := _CALL_RE.search(line, at):
         at = m.end()
         name = re.sub(r"\W", "", m.group(0)).lower()
-        found = _call_password(line, at, _CALLS[name])
+        found, read = _call_password(line, at, _CALLS[name])
+        spent += read - at
+        if spent > MAX_CALLS:
+            return line[:at] + MASK
         if found and found[1] > found[0]:
             line = f"{line[:found[0]]}{MASK}{line[found[1]:]}"
             at = found[0]
     return line + rest
+
+
+def mask_positional_text(text: str) -> str:
+    """Text of several lines, such as an excerpt a model quoted, with each line masked."""
+    return "\n".join(mask_positional(line) for line in text.split("\n"))

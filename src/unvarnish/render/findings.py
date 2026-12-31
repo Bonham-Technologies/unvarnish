@@ -24,7 +24,7 @@ from unvarnish.scanners.client_exposure import exposure_counts
 from unvarnish.scanners.dependencies import MALICIOUS_TAG, exploit_data_age_warning
 from unvarnish.scanners.end_of_life import data_age_warning, eol_counts
 from unvarnish.scanners.secrets import credential_counts, is_history_finding
-from unvarnish.schemas.analysis import ExtractState
+from unvarnish.schemas.analysis import ExtractState, UnitKind
 from unvarnish.schemas.delta import Delta, DeltaEntry, DeltaStatus
 from unvarnish.schemas.finding import (
     SEVERITY_ORDER,
@@ -163,7 +163,7 @@ def generated_at() -> str:
 
 def model_gaps(inp: RenderInputs) -> dict:
     units = inp.units
-    windowed = [u.path for u in units.units if u.split_method == "windowed"] if units else []
+    windowed = [u.path for u in units.units if u.kind == UnitKind.window] if units else []
     failed_units = [f for f in (inp.failures.items if inp.failures else [])
                     if f.phase == "extract"]
     failed_chunks = list(inp.tool_model.chunks_failed) if inp.tool_model else []
