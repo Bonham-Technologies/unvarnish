@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v103. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v106. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: dependabot role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and `.claude/rules/autopilot.local.md` load in every session and apply here too.
@@ -82,7 +82,9 @@ For each untriaged PR:
      repo included, except the version reference Dependabot itself bumped by a patch or
      minor (an action's tag, an image tag) and an alignment commit of yours that only moves
      the same package to that version in a CI pin or a Dockerfile, never a runtime line
-     (BORG-254; say `Formerly owner-merge: alignment pin`);
+     (BORG-254; say `Formerly owner-merge: alignment pin`); neither exception covers the
+     gated release workflow or its version check (`autopilot.local.md`, **Gated release**;
+     policy, **Owner floor and approved scope**): a PR that touches either is `needs-owner`;
    - for a major bump, or a PR you pushed commits to, the `reviewer` (`standard`) and `qc`
      (`deep`) subagents passed on its whole diff with nothing left open (step 4), and the
      triage comment carries `Review: reviewer pass, qc pass` and says `Formerly

@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v103. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v106. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -154,6 +154,7 @@ The digest covers:
     its head), and any waiting ticket's PR closed without merging;
   - open PRs whose merge was refused (a `<!-- autopilot:merge-refused -->` comment),
     each as "merge refused: #n"; each open ticket with a `<!-- autopilot:merged-off-main -->` comment and no merged carry PR, as "merged off main: #n";
+  - in a repo with a **Gated release** section (builder, **Releases**), each release waiting for approval (`gh api 'repos/{owner}/{repo}/actions/workflows/<release workflow file>/runs?status=waiting&per_page=100' --jq '.workflow_runs[] | {id, head_sha, created_at, html_url}'`) as "release waiting: v<version>" with the run's link, and each version on `main` with no tag whose run was rejected, expired or failed (`gh api 'repos/{owner}/{repo}/actions/workflows/<release workflow file>/runs?status=completed&per_page=100' --jq '.workflow_runs[] | select(.conclusion != "success" and .conclusion != "skipped") | {id, conclusion, head_sha, created_at, html_url}'`); a list you can't read as "releases: not read", never as none;
   - watch triggers that fired, and watch pages that couldn't be reached;
   - external PRs (**External PRs**), each with its agent: the `needs-review` PRs open more than 2 days,
     every one whose review comment says `Verdict: block`, one that names no ticket, and each
