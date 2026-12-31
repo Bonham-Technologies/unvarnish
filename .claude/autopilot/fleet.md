@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v103. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v106. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -171,7 +171,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   whole page, so copy **Settings** back exactly as read, then re-read it to confirm.
   **No Draft recovery** for **Status** or the Decisions page (BORG-356): on the refusal **Draft recovery** names, leave that page as it is, with no retry or **Fallback**, and report it; the Decisions page keeps its one `snapshot_stale` retry. Write neither once **Draft recovery**'s step 5 stopped this run's Confluence writes.
 - **Usage** (BORG-163, the trial of the steward on the `standard` slot from 2026-12-06): one line: steward runs cut off in the 14 days before the trial began (the steward task's first run on that slot, else 2026-12-06) and in the days since (a digest posted 6 or more hours after its task fired, a "caught up", `stale` or "claimed by another run" note, a due day with no trace (input 3), or the steward task's `last_run.status` not SUCCEEDED),
-  and the plan's usage if this run can read it, else "Usage: not read". The first run reads each project's steward-log comments and Session Log entries since 2026-11-22; later runs carry the before count forward from the previous digest's Usage line.
+  and the plan's usage if this run can read it, else "Usage: not read". The first run reads each project's steward-log comments and Session Log entries since 2026-11-22; later runs carry the before count forward from the previous digest's Usage line. Then the week's tokens (BORG-461): by role and repo, what `bin/fleet usage --sum` prints for the `Usage (at least, session …):` lines in this week's steward digests, Session Log entries and builder closing comments, with the runs that left a line out of runs that fired; for each repo's builder add `--prs <that repo's PRs merged this week>`. The command counts each session once per call: never add them by hand, and give a session whose lines sit under two roles or repos to the first alone, saying so. A line is its session's running total: name any session that also left one in an earlier week, as its earlier tokens are in both weeks. A role leaves no line until its role file asks for one: write "no lines yet" for it. End with this run's own line, from `bin/fleet usage` just before the digest is posted.
   On or after 2026-12-20 the line also says whether the trial cut fewer runs; the owner then keeps or reverts it.
 - **Scoreboard:** one line per project, linking its digest: the ten dimension scores
   ("paused" when the digest says so; that counts as present, not missing),
