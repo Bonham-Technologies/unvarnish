@@ -96,6 +96,14 @@ EFFORT_RULES: dict[str, dict[str, tuple[Effort, str]]] = {
         "anon_key_open_tables": (L, "enable row level security with policies on every open "
                                     "table"),
         "unauthenticated_routes": (L, "confirm and add authentication across the handlers"),
+        # Firebase Security Rules (UNVAR-281).
+        "firestore_rules_open": (M, "write rules scoped to each document's owner"),
+        "database_rules_open": (M, "write rules scoped to each path's owner"),
+        "storage_rules_open": (M, "write rules scoped to each file's owner"),
+        "firebase_rules_dated": (M, "replace the date with rules scoped to the owner"),
+        "firebase_rules_public_path": (S, "confirm the path is public or require the owner"),
+        "firebase_rules_signed_in": (S, "review who can sign in and scope the rule"),
+        "firebase_rules_expired": (S, "remove the dated rule"),
     },
     "ai_usage": {
         "prompt_injection": (M, "keep user input out of the instructions and limit what the "

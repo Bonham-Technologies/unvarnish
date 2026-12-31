@@ -102,15 +102,18 @@ def skipped_as_records(path: str) -> bool:
 
 def _scanned_by_name(path: str) -> bool:
     """Whether a scanner opens a file by its name, though the census has no language for it:
-    `Dockerfile.prod`, `App.csproj`, a Procfile or crontab, a Prisma schema, an AI rule file."""
+    `Dockerfile.prod`, `App.csproj`, a Procfile or crontab, a Prisma schema, an AI rule file,
+    Firebase Security Rules."""
     from unvarnish.scanners.deployment_exposure import family_of  # import cycles
     from unvarnish.scanners.end_of_life import may_declare
+    from unvarnish.scanners.firebase_rules import rules_service
     from unvarnish.scanners.hidden_text import is_mcp_config, is_rule_file
     from unvarnish.scanners.runtime import reads_by_name
     from unvarnish.scanners.sensitive_data import opens
 
     return bool(family_of(path) or may_declare(path) or reads_by_name(path)
-                or opens(path, None) or is_rule_file(path) or is_mcp_config(path))
+                or opens(path, None) or is_rule_file(path) or is_mcp_config(path)
+                or rules_service(path, {}))
 
 
 def is_unread_text(rec: FileRecord) -> bool:

@@ -24,6 +24,17 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `net user`, `/pass` and `/rp` switches, `MapNetworkDrive`, `NetworkCredential`,
   `SetCredentials`, `ConnectServer`, `OpenDSObject`, `open` and `connect` calls), on one line,
   and only as a literal; one that looks like a variable (`$ecret1`, `!pass!`) is shown.
+- [UNVAR-281] Firebase Security Rules: only a condition written out in the rule is judged. A
+  helper function that always returns true, a comparison that is always true (`1 == 1`), a
+  condition open *after* a date, and a check any account passes other than
+  `request.auth != null` are missed. Rules of a Bolt file, of tests, and rules deployed from
+  the console are not read, and a rules file under another name counts only when a
+  `firebase.json` names it ("Not analysed" still lists such a `.rules` file as unread). A
+  nested Firestore or Realtime Database rule is judged on its own, not with the rules above
+  it. A signed-in check alone is reported on a wildcard path only, not on a named Realtime
+  Database node (`"users": {".read": "auth != null"}`), though it covers all that is under it.
+  A rules file over 1 MB is named under "Not analysed", not read. A rule on a line of over
+  2,000 characters has no excerpt.
 - [UNVAR-231] Data files: a semicolon-delimited CSV (common in European locales) and a
   header with non-ASCII names (`Straße`, `Teléfono`) fall to "no header row recognised", so
   their names are not matched. The headers of files only in git history are not read. A

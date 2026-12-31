@@ -818,6 +818,16 @@ licence does not allow passing it on, and name it in `NOTICE` and `docker/opengr
 - Tables reported without row level security may have RLS set in the Supabase dashboard
   rather than in migrations: ask the client for `select relname, relrowsecurity from
   pg_class` before calling them open.
+- Firebase Security Rules are read from the source, not from the project: ask the client for
+  the rules in the Firebase console, which may differ from the committed files. When a
+  Firebase client is set up and no rules file is in the source, "Not analysed" says so. A
+  rule is judged only by a condition written in it (`true`, none, a signed-in check, a date):
+  read each helper function the rules call, because one that always returns true is missed.
+- "Firebase rules open to anyone until a date" turns into the expired finding on the first scan
+  after that date (`unvarnish run --phase scan --force`).
+- A path that is public on purpose (a published feed): dismiss the finding in `triage`, or
+  switch its rule off with `scanners.client_exposure.ignore_rules`; `unvarnish scanners list`
+  prints the ids.
 - The route review finding is a list to confirm, not a verdict. With a model configured,
   extraction is told about each listed handler and reports the ones it confirms.
 
