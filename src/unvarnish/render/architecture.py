@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from unvarnish.analysis.languages import WINDOWED_LANGUAGES
 from unvarnish.phases.base import ToolContext
 from unvarnish.render.diagram import context_diagram, module_diagram, to_mermaid
 from unvarnish.render.findings import ai_indicators, analysis_mode, generated_at
@@ -125,8 +126,8 @@ def build_architecture_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     return {
         "tool": ctx.meta, "client": ctx.config.client, "consultant": ctx.config.consultant,
         "generated_at": generated_at(), "tm": tm, "census": inp.census, "deps": inp.deps,
-        "git": git, "languages": languages, "module_rows": module_rows,
-        "workflow_nodes": workflow_nodes,
+        "git": git, "languages": languages, "lines_only": WINDOWED_LANGUAGES,
+        "module_rows": module_rows, "workflow_nodes": workflow_nodes,
         "context_mermaid": to_mermaid(ctx_diagram),
         "module_mermaid": module_mermaid_or_none(tm, mod_diagram),
         "module_diagram_note": mod_diagram.note,

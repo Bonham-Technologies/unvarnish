@@ -100,6 +100,21 @@ def skipped_as_records(path: str) -> bool:
     return is_data_file(path) and not is_workbook(path)
 
 
+def is_unread_text(rec: FileRecord) -> bool:
+    """Whether a live text file is read by no phase that analyses what it says (UNVAR-280): a
+    data file, whose rows are never read, or one whose format the census has no name for. The
+    findings document lists it under "Not analysed", and no document counts it as analysed.
+    The secrets scanner still reads it, as it reads every text file."""
+    return (not rec.excluded and rec.classification != Classification.binary
+            and (rec.classification == Classification.data or skipped_as_records(rec.path)))
+
+
+def analysed_files(records: Iterable[FileRecord]) -> list[FileRecord]:
+    """The files every "files analysed" count is made of."""
+    return [r for r in records if not r.excluded and r.classification != Classification.binary
+            and not is_unread_text(r)]
+
+
 def kind_of(path: str, classification: str | None) -> str | None:
     """csv, tsv, sqlite, pickle or other; None for a file that is not a data file. A text `.pt`
     is a page template (Chameleon, Zope), not a PyTorch file: those are binary."""

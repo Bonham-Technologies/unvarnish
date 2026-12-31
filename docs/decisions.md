@@ -5963,3 +5963,37 @@ the SARIF export, while "Running it" masked the same command.
   the next run.
 - **The refusal is recognised by the API's own sentence, not by the model.** *Cost if wrong:* if
   Anthropic rewords it, the run goes back to one failure per unit, with the new words in each.
+
+## Code in languages the census could not name (UNVAR-280)
+
+- **The suffix decides the language, from one table (`NAMED_BY_EXTENSION`).** A `.vbs` or
+  `.cshtml` file had no language, so it was classed as data, no phase read it, and the
+  findings document still counted it as analysed. Three suffixes are shared, and each takes
+  the likelier language of an internal tool: `.cls` is VBA (not LaTeX), `.pl` is Perl (not
+  Prolog), `.pq` is Power Query. *Cost if wrong:* a file under the wrong name, read the same
+  way.
+- **No new grammar.** Perl, PowerShell modules, Groovy, C++ and Objective-C suffixes use the
+  grammars already wired in; everything else is split into fixed windows, always tagged
+  `windowed`, and measured by its lines. *Cost if wrong:* a function cut across two windows
+  gives weaker findings, and these languages have no function lengths.
+- **A data suffix always wins.** A `.csv` or `.jsonl` file never becomes a unit, whatever it
+  holds (UNVAR-231). A file with a code suffix that holds data is read as code, so its text
+  goes to the configured model with recognised credentials removed. *Cost if wrong:* rows
+  saved as `.bas` or `.gs` reach the model.
+- **"Files analysed" leaves out text no phase reads, and "Not analysed" lists it by suffix.**
+  That is every data file and every format without a name, so also a `LICENSE` or a CSV whose
+  header was read. *Cost if wrong:* the count drops on a tool where nothing changed; the
+  comparison's risk rows are built again so both documents agree.
+- **The languages table shows eight languages, not five**, and marks the windowed ones "lines
+  only". Its rows keep their shape, so an overridden template still works, without the mark.
+  *Cost if wrong:* a longer table cell.
+- **Every stored scan runs once more; an inventory only where such a file is.** *Cost if
+  wrong:* a tool with none of them scans again for the same result, which calls no model.
+- **Excerpts hide a password given by its place.** Windows scripts are now quoted as evidence,
+  and `net use Z: \\host\share <password>` marks its password with no flag or name. The forms
+  are a list (`positional_mask.py`). *Cost if wrong:* a form not on the list is shown
+  (`docs/known-issues.md`), and a harmless third argument of a call named `open` or `connect`
+  is hidden.
+- **Each named language's own comment marks are known**, so a documentation link after `REM`,
+  `'` or `@*` is no hardcoded endpoint. *Cost if wrong:* an endpoint in a commented-out line
+  is not reported, as in every other language.

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 
 from unvarnish.analysis.advisories import is_malicious
+from unvarnish.analysis.datafiles import analysed_files, is_unread_text
 from unvarnish.analysis.effort import (
     BANDS,
     NOT_ESTIMATED,
@@ -12,7 +14,7 @@ from unvarnish.analysis.effort import (
     fmt_days,
 )
 from unvarnish.analysis.hotspots import code_churn, code_files
-from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.languages import WINDOWED_LANGUAGES, Classification
 from unvarnish.analysis.testquality import INLINE_TEST_LANGS, count_test_lines, lines_ratio
 from unvarnish.config import EffortDays
 from unvarnish.phases.base import ToolContext
@@ -42,6 +44,7 @@ from unvarnish.schemas.verify import ModelFindings
 from unvarnish.util.plural import plural
 
 EXAMPLES_PER_REASON = 5
+LANGUAGES_SHOWN = 8
 HEADLINE_FINDINGS = 12
 FAILED_UNITS_SHOWN = 10
 TOO_LARGE_BYTES = 5_000_000
@@ -397,10 +400,21 @@ def review_trail_text(git: GitStats) -> str | None:
     return "; ".join(parts)
 
 
+def unread_groups(census: Census) -> list[dict]:
+    """The text files no phase analyses (`is_unread_text`), counted per extension, the most
+    files first, with a few paths of each (UNVAR-280)."""
+    groups: dict[str, list[str]] = defaultdict(list)
+    for f in census.files:
+        if is_unread_text(f):
+            groups[PurePosixPath(f.path).suffix.lower()].append(f.path)
+    return [{"extension": ext, "count": len(paths), "examples": paths[:EXAMPLES_PER_REASON]}
+            for ext, paths in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+
+
 def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     census, metrics, git, deps, scan = inp.census, inp.metrics, inp.git, inp.deps, inp.scan
     live = [f for f in census.files if not f.excluded]
-    analysed = [f for f in live if f.classification != Classification.binary]
+    analysed = analysed_files(census.files)
     source_lines = sum(f.lines for f in live if f.classification == Classification.source)
     # Rank application code: a 3,000-line test file is not what "largest file" should mean.
     source_paths = {f.path for f in live if f.classification == Classification.source}
@@ -408,7 +422,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
     largest = sorted(ranked, key=lambda m: -m.lines)[:5]
     longest = max((m for m in ranked if m.max_function_lines),
                   key=lambda m: m.max_function_lines or 0, default=None)
-    languages = sorted(census.languages.items(), key=lambda kv: -kv[1])[:5]
+    languages = sorted(census.languages.items(), key=lambda kv: -kv[1])
 
     from unvarnish.analysis.triage import (  # import cycle
         dismissed_kev,
@@ -437,12 +451,13 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         for reason, paths in sorted(excluded.items())
     ]
     binaries = [f.path for f in live if f.classification == Classification.binary]
+    unread = unread_groups(census)
     skipped_at_ingest = list(ctx.meta.skipped_at_ingest)
     gaps = model_gaps(inp)
     selftest = selftest_note(inp)
     everything_analysed = not (
         selftest or
-        not_analysed or skipped_at_ingest or binaries or census.failures or scan.skipped
+        not_analysed or skipped_at_ingest or binaries or unread or census.failures or scan.skipped
         or not git.available or scan.notes or census.notes
         or gaps["windowed"]["count"] or gaps["failed_units_count"] or gaps["failed_modules"]
         or gaps["skipped_split"] or gaps["modules_without_units"] or gaps["failed_chunks"]
@@ -476,7 +491,8 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "largest_files": largest,
         "largest_file": largest[0] if largest else None,
         "longest_function": longest,
-        "languages": languages,
+        "languages": languages[:LANGUAGES_SHOWN],
+        "lines_only": WINDOWED_LANGUAGES,  # no grammar finds functions in them (UNVAR-280)
         "tests_present": tests_present(census, scan),
         "tests": suite_numbers(census, scan),
         "secrets_current": secrets_current,
@@ -506,7 +522,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "purpose": tm.purpose if tm else UNKNOWN_PURPOSE,
         "actors": [a.name for a in tm.actors] if tm else [],
         "size": {"files_analysed": len(analysed), "source_lines": source_lines,
-                 "languages": dict(languages),
+                 "languages": dict(languages[:5]),
                  "largest_file": {"path": largest[0].path, "lines": largest[0].lines}
                  if largest else None},
         "findings": {"total": len(all_findings), "by_severity": dict(by_sev),
@@ -538,7 +554,7 @@ def build_findings_context(ctx: ToolContext, inp: RenderInputs) -> dict:
         "deps": deps, "scan": scan, "severity_groups": _severity_groups(all_findings),
         "vulnerabilities": vulnerability_text(deps.advisories),
         "compact_severities": _compact(ctx.config.report.detail_from),
-        "numbers": numbers, "not_analysed": not_analysed, "binaries": binaries,
+        "numbers": numbers, "not_analysed": not_analysed, "binaries": binaries, "unread": unread,
         "skipped_at_ingest": skipped_at_ingest,
         "tracked_despite_gitignore": list(census.tracked_despite_gitignore),
         "model_gaps": gaps, "everything_analysed": everything_analysed,

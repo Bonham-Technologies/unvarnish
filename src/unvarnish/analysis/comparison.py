@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from unvarnish.analysis.datafiles import analysed_files
 from unvarnish.analysis.effort import effort_counts
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.testquality import count_test_lines
@@ -144,7 +145,7 @@ def integration_map(models: dict[str, ToolModel],
 # present; UNVAR-233: scanner findings per severity for the review-first order; UNVAR-234: the
 # review trail's shares; UNVAR-253: undocumented environment variables and schedules;
 # UNVAR-265: whether the tool holds code).
-RISK_ROW_VERSION = "2026-12-26.1"
+RISK_ROW_VERSION = "2026-12-31.1"
 
 
 def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: ScannerFindings,
@@ -169,7 +170,7 @@ def risk_row(tool: str, census: Census, metrics: Metrics, git: GitStats, scan: S
         tool=tool,
         model_analysed=(model_findings is not None if model_analysed is None
                         else model_analysed),
-        files_analysed=sum(1 for f in live if f.classification != Classification.binary),
+        files_analysed=len(analysed_files(census.files)),
         source_lines=sum(f.lines for f in live if f.classification == Classification.source),
         largest_file_lines=max((m.lines for m in metrics.files), default=0),
         tests_present=tests_present(census, scan),

@@ -298,9 +298,8 @@ model, and reaches the network only where a plain run would (grammars, advisorie
    tools in order: most critical scanner findings first, then high, medium and low compared in
    turn, ties by tool name. Model findings, info findings and business-context findings do not
    count, and the reviewer's triage (dismissals, severity overrides) applies. A tool with no
-   source, test or generated code file (a data drop, a folder of documents; Terraform,
-   scripts in a language the census has no name for and unreadable macro workbooks count as
-   code) comes after every tool with some, whatever its findings, and its "Model analysis"
+   source, test or generated code file (a data drop, a folder of documents; Terraform and
+   unreadable macro workbooks count as code) comes after every tool with some, whatever its findings, and its "Model analysis"
    cell reads "no source code": there is no code to review. Its findings, those on data
    files included, still count in its row, the totals and the brief, which lists it on its
    own line (UNVAR-265).

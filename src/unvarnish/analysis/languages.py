@@ -58,16 +58,37 @@ DOC_LANGS = {"markdown", "rst", "text"}
 DATA_EXTS = {".csv", ".tsv", ".parquet", ".sqlite", ".sqlite3", ".db", ".db3", ".xlsx", ".xls",
              ".pkl", ".pickle", ".pt", ".joblib", ".npy", ".npz", ".jsonl", ".ndjson", ".avro",
              ".feather", ".h5", ".hdf5"}
-# Code in languages EXTENSION_MAP has no name for. The census classes such a file as data and
-# no phase reads it, but a tool made of them is not a folder with no code (UNVAR-265).
-UNREAD_CODE_EXTS = {
-    ".bat", ".cmd", ".psm1", ".vbs", ".vb", ".vba", ".bas", ".cls", ".frm", ".wsf", ".hta",
-    ".ahk", ".au3", ".applescript", ".gs", ".pl", ".pm", ".tcl", ".awk", ".ksh", ".csh",
-    ".fish", ".groovy", ".gradle", ".jl", ".sas", ".do", ".ado", ".sps", ".rmd", ".qmd", ".pq",
-    ".cob", ".cbl", ".f", ".for", ".f90", ".f95", ".pas", ".dpr", ".hs", ".clj", ".cljs",
-    ".erl", ".fs", ".fsx", ".ml", ".lisp", ".scm", ".nim", ".zig", ".cxx", ".hh", ".hxx", ".mm",
-    ".sol", ".coffee", ".sass", ".astro", ".asp", ".aspx", ".ascx", ".cshtml", ".razor",
-    ".jsp", ".cfm", ".pks", ".pkb", ".abap",
+# Code in languages the pipeline has no grammar for, and server templates (UNVAR-280): named so
+# that every phase reads the file as source, but measured by lines and split into fixed-size
+# windows. A suffix two languages share gets the likelier one here (`.cls` is VBA, not LaTeX;
+# `.pl` is Perl, not Prolog).
+WINDOWED_BY_EXTENSION: dict[str, str] = {
+    ".bat": "batch", ".cmd": "batch", ".vbs": "vbscript", ".wsf": "vbscript", ".hta": "hta",
+    ".vb": "visual_basic", ".vba": "vba", ".bas": "vba", ".cls": "vba", ".frm": "vba",
+    ".ahk": "autohotkey", ".au3": "autoit", ".applescript": "applescript",
+    ".gs": "apps_script", ".tcl": "tcl", ".awk": "awk", ".ksh": "ksh", ".csh": "csh",
+    ".fish": "fish", ".jl": "julia", ".sas": "sas", ".do": "stata", ".ado": "stata",
+    ".sps": "spss", ".rmd": "r_markdown", ".qmd": "quarto", ".pq": "power_query",
+    ".cob": "cobol", ".cbl": "cobol", ".f": "fortran", ".for": "fortran", ".f90": "fortran",
+    ".f95": "fortran", ".pas": "pascal", ".dpr": "pascal", ".hs": "haskell",
+    ".clj": "clojure", ".cljs": "clojure", ".erl": "erlang", ".fs": "fsharp",
+    ".fsx": "fsharp", ".ml": "ocaml", ".lisp": "lisp", ".scm": "scheme", ".nim": "nim",
+    ".zig": "zig", ".sol": "solidity", ".coffee": "coffeescript", ".sass": "sass",
+    ".astro": "astro", ".asp": "asp", ".aspx": "asp_net", ".ascx": "asp_net",
+    ".cshtml": "razor", ".razor": "razor", ".jsp": "jsp", ".cfm": "coldfusion",
+    ".pks": "plsql", ".pkb": "plsql", ".abap": "abap",
+    ".erb": "erb", ".ejs": "ejs", ".j2": "jinja", ".jinja": "jinja", ".jinja2": "jinja",
+    ".hbs": "handlebars", ".handlebars": "handlebars", ".twig": "twig",
+}
+WINDOWED_LANGUAGES = frozenset(WINDOWED_BY_EXTENSION.values())
+# Languages with markup that a server fills in: a `/path` in them is a URL, as in HTML.
+TEMPLATE_LANGUAGES = frozenset({"hta", "astro", "asp", "asp_net", "razor", "jsp", "coldfusion",
+                                "erb", "ejs", "jinja", "handlebars", "twig"})
+# Every suffix EXTENSION_MAP left out: the windowed ones, and other suffixes of languages the
+# census already names, which are read with the grammar that language already has.
+NAMED_BY_EXTENSION: dict[str, str] = WINDOWED_BY_EXTENSION | {
+    ".psm1": "powershell", ".pl": "perl", ".pm": "perl", ".groovy": "groovy",
+    ".gradle": "groovy", ".cxx": "cpp", ".hh": "cpp", ".hxx": "cpp", ".mm": "objc",
 }
 MANIFEST_NAMES = {
     "package.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt",
@@ -197,7 +218,9 @@ def detect_language(relpath: PurePosixPath, sample: bytes) -> str | None:
     name = relpath.name
     if name in FILENAME_MAP:
         return FILENAME_MAP[name]
-    lang = EXTENSION_MAP.get(relpath.suffix) or EXTENSION_MAP.get(relpath.suffix.lower())
+    suffix = relpath.suffix.lower()
+    lang = (EXTENSION_MAP.get(relpath.suffix) or EXTENSION_MAP.get(suffix)
+            or NAMED_BY_EXTENSION.get(suffix))
     if lang:
         return lang
     if sample.startswith(b"#!"):
@@ -234,10 +257,10 @@ def classify(relpath: PurePosixPath, language: str | None, sample: bytes) -> Cla
 
 
 def is_unread_code(path: str, classification: Classification) -> bool:
-    """True for a file the census classed as data only because it has no name for the file's
-    programming language (UNREAD_CODE_EXTS, UNVAR-265)."""
+    """True for a file that a census written before UNVAR-280 classed as data only because it
+    had no name for the file's language (NAMED_BY_EXTENSION, UNVAR-265)."""
     return (classification == Classification.data
-            and PurePosixPath(path).suffix.lower() in UNREAD_CODE_EXTS)
+            and PurePosixPath(path).suffix.lower() in NAMED_BY_EXTENSION)
 
 
 def is_source_build_candidate(parts: tuple[str, ...], i: int) -> bool:

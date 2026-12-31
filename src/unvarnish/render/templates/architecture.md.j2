@@ -190,7 +190,7 @@ What each file lets an AI assistant do on the machine of whoever opens the repos
 
 | Layer | Value |
 |---|---|
-| Languages (source lines) | {% for lang, n in languages %}{{ lang }} {{ n | fmt_int }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
+| Languages (source lines) | {% for lang, n in languages %}{{ lang }} {{ n | fmt_int }}{{ " (lines only)" if lang in lines_only }}{{ "; " if not loop.last }}{% else %}—{% endfor %} |
 | Frameworks (detected) | {{ census.frameworks | join(", ") if census.frameworks else "none detected" }} |
 | Stack (from code) | {{ tm.internal_stack | join("; ") | cell if tm.internal_stack else "—" }} |
 | Dependencies declared | {{ deps.dependencies | selectattr("direct") | list | length }} |

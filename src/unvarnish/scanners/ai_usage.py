@@ -23,7 +23,7 @@ from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
-from unvarnish.scanners.hardcoded_infra import COMMENT_LINE_RE
+from unvarnish.scanners.hardcoded_infra import comment_line
 from unvarnish.scanners.secrets import clip_masked, mask_userinfo, redact_text
 from unvarnish.schemas.ai_usage import AICall, AIService, AIToolDefinition, AIUsage
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
@@ -738,7 +738,7 @@ class AIUsageScanner:
         except OSError:
             return None
         lines = text.split("\n")
-        code = [len(line) <= MAX_LINE_CHARS and not COMMENT_LINE_RE.match(line)
+        code = [len(line) <= MAX_LINE_CHARS and not comment_line(line, language)
                 for line in lines]
         return _File(path=path, language=language, lines=lines, code=code)
 
