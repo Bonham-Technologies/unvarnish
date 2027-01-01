@@ -8,12 +8,14 @@ import logging
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
 from unvarnish.analysis.languages import (
+    CONFIG_LANGS,
+    DOC_LANGS,
     TEST_DIRS,
     TEST_FILE_RE,
     Classification,
@@ -26,6 +28,12 @@ from unvarnish.analysis.workflows import is_workflow_name, load_workflow
 from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
+from unvarnish.scanners.connection_strings import (
+    PASSWORD_KEY_RE,
+    add_settings,
+    connection_passwords,
+    is_filled_in_later,
+)
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.gitleaks import DISABLE_ENV as GITLEAKS_DISABLE_ENV
 from unvarnish.scanners.gitleaks import run_gitleaks
@@ -863,6 +871,11 @@ class SecretRule:
     # A match whose value is text in its place, not a credential (UNVAR-243); None for none.
     # Not reported, but still masked: `scan_text(..., mask=True)` returns it.
     is_text: Callable[[re.Match[str]], bool] | None = None
+    # Where the values are, for a rule one pattern cannot say (UNVAR-286): (path, line) to the
+    # spans of its values. `pattern` is then only a mark the line must hold.
+    find: Callable[[str, str], Iterable[tuple[int, int]]] | None = None
+    # The tag its findings carry, where another rule already names the same thing.
+    tag: str | None = None
 
 
 # The key words every assignment rule reads, `SECRET_KEY` (Django, MinIO's `secretKey`)
@@ -943,6 +956,32 @@ def is_config_path(path: str) -> bool:
 
 def is_yaml_path(path: str) -> bool:
     return PurePosixPath(path).suffix.lower() in (".yaml", ".yml")
+
+
+# Languages whose files hold connection strings with no quotes around them: a Dockerfile's `ENV`
+# and a batch file's `set`, beside configuration, documentation and text of no known language.
+LOOSE_LANGS = CONFIG_LANGS | DOC_LANGS | {"dockerfile", "batch"}
+
+
+def _keyword_passwords(path: str, line: str) -> Iterable[tuple[int, int]]:
+    language = detect_language(PurePosixPath(path), b"") if path else None
+    return connection_passwords(line, loose=language is None or language in LOOSE_LANGS)
+
+
+# The public key token that names a .NET assembly (`PublicKeyToken=b77a...`) is no secret.
+ADD_KEY_RE = re.compile(rf"(?i).*(?:{_CONFIG_KEYS})(?<!publickeytoken)")
+
+
+def _add_setting_values(path: str, line: str) -> Iterable[tuple[int, int]]:
+    """Each value of an `<add key="..." value="..."/>` whose key names a secret and whose value
+    is one word that reads as a secret: not a label, a page or a path."""
+    for key, (start, end) in add_settings(line):
+        raw = line[start:end]
+        if (ADD_KEY_RE.fullmatch(key) and not unquoted_noise(path, key, raw)
+                and not any(ch.isspace() for ch in raw) and "://" not in raw
+                and not is_filled_in_later(raw)
+                and not ("." in raw and NAME_VALUE_RE.fullmatch(raw))):
+            yield start, end
 
 
 RULES: list[SecretRule] = [
@@ -1071,6 +1110,19 @@ RULES: list[SecretRule] = [
         Severity.critical, "Hardcoded credential in a Kubernetes env value", value_group=4,
         validate=_plausible_unquoted_value, applies=is_yaml_path,
     ),
+    # A password named by key in a connection string (`Server=...;Password=...;`, a JDBC URL,
+    # `host=... password=...`), and a .NET setting `<add key="SmtpPassword" value="..."/>`
+    # (UNVAR-286). Last, so that what the rules above report keeps its rule and fingerprint.
+    SecretRule(
+        "connection_string_pairs", PASSWORD_KEY_RE,
+        Severity.critical, "Database connection string with embedded password",
+        find=_keyword_passwords, tag="connection_string",
+    ),
+    SecretRule(
+        "config_add_setting", re.compile(r"(?i)<add\s"),
+        Severity.critical, "Hardcoded credential in a configuration file",
+        validate=_plausible_unquoted_value, find=_add_setting_values, tag="config_assignment",
+    ),
 ]
 
 K8S_NAME_RE = re.compile(
@@ -1081,7 +1133,7 @@ SECRET_NAME_RE = re.compile(rf"(?i)[\w.-]{{0,64}}(?:{_CONFIG_KEYS})")
 # The tags that make a secrets finding a credential match (UNVAR-188): a gitleaks result or
 # one of the built-in rules. An allowlist, so the suppression-file finding, and anything the
 # scanner reports later that is not a match, stays out of "Credential-like values".
-CREDENTIAL_TAGS = frozenset({r.name for r in RULES} | {"gitleaks"})
+CREDENTIAL_TAGS = frozenset({r.tag or r.name for r in RULES} | {"gitleaks"})
 
 
 def is_credential_finding(f: Finding) -> bool:
@@ -1403,6 +1455,7 @@ class SecretMatch:
     # A URL credential on a placeholder host in a comment, docstring or prose file
     # (UNVAR-194): still masked before a model call, but not reported.
     placeholder_url: bool = False
+    column: int | None = None  # where the value starts in its line
 
 
 def fingerprint_of(m: SecretMatch) -> str:
@@ -1420,6 +1473,7 @@ RULE_HINTS: dict[str, tuple[str, ...]] = {
     "url_password": ("://",),
     "config_assignment": ("key", "secret", "password", "passwd", "pwd", "token"),
     "kubernetes_env": ("value",),
+    "connection_string_pairs": ("password", "pwd"), "config_add_setting": ("<add",),
 }
 
 
@@ -1566,10 +1620,17 @@ def mask_named_values(line: str) -> str:
     return "".join(parts) + line[kept:]
 
 
+# A line this many characters long times this many values is not quoted: hiding each value reads
+# the line once, and only its first 200 characters would be shown (UNVAR-286).
+MAX_REDACT_WORK = 50_000_000
+
+
 def redact_line(line_text: str, matches: Iterable[SecretMatch]) -> str:
     """Redact every matched value on a line, and every other secret-named value on it
     (`mask_named_values`). Never returns a line containing a raw value."""
     matches = list(matches)
+    if len(line_text) * len(matches) > MAX_REDACT_WORK:
+        return "[line redacted]"
     out = line_text
     if any(m.rule == "private_key" for m in matches):
         # an inline or one-line key: its body follows the header on this line (UNVAR-201)
@@ -1857,7 +1918,7 @@ def redact(line_text: str, raw: str, keep_prefix: bool = True) -> str:
 
 
 def _accepts(rule: SecretRule, raw: str) -> bool:
-    if rule.value_group and is_placeholder(raw):
+    if (rule.value_group or rule.find) and is_placeholder(raw):
         return False
     if is_documented_example(raw):
         return False
@@ -1902,6 +1963,15 @@ def _match_line(
         return out
     if not line_may_match(rule, text):
         return out
+    if rule.find is not None:
+        if rule.pattern.search(text) is None:
+            return out
+        for start, end in rule.find(path, text):
+            raw = text[start:end]
+            if _accepts(rule, raw) and not _env_template_placeholder(path, text, raw):
+                out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
+                                       line_text=text, commit=commit, column=start))
+        return out
     for m in rule.pattern.finditer(text):
         raw = m.group(rule.value_group) if rule.value_group else m.group(0)
         if rule.name in UNQUOTED_RULES and unquoted_noise(path, m.group("key"), raw):
@@ -1914,6 +1984,7 @@ def _match_line(
                 continue  # `user:pass@`, in any file (UNVAR-194)
             out.append(SecretMatch(rule=rule.name, path=path, line=lineno, raw=raw,
                                    line_text=text, commit=commit,
+                                   column=m.start(rule.value_group),
                                    doc_example=_doc_example(rule, path, m),
                                    placeholder_url=_placeholder_url(rule, path, m, doc)))
     return out
@@ -1939,15 +2010,41 @@ def _kube_env_match(tracker: KubeEnvTracker | None, path: str, lineno: int | Non
                         commit=commit)]
 
 
-def _new_values(found: list[SecretMatch], seen: set[str]) -> list[SecretMatch]:
-    """The matches whose value no earlier rule matched on the same line: a GitHub token in
-    `token: ghp_...` is one secret, not two (UNVAR-142)."""
-    out = []
-    for m in found:
-        if m.raw not in seen:
-            seen.add(m.raw)
-            out.append(m)
-    return out
+class _LineValues:
+    """What the rules have matched on one line so far, in the order they run."""
+
+    def __init__(self) -> None:
+        self._values: set[str] = set()
+        self._spans: list[tuple[int, int]] = []
+
+    def new(self, found: list[SecretMatch], *, mask: bool = False) -> list[SecretMatch]:
+        """The matches whose value no earlier rule matched on the same line: a GitHub token in
+        `token: ghp_...` is one secret, not two (UNVAR-142). A connection string's password
+        inside a value an earlier rule reported (a `.env` line, a whole string under a
+        secret's name) is not reported again, only masked (UNVAR-286)."""
+        if not mask and found and _rule(found[0].rule).find is not None:
+            found = self._outside(found)
+        out = []
+        for m in found:
+            if m.raw not in self._values:
+                self._values.add(m.raw)
+                out.append(m)
+            if m.column is not None:
+                self._spans.append((m.column, m.column + len(m.raw)))
+        return out
+
+    def _outside(self, found: list[SecretMatch]) -> list[SecretMatch]:
+        """`found`, by column, without what lies in a span already matched."""
+        spans = sorted(self._spans)
+        out, i, end = [], 0, 0
+        for m in found:
+            at = m.column or 0
+            while i < len(spans) and spans[i][0] <= at:
+                end = max(end, spans[i][1])
+                i += 1
+            if at >= end:
+                out.append(m)
+        return out
 
 
 def scan_text(path: str, text: str, commit: str | None = None, *,
@@ -1964,7 +2061,7 @@ def scan_text(path: str, text: str, commit: str | None = None, *,
     language = comment_language(path)
     docs = DocSpans(language, lines) if language else None
     for lineno, line in enumerate(lines, start=1):
-        seen: set[str] = set()
+        seen = _LineValues()
         doc = partial(docs.spans, lineno - 1) if docs else None
         for rule in RULES:
             found = _match_line(rule, path, lineno, line, commit, locale, doc, mask=mask)
@@ -1975,8 +2072,8 @@ def scan_text(path: str, text: str, commit: str | None = None, *,
                     continue
                 for m in found:
                     m.identity = m.raw + body  # every PEM header is the same; the body is not
-            matches.extend(_new_values(found, seen))
-        matches.extend(_new_values(_kube_env_match(kube, path, lineno, line, commit), seen))
+            matches.extend(seen.new(found, mask=mask))
+        matches.extend(seen.new(_kube_env_match(kube, path, lineno, line, commit)))
     return matches
 
 
@@ -2042,7 +2139,7 @@ def scan_history_lines(lines: Iterable[str],
             if pending_keys and pem_body_is_placeholder(content):
                 matches = [m for m in matches if all(m is not k for k in pending_keys)]
             pending_keys = []
-            seen: set[str] = set()
+            seen = _LineValues()
             doc = None
             if docs is not None:
                 docs.lines.append(content)
@@ -2058,8 +2155,8 @@ def scan_history_lines(lines: Iterable[str],
                     else:
                         for m in found:
                             m.identity = m.raw + inline
-                matches.extend(_new_values(found, seen))
-            matches.extend(_new_values(_kube_env_match(kube, path, None, content, commit), seen))
+                matches.extend(seen.new(found))
+            matches.extend(seen.new(_kube_env_match(kube, path, None, content, commit)))
     return matches
 
 
@@ -2286,6 +2383,13 @@ class SecretsScanner:
         gitignored = {r.path for r in ctx.census.files if r.exclusion_reason == "gitignore"}
         tracked = tracked_paths(ctx.source_root) if gitignored else None
         findings: list[Finding] = []
+        excerpts: dict[Hashable, str] = {}  # one line may hold thousands of findings
+
+        def excerpt_of(m: SecretMatch, key: Hashable) -> str:
+            if key not in excerpts:
+                excerpts[key] = redact_line(m.line_text, line_groups[key])
+            return excerpts[key]
+
         for fp, ms in current.items():
             kept = [o for o in ms if not o.placeholder_url]
             if not kept and fp not in history_kept:
@@ -2297,7 +2401,7 @@ class SecretsScanner:
                 note += f"; {extra_note}"
             if fp in history_counts:
                 note += f"; also appears in {plural(history_counts[fp], 'commit')} in git history"
-            excerpt = redact_line(m.line_text, line_groups[_line_key(m)])
+            excerpt = excerpt_of(m, _line_key(m))
             severity = rule.severity
             if all(o.doc_example for o in ms) and fp not in history_real:
                 severity = Severity.low
@@ -2319,7 +2423,7 @@ class SecretsScanner:
             doc_example = fp not in history_real  # every occurrence is a docs example
             if doc_example:
                 note += f"; {DOC_EXAMPLE_NOTE}"
-            excerpt = redact_line(m.line_text, line_groups[(m.commit, m.path, m.line_text)])
+            excerpt = excerpt_of(m, (m.commit, m.path, m.line_text))
             stripe = stripe_test_note(m) if fp not in history_not_stripe_test else None
             severity, note, rating = _rate(Severity.low if doc_example else Severity.high,
                                            note, fp not in history_not_test, stripe)
@@ -2464,7 +2568,7 @@ class SecretsScanner:
             evidence=[Evidence(path=m.path, cell=m.cell, line_start=line, line_end=line,
                                excerpt=excerpt, fingerprint=fp, note=note)],
             source=Source.scanner, scanner=self.name,
-            tags=[rule.name, *(["history"] if history else []),
+            tags=[rule.tag or rule.name, *(["history"] if history else []),
                   *(["notebook-output"] if m.output else []), *(rating.tags if rating else [])],
             **rule_effort(ctx, self.name, "credential_history" if history else "credential"),
         )

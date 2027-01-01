@@ -1614,14 +1614,14 @@ def test_secrets_masked_is_bumped_so_units_the_model_read_a_key_in_are_asked_aga
     from unvarnish.phases import extract
     from unvarnish.scanners.secret_mask import SECRETS_MASKED
 
-    assert SECRETS_MASKED == "secrets-masked-2"
+    assert SECRETS_MASKED == "secrets-masked-3"
     pile = tmp_path / "pile"
     pile.mkdir()
     (pile / "app.py").write_text("x = 1\n")
     ingest_tool(engagement, "pile", str(pile), "files")
     ctx = build_context(engagement, "pile")
     before = extract.ExtractPhase().inputs_hash(ctx)
-    monkeypatch.setattr(extract, "SECRETS_MASKED", "secrets-masked-1")
+    monkeypatch.setattr(extract, "SECRETS_MASKED", "secrets-masked-2")
     assert extract.ExtractPhase().inputs_hash(ctx) != before
 
 

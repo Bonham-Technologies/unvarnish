@@ -214,6 +214,13 @@ def is_binary(sample: bytes) -> bool:
     return b"\0" in sample[:8000]
 
 
+def is_xml_config(relpath: PurePosixPath, sample: bytes) -> bool:
+    """A .NET configuration file (`web.config`, `App.config`, `NuGet.Config`): XML, unlike what
+    other tools call `.config` (UNVAR-286)."""
+    return (relpath.suffix.lower() == ".config"
+            and sample.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"))
+
+
 def detect_language(relpath: PurePosixPath, sample: bytes) -> str | None:
     name = relpath.name
     if name in FILENAME_MAP:
@@ -223,6 +230,8 @@ def detect_language(relpath: PurePosixPath, sample: bytes) -> str | None:
             or NAMED_BY_EXTENSION.get(suffix))
     if lang and not (lang in TEMPLATE_LANGUAGES and sample.startswith(b"#!")):
         return lang  # `deploy.sh.j2` is the script its first line names
+    if is_xml_config(relpath, sample):
+        return "xml"
     if sample.startswith(b"#!"):
         first = sample.split(b"\n", 1)[0].decode("utf-8", errors="replace")
         token = first.split()[-1].rsplit("/", 1)[-1] if first.split() else ""

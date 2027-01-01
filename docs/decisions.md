@@ -6034,3 +6034,31 @@ the SARIF export, while "Running it" masked the same command.
   wrong:* a switched-off rule hides a real finding, by the engagement's own choice.
 - **No rules file is a note, not a finding.** The rules may exist in the project alone. It is
   raised when a file sets up a Firebase client, wherever its key comes from.
+
+## Passwords in keyword connection strings (UNVAR-286)
+
+- **Two rules, no new tag.** A password named by key (`Server=...;Password=...;`, a JDBC URL,
+  `host=... password=...`) is reported as the URL form is, critical, tag `connection_string`; an
+  `<add key="SmtpPassword" value="...">` as an unquoted configuration value is, tag
+  `config_assignment`. *Cost if wrong:* a reader cannot tell the two forms apart by tag, only by
+  the cited line.
+- **The rules run last and give way.** A password inside a value an earlier rule already reported
+  (`secret = "Server=...;Password=...;"`, a `.env` line) is not a second finding, so stored
+  findings keep their rule and fingerprint. Before a model call it is masked either way. *Cost if
+  wrong:* such a finding is titled by its variable, not as a connection string.
+- **Outside quotes in source code, one key must hold a blank** (`User Id=`, `Data Source=`), which
+  no language can assign to. Configuration, documentation, Dockerfiles and batch files need no
+  such key. *Cost if wrong:* a commented-out `Server=db1;Uid=sa;Pwd=...` in source is missed.
+- **What a program fills in is no password**: format and template fields, `%NAME%`, `${...}`,
+  `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`. *Cost if wrong:* a real password of one of
+  those shapes is missed.
+- **A `.config` file is XML configuration only when its first character is `<`**, so Erlang's
+  `rebar.config` and the like stay as they were. Scanners that read configuration, and the
+  model, now see `web.config` and `App.config`. *Cost if wrong:* a few more files to extract.
+- **A line with thousands of secrets is not quoted.** Hiding each value reads the line once, so
+  past 50 million characters of work the excerpt is `[line redacted]`, and each line is redacted
+  once for all its findings. *Cost if wrong:* an excerpt of a line nobody could read anyway.
+- **Reruns.** `SCANNER_TEXT_VERSION` is 2027-01-01.1, so stored scans rerun once.
+  `SECRETS_MASKED` is secrets-masked-3, so extract runs again and a unit whose masked text
+  changed is asked again. A tool with a `.config` file is inventoried again, and the units of an
+  XML one call the model for the first time. *Cost if wrong:* those calls.

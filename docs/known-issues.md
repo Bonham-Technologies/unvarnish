@@ -11,6 +11,18 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   not seen. Git before 2.44
   ignores `GIT_NO_LAZY_FETCH`, so a partial clone added with `--repo` still fetches missing
   objects there (the warning says so).
+- [UNVAR-286] Passwords in keyword connection strings are read one line at a time, in a string
+  that also holds a database key (`Server`, `Host`, `User Id`, `DSN` ...) or URL. Not read: a
+  password in a literal of its own (`conn += ";PWD=..."`), an `<add>` split over lines, a
+  setting written as `<setting><value>`, the comma form (`host:6380,password=...`) of a Redis
+  client, `trustStorePassword`, Oracle's `user/pass@host`, and, outside quotes in source code,
+  a string with no key that holds a blank (`User Id=`, `Data Source=`), because
+  `host=a;password=b;` is then two assignments. Read as a template field and not reported: a
+  value in ODBC braces that is one plain name (`PWD={Secret1}`), or one wrapped in `%`, `__`,
+  `[` or `#`. An `<add key="..." value="...">` value under 8 characters, with a space, or a
+  dotted name is not reported. A `.config` file is read as configuration only when it is XML.
+  A line whose length times its number of secrets passes 50 million shows
+  `[line redacted]` as its excerpt.
 - [UNVAR-280] Languages without a grammar: about 50 kinds of file (batch, VBScript, VB.NET,
   Razor, COBOL, server templates and others) are read in fixed windows, so a function can be
   cut in two, no function length is measured, and the scanners that need a grammar or know a
