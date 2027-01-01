@@ -6037,36 +6037,45 @@ the SARIF export, while "Running it" masked the same command.
 
 ## Passwords in keyword connection strings (UNVAR-286)
 
-- **Two rules, no new tag.** A password named by key (`Server=...;Password=...;`, a JDBC URL,
+- **Three rules, no new tag.** A password named by key (`Server=...;Password=...;`, a JDBC URL,
   `host=... password=...`) is reported as the URL form is, critical, tag `connection_string`; an
   `<add key="SmtpPassword" value="...">` as an unquoted configuration value is, tag
-  `config_assignment`. *Cost if wrong:* a reader cannot tell the two forms apart by tag, only by
-  the cited line.
+  `config_assignment`, and so is a `<machineKey>`'s `validationKey` or `decryptionKey` of 32 or
+  more hex digits, which signs and encrypts ASP.NET's cookies. That one is read by its attribute's
+  name in any file, since the tag is often on another line. *Cost if wrong:* a reader cannot tell
+  the two forms apart by tag, only by the cited line.
 - **The rules run last and give way.** A password inside a value an earlier rule already reported
   (`secret = "Server=...;Password=...;"`, a `.env` line) is not a second finding, so stored
   findings keep their rule and fingerprint. Before a model call it is masked either way. *Cost if
   wrong:* such a finding is titled by its variable, not as a connection string.
 - **Outside quotes in source code, how the pairs are written decides.** A commented-out
-  `Server=db1;Uid=sa;Pwd=...`, or a line of a longer string, is read when no blank stands beside
-  the password's `=` and the value is no dotted name, call or value under 4 characters, as in
-  `host=t;password=t.p;`; with a key that holds a blank (`User Id=`) every form is read.
+  `Server=db1;Uid=sa;Pwd=...` or `host=db1 user=app password=...`, or a line of a longer string,
+  is read when no blank stands beside the password's `=` and the value is no dotted name, `row[1]`,
+  call or value under 4 characters, as in `host=t;password=t.p;`. With a key that holds a blank
+  (`User Id=`) or a database URL, only a call, and a name with a blank before it, is left out.
+  Text in backticks is held to the same, as it is as often code in a comment as a string.
+  After a blank, `PASSWORD=` in capitals is an environment variable (`HOST=db1 PASSWORD=...`).
   Configuration, documentation, Dockerfiles and batch files are read more freely; there,
   `connect(host=h, password=pw)` in a README is a call, not a string, so a blank parts two pairs
   only where no comma or prose comes before it. Text that is only masked (`redact_text`) has no
   such limit. Over 100,000 files of installed packages this gave no finding. *Cost if wrong:*
   `host=a;password=name;` on one line of code is reported as a connection string.
 - **What a program fills in is no password**: format and template fields, `%NAME%`, `${...}`,
-  `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`, `@Password`, `redacted`, part of a
-  regular expression (`Password=([^;]+)`), and a field with a message's own punctuation or
-  words after it (`password=%s\n`, `{password}, db=...`). *Cost if wrong:* a real password of
-  one of those shapes is missed.
+  `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`, `@Password`, `redacted`, `required`, `...`,
+  part of a regular expression (`Password=([^;]+)`, `[a-z]+`), and a field in brackets or with a
+  message's own punctuation or words after it (`[{}]`, `password=%s\n`, `{password}, db=...`).
+  *Cost if wrong:* a real password of one of those shapes is missed.
 - **A string that is one pair and its `;` needs no database key** (`"PWD=...;"` on a line of its
   own, `";PWD=..."`): pyodbc and VBA code is often laid out so, and the `;` says what is being
   put together. *Cost if wrong:* a cookie written as `"password=...;"` is titled a connection
   string.
 - **A `.config` file is XML configuration only when its first character is `<`**, so Erlang's
-  `rebar.config` and the like stay as they were. Scanners that read configuration, and the
-  model, now see `web.config` and `App.config`. *Cost if wrong:* a few more files to extract.
+  `rebar.config` and the like stay as they were. Scanners that read configuration now see
+  `web.config` and `App.config`, and so does the model, which was sent neither before. Masked in
+  what it gets are connection string passwords, `<add>` settings whose key names a secret,
+  `<machineKey>` keys, and what every other rule finds. A secret no rule knows, such as one in
+  `<setting><value>`, is sent as written. *Cost if wrong:* a few more files to extract, and such
+  a secret reaches the model.
 - **A line with thousands of secrets is not quoted.** Hiding each value reads the line once, so
   past 50 million characters of work the excerpt is `[line redacted]`, and each line is redacted
   once for all its findings. *Cost if wrong:* an excerpt of a line nobody could read anyway.

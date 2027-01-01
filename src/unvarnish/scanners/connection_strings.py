@@ -92,31 +92,39 @@ _ANOTHER_PAIR_RE = re.compile(r"(?<![ \t])[ \t]++[A-Za-z_]\w{0,63}+[ \t]{0,8}=")
 # `%PASSWORD%`, `%s`, `__PASSWORD__`, `[password]`, `&lt;password&gt;`, `DB_PASSWORD`, a SQL
 # parameter (`@Password`), a Swift `\(pw)`, a batch file's `!PW!`, a shell's `cat file` in
 # backticks, or a Key Vault reference.
+_PART = r"(?:\??\.\w++|\[[^\[\]]*+\]|(?:<[\w.]{1,64}>)?\([^()]*+\))"  # `.pw`, `[0]`, `<T>()`
 _FIELD_RE = re.compile(
-    r"[#$@]?\{++[ \t]*+(?:await[ \t]++)?+"
-    r"(?:\d*+|[A-Za-z_]\w*+(?:\??\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+"
+    r"[#$@%]?\{++[ \t]*+(?:await[ \t]++|\([Ss]tring\))?+"
+    r"(?:\d*+(?:,-?\d{1,3})?|'.' ?\* ?[^{}]*+"  # `{0,10}`, `{'*' * len(pw)}`
+    rf"|[A-Za-z_]\w*+(?:\.\w++)++!|[A-Za-z_]\w*+{_PART}*+"  # `{cfg.Password!}`
     r"(?:[ \t]++(?:or|if|\?\??|\|\|)[ \t][^{}]*+)?+)[ \t]*+"  # `{pw or ''}`, `{pw ?? ""}`
-    r"(?:![rsa])?(?::[\w.,<>^+%-]{0,16})?\}++#?")
+    r"(?:![rsa])?(?::(?:#?\?|[\w.,<>^+%-]{0,16}))?\}++#?")
 # A field cut at the string's own quote: `{cfg["pw"]}`, `{cfg.get("pw")}`.
 _CUT_FIELD_RE = re.compile(
-    r"\{++[ \t]*+[A-Za-z_]\w*+(?:\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+[\[(]")
-# Part of a regular expression that reads or hides a connection string: `Password=([^;]+)`.
+    rf"[#$@%]?\{{++[ \t]*+[A-Za-z_]\w*+{_PART}*+(?:\[|(?:<[\w.]{{1,64}}>)?\()")
+# Part of a regular expression that reads or hides a connection string: `Password=([^;]+)`,
+# `[a-z]{8,}`, `\d+`.
 _PATTERN_RE = re.compile(
-    r"\)?\(?(?:\?(?:[:=!]|P?<\w{1,64}>))?(?:\[(?:\^|\\{1,2}[SsWwDd]).*|\.[*+].*|\\{1,2}[SsWw][*+{].*)")
+    r"\)?\(?(?:\?(?:[:=!]|P?<\w{1,64}>))?(?:\[(?:\^|\\{1,2}[SsWwDd]).*|\.[*+].*"
+    r"|\[\w-\w[^\[\]]{0,64}\](?:[+*]|\{\d).*|\\{1,2}[SsWwDd][*+{].*)")
 _TOKEN_RE = re.compile(
-    r"%[\w .-]{1,64}%|%(?:\d\$|\[\d\]|-?\d{1,3})?[sdvqr]|\\\(.{0,256}\)"
+    r"%[\w .-]{1,64}%|%(?:\d\$|\[\d\]|\(\w{1,64}\))?[+#-]?(?:\*|\d{1,3})?(?:\.(?:\*|\d{1,3}))?"
+    r"l{0,2}[sdvqr]|\\\(.{0,256}\)|\.{3}"
     r"|[@:](?:\w{1,64}_|[Dd]b|[Uu]ser)?(?i:password|passwd|pwd|pw)"
-    r"|[#$]\{.{0,256}\}#?|__\w{1,64}__|\[[\w -]{1,64}\]"
+    r"|[#$]\{[^}]{0,256}+\}#?|__\w{1,64}__|\[[\w -]{1,64}\]"
     r"|&lt;.{0,64}&gt;|#\w{1,64}#|![A-Z][A-Z\d_]{0,63}!|`.*|@Microsoft\.KeyVault\(.*"
     r"|(?-i:[A-Z_]{0,64}(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN)[A-Z_]{0,64})")
 # What may follow a field in a message or a `repr`, where the value has no end of its own:
-# `%s\n`, `{password}, `, `{self.password})`, `%s]`, `{1}.`. Text right after one is a value's.
-_AFTER_FIELD = r"(?:[.\]}>:!?/|'\"]|%n)*+(?:[\s,)\\].*)?"
-_FIELD_IN_TEXT_RE = re.compile(f"(?:{_FIELD_RE.pattern}|{_TOKEN_RE.pattern}){_AFTER_FIELD}")
+# `%s\n`, `{password}, `, `{self.password})`, `%s]`, `{1}.`, `... is required`, `{pw[:2]}***`.
+# Text right after one is a value's. One may stand in brackets: `[{}]`, `({})`.
+_AFTER_FIELD = r"(?:[.\]}>:!?/|'\"*]|%n)*+(?:[\s,)\\].*)?"
+_FIELD_IN_TEXT_RE = re.compile(
+    rf"[\[(]?(?:{_FIELD_RE.pattern}|{_TOKEN_RE.pattern}){_AFTER_FIELD}")
 # The stand-ins of connection string documentation and of log messages, and a value this code
 # has redacted. Nothing may follow the words: `MyPass!99` is a password.
 _STAND_IN_RE = re.compile(r"(?i)(?:my|your)[ _-]?(?:secure[ _-]?)?(?:password|pass|pwd|pw)"
-                          r"(?:[ _-]?here)?|p|pw|pwd|pass|passwd|redacted|hidden|masked|removed"
+                          r"(?:[ _-]?here)?|p|pw|pwd|pass|passwd|yes|no|required"
+                          r"|redacted|hidden|masked|removed|\((?:redacted|hidden|masked|removed)\)"
                           r"|\S{0,4}…\[redacted.*")
 # A string that is one pair and its `;`, as where each pair has a line of its own
 # (`"UID=sa;"`, `"PWD=...;"`): that `;` says a connection string is being put together.

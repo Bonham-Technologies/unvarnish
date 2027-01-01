@@ -1133,6 +1133,16 @@ RULES: list[SecretRule] = [
         Severity.critical, "Hardcoded credential in a configuration file",
         validate=_plausible_unquoted_value, find=_add_setting_values, tag="config_assignment",
     ),
+    # ASP.NET's `<machineKey validationKey="<hex>" decryptionKey="<hex>">`, which signs and
+    # encrypts its cookies, often with an attribute to a line, so the tag is not asked for.
+    # `AutoGenerate` is no key, and `,IsolateApps` after one is not part of it.
+    SecretRule(
+        "machine_key",
+        re.compile(r"(?i)(?<![\w.-])(?:validation|decryption)Key\s*+=\s*+\\?[\"']"
+                   r"([0-9a-f]{32,}+)(?=[,\"'\\])"),
+        Severity.critical, "Hardcoded credential in a configuration file", value_group=1,
+        tag="config_assignment",
+    ),
 ]
 
 K8S_NAME_RE = re.compile(
@@ -1484,6 +1494,7 @@ RULE_HINTS: dict[str, tuple[str, ...]] = {
     "config_assignment": ("key", "secret", "password", "passwd", "pwd", "token"),
     "kubernetes_env": ("value",),
     "connection_string_pairs": ("password", "pwd"), "config_add_setting": ("<add",),
+    "machine_key": ("validationkey", "decryptionkey"),
 }
 
 

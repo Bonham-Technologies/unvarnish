@@ -150,6 +150,32 @@ def test_a_placeholder_is_not_reported(value, form):
     ("run.sh", 'C="Server=db1;Uid=sa;Pwd=`cat pw1.txt`"'),
     ("Db.cs", 'c = $"Server=db1;Pwd={await GetPw()};X=1";'),
     ("appsettings.json", '"C": "Server=db1;Password=@Microsoft.KeyVault(SecretUri=https://v1/s);"'),
+    # a field in brackets, a longer printf verb, and fields of other languages
+    ("Db.java", 'log.debug("Connecting host=[{}] user=[{}] password=[{}]", h, u, p);'),
+    ("db.c", 'printf("host=%s;password=[%s];", h, p);'),
+    ("db.py", 's = "host=({}) password=({})".format(h, p)'),
+    ("db.py", 's = f"host={h} password=[{p}]"'),
+    *[("db.c", f'printf("host=%s password={verb}", h, p);')
+      for verb in ("%.8s", "%+v", "%#v", "%ls", "%*s", "%-10.8s", "[%(pw)s]")],
+    ("db.rs", 'println!("host={h} password={password:?}");'),
+    ("db.rs", 'println!("host={:?} password={:#?}", h, p);'),
+    ("Db.cs", 'c = $"Server=db1;Password={cfg.Password!};";'),
+    ("Db.cs", 'c = $"Server=db1;Password={_config.GetValue<string>("Pw")};";'),
+    ("Db.cs", 'c = $"Server=db1;Password={_config.GetValue<string>(name)};";'),
+    ("Db.cs", 'c = $"Server=db1;Password={(string)p};";'),
+    ("Db.cs", 'c = string.Format("Server={0};Password={0,10};", s);'),
+    ("db.py", """s = f"host={h} password={'*' * len(p)}\""""),
+    ("db.py", 's = f"host={h} password={p[:2]}***"'),
+    ("db.rb", 'c = "host=%{h} password=%{p}"'),
+    ("db.rb", 'c = "Server=db1;Password=#{ENV.fetch("PW")};"'),
+    # part of a regular expression, and words in a message
+    ("db.py", 'm = re.search(r"password=[A-Za-z0-9]+;", s)'),
+    ("db.py", 'm = re.search(r"pwd=[a-z]{8,};", s)'),
+    ("db.py", 'm = re.search(r"pwd=\\d+;", s)'),
+    ("db.js", 'a = "password=required;"'),
+    ("db.js", 'a = "password=yes;"'),
+    ("db.py", 'log("host=db1 password=(hidden)")'),
+    ("db.py", 'raise E("Server=...;Password=... is required")'),
     ("db.sh", 'mytool --host=db1 --password=Not4Real-pw9'),
     ("README.md", "HOST=db1 PASSWORD=Not4Real npm start"),
     ("README.md", "conn = connect(host=host, user=user, password=db_password1)"),
@@ -186,6 +212,10 @@ def test_what_is_no_connection_string_is_not_reported(path, line):
     ('c = "Server=db1;Password=MyPass!99;X=1"', "MyPass!99"),
     ('c = "Server=db1;Password=%s4Real;X=1"', "%s4Real"),
     ('c = "Server=db1;Password=!Pw4Real!;X=1"', "!Pw4Real!"),
+    *[(f'c = "Server=db1;Password={pw};X=1"', pw)
+      for pw in ("[Not4R]!9x", "(Not4R)!9x", "(hidden)9x", "[a-z]Not4R9", "{p}Not4R9", "...Not4R9",
+                 "%.8sNot4R9", "***Not4R9", "yesNot4R9")],
+    ('c = "Server=db1;Password={Not4Real9!};X=1"', "Not4Real9!"),
     ('log("host=%s password=Not4Real-x9\\n")', "Not4Real-x9\\n"),
     ('c = "Server=db1;Password=my-password-4Real;X=1"', "my-password-4Real"),
     ('c = "Server=db1;Password={Not4Real-x9;X=1"', "{Not4Real-x9"),
@@ -211,6 +241,7 @@ HOSTILE = [
     "&quot;a=", "&quot;Password=&apos;", "Password=a ", "host=a password=b4c ", "<add ",
     '<add key="Password" value="Not4Real-pw9" ', " a=", "Password = ", "jdbc:x?password=a1b&",
     "`a=", "'a='b=", "{", "(Password=a1b2;", "Server=(\"Password=abc;",
+    'validationKey="0123456789abcdef', "decryptionKey = ",
 ]
 
 
@@ -219,7 +250,7 @@ HOSTILE = [
 def test_a_one_line_megabyte_is_read_in_bounded_time(piece, path):
     line = "Server=db1;" + piece * (1_000_000 // len(piece))
     began = time.perf_counter()
-    for name in ("connection_string_pairs", "config_add_setting"):
+    for name in ("connection_string_pairs", "config_add_setting", "machine_key"):
         _match_line(_rule(name), path, 1, line, None)
     assert time.perf_counter() - began < 15
 
@@ -230,7 +261,8 @@ BLANKS = " " * 1_000_000
 @pytest.mark.parametrize("line", [
     f'"Password=a{BLANKS}b!;Server=db1"', f'"Server=db1;Password={{{BLANKS}x!}};X=1"',
     f'"Server=db1;Password={{a{BLANKS}!}};X=1"', "host=db1 " + "password=a1b, " * 70_000,
-], ids=["pairs", "field", "expression", "arguments"])
+    f'"Server=db1;Password=#{{{"}" * 5_000_000}x"',
+], ids=["pairs", "field", "expression", "arguments", "braces"])
 def test_a_value_of_a_megabyte_is_read_in_bounded_time(line):
     began = time.perf_counter()
     _match_line(_rule("connection_string_pairs"), "web.config", 1, line, None)
@@ -247,6 +279,28 @@ def test_a_quote_in_a_url_password_leaves_no_tail_in_an_infrastructure_excerpt()
 def test_free_text_is_masked_where_a_file_is_not_reported(text):
     assert scan_text("README.md", text) == []
     assert PW not in redact_text(text)
+
+
+VALIDATION, DECRYPTION = "0123456789abcdef" * 4, "FEDCBA9876543210" * 3  # invented
+
+
+@pytest.mark.parametrize("text", [
+    f'<machineKey validationKey="{VALIDATION}" decryptionKey="{DECRYPTION}" validation="SHA1"/>',
+    f'<machineKey\n  decryptionKey=\'{DECRYPTION},IsolateApps\'\n  validationKey="{VALIDATION}"/>',
+])
+def test_the_keys_of_a_machine_key_are_reported_and_masked(text):
+    found = scan_text("web.config", text)
+    assert {m.raw for m in found} == {VALIDATION, DECRYPTION}
+    assert {_rule(m.rule).tag for m in found} == {"config_assignment"}
+    for shown in (redact_text(text), safe_excerpt(text),
+                  ToolSecrets().mask_text("web.config", text)):
+        assert VALIDATION not in shown and DECRYPTION not in shown
+
+
+def test_a_generated_machine_key_is_not_reported():
+    line = ('<machineKey validationKey="AutoGenerate,IsolateApps" '
+            'decryptionKey="AutoGenerate" validation="SHA1"/>')
+    assert scan_text("web.config", line) == []
 
 
 def test_a_setting_that_holds_a_connection_string_is_one_finding():
