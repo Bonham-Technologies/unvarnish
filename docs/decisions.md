@@ -5910,6 +5910,28 @@ the SARIF export, while "Running it" masked the same command.
 - **No model request changes.** The line is in no prose block's facts, and the tool rollup
   reads only the modules from `modules.json`.
 
+## Files too large for Opengrep's default (UNVAR-287)
+
+- **Files up to 5 MB are read, in two runs.** Opengrep's default leaves out files over 1 MB. The
+  cross-file run keeps that limit, and the files it left out for their size, up to the 5 MB every
+  scanner reads, go to a second, within-file run. Measured with 2.2.0 on a one-line PHP file:
+  4.9 MB took 847 seconds across files and 32 within; 1 MB took 42 and 7. A one-line file of
+  0.99 MB that is one long concatenation used all 15 minutes across files before this change and
+  does so after it; the within-file run that follows took 5 seconds. Reading everything in one
+  cross-file run would let one file cost the repository its cross-file results. *Cost if wrong:*
+  input that passes between a file over 1 MB and another is not followed.
+- **The time limits stand.** A rule set still gets at most 15 minutes across files and then 30
+  within: either everything again, or only the large files. *Cost if wrong:* a repository with
+  many large files waits up to those 30 minutes.
+- **The limit is fixed, not an option.** It is the constant the other scanners use. *Cost if
+  wrong:* a consultant who wants a 6 MB file scanned must split it.
+- **Skipped files are named from Opengrep's own list, which needs `--verbose`.** Only code and
+  configuration files of the tool are named: no rule reads a large CSV, and dependency folders
+  are left out on purpose. *Cost if wrong:* a data file a consultant's rule was meant to read is
+  skipped without a note.
+- **Only scans that run Opengrep run again.** `RUN_VERSION` joins the hash of the rules in force,
+  so a stored scan with no Opengrep stays. *Cost if wrong:* none known.
+
 ## Opengrep's source in the site kit (UNVAR-274)
 
 - **The kit carries the source, the image does not (owner, 2026-12-24: "Ship the source with

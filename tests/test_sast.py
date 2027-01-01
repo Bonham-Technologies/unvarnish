@@ -17,8 +17,10 @@ from typer.testing import CliRunner
 from tests.conftest import LEAKED_DB_URL
 from unvarnish.analysis.delta import group_of, match_findings
 from unvarnish.cli import app
-from unvarnish.scanners import opengrep
+from unvarnish.model.budget import RunInterrupted
+from unvarnish.scanners import opengrep, sast
 from unvarnish.scanners.opengrep import opengrep_command, run_opengrep
+from unvarnish.scanners.secrets import MAX_SCAN_BYTES
 from unvarnish.schemas.scan import ScannerFindings
 
 runner = CliRunner()
@@ -432,3 +434,183 @@ def test_a_message_from_a_data_file_never_reaches_the_finding(tmp_path, monkeypa
     assert [e.path for e in found["group:rules.email-in-data"].evidence] == ["rows.csv"]
     # a message from a code file is still used
     assert "untrusted input reaches a dangerous call" in found[f"group:{SQL_RULE}"].summary
+
+
+# --- UNVAR-287: files Opengrep does not read --------------------------------------------------
+
+def _skip(path: str, reason: str = "exceeded_size_limit") -> dict:
+    return {"path": f"__ROOT__/{path}", "reason": reason, "details": "x"}
+
+
+def _fake_runs(root: Path, *outputs: dict):
+    """A `run` that answers each Opengrep call with the next output, and the commands it got."""
+    commands: list[list[str]] = []
+
+    def run(command, **kw):
+        out = outputs[len(commands)]
+        commands.append(command)
+        text = json.dumps(out).replace("__ROOT__", str(root.resolve()))
+        return subprocess.CompletedProcess(command, out.get("code", 0), text.encode(), b"")
+    return run, commands
+
+
+def _limit(command: list[str]) -> str:
+    flag = "--max-target-bytes="
+    return next(a for a in command if a.startswith(flag)).removeprefix(flag)
+
+
+@pytest.fixture
+def version_2(monkeypatch):
+    monkeypatch.setattr(opengrep, "opengrep_version", lambda which=None: "2.2.0")
+
+
+def test_a_file_too_large_to_follow_across_files_is_read_on_its_own(tmp_path, version_2):
+    root = tmp_path / "src"
+    root.mkdir()
+    (root / "big.php").write_bytes(b"x" * 1_000_001)
+    (root / "huge.php").write_bytes(b"x" * 5_000_001)
+    (root / "-odd.php").write_bytes(b"x" * 1_000_001)
+    first = {"results": [_result("r", "a.php", 1, "a", "ERROR")], "errors": [],
+             "paths": {"skipped": [_skip("big.php"), _skip("huge.php"), _skip("-odd.php"),
+                                   _skip("vendor", "cli_exclude_flags_match")]}}
+    second = {"results": [_result("r", "big.php", 9, "b", "ERROR")],
+              "errors": [{"message": "Timeout"}],
+              "paths": {"skipped": [_skip("-odd.php",
+                                          "analysis_failed_parser_or_internal_error")]}}
+    run, commands = _fake_runs(root, first, second)
+    out = run_opengrep(root, _rules(tmp_path), which=lambda t: t, run=run)
+    assert [r["path"] for r in out.results] == ["a.php", "big.php"]
+    assert out.errors == ["Timeout"]
+    assert out.skipped == {"huge.php": "exceeded_size_limit",
+                           "-odd.php": "analysis_failed_parser_or_internal_error"}
+    assert [_limit(c) for c in commands] == ["1000000", "5000000"]
+    assert ["--enable-interfile" in c for c in commands] == [True, False]
+    assert commands[0][-1] == str(root)
+    assert commands[1][-2:] == [str(root / "-odd.php"), str(root / "big.php")]
+
+
+def test_without_a_large_file_opengrep_runs_once(tmp_path, version_2):
+    root = tmp_path / "src"
+    root.mkdir()
+    run, commands = _fake_runs(root, {"results": [], "paths": {"scanned": []}})
+    out = run_opengrep(root, _rules(tmp_path), which=lambda t: t, run=run)
+    assert len(commands) == 1 and "--verbose" in commands[0] and out.skipped == {}
+
+
+def test_a_failed_run_of_the_large_files_keeps_the_rest(tmp_path, version_2):
+    root = tmp_path / "src"
+    root.mkdir()
+    (root / "big.php").write_bytes(b"x" * 1_000_001)
+    run, _ = _fake_runs(root, {"results": [_result("r", "a.php", 1, "a", "ERROR")],
+                               "paths": {"skipped": [_skip("big.php")]}},
+                        {"code": 2, "errors": [{"message": "out of memory"}]})
+    out = run_opengrep(root, _rules(tmp_path), which=lambda t: t, run=run)
+    assert out.note is None and len(out.results) == 1
+    assert out.large_failed == ["big.php"] and "out of memory" in out.large_note
+
+
+def test_a_large_file_gone_since_the_first_run_does_not_stop_the_others(tmp_path, version_2):
+    """Opengrep refuses a whole run that names a missing file."""
+    root = tmp_path / "src"
+    root.mkdir()
+    (root / "big.php").write_bytes(b"x" * 1_000_001)
+    run, commands = _fake_runs(
+        root, {"results": [], "paths": {"skipped": [_skip("big.php"), _skip("gone.php")]}},
+        {"results": []})
+    out = run_opengrep(root, _rules(tmp_path), which=lambda t: t, run=run)
+    assert commands[1][-1] == str(root / "big.php") and str(root / "gone.php") not in commands[1]
+    assert out.skipped == {"gone.php": "nonexistent_file"} and out.large_failed == []
+
+
+def test_a_skipped_path_outside_the_source_is_never_read(tmp_path, version_2):
+    root = tmp_path / "src"
+    root.mkdir()
+    (tmp_path / "other.php").write_bytes(b"x" * 1_000_001)
+    run, commands = _fake_runs(
+        root, {"results": [], "paths": {"skipped": [_skip("../other.php")]}})
+    out = run_opengrep(root, _rules(tmp_path), which=lambda t: t, run=run)
+    assert len(commands) == 1 and out.skipped == {}
+
+
+@pytest.mark.parametrize("raised", [OSError(7, "Argument list too long"), RunInterrupted("x")])
+def test_what_ends_the_run_of_the_large_files(tmp_path, version_2, monkeypatch, raised):
+    """Too many names for one command line is a note; Ctrl-C stops the scan. Neither leaves the
+    temporary folder."""
+    root, temp = tmp_path / "src", tmp_path / "temp"
+    root.mkdir()
+    temp.mkdir()
+    monkeypatch.setattr(opengrep.tempfile, "tempdir", str(temp))
+    (root / "big.php").write_bytes(b"x" * 1_000_001)
+    first, _ = _fake_runs(root, {"results": [], "paths": {"skipped": [_skip("big.php")]}})
+
+    def run(command, **kw):
+        if "--enable-interfile" in command:
+            return first(command, **kw)
+        raise raised
+
+    if isinstance(raised, RunInterrupted):
+        with pytest.raises(RunInterrupted):
+            run_opengrep(root, _rules(tmp_path), which=lambda t: t, run=run)
+    else:
+        out = run_opengrep(root, _rules(tmp_path), which=lambda t: t, run=run)
+        assert out.large_failed == ["big.php"] and "Argument list too long" in out.large_note
+    assert list(temp.iterdir()) == []
+
+
+def test_with_two_rule_sets_a_note_says_which_did_not_read_the_large_files(
+        tmp_path, monkeypatch):
+    eng = _engagement(tmp_path, {"bundled": True, "rules": str(_rules(tmp_path))})
+    monkeypatch.setattr(sast, "unavailable", lambda: None)
+    monkeypatch.setattr(sast, "run_bundled", lambda root: opengrep.OpengrepRun())
+    monkeypatch.setattr(sast, "run_opengrep", lambda root, rules, base: opengrep.OpengrepRun(
+        large_failed=["app.py"], large_note="opengrep failed: not finished after 30 minutes"))
+    assert [n for n in _scan(eng).notes if n.startswith("sast: ")] == [
+        "sast: 1 file over 1 MB not scanned with scanners.sast.rules (opengrep failed: not "
+        "finished after 30 minutes): `app.py`"]
+
+
+def test_a_within_file_run_reads_files_up_to_the_limit_of_the_other_scanners(tmp_path):
+    assert _limit(opengrep_command(tmp_path, "rules")) == str(MAX_SCAN_BYTES)
+
+
+@pytest.mark.parametrize("paths", [None, [], {"skipped": None}, {"skipped": "x"},
+                                   {"skipped": [None, 3, {}, {"path": None}, {"path": "a"}]}])
+def test_malformed_skips_never_raise(tmp_path, version_2, paths):
+    run, _ = _fake_runs(tmp_path, {"results": [], "paths": paths})
+    out = run_opengrep(tmp_path, _rules(tmp_path), which=lambda t: t, run=run)
+    assert out.note is None and set(out.skipped.values()) <= {"unknown"}
+
+
+def test_files_that_were_not_read_are_named_under_not_analysed(tmp_path, monkeypatch):
+    eng = _engagement(tmp_path, {"rules": str(_rules(tmp_path))})
+    src = tmp_path / "acme" / "tools" / "vuln" / "source"
+    for i in range(7):
+        (src / f"huge{i}.py").write_text("x = 1\n" * 900_000, encoding="utf-8")
+    (src / "rows.csv").write_text("a,b\n" * 1_300_000, encoding="utf-8")
+    (src / "static").mkdir(exist_ok=True)
+    (src / "static" / "app.min.js").write_text("a=1;\n", encoding="utf-8")
+    skipped = [*(_skip(f"huge{i}.py") for i in range(7)), _skip("rows.csv"),
+               _skip("node_modules/x/index.js"),
+               _skip("app.py", "analysis_failed_parser_or_internal_error"),
+               _skip("static/app.min.js", "always_skipped"),
+               _skip("db.py", "insufficient_permissions")]
+    bindir = fake_opengrep(tmp_path, {**CANNED, "paths": {"skipped": skipped}})
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    notes = [n for n in _scan(eng).notes if n.startswith("sast: ")]
+    assert notes == [
+        "sast: 1 file minified (`.min.js`), which Opengrep never reads: `static/app.min.js`",
+        "sast: 1 file not scanned in full (a rule timed out or Opengrep could not read all the "
+        "code): `app.py`",
+        "sast: 7 files over 5 MB not scanned: `huge0.py`, `huge1.py`, `huge2.py`, `huge3.py`, "
+        "`huge4.py` and 2 more",
+        "sast: 1 file skipped by Opengrep (insufficient permissions): `db.py`"]
+    doc = _findings_doc(eng)
+    assert "7 files over 5 MB not scanned" in doc and "rows.csv" not in "".join(notes)
+
+
+def test_a_stored_scan_runs_again_when_what_a_run_reads_changes(tmp_path, monkeypatch):
+    rules = str(_rules(tmp_path))
+    before = opengrep.rules_digest(rules, None)
+    monkeypatch.setattr(opengrep, "RUN_VERSION", "before")
+    assert opengrep.rules_digest(rules, None) != before
+    assert opengrep.rules_digest(None, None) == ""

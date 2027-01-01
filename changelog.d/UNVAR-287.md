@@ -1,0 +1,1 @@
+- The `sast` scanner now reads files up to 5 MB, not only up to Opengrep's default of 1 MB, and "Not analysed" names the code files Opengrep skipped or could not finish, with the reason; scans that run Opengrep rerun once (UNVAR-287).
