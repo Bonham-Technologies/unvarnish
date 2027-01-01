@@ -76,8 +76,8 @@ INTERFILE_TIMEOUT = 900
 INTERFILE_MAX_BYTES = 1_000_000
 TOO_LARGE = "exceeded_size_limit"
 # Not news: folders `_vendored_excludes` names, and files no rule is written for.
-EXPECTED_SKIPS = frozenset({"cli_exclude_flags_match", "always_skipped", "wrong_language",
-                            "irrelevant_rule", "excluded_by_config"})
+EXPECTED_SKIPS = frozenset({"cli_exclude_flags_match", "wrong_language", "irrelevant_rule",
+                            "excluded_by_config"})
 # Opengrep warns about its own fixed limit on how many calls deep it searches, once per rule and
 # on most repositories: a limit of the method (docs/known-issues.md), not of one run.
 DEPTH_WARNING = "the interfile search stopped at depth"

@@ -781,9 +781,10 @@ def test_a_flaw_in_a_file_over_a_megabyte_is_found(tmp_path, real_opengrep):
     (tmp_path / "big.php").write_text(f"<?php\n{filler}{flaw}", encoding="utf-8")
     (tmp_path / "huge.php").write_text(f"<?php\n{filler * 5}{flaw}", encoding="utf-8")
     (tmp_path / "small.php").write_text(f"<?php\n{flaw}", encoding="utf-8")
+    (tmp_path / "app.min.js").write_text("a=1;\n", encoding="utf-8")
     out = run_bundled(tmp_path)
     assert out.note is None and out.interfile_note is None
     assert {(r["path"], r["start"]["line"]) for r in out.results
             if r["check_id"] == "unvarnish.php.command-injection"} == {
                 ("big.php", 20_003), ("small.php", 3)}
-    assert out.skipped == {"huge.php": "exceeded_size_limit"}
+    assert out.skipped == {"huge.php": "exceeded_size_limit", "app.min.js": "always_skipped"}

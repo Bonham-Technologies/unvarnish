@@ -587,14 +587,18 @@ def test_files_that_were_not_read_are_named_under_not_analysed(tmp_path, monkeyp
     for i in range(7):
         (src / f"huge{i}.py").write_text("x = 1\n" * 900_000, encoding="utf-8")
     (src / "rows.csv").write_text("a,b\n" * 1_300_000, encoding="utf-8")
+    (src / "static").mkdir(exist_ok=True)
+    (src / "static" / "app.min.js").write_text("a=1;\n", encoding="utf-8")
     skipped = [*(_skip(f"huge{i}.py") for i in range(7)), _skip("rows.csv"),
                _skip("node_modules/x/index.js"),
                _skip("app.py", "analysis_failed_parser_or_internal_error"),
+               _skip("static/app.min.js", "always_skipped"),
                _skip("db.py", "insufficient_permissions")]
     bindir = fake_opengrep(tmp_path, {**CANNED, "paths": {"skipped": skipped}})
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     notes = [n for n in _scan(eng).notes if n.startswith("sast: ")]
     assert notes == [
+        "sast: 1 file minified (`.min.js`), which Opengrep never reads: `static/app.min.js`",
         "sast: 1 file not scanned in full (a rule timed out or Opengrep could not read all the "
         "code): `app.py`",
         "sast: 7 files over 5 MB not scanned: `huge0.py`, `huge1.py`, `huge2.py`, `huge3.py`, "

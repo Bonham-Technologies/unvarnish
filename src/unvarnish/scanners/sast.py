@@ -72,6 +72,7 @@ def _mb(size: int) -> str:
 # What a note says of the files of each of Opengrep's reasons; it reads after "3 files".
 SKIP_REASONS = {
     TOO_LARGE: f"over {_mb(MAX_SCAN_BYTES)} not scanned",
+    "always_skipped": "minified (`.min.js`), which Opengrep never reads",
     "analysis_failed_parser_or_internal_error": "not scanned in full (a rule timed out or "
                                                 "Opengrep could not read all the code)",
 }
