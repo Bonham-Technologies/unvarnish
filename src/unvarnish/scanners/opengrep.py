@@ -11,7 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +21,7 @@ from unvarnish.analysis.languages import VENDORED_DIRS
 from unvarnish.model.budget import RunInterrupted
 from unvarnish.model.limit import new_calls_stopped
 from unvarnish.scanners.gitleaks import _relative
+from unvarnish.scanners.secrets import MAX_SCAN_BYTES
 from unvarnish.util.env import env_flag
 from unvarnish.util.gitcmd import GitError, git_env
 from unvarnish.util.process import run_group
@@ -35,10 +36,14 @@ RULE_SUFFIXES = (".yml", ".yaml")
 # The other three stop the vetted repository's own files from hiding results: `.gitignore`,
 # `.semgrepignore` and inline `nosem`/`nosemgrep` comments. Unvarnish's census decides which
 # files count instead.
-OPENGREP_FLAGS = ["--json", "--disable-version-check", "--no-git-ignore",
+# `--verbose` adds `paths.skipped`, the files it did not read and why (UNVAR-287); its log goes
+# to stderr, which only a failed run's note reads.
+OPENGREP_FLAGS = ["--json", "--verbose", "--disable-version-check", "--no-git-ignore",
                   "--x-ignore-semgrepignore-files", "--disable-nosem"]
 # Exit codes 0 and 1 carry results; anything else is a fatal error (a bad rule, a crash).
 OK_CODES = (0, 1)
+# Joins the scan's inputs hash when rules are in force: bump it when what a run reads changes.
+RUN_VERSION = "large-files.1"  # UNVAR-287
 NO_RULES = ("no rules directory configured; set scanners.sast.rules to a local Opengrep "
             "rules directory")
 # How resolve_rules' notes start when the folder is missing or holds no rule files, and where
@@ -63,6 +68,16 @@ TIMEOUT = 1800
 # Cross-file tracking follows calls through the whole repository; a run that does not finish in
 # this time, or fails, is done again within each file only, so its results are never lost.
 INTERFILE_TIMEOUT = 900
+# The largest file read, as by every other scanner. Opengrep's own default, 1 MB, left the one
+# huge file of a tool unread and unsaid (UNVAR-287). Following input across files costs far more
+# per byte: a one-line file of 4.9 MB took 14 minutes that way and 32 seconds on its own, and a
+# run that reaches its 15 minutes loses the whole repository's cross-file results. So that run
+# keeps Opengrep's default, and a larger file is read after it, on its own.
+INTERFILE_MAX_BYTES = 1_000_000
+TOO_LARGE = "exceeded_size_limit"
+# Not news: folders `_vendored_excludes` names, and files no rule is written for.
+EXPECTED_SKIPS = frozenset({"cli_exclude_flags_match", "always_skipped", "wrong_language",
+                            "irrelevant_rule", "excluded_by_config"})
 # Opengrep warns about its own fixed limit on how many calls deep it searches, once per rule and
 # on most repositories: a limit of the method (docs/known-issues.md), not of one run.
 DEPTH_WARNING = "the interfile search stopped at depth"
@@ -180,6 +195,7 @@ def rules_digest(value: object, base: Path | None, *, bundled: bool = False) -> 
             except OSError:  # Opengrep reports it when it runs; the hash must not fail
                 h.update(b"\0unreadable\0")
     h.update((unavailable() or opengrep_version() or "version unknown").encode("utf-8"))
+    h.update(RUN_VERSION.encode("utf-8"))
     return h.hexdigest()[:16]
 
 
@@ -200,9 +216,14 @@ def _vendored_excludes(root: Path) -> list[str]:
     return [f"--exclude={name}/" for name in sorted(VENDORED_DIRS)]
 
 
-def opengrep_command(root: Path, rules: Path | str, interfile: bool = False) -> list[str]:
+def opengrep_command(root: Path, rules: Path | str, interfile: bool = False,
+                     files: Sequence[str] = ()) -> list[str]:
+    """`files`, relative to `root`, are read in place of the whole of it."""
+    limit = INTERFILE_MAX_BYTES if interfile else MAX_SCAN_BYTES
     return ["opengrep", "scan", "--config", str(rules), *OPENGREP_FLAGS,
-            *_vendored_excludes(root), *([INTERFILE_FLAG] if interfile else []), str(root)]
+            f"--max-target-bytes={limit}", *_vendored_excludes(root),
+            *([INTERFILE_FLAG] if interfile else []),
+            *([str(root / f) for f in files] or [str(root)])]
 
 
 def _without_rule_variables(env: dict[str, str]) -> dict[str, str]:
@@ -238,6 +259,11 @@ class OpengrepRun:
     # run that failed rather than an Opengrep too old to try one.
     interfile_note: str | None = None
     interfile_failed: bool = False
+    # The files Opengrep did not read, or not with every rule: path to its reason.
+    skipped: dict[str, str] = field(default_factory=dict)
+    # Files too large for the cross-file run that could not be read on their own, and why.
+    large_failed: list[str] = field(default_factory=list)
+    large_note: str | None = None
 
 
 def _stop_when_interrupted() -> None:
@@ -295,16 +321,53 @@ def _run(root: Path, config: Callable[[Path], str], which: Callable[[str], str |
         return out
     out = _once(root, config, run, interfile=True, timeout=INTERFILE_TIMEOUT)
     if out.note is None:
-        return out
+        return _with_large_files(out, root, config, run)
     again = _once(root, config, run, interfile=False, timeout=TIMEOUT)
     if again.note is None:
         again.interfile_note, again.interfile_failed = out.note, True
     return again
 
 
+def _with_large_files(out: OpengrepRun, root: Path, config: Callable[[Path], str],
+                      run: Callable[..., subprocess.CompletedProcess]) -> OpengrepRun:
+    """A cross-file run with the files it left out for their size read too, each on its own."""
+    large = sorted(p for p, why in out.skipped.items()
+                   if why == TOO_LARGE and _size(root / p) <= MAX_SCAN_BYTES)
+    if not large:
+        return out
+    more = _once(root, config, run, interfile=False, timeout=TIMEOUT, files=large)
+    for path in large:
+        del out.skipped[path]
+    if more.note is not None:
+        out.large_failed, out.large_note = large, more.note
+        return out
+    out.results += more.results
+    out.errors += more.errors
+    out.skipped |= more.skipped
+    return out
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except (OSError, ValueError):
+        return 0  # gone or unreadable: Opengrep says so itself
+
+
+def _skipped(data: dict, root: Path) -> dict[str, str]:
+    """`paths.skipped` of Opengrep's output, without what is skipped on purpose."""
+    paths = data.get("paths")
+    entries = paths.get("skipped") if isinstance(paths, dict) else None
+    out: dict[str, str] = {}
+    for e in entries if isinstance(entries, list) else []:
+        if isinstance(e, dict) and e.get("path") and e.get("reason") not in EXPECTED_SKIPS:
+            out.setdefault(_relative(str(e["path"]), root), str(e.get("reason") or "unknown"))
+    return out
+
+
 def _once(root: Path, config: Callable[[Path], str],
           run: Callable[..., subprocess.CompletedProcess], *, interfile: bool,
-          timeout: int) -> OpengrepRun:
+          timeout: int, files: Sequence[str] = ()) -> OpengrepRun:
     try:
         env = _env(root)
     except GitError as exc:
@@ -315,7 +378,7 @@ def _once(root: Path, config: Callable[[Path], str],
         with tempfile.TemporaryDirectory(prefix="unvarnish-opengrep-",
                                          ignore_cleanup_errors=True) as tmp:
             # A working directory of its own: no ignore file of the consultant's folder applies.
-            command = opengrep_command(root, config(Path(tmp)), interfile)
+            command = opengrep_command(root, config(Path(tmp)), interfile, files)
             # Opengrep 1.x writes a debug log that quotes the source, by default in the user's
             # home folder, and leaves files in the temporary one: both go with this folder.
             env |= {"SEMGREP_LOG_FILE": str(Path(tmp) / "opengrep.log"), "TMPDIR": tmp}
@@ -342,7 +405,8 @@ def _once(root: Path, config: Callable[[Path], str],
     errors = [str(e.get("message") or e.get("type") or "error").strip().replace(f"{root}/", "")
               for e in (raw_errors if isinstance(raw_errors, list) else [])
               if isinstance(e, dict)]
-    return OpengrepRun(results=results, errors=[e for e in errors if DEPTH_WARNING not in e])
+    return OpengrepRun(results=results, errors=[e for e in errors if DEPTH_WARNING not in e],
+                       skipped=_skipped(data, root))
 
 
 def trace_source(result: dict, root: Path) -> tuple[str, int] | None:

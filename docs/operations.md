@@ -729,10 +729,14 @@ cannot be read.
   scanned. With an older Opengrep, or when the cross-file run fails or takes more than 15
   minutes, the rules run within each file only and a note says so. An older one cites only the
   flagged line.
-- A run that reaches its limit (15 minutes across files, 30 within each file) is ended together
-  with every process Opengrep started, and so is one stopped with Ctrl-C (UNVAR-260). An
-  interrupted scan is never kept as a finished one: the next `unvarnish run` scans again,
-  unless an earlier scan is still current.
+- Files up to 5 MB are read, as by the other scanners. The cross-file run takes files up to 1 MB;
+  a larger one is read on its own in a second run, so input is not followed between it and the
+  rest (UNVAR-287). "Not analysed" gives the number and the first five paths of the code files
+  over 5 MB, and of any other file Opengrep skipped or could not finish, with the reason.
+- A run that reaches its limit (15 minutes across files, 30 within each file or for the files
+  over 1 MB) is ended together with every process Opengrep started, and so is one stopped with
+  Ctrl-C (UNVAR-260). An interrupted scan is never kept as a finished one: the next
+  `unvarnish run` scans again, unless an earlier scan is still current.
 - `UNVARNISH_DISABLE_OPENGREP=1` turns Opengrep off, as `UNVARNISH_DISABLE_GITLEAKS` and
   `UNVARNISH_DISABLE_OSV` do for theirs (the test suite sets all three).
   `UNVARNISH_REQUIRE_OPENGREP=1` makes the tests that need the real binary fail without it

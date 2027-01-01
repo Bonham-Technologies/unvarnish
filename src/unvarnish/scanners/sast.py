@@ -18,11 +18,14 @@ from pathlib import Path, PurePosixPath
 from unvarnish.analysis.datafiles import skipped_as_records
 from unvarnish.analysis.languages import Classification
 from unvarnish.analysis.workbooks import read_file_text
+from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.line_mask import safe_excerpt
 from unvarnish.scanners.opengrep import (
+    INTERFILE_MAX_BYTES,
     NO_RULES,
+    TOO_LARGE,
     OpengrepRun,
     bundled_rule_ids,
     bundled_rules,
@@ -60,6 +63,19 @@ IGNORE_FILES = {
 NOSEM_NOTE = "inline nosem comment; disregarded: Unvarnish runs Opengrep with --disable-nosem"
 # Opengrep's default markers: nosem, nosemgrep and (since Opengrep 1.15) noopengrep.
 NOSEM_RE = re.compile(r"\b(?:nosem(?:grep)?|noopengrep)\b", re.IGNORECASE)
+
+
+def _mb(size: int) -> str:
+    return f"{size // 1_000_000} MB"
+
+
+# What a note says of the files of each of Opengrep's reasons; it reads after "3 files".
+SKIP_REASONS = {
+    TOO_LARGE: f"over {_mb(MAX_SCAN_BYTES)} not scanned",
+    "analysis_failed_parser_or_internal_error": "not scanned with every rule (a rule timed out "
+                                                "or Opengrep could not read the code)",
+}
+SKIPPED_SHOWN = 5  # paths a note names
 EXCERPT_CHARS = 200
 MESSAGE_CHARS = 400
 
@@ -156,7 +172,32 @@ class SastScanner:
             first = redact_text(errors[0].splitlines()[0] if errors[0] else "?")[:200]
             self.notes.append(f"sast: Opengrep reported {plural(len(errors), 'error')}; "
                               f"the first: {first}")
+        self._note_unread(ctx, [out for _, _, out in sets if not out.note])
         return [(bundled, out) for bundled, _, out in sets if not out.note]
+
+    def _note_unread(self, ctx: ScanContext, runs: list[OpengrepRun]) -> None:
+        """Name the first-party files Opengrep did not read, by reason (UNVAR-287). A large
+        data or documentation file is none: no rule here is for one."""
+        unread = {r.path for r in ctx.census.files
+                  if r.classification not in (Classification.data, Classification.docs)
+                  } - self._skipped(ctx)
+        by_reason: dict[str, set[str]] = {}
+        for out in runs:
+            for path, reason in out.skipped.items():
+                why = SKIP_REASONS.get(reason) or (
+                    f"skipped by Opengrep ({redact_text(reason.replace('_', ' '))[:80]})")
+                by_reason.setdefault(why, set()).add(path)
+            if out.large_failed:
+                by_reason.setdefault(f"over {_mb(INTERFILE_MAX_BYTES)} not scanned "
+                                     f"({redact_text(out.large_note or '')})",
+                                     set()).update(out.large_failed)
+        for why, paths in sorted(by_reason.items()):
+            named = sorted(paths & unread)
+            if named:
+                shown = ", ".join(code_span(p) for p in named[:SKIPPED_SHOWN])
+                more = f" and {len(named) - SKIPPED_SHOWN} more" \
+                    if len(named) > SKIPPED_SHOWN else ""
+                self.notes.append(f"sast: {plural(len(named), 'file')} {why}: {shown}{more}")
 
     def _skipped(self, ctx: ScanContext) -> set[str]:
         return {r.path for r in ctx.census.files
