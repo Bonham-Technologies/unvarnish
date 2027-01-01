@@ -15,23 +15,24 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   that also holds a database key (`Server`, `Host`, `User Id`, `DSN` ...) or URL. Not read: a
   password in a literal of its own without a `;` (`"PWD=..."`), an `<add>` split over lines, a
   setting written as `<setting><value>`, the comma form (`host:6380,password=...`) of a Redis
-  client, `trustStorePassword`, Oracle's `user/pass@host`, and, outside quotes in source code,
-  a string with no key that holds a blank (`User Id=`, `Data Source=`), because
-  `host=a;password=b;` is then two assignments. Read as a template field and not reported: a
-  value in ODBC braces that is one plain name (`PWD={Secret1}`), or one wrapped in `%`, `__`,
-  `[` or `#`. An `<add key="..." value="...">` value under 8 characters, with a space, or a
-  dotted name is not reported, nor one that repeats its key. A password with a blank in it is
-  read only to the blank where it ends a URL's query, and in a `host=... password=...` string
-  that does not quote it, so the rest of it still shows. An unquoted `...;Password=...` in
-  prose is read to the next `;` or the end of the line, so words after it count as part of the
-  value; a `;` in a password in a URL's query ends it, so what follows still shows. In
-  documentation and configuration, outside quotes, a `password=` after a comma or after prose
-  is read as a call's argument or as text, not reported. As every rule does, this one takes a
-  value that starts with `$`, `<`, `test`, `fake`, `mock`, `dummy` or `sample`, or that holds
-  `example`, for a placeholder. What is not reported in a file is not masked in the code sent to
-  the model either, so a commented-out `Server=db1;Uid=sa;Pwd=...` in source reaches it. A
-  `.config` file is read as configuration only when it is XML. A line whose length times its
-  number of secrets passes 50 million shows `[line redacted]` as its excerpt.
+  client, `trustStorePassword`, Oracle's `user/pass@host`, a URL-encoded string
+  (`odbc_connect=...PWD%3D...`), and, outside quotes in source code with no key that holds a
+  blank (`User Id=`), a password under 4 characters, one shaped like a dotted name, or one with a
+  blank beside its `=`, because `host = a; password = b;` is then two assignments. Read as a
+  template field and not reported: a value in ODBC braces that is one plain name
+  (`PWD={Secret1}`), or one wrapped in `%`, `__`, `[` or `#`. An `<add key="..." value="...">`
+  value under 8 characters, with a space, or a dotted name is not reported, nor one that repeats
+  its key. A password with a blank in it is read only to the blank where it ends a URL's query,
+  and in a `host=... password=...` string that does not quote it, so the rest of it still shows.
+  An unquoted `...;Password=...` in prose is read to the next `;` or the end of the line, so
+  words after it count as part of the value; a `;` in a password in a URL's query ends it, so
+  what follows still shows. In documentation and configuration, outside quotes, a `password=`
+  after a comma or after prose is read as a call's argument or as text, not reported. As every
+  rule does, this one takes a value that starts with `$`, `<`, `test`, `fake`, `mock`, `dummy` or
+  `sample`, or that holds `example`, for a placeholder. Nor are common stand-ins such as `secret`
+  or `pass` reported. What is not reported in a file is not masked in the code sent to the model
+  either. A `.config` file is read as configuration only when it is XML. A line whose length
+  times its number of secrets passes 50 million shows `[line redacted]` as its excerpt.
 - [UNVAR-280] Languages without a grammar: about 50 kinds of file (batch, VBScript, VB.NET,
   Razor, COBOL, server templates and others) are read in fixed windows, so a function can be
   cut in two, no function length is measured, and the scanners that need a grammar or know a

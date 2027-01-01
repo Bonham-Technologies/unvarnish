@@ -6046,12 +6046,15 @@ the SARIF export, while "Running it" masked the same command.
   (`secret = "Server=...;Password=...;"`, a `.env` line) is not a second finding, so stored
   findings keep their rule and fingerprint. Before a model call it is masked either way. *Cost if
   wrong:* such a finding is titled by its variable, not as a connection string.
-- **Outside quotes in source code, one key must hold a blank** (`User Id=`, `Data Source=`), which
-  no language can assign to. Configuration, documentation, Dockerfiles and batch files need no
-  such key; there, `connect(host=h, password=pw)` in a README is a call, not a string, so a
-  blank parts two pairs only where no comma or prose comes before it. Text that is only masked
-  (`redact_text`) has no such limit. *Cost if wrong:* a commented-out
-  `Server=db1;Uid=sa;Pwd=...` in source is missed.
+- **Outside quotes in source code, how the pairs are written decides.** A commented-out
+  `Server=db1;Uid=sa;Pwd=...`, or a line of a longer string, is read when no blank stands beside
+  the password's `=` and the value is no dotted name, call or value under 4 characters, as in
+  `host=t;password=t.p;`; with a key that holds a blank (`User Id=`) every form is read.
+  Configuration, documentation, Dockerfiles and batch files are read more freely; there,
+  `connect(host=h, password=pw)` in a README is a call, not a string, so a blank parts two pairs
+  only where no comma or prose comes before it. Text that is only masked (`redact_text`) has no
+  such limit. Over 100,000 files of installed packages this gave no finding. *Cost if wrong:*
+  `host=a;password=name;` on one line of code is reported as a connection string.
 - **What a program fills in is no password**: format and template fields, `%NAME%`, `${...}`,
   `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`, `@Password`, `redacted`, part of a
   regular expression (`Password=([^;]+)`), and a field with a message's own punctuation or

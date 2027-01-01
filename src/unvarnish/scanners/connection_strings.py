@@ -36,7 +36,7 @@ URL_RE = re.compile(
     r"(?i)(?<![\w.$-])(?:jdbc:|(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqp"
     r"|mssql|sqlserver)://)")
 # A key no programming language can assign to (it holds a blank), so that text outside quotes
-# in source code is a connection string (a comment), not two assignments on one line.
+# in source code is a connection string, however it is written (see `_reads_as_code`).
 WORDY_KEY_RE = re.compile(
     r"(?i)(?<![\w.$-])(?:data[ \t]source|network[ \t]address|initial[ \t]catalog|user[ \t]id)"
     r"[ \t]{0,8}=")
@@ -121,6 +121,8 @@ _STAND_IN_RE = re.compile(r"(?i)(?:my|your)[ _-]?(?:secure[ _-]?)?(?:password|pa
 # A string that is one pair and its `;`, as where each pair has a line of its own
 # (`"UID=sa;"`, `"PWD=...;"`): that `;` says a connection string is being put together.
 _ONE_PAIR_RE = re.compile(r";[^;=]*+=[^;]*+;?|[^;=]*+=[^;]*+;")
+# A name in code, not a value: `host = cfg.host; password = cfg.password`.
+_DOTTED_NAME_RE = re.compile(r"[A-Za-z_]\w*+(?:\.[A-Za-z_]\w*+)++")
 # A call in code, where nothing quotes the text: `host = h; password = get_password()`.
 _CALL_RE = re.compile(r"[A-Za-z_][\w.]*+\(.*\)")
 
@@ -250,8 +252,13 @@ class _Line:
                     or self._any(self.urls, region.start, at)
                     or region.quoted and not region.code and at <= region.start + 1
                     and _ONE_PAIR_RE.fullmatch(self.line, region.start, region.end) is not None)
-        return self._any(self.wordy, region.start, region.end) or self._any(
-            self.urls, region.start, at)
+        return (self.names_a_database(region, at)
+                or separator in ("", ";") and self._any(self.context, region.start, region.end))
+
+    def names_a_database(self, region: _Region, at: int) -> bool:
+        """Whether text outside quotes holds what no code does: a key with a blank, or a URL."""
+        return (self._any(self.wordy, region.start, region.end)
+                or self._any(self.urls, region.start, at))
 
     def value(self, region: _Region, at: int, separator: str) -> tuple[Span, int]:
         """The span of the value at `at`, without quotes of its own, and where it ends."""
@@ -283,7 +290,7 @@ class _Line:
 def connection_passwords(line: str, *, loose: bool, free: bool = False) -> Iterator[Span]:
     """The span of each password in a keyword connection string on `line`. `loose` for text
     whose connection strings need no quotes: configuration, documentation, free text. In
-    source code, text outside quotes needs a key no code can assign to (`User Id=`).
+    source code, text outside quotes must not read as assignments (`host = a; password = b`).
     `free` for text that is masked, never reported: prose around the pairs (`host=db1 and
     password=...`) and a call's arguments are then read too, to err on the side of hiding."""
     read: _Line | None = None
@@ -304,8 +311,20 @@ def connection_passwords(line: str, *, loose: bool, free: bool = False) -> Itera
         if (region.code or not region.quoted) and not free and (_CALL_RE.fullmatch(line, start, end)
                                   or separator == "" and line.endswith(",", start, end)):
             continue  # code: a call, or the arguments of one (`password=pw, host=h,`)
+        if not region.quoted and not free and _reads_as_code(
+                line[start:end], spaced=" =" in key.group(0) or key.group(0)[-1] != "=",
+                wordy=loose or read.names_a_database(region, key.start())):
+            continue
         if end > start and not is_filled_in_later(line[start:end]):
             yield start, end
+
+
+def _reads_as_code(value: str, *, spaced: bool, wordy: bool) -> bool:
+    """Whether a pair outside quotes is as likely an assignment (`host=t;password=u;`), from
+    how it is written. `wordy`: something on the line says it is a connection string."""
+    if spaced and _DOTTED_NAME_RE.fullmatch(value):
+        return True
+    return not wordy and (spaced or len(value) < 4 or _DOTTED_NAME_RE.fullmatch(value) is not None)
 
 
 ADD_RE = re.compile(r"(?i)<add(?=\s)")
