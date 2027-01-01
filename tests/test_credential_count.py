@@ -176,7 +176,7 @@ def test_is_credential_finding_over_every_kind_of_secrets_finding():
     assert credential_counts([unknown]) == (0, 0)
 
 
-@pytest.mark.parametrize("name", [r.name for r in RULES])
+@pytest.mark.parametrize("name", [r.tag or r.name for r in RULES])
 def test_every_built_in_rule_counts_as_a_credential(name):
     assert is_credential_finding(_secrets(name))
     assert credential_counts([_secrets(name), _secrets(name, "history")]) == (1, 1)

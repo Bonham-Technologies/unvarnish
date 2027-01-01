@@ -11,6 +11,32 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   not seen. Git before 2.44
   ignores `GIT_NO_LAZY_FETCH`, so a partial clone added with `--repo` still fetches missing
   objects there (the warning says so).
+- [UNVAR-286] Passwords in keyword connection strings are read one line at a time, in a string
+  that also holds a database key (`Server`, `Host`, `User Id`, `DSN` ...) or URL. Not read: a
+  password in a literal of its own without a `;` (`"PWD=..."`) or beside keys that name no
+  database (`";PWD=...;Encrypt=True"`), an `<add>` split over lines, a setting written as `<setting><value>`, the comma form (`host:6380,password=...`) of a Redis
+  client, `trustStorePassword`, Oracle's `user/pass@host`, a URL-encoded string
+  (`odbc_connect=...PWD%3D...`), and, outside quotes or in backticks in source code with no key
+  that holds a blank (`User Id=`), a password under 4 characters, one shaped like a dotted name,
+  or one with a blank beside its `=`, because `host = a; password = b;` is then two assignments.
+  Read as a template field and not reported: a value in ODBC braces that is one plain name
+  (`PWD={Secret1}`), or one wrapped in `%`, `__`, `[`, `#`, or, in capitals, `!`. Still reported
+  though no password: rarer template fields (`{pw!}`, `{(int)pin}`, `%08x`) and words in a message
+  other than `yes`, `no`, `required` and the like. An `<add key="..." value="...">` value under 8
+  characters, with a space, or a dotted name is not reported, nor one that repeats its key. A
+  password with a blank in it is read only to the blank where it ends a URL's query, and in a
+  `host=... password=...` string that does not quote it, so the rest of it still shows. An
+  unquoted `...;Password=...` in prose is read to the next `;` or the end of the line, so words
+  after it count as part of the value; a `;` in a password in a URL's query ends it, so what
+  follows still shows. In documentation and configuration, outside quotes, a `password=` after a
+  comma or after prose is read as a call's argument or as text, not reported. Weak values that
+  read as stand-ins are neither reported nor masked, as for the other rules, even where they are
+  the real password: `secret`, `password` or `pass`, one of two or fewer distinct characters
+  (`sa`), one that starts with `$`, `<`, `test` (`test123`), `fake`, `mock`, `dummy` or `sample`,
+  one that ends in `>`, and one that holds `example`. Nothing else left unreported here is masked
+  in the code sent to the model either. A `.config` file is read as configuration only when it is
+  XML. A line whose length times its number of secrets passes 50 million shows `[line redacted]`
+  as its excerpt.
 - [UNVAR-280] Languages without a grammar: about 50 kinds of file (batch, VBScript, VB.NET,
   Razor, COBOL, server templates and others) are read in fixed windows, so a function can be
   cut in two, no function length is measured, and the scanners that need a grammar or know a

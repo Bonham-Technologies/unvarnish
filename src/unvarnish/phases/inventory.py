@@ -97,6 +97,9 @@ SOURCE_BUILD_DIRS = "source-build.2"
 # UNVAR-280 (batch, VBScript, Razor, server templates ...), which it classed as data before;
 # bump when NAMED_BY_EXTENSION changes. Without one nothing is added.
 NAMED_LANGUAGES = "named-languages.1"
+# Mixed into the inputs hash of a tool with a `.config` file, which the census classed as data
+# before it read the XML ones as configuration (UNVAR-286). Without one nothing is added.
+XML_CONFIG = "xml-config.1"
 # `scanners.dependencies` options only the scanner reads: changing one reruns the scan, never
 # the inventory's osv-scanner lookup (UNVAR-93, UNVAR-134).
 SCANNER_ONLY_OPTIONS = frozenset({"licences", "ignore_rules", "max_evidence"})
@@ -252,6 +255,8 @@ class InventoryPhase:
             parts.append(SOURCE_BUILD_DIRS)
         if any(PurePosixPath(rel).suffix.lower() in NAMED_BY_EXTENSION for rel in rels):
             parts.append(NAMED_LANGUAGES)
+        if any(PurePosixPath(rel).suffix.lower() == ".config" for rel in rels):
+            parts.append(XML_CONFIG)
         return hash_inputs(parts)
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
