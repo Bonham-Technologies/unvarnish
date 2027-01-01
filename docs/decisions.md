@@ -6053,9 +6053,14 @@ the SARIF export, while "Running it" masked the same command.
   (`redact_text`) has no such limit. *Cost if wrong:* a commented-out
   `Server=db1;Uid=sa;Pwd=...` in source is missed.
 - **What a program fills in is no password**: format and template fields, `%NAME%`, `${...}`,
-  `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`, `@Password`, `redacted`, and part of a
-  regular expression (`Password=([^;]+)`). *Cost if wrong:* a real password of one of
-  those shapes is missed.
+  `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`, `@Password`, `redacted`, part of a
+  regular expression (`Password=([^;]+)`), and a field with a message's own punctuation or
+  words after it (`password=%s\n`, `{password}, db=...`). *Cost if wrong:* a real password of
+  one of those shapes is missed.
+- **A string that is one pair and its `;` needs no database key** (`"PWD=...;"` on a line of its
+  own, `";PWD=..."`): pyodbc and VBA code is often laid out so, and the `;` says what is being
+  put together. *Cost if wrong:* a cookie written as `"password=...;"` is titled a connection
+  string.
 - **A `.config` file is XML configuration only when its first character is `<`**, so Erlang's
   `rebar.config` and the like stay as they were. Scanners that read configuration, and the
   model, now see `web.config` and `App.config`. *Cost if wrong:* a few more files to extract.

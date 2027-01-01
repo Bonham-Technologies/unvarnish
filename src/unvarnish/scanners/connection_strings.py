@@ -90,9 +90,11 @@ _ANOTHER_PAIR_RE = re.compile(r"(?<![ \t])[ \t]++[A-Za-z_]\w{0,63}+[ \t]{0,8}=")
 
 # A value filled in later: a format or template field (`{pw}`, `{0}`, `{cfg['pw']}`, `#{Pw}#`),
 # `%PASSWORD%`, `%s`, `__PASSWORD__`, `[password]`, `&lt;password&gt;`, `DB_PASSWORD`, a SQL
-# parameter (`@Password`), or a Swift `\(pw)`.
+# parameter (`@Password`), a Swift `\(pw)`, a batch file's `!PW!`, a shell's `cat file` in
+# backticks, or a Key Vault reference.
 _FIELD_RE = re.compile(
-    r"[#$@]?\{++[ \t]*+(?:\d*+|[A-Za-z_]\w*+(?:\??\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+"
+    r"[#$@]?\{++[ \t]*+(?:await[ \t]++)?+"
+    r"(?:\d*+|[A-Za-z_]\w*+(?:\??\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+"
     r"(?:[ \t]++(?:or|if|\?\??|\|\|)[ \t][^{}]*+)?+)[ \t]*+"  # `{pw or ''}`, `{pw ?? ""}`
     r"(?:![rsa])?(?::[\w.,<>^+%-]{0,16})?\}++#?")
 # A field cut at the string's own quote: `{cfg["pw"]}`, `{cfg.get("pw")}`.
@@ -100,18 +102,25 @@ _CUT_FIELD_RE = re.compile(
     r"\{++[ \t]*+[A-Za-z_]\w*+(?:\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+[\[(]")
 # Part of a regular expression that reads or hides a connection string: `Password=([^;]+)`.
 _PATTERN_RE = re.compile(
-    r"\)?\(?(?:\?(?:[:=!]|P?<\w{1,64}>))?(?:\[\^.*|\.[*+].*|\\{1,2}[SsWw][*+{].*)")
+    r"\)?\(?(?:\?(?:[:=!]|P?<\w{1,64}>))?(?:\[(?:\^|\\{1,2}[SsWwDd]).*|\.[*+].*|\\{1,2}[SsWw][*+{].*)")
 _TOKEN_RE = re.compile(
-    r"%[\w .-]{1,64}%|%(?:\d\$|\[\d\])?[sdvq]|\\\(.{0,256}\)"
+    r"%[\w .-]{1,64}%|%(?:\d\$|\[\d\]|-?\d{1,3})?[sdvqr]|\\\(.{0,256}\)"
     r"|[@:](?:\w{1,64}_|[Dd]b|[Uu]ser)?(?i:password|passwd|pwd|pw)"
     r"|[#$]\{.{0,256}\}#?|__\w{1,64}__|\[[\w -]{1,64}\]"
-    r"|&lt;.{0,64}&gt;|#\w{1,64}#"
+    r"|&lt;.{0,64}&gt;|#\w{1,64}#|![A-Z][A-Z\d_]{0,63}!|`.*|@Microsoft\.KeyVault\(.*"
     r"|(?-i:[A-Z_]{0,64}(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN)[A-Z_]{0,64})")
+# What may follow a field in a message or a `repr`, where the value has no end of its own:
+# `%s\n`, `{password}, `, `{self.password})`, `%s]`, `{1}.`. Text right after one is a value's.
+_AFTER_FIELD = r"(?:[.\]}>:!?/|'\"]|%n)*+(?:[\s,)\\].*)?"
+_FIELD_IN_TEXT_RE = re.compile(f"(?:{_FIELD_RE.pattern}|{_TOKEN_RE.pattern}){_AFTER_FIELD}")
 # The stand-ins of connection string documentation and of log messages, and a value this code
 # has redacted. Nothing may follow the words: `MyPass!99` is a password.
 _STAND_IN_RE = re.compile(r"(?i)(?:my|your)[ _-]?(?:secure[ _-]?)?(?:password|pass|pwd|pw)"
                           r"(?:[ _-]?here)?|p|pw|pwd|pass|passwd|redacted|hidden|masked|removed"
                           r"|\S{0,4}…\[redacted.*")
+# A string that is one pair and its `;`, as where each pair has a line of its own
+# (`"UID=sa;"`, `"PWD=...;"`): that `;` says a connection string is being put together.
+_ONE_PAIR_RE = re.compile(r";[^;=]*+=[^;]*+;?|[^;=]*+=[^;]*+;")
 # A call in code, where nothing quotes the text: `host = h; password = get_password()`.
 _CALL_RE = re.compile(r"[A-Za-z_][\w.]*+\(.*\)")
 
@@ -119,7 +128,7 @@ _CALL_RE = re.compile(r"[A-Za-z_][\w.]*+\(.*\)")
 def is_filled_in_later(value: str) -> bool:
     """Whether a password's value is a field, a token or a stand-in, not a password."""
     v = value.strip()
-    return any(r.fullmatch(v) for r in (_FIELD_RE, _CUT_FIELD_RE, _PATTERN_RE, _TOKEN_RE,
+    return any(r.fullmatch(v) for r in (_FIELD_IN_TEXT_RE, _CUT_FIELD_RE, _PATTERN_RE,
                                         _STAND_IN_RE))
 
 
@@ -238,7 +247,9 @@ class _Line:
             return self._any(self.urls, region.start, at)
         if region.quoted or self.loose:
             return (self._any(self.context, region.start, region.end)
-                    or self._any(self.urls, region.start, at))
+                    or self._any(self.urls, region.start, at)
+                    or region.quoted and not region.code and at <= region.start + 1
+                    and _ONE_PAIR_RE.fullmatch(self.line, region.start, region.end) is not None)
         return self._any(self.wordy, region.start, region.end) or self._any(
             self.urls, region.start, at)
 

@@ -13,7 +13,7 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   objects there (the warning says so).
 - [UNVAR-286] Passwords in keyword connection strings are read one line at a time, in a string
   that also holds a database key (`Server`, `Host`, `User Id`, `DSN` ...) or URL. Not read: a
-  password in a literal of its own (`conn += ";PWD=..."`), an `<add>` split over lines, a
+  password in a literal of its own without a `;` (`"PWD=..."`), an `<add>` split over lines, a
   setting written as `<setting><value>`, the comma form (`host:6380,password=...`) of a Redis
   client, `trustStorePassword`, Oracle's `user/pass@host`, and, outside quotes in source code,
   a string with no key that holds a blank (`User Id=`, `Data Source=`), because
@@ -24,11 +24,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   read only to the blank where it ends a URL's query, and in a `host=... password=...` string
   that does not quote it, so the rest of it still shows. An unquoted `...;Password=...` in
   prose is read to the next `;` or the end of the line, so words after it count as part of the
-  value. In documentation and configuration, outside quotes, a `password=` after a comma or after prose is read as a call's argument or as text, not
-  reported. As every rule does, this one takes a value that starts with `$` or `<`, or starts
-  with `test`, for a placeholder. A `.config` file is read as configuration only when it is XML.
-  A line whose length times its number of secrets passes 50 million shows
-  `[line redacted]` as its excerpt.
+  value; a `;` in a password in a URL's query ends it, so what follows still shows. In
+  documentation and configuration, outside quotes, a `password=` after a comma or after prose
+  is read as a call's argument or as text, not reported. As every rule does, this one takes a
+  value that starts with `$`, `<`, `test`, `fake`, `mock`, `dummy` or `sample`, or that holds
+  `example`, for a placeholder. What is not reported in a file is not masked in the code sent to
+  the model either, so a commented-out `Server=db1;Uid=sa;Pwd=...` in source reaches it. A
+  `.config` file is read as configuration only when it is XML. A line whose length times its
+  number of secrets passes 50 million shows `[line redacted]` as its excerpt.
 - [UNVAR-280] Languages without a grammar: about 50 kinds of file (batch, VBScript, VB.NET,
   Razor, COBOL, server templates and others) are read in fixed windows, so a function can be
   cut in two, no function length is measured, and the scanners that need a grammar or know a

@@ -987,7 +987,6 @@ def _add_setting_values(path: str, line: str) -> Iterable[tuple[int, int]]:
         if (ADD_KEY_RE.fullmatch(key) and not unquoted_noise(path, key, raw)
                 and not any(ch.isspace() for ch in raw) and "://" not in raw
                 and not is_filled_in_later(raw)
-                and not raw.startswith("@Microsoft.KeyVault(")
                 # a whole connection string: its password is the rule above's
                 and not (PASSWORD_KEY_RE.search(raw) and CONTEXT_RE.search(raw))
                 and _letters(raw) != _letters(key)  # `key="ResetPassword" value="reset-password"`
