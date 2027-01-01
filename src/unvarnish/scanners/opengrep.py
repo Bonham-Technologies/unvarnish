@@ -331,8 +331,10 @@ def _run(root: Path, config: Callable[[Path], str], which: Callable[[str], str |
 def _with_large_files(out: OpengrepRun, root: Path, config: Callable[[Path], str],
                       run: Callable[..., subprocess.CompletedProcess]) -> OpengrepRun:
     """A cross-file run with the files it left out for their size read too, each on its own."""
-    large = sorted(p for p, why in out.skipped.items()
-                   if why == TOO_LARGE and _size(root / p) <= MAX_SCAN_BYTES)
+    sizes = {p: _size(root / p) for p, why in out.skipped.items() if why == TOO_LARGE}
+    for path in [p for p, size in sizes.items() if size is None]:
+        out.skipped[path] = "nonexistent_file"  # naming it would fail the run for the others
+    large = sorted(p for p, size in sizes.items() if size is not None and size <= MAX_SCAN_BYTES)
     if not large:
         return out
     more = _once(root, config, run, interfile=False, timeout=TIMEOUT, files=large)
@@ -347,11 +349,11 @@ def _with_large_files(out: OpengrepRun, root: Path, config: Callable[[Path], str
     return out
 
 
-def _size(path: Path) -> int:
+def _size(path: Path) -> int | None:
     try:
         return path.stat().st_size
     except (OSError, ValueError):
-        return 0  # gone or unreadable: Opengrep says so itself
+        return None  # gone since the first run
 
 
 def _skipped(data: dict, root: Path) -> dict[str, str]:
@@ -361,7 +363,9 @@ def _skipped(data: dict, root: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     for e in entries if isinstance(entries, list) else []:
         if isinstance(e, dict) and e.get("path") and e.get("reason") not in EXPECTED_SKIPS:
-            out.setdefault(_relative(str(e["path"]), root), str(e.get("reason") or "unknown"))
+            # Empty for a path outside the source, which joined to it would name all of it.
+            if path := _relative(str(e["path"]), root):
+                out.setdefault(path, str(e.get("reason") or "unknown"))
     return out
 
 

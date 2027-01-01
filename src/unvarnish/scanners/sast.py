@@ -72,8 +72,8 @@ def _mb(size: int) -> str:
 # What a note says of the files of each of Opengrep's reasons; it reads after "3 files".
 SKIP_REASONS = {
     TOO_LARGE: f"over {_mb(MAX_SCAN_BYTES)} not scanned",
-    "analysis_failed_parser_or_internal_error": "not scanned with every rule (a rule timed out "
-                                                "or Opengrep could not read the code)",
+    "analysis_failed_parser_or_internal_error": "not scanned in full (a rule timed out or "
+                                                "Opengrep could not read all the code)",
 }
 SKIPPED_SHOWN = 5  # paths a note names
 EXCERPT_CHARS = 200
@@ -172,23 +172,27 @@ class SastScanner:
             first = redact_text(errors[0].splitlines()[0] if errors[0] else "?")[:200]
             self.notes.append(f"sast: Opengrep reported {plural(len(errors), 'error')}; "
                               f"the first: {first}")
-        self._note_unread(ctx, [out for _, _, out in sets if not out.note])
+        self._note_unread(ctx, [(label, out) for _, label, out in sets if not out.note],
+                          several=len(sets) > 1)
         return [(bundled, out) for bundled, _, out in sets if not out.note]
 
-    def _note_unread(self, ctx: ScanContext, runs: list[OpengrepRun]) -> None:
+    def _note_unread(self, ctx: ScanContext, runs: list[tuple[str, OpengrepRun]], *,
+                     several: bool) -> None:
         """Name the first-party files Opengrep did not read, by reason (UNVAR-287). A large
         data or documentation file is none: no rule here is for one."""
         unread = {r.path for r in ctx.census.files
                   if r.classification not in (Classification.data, Classification.docs)
                   } - self._skipped(ctx)
         by_reason: dict[str, set[str]] = {}
-        for out in runs:
+        for label, out in runs:
             for path, reason in out.skipped.items():
                 why = SKIP_REASONS.get(reason) or (
                     f"skipped by Opengrep ({redact_text(reason.replace('_', ' '))[:80]})")
                 by_reason.setdefault(why, set()).add(path)
             if out.large_failed:
-                by_reason.setdefault(f"over {_mb(INTERFILE_MAX_BYTES)} not scanned "
+                # The other rule set may have read them, so say which one did not.
+                named = f" with {label}" if several else ""
+                by_reason.setdefault(f"over {_mb(INTERFILE_MAX_BYTES)} not scanned{named} "
                                      f"({redact_text(out.large_note or '')})",
                                      set()).update(out.large_failed)
         for why, paths in sorted(by_reason.items()):
