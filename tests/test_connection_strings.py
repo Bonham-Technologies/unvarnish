@@ -70,6 +70,8 @@ REPORTED = [
     ("Db.cs", f"// old: Server=db1;Database=erp;Uid=sa;Pwd={PW};"),
     ("q.sql", f"-- Driver={{SQL Server}};Server=db1;Uid=sa;Pwd={PW};"),
     ("job.ps1", f"# Server=db1;Uid=sa;Pwd={PW}"),
+    ("app.py", f"# host=db1 dbname=erp user=app password={PW}"),
+    ("run.sh", f"host=db1 user=app password={PW} ./load.sh"),
     # one pair to a literal, on a line of its own
     ("db.py", f'    "PWD={PW};"'),
     ("Module1.bas", f'    & "Password={PW};" _'),
@@ -112,6 +114,9 @@ def test_a_placeholder_is_not_reported(value, form):
     ("db.js", "a.x=1;host=t1.host;password=t1.pwd1;b=2"),
     ("db.js", 'a="x";host=t1.host;password=t1.pwd1;b="y"'),
     ("db.js", "host=t;password=u;b=2"),
+    ("db.js", "host=rows[0];password=rows[1];b=2"),
+    ("db.js", 'host=n.value;password=document.getElementById("p1").value;'),
+    ("db.py", "# as in `host = cfg.host; password = cfg.password1`"),
     ("db.js", "host = h1; password = db_password1;"),
     ("db.js", "host=h1;password=getPw(1);"),
     ("db.cs", "string host=h1;string password=db_password1;"),

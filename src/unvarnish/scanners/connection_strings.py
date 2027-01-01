@@ -121,8 +121,9 @@ _STAND_IN_RE = re.compile(r"(?i)(?:my|your)[ _-]?(?:secure[ _-]?)?(?:password|pa
 # A string that is one pair and its `;`, as where each pair has a line of its own
 # (`"UID=sa;"`, `"PWD=...;"`): that `;` says a connection string is being put together.
 _ONE_PAIR_RE = re.compile(r";[^;=]*+=[^;]*+;?|[^;=]*+=[^;]*+;")
-# A name in code, not a value: `host = cfg.host; password = cfg.password`.
-_DOTTED_NAME_RE = re.compile(r"[A-Za-z_]\w*+(?:\.[A-Za-z_]\w*+)++")
+# A name in code, not a value: `host = cfg.host; password = cfg.password`, `row[1]`, or the
+# start of a call cut at a quote (`doc.getElementById(`).
+_CODE_NAME_RE = re.compile(r"[A-Za-z_]\w*+(?:(?:\.[A-Za-z_]\w*+)++(?:\(.*)?|\[\w*+\])")
 # A call in code, where nothing quotes the text: `host = h; password = get_password()`.
 _CALL_RE = re.compile(r"[A-Za-z_][\w.]*+\(.*\)")
 
@@ -236,13 +237,15 @@ class _Line:
 
     def _after_a_pair(self, start: int, end: int) -> bool:
         """Whether the word that ends at `end` is a libpq pair (`host=db1`, or the end of
-        `options='a b'`), not prose, nor an argument of a call (`connect(host=h, ...`). It
-        reads that one word, which no other key shares."""
+        `options='a b'`), not prose, an argument of a call (`connect(host=h, ...`) or a
+        statement (`host=h;string password=p`). It reads that one word, which no other key
+        shares."""
         at = end
         while at > start and self.line[at - 1] not in " \t":
             at -= 1
         word = self.line[at:end]
-        return not word.endswith(",") and ("=" in word or word.endswith("'"))
+        return (not word.endswith(",") and ";" not in word
+                and ("=" in word or word.endswith("'")))
 
     def holds_database(self, region: _Region, at: int, separator: str) -> bool:
         if separator == "&":  # any web address may have a `host` in its query
@@ -253,7 +256,7 @@ class _Line:
                     or region.quoted and not region.code and at <= region.start + 1
                     and _ONE_PAIR_RE.fullmatch(self.line, region.start, region.end) is not None)
         return (self.names_a_database(region, at)
-                or separator in ("", ";") and self._any(self.context, region.start, region.end))
+                or self._any(self.context, region.start, region.end))
 
     def names_a_database(self, region: _Region, at: int) -> bool:
         """Whether text outside quotes holds what no code does: a key with a blank, or a URL."""
@@ -311,7 +314,7 @@ def connection_passwords(line: str, *, loose: bool, free: bool = False) -> Itera
         if (region.code or not region.quoted) and not free and (_CALL_RE.fullmatch(line, start, end)
                                   or separator == "" and line.endswith(",", start, end)):
             continue  # code: a call, or the arguments of one (`password=pw, host=h,`)
-        if not region.quoted and not free and _reads_as_code(
+        if (region.code or not region.quoted) and not free and _reads_as_code(
                 line[start:end], spaced=" =" in key.group(0) or key.group(0)[-1] != "=",
                 wordy=loose or read.names_a_database(region, key.start())):
             continue
@@ -322,9 +325,8 @@ def connection_passwords(line: str, *, loose: bool, free: bool = False) -> Itera
 def _reads_as_code(value: str, *, spaced: bool, wordy: bool) -> bool:
     """Whether a pair outside quotes is as likely an assignment (`host=t;password=u;`), from
     how it is written. `wordy`: something on the line says it is a connection string."""
-    if spaced and _DOTTED_NAME_RE.fullmatch(value):
-        return True
-    return not wordy and (spaced or len(value) < 4 or _DOTTED_NAME_RE.fullmatch(value) is not None)
+    named = _CODE_NAME_RE.fullmatch(value) is not None
+    return spaced and named or not wordy and (spaced or named or len(value) < 4)
 
 
 ADD_RE = re.compile(r"(?i)<add(?=\s)")
