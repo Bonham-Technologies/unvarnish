@@ -806,6 +806,14 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   cross-file run walk the whole machine's folders until its 15 minutes are up. Nothing outside
   the source is reported; the rules then run within each file, and a note says so.
 - [UNVAR-254] With `scanners.sast.rules` set, Opengrep runs twice, once per rule set.
+- [UNVAR-287] Input is not followed into or out of a file over 1 MB: it is read on its own, after
+  the cross-file run. A file over 5 MB is not read, nor is a `.min.js`, which Opengrep always
+  leaves out, and "Not analysed" names both. With an older Opengrep, or after a failed cross-file
+  run, many slow files of 1 to 5 MB can use up the one run's 30 minutes, and then no result of that
+  rule set is kept; a note says so. A rule that needs more than about 5 seconds on one file is
+  dropped for that file, which one line of a megabyte of code can cause; "Not analysed" names those
+  files too. An Opengrep that does not list the files it skipped leaves files over 1 MB unread
+  without a note.
 - [UNVAR-260] Opengrep runs in a process group of its own, so only Unvarnish stops it. If
   Unvarnish itself is killed (`kill`, or its terminal window closed) during a scan, Opengrep
   runs on until it finishes, and its temporary folder stays; `pkill opengrep` ends it. The

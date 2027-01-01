@@ -771,3 +771,20 @@ def test_the_consultants_rules_track_across_files_too(tmp_path):
     assert len(commands) == 1 and INTERFILE_FLAG in commands[0]
     assert [r["check_id"] for r in out.results] == [SQL_RULE]
     assert INTERFILE_FLAG not in opengrep_command(tmp_path, "rules")
+
+
+def test_a_flaw_in_a_file_over_a_megabyte_is_found(tmp_path, real_opengrep):
+    """UNVAR-287: Opengrep's default limit left such a file unread and the report silent. Here
+    the file is mostly comments, which Opengrep reads fast on any machine."""
+    flaw = "$q = $_GET['c'];\nsystem($q);\n"
+    filler = "// a line of a generated header that says nothing at all\n" * 20_000
+    (tmp_path / "big.php").write_text(f"<?php\n{filler}{flaw}", encoding="utf-8")
+    (tmp_path / "huge.php").write_text(f"<?php\n{filler * 5}{flaw}", encoding="utf-8")
+    (tmp_path / "small.php").write_text(f"<?php\n{flaw}", encoding="utf-8")
+    (tmp_path / "app.min.js").write_text("a=1;\n", encoding="utf-8")
+    out = run_bundled(tmp_path)
+    assert out.note is None and out.interfile_note is None
+    assert {(r["path"], r["start"]["line"]) for r in out.results
+            if r["check_id"] == "unvarnish.php.command-injection"} == {
+                ("big.php", 20_003), ("small.php", 3)}
+    assert out.skipped == {"huge.php": "exceeded_size_limit", "app.min.js": "always_skipped"}
