@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v106. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v109. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -121,7 +121,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 
 - **Waiting on you**, every lane, grouped by project, every item linked. It opens with one line from `bin/fleet merge-rate` (BORG-255, run after input 6 attached the repos),
   `Merged without you: N of M off the owner floor (x%), goal 90%; floor-held F`, a line "by the needs-owner label and changed files", and under 90% its top two reasons; repos `not read` are named. Then each project's waiting
-  tickets, merged-off-main PRs, stuck reviews (BORG-331) and `needs-owner` PRs with its **mergeable now** count (from its digest, else
+  tickets, merged-off-main PRs, stuck reviews (BORG-331), its releases as its digest lists them, with that digest's date (each "release waiting: v<version>" with the link to its run, which only the owner approves, and each release run rejected, expired or failed; write "releases: not read", never none, where the digest says so, or where it is missing or silent on releases and the repo's `autopilot.local.md` has a **Gated release** section) and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
   policy ticket under the project it concerns, and this repo's external
   PRs (**Weekly digest**). Ideas (label `ap-idea`, in any project, this one included) are their own group, listed once: give each pitch, go or no-go and current stage (decision, prototype underway, ready to test, or being promoted, with its PR), then the count waiting for research. This is the owner's inbox.

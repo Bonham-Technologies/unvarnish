@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v106. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v109. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -147,7 +147,7 @@ The digest covers:
 - what's in flight, with each open feature (`ap-feature-<slug>`) and its PRs in merge order, and, as "review pending: #n" and "re-arm refused: #n", each open PR whose newest `<!-- autopilot:review-pending -->` or `<!-- autopilot:rearm-refused -->` comment still stands (for the second, while its `auto_merge` is null);
 - **Waiting on you**, with links (and, as "review stuck: #n", each open PR with three or more `<!-- autopilot:review-pending -->` comments on its current head and no later review of it):
   - `ap-decision` tickets;
-  - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>"; room `blocked` posts older than 48 hours with no later `done` or `released` for their keys, read from the whole open room and every room of the project closed in the last 31 days (`labels = agent-room AND (labels = "room:UNVAR" OR project = UNVAR) ORDER BY created DESC`), not only **Read first**'s 72 hours (BORG-212);
+  - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>". Also search open tickets for `Plan blocked twice` and check their comments. For each open twice-blocked plan still awaiting an answer or release (including `ap-decision` and tickets missing the label), list it once, link the latest hand-back comment and quote its reason and options on that line. Flag missing details instead of guessing. Cite any answer already given and ask only for what is still missing. Include room `blocked` posts older than 48 hours with no later `done` or `released` for their keys, read from the whole open room and every room of the project closed in the last 31 days (`labels = agent-room AND (labels = "room:UNVAR" OR project = UNVAR) ORDER BY created DESC`), not only **Read first**'s 72 hours (BORG-212);
   - PRs labelled `needs-owner`, split into **mergeable now** (base `main`, `behind_by` 0
     and `ci-status` passed on the head), with its count, and **needs attention** (every
     other: behind, pending, failing, stacked, or a `keep-fresh-conflict` comment naming
@@ -210,8 +210,8 @@ project = UNVAR AND labels = ap-asked AND updated >= -30d
   AND (labels not in (ap-decision) OR statusCategory = Done) AND labels not in (ap-triage)
 ```
 
-A ticket that no longer carries `ap-decision` was approved, even if the builder has
-since moved it to Done; one closed while it still carries `ap-decision` was rejected,
+Record a decision answered before the hand-back as usual, even if the plan was later blocked twice. Only if `ap-decision` was removed after the latest twice-blocked hand-back for that question, skip the entire record until the owner explicitly answers the latest hand-back, then record that choice instead of inferring approval.
+Otherwise a ticket that no longer carries `ap-decision` was approved, even if the builder has since moved it to Done, and one closed while it still carries `ap-decision` was rejected,
 except a Done `ap-triage` ticket, which was answered (**Legacy tickets**).
 Before the first search, add `ap-asked` to each open `ap-decision` ticket that lacks
 it: that is the only change a scheduled run may make to an `ap-decision` ticket's
@@ -230,7 +230,7 @@ For each one:
    - what was decided, in a sentence, and the options if the ticket listed any;
    - **when**: the date of the newest change that removed `ap-decision` (while the ticket still carries it, the one that moved it to Done), from its change history:
      `executeRead` `listJiraIssueChangelogs`, oldest-first and paged, so read to the last page, diffing the labels' from and to sets (BORG-201); if that tool is missing or refused or shows no such change, the date of the owner's answering
-     comment or the ticket's last update, marked "about";
+     comment or the ticket's last update, marked "about". Only if `ap-decision` was removed after the latest twice-blocked hand-back for that question and the owner answered after removal, use the later answer date.
    - **why**: the owner's reason from the ticket's comments, or "no reason given";
    - the ticket, linked.
 

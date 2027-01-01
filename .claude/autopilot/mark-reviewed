@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Post the re-reviewed marker on a pull request, in the exact format.
+
+  mark-reviewed <PR> [--dry-run]
+
+It only records a review that already passed: review and QC still run on the new head
+first, and no review, class or merge rule changes. Run it from the checkout that was
+reviewed, right after both passed on a head you pushed to an open PR.
+
+It posts one comment on the PR in the current repo, exactly these two lines:
+
+  <!-- autopilot:re-reviewed -->
+  Head: <the PR's current head, the full sha>
+
+It posts nothing when the PR's head isn't the commit checked out here (another push
+landed), or when the owner's account already posted a marker that names this head.
+
+Exit: 0 posted, printed (--dry-run) or already there; 1 nothing was posted, or it can't
+tell; 2 bad usage, or not in a git checkout. When GitHub can't be reached or refuses, it
+prints the exact comment to post by hand.
+
+External PRs take the review comment with a `Verdict:` line instead, not this one.
+"""
+
+# One file, standard library only: other repos carry a copy of it as it is.
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+MARKER = "<!-- autopilot:re-reviewed -->"
+OWNER = "mrbonha"  # only a marker by the owner's account counts
+PER_PAGE = 100
+MAX_PAGES = 50
+TIMEOUT = 60  # seconds, for each call
+
+
+class Failed(Exception):
+    """GitHub couldn't be read or written."""
+
+
+class NoSuchPR(Failed):
+    pass
+
+
+def gh(path, *args):
+    """A `gh api` reply, parsed. gh fills {owner} and {repo} from the current checkout."""
+    try:
+        done = subprocess.run(["gh", "api", path, *args], capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise Failed(f"gh didn't run: {err}")
+    if done.returncode != 0:
+        raise Failed(done.stderr.strip() or f"gh exited {done.returncode}")
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        raise Failed(f"unreadable reply from {path}")
+
+
+def pr_head(pr):
+    try:
+        return gh(f"repos/{{owner}}/{{repo}}/pulls/{pr}")["head"]["sha"]
+    except Failed as err:
+        raise NoSuchPR(str(err)) if "HTTP 404" in str(err) else err
+
+
+def newest_marker(pr, sha):
+    """The lines of the owner's newest marker that names sha, or None."""
+    found = None
+    # Page by hand: `--paginate` can stop after the first page in cloud sessions.
+    for page in range(1, MAX_PAGES + 1):
+        comments = gh(f"repos/{{owner}}/{{repo}}/issues/{pr}/comments?per_page={PER_PAGE}&page={page}")
+        for comment in comments:
+            lines = [line.rstrip() for line in (comment["body"] or "").splitlines()]
+            by_owner = (comment["user"] or {}).get("login") == OWNER
+            if by_owner and lines[:1] == [MARKER] and f"Head: {sha}" in lines:
+                found = lines
+        if len(comments) < PER_PAGE:
+            return found
+    raise Failed(f"more than {PER_PAGE * MAX_PAGES} comments")
+
+
+def say(message):
+    print(f"mark-reviewed: {message}", file=sys.stderr)
+
+
+def mark(pr, sha, body, dry_run):
+    head = pr_head(pr)
+    if head != sha:
+        say(f"nothing posted: PR #{pr}'s head is {head}, but {sha} is checked out here. "
+            "Review the PR's head first.")
+        return 1
+    marker = newest_marker(pr, sha)
+    if marker and "Verdict: block" in marker:
+        say(f"nothing posted: the newest review of {sha} on PR #{pr} says `Verdict: block`.")
+        return 1
+    if marker:
+        print(f"PR #{pr} already has a marker for {sha}; nothing posted.")
+        return 0
+    if dry_run:
+        print(body)
+        return 0
+    posted = gh(f"repos/{{owner}}/{{repo}}/issues/{pr}/comments", "-f", f"body={body}")
+    author, link = posted["user"]["login"], posted["html_url"]
+    if author != OWNER:
+        say(f"posted {link} as {author}, which is no marker: only {OWNER}'s account counts.")
+        return 1
+    print(f"Marked {sha} on PR #{pr}: {link}")
+    return 0
+
+
+def pr_number(text):
+    if not re.fullmatch(r"[1-9][0-9]*", text):
+        raise argparse.ArgumentTypeError(f"not a PR number: {text!r}")
+    return text
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="mark-reviewed", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("pr", metavar="PR", type=pr_number, help="the pull request's number")
+    parser.add_argument("--dry-run", action="store_true", help="print the comment and post nothing")
+    args = parser.parse_args()
+
+    try:
+        sha = subprocess.run(["git", "rev-parse", "--verify", "HEAD"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        say("not in a git checkout with a commit")
+        return 2
+    body = f"{MARKER}\nHead: {sha}"
+
+    try:
+        return mark(args.pr, sha, body, args.dry_run)
+    except NoSuchPR as err:
+        say(f"no PR #{args.pr} here: {err}")
+        return 1
+    except (Failed, KeyError, TypeError, AttributeError) as err:
+        reason = str(err) if isinstance(err, Failed) else "unreadable reply from GitHub"
+        say(f"{reason}\nPost this comment on PR #{args.pr} by hand, as {OWNER}, only if the PR's head is still "
+            f"{sha} and it has no marker for it yet:")
+        print(body)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
