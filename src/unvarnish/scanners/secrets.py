@@ -29,6 +29,7 @@ from unvarnish.config import DEFAULT_SCANNER_OPTIONS
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.connection_strings import (
+    CONTEXT_RE,
     PASSWORD_KEY_RE,
     add_settings,
     connection_passwords,
@@ -965,21 +966,31 @@ LOOSE_LANGS = CONFIG_LANGS | DOC_LANGS | {"dockerfile", "batch"}
 
 def _keyword_passwords(path: str, line: str) -> Iterable[tuple[int, int]]:
     language = detect_language(PurePosixPath(path), b"") if path else None
-    return connection_passwords(line, loose=language is None or language in LOOSE_LANGS)
+    return connection_passwords(line, loose=language is None or language in LOOSE_LANGS,
+                                free=not path)  # `redact_text` names no file
 
 
 # The public key token that names a .NET assembly (`PublicKeyToken=b77a...`) is no secret.
 ADD_KEY_RE = re.compile(rf"(?i).*(?:{_CONFIG_KEYS})(?<!publickeytoken)")
 
 
+def _letters(name: str) -> str:
+    return re.sub(r"[\W_]++", "", name).lower()
+
+
 def _add_setting_values(path: str, line: str) -> Iterable[tuple[int, int]]:
     """Each value of an `<add key="..." value="..."/>` whose key names a secret and whose value
-    is one word that reads as a secret: not a label, a page or a path."""
+    is one word that reads as a secret: not a label, a page or a path, nor the setting's own
+    name or an Azure Key Vault reference."""
     for key, (start, end) in add_settings(line):
         raw = line[start:end]
         if (ADD_KEY_RE.fullmatch(key) and not unquoted_noise(path, key, raw)
                 and not any(ch.isspace() for ch in raw) and "://" not in raw
                 and not is_filled_in_later(raw)
+                and not raw.startswith("@Microsoft.KeyVault(")
+                # a whole connection string: its password is the rule above's
+                and not (PASSWORD_KEY_RE.search(raw) and CONTEXT_RE.search(raw))
+                and _letters(raw) != _letters(key)  # `key="ResetPassword" value="reset-password"`
                 and not ("." in raw and NAME_VALUE_RE.fullmatch(raw))):
             yield start, end
 

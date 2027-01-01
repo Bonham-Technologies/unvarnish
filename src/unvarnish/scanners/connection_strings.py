@@ -67,7 +67,9 @@ END_RE = re.compile(r"</|[ \t]-->|[ \t]\*/")
 
 _ENTITY = r"&(?:amp|lt|gt|quot|apos|#\d{1,7}|#[xX][0-9A-Fa-f]{1,6});"
 _PAIRS_VALUE_RE = re.compile(rf"(?:{_ENTITY}|[^;])*+")
-_QUERY_VALUE_RE = re.compile(r"[^&;\s]*+")
+# A blank ends it, unless another `&name=` shows that the query goes on after it.
+_QUERY_VALUE_RE = re.compile(
+    r"[^&;\s]*+(?:(?:[ \t][^&;\s=]*+){1,8}+(?=&(?:amp;)?[\w.]{1,64}=))?+")
 _WORD_VALUE_RE = re.compile(r"\S*+")
 # A value in quotes of its own, each with the closing quote a doubled one is not. Bounded, as is
 # the braced one, so that a line of opening marks that never close is not read once for each.
@@ -84,28 +86,41 @@ _OWN_QUOTES = {
 }
 _BRACED_RE = re.compile(r"\{((?:[^}]|\}\}){0,256}+)\}")  # ODBC: `PWD={a;b}}c}`
 _VALUE_END_RE = re.compile(r"[;&\s\\\"'`]|$")
-_ANOTHER_PAIR_RE = re.compile(r"[ \t]++[A-Za-z_]\w{0,63}+[ \t]{0,8}=")
+_ANOTHER_PAIR_RE = re.compile(r"(?<![ \t])[ \t]++[A-Za-z_]\w{0,63}+[ \t]{0,8}=")
 
 # A value filled in later: a format or template field (`{pw}`, `{0}`, `{cfg['pw']}`, `#{Pw}#`),
-# `%PASSWORD%`, `%s`, `__PASSWORD__`, `[password]`, `&lt;password&gt;`, `DB_PASSWORD`.
+# `%PASSWORD%`, `%s`, `__PASSWORD__`, `[password]`, `&lt;password&gt;`, `DB_PASSWORD`, a SQL
+# parameter (`@Password`), or a Swift `\(pw)`.
 _FIELD_RE = re.compile(
-    r"[#$@]?\{+[ \t]*(?:\d*|[A-Za-z_]\w*+(?:\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+)[ \t]*"
-    r"(?:![rsa])?(?::[\w.,<>^+%-]{0,16})?\}+#?")
+    r"[#$@]?\{++[ \t]*+(?:\d*+|[A-Za-z_]\w*+(?:\??\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+"
+    r"(?:[ \t]++(?:or|if|\?\??|\|\|)[ \t][^{}]*+)?+)[ \t]*+"  # `{pw or ''}`, `{pw ?? ""}`
+    r"(?:![rsa])?(?::[\w.,<>^+%-]{0,16})?\}++#?")
+# A field cut at the string's own quote: `{cfg["pw"]}`, `{cfg.get("pw")}`.
+_CUT_FIELD_RE = re.compile(
+    r"\{++[ \t]*+[A-Za-z_]\w*+(?:\.\w++|\[[^\[\]]*+\]|\([^()]*+\))*+[\[(]")
+# Part of a regular expression that reads or hides a connection string: `Password=([^;]+)`.
+_PATTERN_RE = re.compile(
+    r"\)?\(?(?:\?(?:[:=!]|P?<\w{1,64}>))?(?:\[\^.*|\.[*+].*|\\{1,2}[SsWw][*+{].*)")
 _TOKEN_RE = re.compile(
-    r"%[\w .-]{1,64}%|%(?:\d\$)?[sdvq]|[#$]\{.{0,256}\}#?|__\w{1,64}__|\[[\w -]{1,64}\]"
+    r"%[\w .-]{1,64}%|%(?:\d\$|\[\d\])?[sdvq]|\\\(.{0,256}\)"
+    r"|[@:](?:\w{1,64}_|[Dd]b|[Uu]ser)?(?i:password|passwd|pwd|pw)"
+    r"|[#$]\{.{0,256}\}#?|__\w{1,64}__|\[[\w -]{1,64}\]"
     r"|&lt;.{0,64}&gt;|#\w{1,64}#"
     r"|(?-i:[A-Z_]{0,64}(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN)[A-Z_]{0,64})")
-# The stand-ins of connection string documentation, and a value this code has redacted.
-_STAND_IN_RE = re.compile(r"(?i)(?:my|your)[ _-]?(?:secure[ _-]?)?(?:password|pass|pwd|pw)\b.*"
-                          r"|p|pw|pwd|pass|passwd|\S{0,4}…\[redacted.*")
+# The stand-ins of connection string documentation and of log messages, and a value this code
+# has redacted. Nothing may follow the words: `MyPass!99` is a password.
+_STAND_IN_RE = re.compile(r"(?i)(?:my|your)[ _-]?(?:secure[ _-]?)?(?:password|pass|pwd|pw)"
+                          r"(?:[ _-]?here)?|p|pw|pwd|pass|passwd|redacted|hidden|masked|removed"
+                          r"|\S{0,4}…\[redacted.*")
+# A call in code, where nothing quotes the text: `host = h; password = get_password()`.
+_CALL_RE = re.compile(r"[A-Za-z_][\w.]*+\(.*\)")
 
 
 def is_filled_in_later(value: str) -> bool:
     """Whether a password's value is a field, a token or a stand-in, not a password."""
     v = value.strip()
-    if v.startswith("{") and "}" not in v:  # `{cfg["pw"]}`, cut at the string's own quote
-        return True
-    return any(r.fullmatch(v) for r in (_FIELD_RE, _TOKEN_RE, _STAND_IN_RE))
+    return any(r.fullmatch(v) for r in (_FIELD_RE, _CUT_FIELD_RE, _PATTERN_RE, _TOKEN_RE,
+                                        _STAND_IN_RE))
 
 
 @dataclass(frozen=True)
@@ -113,6 +128,7 @@ class _Region:
     start: int
     end: int
     quoted: bool
+    code: bool = False  # in backticks: a comment's or Markdown's code, as often as a string
 
 
 def _quoted_regions(line: str) -> list[_Region]:
@@ -122,7 +138,7 @@ def _quoted_regions(line: str) -> list[_Region]:
     while (m := QUOTE_RE.search(line, pos)) is not None:
         rest = _REST[m.group(0)].match(line, m.end())
         end = rest.end() if rest is not None else len(line)
-        out.append(_Region(m.end(), end, True))
+        out.append(_Region(m.end(), end, True, m.group(0) == "`"))
         pos = end + 1  # past the closing quote: it opens nothing
         if line.startswith(m.group(0), end):
             pos = end + len(m.group(0))
@@ -150,8 +166,8 @@ def _nested_regions(line: str, outer: list[_Region]) -> list[_Region]:
 class _Line:
     """One line's strings and keys, each found in one pass and looked up by position."""
 
-    def __init__(self, line: str, loose: bool) -> None:
-        self.line, self.loose = line, loose
+    def __init__(self, line: str, loose: bool, free: bool) -> None:
+        self.line, self.loose, self.free = line, loose, free
         self.outer = _quoted_regions(line)
         self.outer_starts = [r.start for r in self.outer]
         self.nested = _nested_regions(line, self.outer)
@@ -199,7 +215,23 @@ class _Line:
             return "&"
         if line[i - 1] == ";":
             return ";"
-        return " " if i < at else None
+        if line[i - 1] == ":" and i == at and self._any(self.urls, region.start, at):
+            return ";"  # DB2's `jdbc:db2://db1:50000/erp:password=...;`
+        if i == at:
+            return None
+        if self.free or region.quoted and not region.code or self._after_a_pair(region.start, i):
+            return " "
+        return None
+
+    def _after_a_pair(self, start: int, end: int) -> bool:
+        """Whether the word that ends at `end` is a libpq pair (`host=db1`, or the end of
+        `options='a b'`), not prose, nor an argument of a call (`connect(host=h, ...`). It
+        reads that one word, which no other key shares."""
+        at = end
+        while at > start and self.line[at - 1] not in " \t":
+            at -= 1
+        word = self.line[at:end]
+        return not word.endswith(",") and ("=" in word or word.endswith("'"))
 
     def holds_database(self, region: _Region, at: int, separator: str) -> bool:
         if separator == "&":  # any web address may have a `host` in its query
@@ -223,9 +255,11 @@ class _Line:
                 break
         if line.startswith("{", at) and not line.startswith("{{", at):
             own = _BRACED_RE.match(line, at, end)
-            if (own is not None and _VALUE_END_RE.match(line, own.end(), end)
-                    and not _FIELD_RE.fullmatch(own.group(0))):
-                return own.span(1), own.end()
+            if own is not None and _VALUE_END_RE.match(line, own.end(), end):
+                if not _FIELD_RE.fullmatch(own.group(0)):
+                    return own.span(1), own.end()
+                if separator == " ":  # `password={pw or ''} port=1`: a field with blanks
+                    return own.span(), own.end()
         rule = {"&": _QUERY_VALUE_RE, " ": _WORD_VALUE_RE}.get(separator, _PAIRS_VALUE_RE)
         m = rule.match(line, at, end)
         stop = m.end() if m is not None else at
@@ -235,15 +269,17 @@ class _Line:
         return (at, trimmed), stop
 
 
-def connection_passwords(line: str, *, loose: bool) -> Iterator[Span]:
+def connection_passwords(line: str, *, loose: bool, free: bool = False) -> Iterator[Span]:
     """The span of each password in a keyword connection string on `line`. `loose` for text
     whose connection strings need no quotes: configuration, documentation, free text. In
-    source code, text outside quotes needs a key no code can assign to (`User Id=`)."""
+    source code, text outside quotes needs a key no code can assign to (`User Id=`).
+    `free` for text that is masked, never reported: prose around the pairs (`host=db1 and
+    password=...`) and a call's arguments are then read too, to err on the side of hiding."""
     read: _Line | None = None
     pos = 0
     while (key := PASSWORD_KEY_RE.search(line, pos)) is not None:
         pos = key.end()
-        read = read or _Line(line, loose)
+        read = read or _Line(line, loose, free)
         region = read.region(key.start())
         separator = read.separator(region, key.start())
         if separator is None or not read.holds_database(region, key.start(), separator):
@@ -254,6 +290,9 @@ def connection_passwords(line: str, *, loose: bool) -> Iterator[Span]:
             continue  # an XML attribute beside others: libpq quotes a value with `'`
         (start, end), stop = read.value(region, min(key.end(), region.end), separator)
         pos = max(pos, stop)
+        if (region.code or not region.quoted) and not free and (_CALL_RE.fullmatch(line, start, end)
+                                  or separator == "" and line.endswith(",", start, end)):
+            continue  # code: a call, or the arguments of one (`password=pw, host=h,`)
         if end > start and not is_filled_in_later(line[start:end]):
             yield start, end
 

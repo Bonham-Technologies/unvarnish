@@ -14,7 +14,7 @@ from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
 from unvarnish.scanners.line_mask import safe_excerpt
-from unvarnish.scanners.secrets import mask_userinfo, redact_text, shannon_entropy
+from unvarnish.scanners.secrets import mask_userinfo, redact_text, scan_text, shannon_entropy
 from unvarnish.schemas.finding import Category, Evidence, Finding, Severity, Source
 from unvarnish.util.plural import plural
 
@@ -169,6 +169,12 @@ def safe_url(value: str) -> str:
 def scrub_text(text: str) -> str:
     """Free text with every URL made safe and every recognised secret redacted."""
     masked = mask_userinfo(text)
+    # A JDBC URL's password with a quote in it: the URL ends there for `URL_RE`, so cutting its
+    # query would leave the rest of the password in sight (UNVAR-286).
+    cut = {m.raw for m in scan_text("", masked, mask=True)
+           if m.rule == "connection_string_pairs" and not URL_RE.fullmatch("http://" + m.raw)}
+    for raw in sorted(cut, key=lambda raw: (-len(raw), raw)):
+        masked = masked.replace(raw, "***")
     return redact_text(URL_RE.sub(lambda m: safe_url(m.group(0)), masked))
 
 

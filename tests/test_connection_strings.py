@@ -14,6 +14,7 @@ from unvarnish.phases.git import GitPhase
 from unvarnish.phases.ingest import ingest_tool
 from unvarnish.phases.inventory import InventoryPhase
 from unvarnish.phases.scan import ScanPhase
+from unvarnish.scanners.hardcoded_infra import scrub_text
 from unvarnish.scanners.line_mask import safe_excerpt
 from unvarnish.scanners.secret_mask import ToolSecrets
 from unvarnish.scanners.secrets import (
@@ -22,6 +23,7 @@ from unvarnish.scanners.secrets import (
     _rule,
     redact_line,
     redact_text,
+    scan_history_lines,
     scan_text,
 )
 from unvarnish.schemas.scan import ScannerFindings
@@ -59,6 +61,8 @@ REPORTED = [
     ("deploy.sh", f"""bash -c "run --conn 'Server=db1;Password={PW}' --now" """),
     ("Dockerfile", f"ENV CONN=Server=db1;Database=erp;Uid=sa;Pwd={PW}"),
     ("run.bat", f"set CONN=Server=db1;Uid=sa;Pwd={PW}"),
+    ("Db.java", f'String u = "jdbc:db2://db1:50000/erp:password={PW};user=app;";'),
+    ("notes.txt", f"host=db1 dbname=erp user=app password={PW} port=5432"),
     ("notes.md", f"Use `Server=db1;Database=erp;Uid=sa;Pwd={PW}` to connect."),
 ]
 
@@ -78,7 +82,9 @@ def test_a_password_named_by_key_is_reported_and_hidden_everywhere(path, line):
     "", "{password}", "{cfg['pw']}", "{0}", "{self.pw!r}", "%PASSWORD%", "%s", "${DB_PASSWORD}",
     "$(DbPassword)", "***", "********", "<password>", "&lt;password&gt;", "#{DbPassword}",
     "#{DbPassword}#", "{{ db_password }}", "__DB_PASSWORD__", "[password]", "yourPassword",
-    "your password", "myPassword", "[masked****]", "…[redacted 12 chars]", "…[redacted]",
+    "your password", "myPassword", "your-password-here", "@Password", "@db_password", "REDACTED",
+    "{pw or ''}", '{cfg?.Pw ?? ""}', '{cfg["pw"]}', '{cfg.get("pw")}', "\\(pw)", "%[2]s",
+    "([^", "[^", ".*?", "(.*?)", r"\S+", "[masked****]", "…[redacted 12 chars]", "…[redacted]",
 ])
 @pytest.mark.parametrize("form", [
     'c = "Server=db1;Database=erp;User Id=sa;Password=%;Encrypt=True"',
@@ -101,6 +107,17 @@ def test_a_placeholder_is_not_reported(value, form):
     ("db.py", 'u = "password=Not4Real-pw9"'),
     ("db.sh", 'mytool --host=db1 --password=Not4Real-pw9'),
     ("README.md", "HOST=db1 PASSWORD=Not4Real npm start"),
+    ("README.md", "conn = connect(host=host, user=user, password=db_password1)"),
+    ("README.md", "Call `connect(host=host, password=db_password1)` first."),
+    ("db.py", "# as in `password=db_password1, host=host,` or `host=h; password=getpw(1)`"),
+    ("README.md", "    user=user, password=get_password(), host=host)"),
+    ("README.md", "    password=db_password1, host=host,"),
+    ("README.md", "The driver= option and the password= option are 2 ways"),
+    ("bin/tool", "host = h1; password = getpw(1)"),
+    ("db.py", 'c = f"host={h} password={pw or 1} port=1"'),
+    ("a.js", 's.replace(/(server=.*;password=)[^;]+/, "$1***")'),
+    ("web.config", '<add key="ResetPassword" value="reset-password"/>'),
+    ("web.config", '<add key="Secret" value="@Microsoft.KeyVault(VaultName=a;SecretName=b)"/>'),
     ("a.xml", '<user name="a" password="abc12" host="db1"/>'),
     ("web.config", '<add key="ResetPassword" value="Account.ResetPassword"/>'),
     ("web.config", '<add key="ForgotPassword" value="Forgot your password?"/>'),
@@ -120,6 +137,10 @@ def test_what_is_no_connection_string_is_not_reported(path, line):
     ('c = "Driver=x;PWD={a;b}}4Real};"', "a;b}}4Real"),
     ('c = "Server=db1;Password=two words 4;"', "two words 4"),
     ('<add name="E" connectionString="Server=db1;Password=a&amp;b4Real;X=1"/>', "a&amp;b4Real"),
+    ('u = "jdbc:mysql://db1/erp?password=two words4&ssl=true"', "two words4"),
+    ('c = "Server=db1;Password=MyPass!99;X=1"', "MyPass!99"),
+    ('c = "Server=db1;Password=my-password-4Real;X=1"', "my-password-4Real"),
+    ('c = "Server=db1;Password={Not4Real-x9;X=1"', "{Not4Real-x9"),
     ('c = "Server=\'\';Password=\'\';Uid=sa"', None),
     ('c = "Server=db1;Password=a\\"b4Real;X=1"', 'a\\"b4Real'),
 ])
@@ -153,6 +174,45 @@ def test_a_one_line_megabyte_is_read_in_bounded_time(piece, path):
     for name in ("connection_string_pairs", "config_add_setting"):
         _match_line(_rule(name), path, 1, line, None)
     assert time.perf_counter() - began < 15
+
+
+BLANKS = " " * 1_000_000
+
+
+@pytest.mark.parametrize("line", [
+    f'"Password=a{BLANKS}b!;Server=db1"', f'"Server=db1;Password={{{BLANKS}x!}};X=1"',
+    f'"Server=db1;Password={{a{BLANKS}!}};X=1"', "host=db1 " + "password=a1b, " * 70_000,
+], ids=["pairs", "field", "expression", "arguments"])
+def test_a_value_of_a_megabyte_is_read_in_bounded_time(line):
+    began = time.perf_counter()
+    _match_line(_rule("connection_string_pairs"), "web.config", 1, line, None)
+    assert time.perf_counter() - began < 15
+
+
+def test_a_quote_in_a_url_password_leaves_no_tail_in_an_infrastructure_excerpt():
+    line = 'u = "jdbc:postgresql://10.1.2.3/erp?user=app&password=Not4\'Real-pw9&ssl=true"'
+    assert "Real-pw9" not in scrub_text(line)
+
+
+@pytest.mark.parametrize("text", [f"use host=db1 and password={PW} here",
+                                  f"connect(host=db1, password={PW}, port=1)"])
+def test_free_text_is_masked_where_a_file_is_not_reported(text):
+    assert scan_text("README.md", text) == []
+    assert PW not in redact_text(text)
+
+
+def test_a_setting_that_holds_a_connection_string_is_one_finding():
+    line = f'<add key="DbPassword" value="Server=db1;Password={PW}"/>'
+    assert [(m.rule, m.raw) for m in scan_text("web.config", line)] == [
+        ("connection_string_pairs", PW)]
+
+
+def test_a_removed_connection_string_is_found_in_history():
+    diff = ["\x1eabc", "+++ b/web.config", "@@ -0,0 +1 @@",
+            f'+<add name="E" connectionString="Server=db1;Uid=sa;Password={PW};" />',
+            "\x1edef", "+++ b/README.md", "@@ -0,0 +1 @@",
+            "+conn = connect(host=host, password=db_password1)"]
+    assert [(m.path, m.raw) for m in scan_history_lines(diff)] == [("web.config", PW)]
 
 
 CONFIG = f"""<?xml version="1.0"?>

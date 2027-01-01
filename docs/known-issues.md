@@ -20,7 +20,13 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `host=a;password=b;` is then two assignments. Read as a template field and not reported: a
   value in ODBC braces that is one plain name (`PWD={Secret1}`), or one wrapped in `%`, `__`,
   `[` or `#`. An `<add key="..." value="...">` value under 8 characters, with a space, or a
-  dotted name is not reported. A `.config` file is read as configuration only when it is XML.
+  dotted name is not reported, nor one that repeats its key. A password with a blank in it is
+  read only to the blank where it ends a URL's query, and in a `host=... password=...` string
+  that does not quote it, so the rest of it still shows. An unquoted `...;Password=...` in
+  prose is read to the next `;` or the end of the line, so words after it count as part of the
+  value. In documentation and configuration, outside quotes, a `password=` after a comma or after prose is read as a call's argument or as text, not
+  reported. As every rule does, this one takes a value that starts with `$` or `<`, or starts
+  with `test`, for a placeholder. A `.config` file is read as configuration only when it is XML.
   A line whose length times its number of secrets passes 50 million shows
   `[line redacted]` as its excerpt.
 - [UNVAR-280] Languages without a grammar: about 50 kinds of file (batch, VBScript, VB.NET,

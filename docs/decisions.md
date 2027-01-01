@@ -6048,9 +6048,13 @@ the SARIF export, while "Running it" masked the same command.
   wrong:* such a finding is titled by its variable, not as a connection string.
 - **Outside quotes in source code, one key must hold a blank** (`User Id=`, `Data Source=`), which
   no language can assign to. Configuration, documentation, Dockerfiles and batch files need no
-  such key. *Cost if wrong:* a commented-out `Server=db1;Uid=sa;Pwd=...` in source is missed.
+  such key; there, `connect(host=h, password=pw)` in a README is a call, not a string, so a
+  blank parts two pairs only where no comma or prose comes before it. Text that is only masked
+  (`redact_text`) has no such limit. *Cost if wrong:* a commented-out
+  `Server=db1;Uid=sa;Pwd=...` in source is missed.
 - **What a program fills in is no password**: format and template fields, `%NAME%`, `${...}`,
-  `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`. *Cost if wrong:* a real password of one of
+  `__NAME__`, `[name]`, `DB_PASSWORD`, `yourPassword`, `@Password`, `redacted`, and part of a
+  regular expression (`Password=([^;]+)`). *Cost if wrong:* a real password of one of
   those shapes is missed.
 - **A `.config` file is XML configuration only when its first character is `<`**, so Erlang's
   `rebar.config` and the like stay as they were. Scanners that read configuration, and the
