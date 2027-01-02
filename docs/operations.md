@@ -484,7 +484,8 @@ cannot be read.
   package's licence, just as it cannot hide advisories.
 - The inventory reads exact versions offline from the lockfile beside each manifest
   (UNVAR-104): package-lock.json (v1 to v3) and npm-shrinkwrap.json, which npm puts first,
-  yarn.lock (classic and berry), pnpm-lock.yaml, bun.lock (Bun 1.2 on), poetry.lock, uv.lock, Cargo.lock, Gemfile.lock, composer.lock and go.sum. Each declared
+  yarn.lock (classic and berry), pnpm-lock.yaml, bun.lock (Bun 1.2 on), poetry.lock, uv.lock, Cargo.lock, Gemfile.lock, composer.lock, go.sum and
+  packages.lock.json. Each declared
   dependency gains the version the lockfile resolved, unless the manifest pins another
   version exactly, and every other package it lists is recorded as transitive. A root
   lockfile also resolves the workspace members it names (pnpm importers, yarn berry, bun and uv
@@ -496,6 +497,15 @@ cannot be read.
   packages). A lockfile that cannot be parsed, or one over 25 MB, is
   listed under "Not analysed" and its folder's dependencies stay as the manifest declares them.
   No resolved URL is stored. Adding or changing a lockfile reruns the inventory once.
+- NuGet packages (UNVAR-289) are read offline from `.csproj`, `.fsproj` and `.vbproj` files,
+  `packages.config` (and `packages.<project>.config`), `Directory.Packages.props`,
+  `Directory.Build.props` and `Directory.Build.targets`. A reference without a version gets it
+  from an `Update` item or the nearest `Directory.Packages.props` at or above the project, and
+  `$(Name)` is filled in where one file gives it one literal value. MSBuild is not run, so an item
+  under a condition is always listed. A file that is not well-formed XML, declares a document type
+  or is over 5 MB is listed under "Not analysed", and so is any file that declares NuGet
+  packages in a form that is not read, such as `paket.dependencies`; `docs/known-issues.md` has
+  the list.
 - `unvarnish export --format cyclonedx [tool...]` writes `exports/sbom-<tool>-<timestamp>.cdx.json`
   (CycloneDX 1.6, JSON) from `inventory/dependencies.json`, with no osv-scanner call: every
   dependency record (package URL; the exact version from a lockfile or a pinned manifest, else

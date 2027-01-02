@@ -639,7 +639,7 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
 
 - [UNVAR-93] An offline SBOM has exact versions and transitive packages only where a lockfile
   Unvarnish reads sits beside the manifest (UNVAR-104). Without one (requirements.txt with
-  ranges, pom.xml, Pipfile.lock, pdm.lock, bun.lockb, a Gradle or NuGet lockfile) a declared
+  ranges, pom.xml, Pipfile.lock, pdm.lock, bun.lockb, a Gradle lockfile) a declared
   range shows as a constraint, without a version, unless online resolution found exactly one
   version for it. Licences remain "not checked" offline.
 - [UNVAR-288] `bun.lock` (Bun 1.2 on) is read; the older binary `bun.lockb` counts as a
@@ -647,8 +647,27 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   install script or come in only with a dev dependency, so neither is reported for them.
   Packages a workspace names through a Bun catalog resolve by name; the catalog's own range is
   not shown.
-- [UNVAR-288] A credential in a `bun.lock` or `npm-shrinkwrap.json` is looked for in git
-  history only, as in every lockfile, where the working tree's copy was read before.
+- [UNVAR-288] A credential in a `bun.lock`, `npm-shrinkwrap.json` or `packages.lock.json` is
+  looked for in git history only, as in every lockfile, where the working tree's copy was read
+  before.
+- [UNVAR-289] NuGet packages declared in these forms are not read: Paket
+  (`paket.dependencies`, `paket.references`), `packages.<project>.lock.json` (it counts as a
+  lockfile, without its versions), `PackageReference` or `PackageVersion` in any `.props`,
+  `.targets` or `.*proj` file but the ones `docs/operations.md` names, a package id that holds a
+  property, SDK packages (`msbuild-sdks` in `global.json`), `#:package` in a `.cs` file and
+  `#r "nuget:"` in a script. "Not analysed" in the findings document names the files. It says
+  nothing of `Sdk="Name/version"`, `.config/dotnet-tools.json`, `#r "nuget:"` in a notebook or a
+  lockfile moved with `NuGetLockFilePath`.
+- [UNVAR-289] MSBuild is not run. Every conditional item is listed, a `Remove` item takes
+  nothing away, a property is filled in only
+  where the nearest file that sets it gives it one literal value, and a project file saved as
+  UTF-16 is a note. A shared file in a folder the census leaves out, such as `build/`, is not
+  used, so its central versions are missing.
+- [UNVAR-289] NuGet packages are in no online registry check, and the source and hash checks of
+  the dependency trust findings do not read `nuget.config` or `packages.lock.json`.
+- [UNVAR-289] A package that `Directory.Build.props` gives every project, and a project's own
+  lockfile resolves, is listed twice: as declared, without the lockfile's version, and as the
+  lockfile's.
 - [UNVAR-104] A root lockfile resolves a workspace member only where it says which folder
   declares what (package-lock v2/v3, pnpm, bun, yarn berry, uv): a Cargo or yarn classic workspace
   member keeps its declared constraint without a version, though its packages are listed from

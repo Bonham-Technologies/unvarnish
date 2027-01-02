@@ -29,11 +29,23 @@ EXACT_RE = re.compile(r"^v?\d+(?:\.\d+)*(?:[-+][\w.]+)?$")
 # A go.mod requirement is always one exact version: a release, a pseudo-version
 # (v0.0.0-20210101000000-abcdef123456) or one with +incompatible.
 GO_VERSION_RE = re.compile(r"^v\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+incompatible)?$")
+# A NuGet version has up to four parts; in square brackets it is that version and no other.
+NUGET_VERSION_RE = re.compile(
+    r"\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 FULL_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][\w.]+)?$")
 RATINGS = {"critical", "high", "medium", "low", "info", "none"}
 MALICIOUS_RECOMMENDATION = ("Remove the package; treat every host that installed it as "
                             "compromised: rotate every credential the host held and rebuild "
                             "it from a clean image.")
+
+
+def nuget_exact(constraint: str) -> str | None:
+    """The version a NuGet constraint names, `1.2.3` or `[1.2.3]`; None for a floating version
+    (`1.*`), a range or anything else."""
+    c = constraint.strip()
+    if c.startswith("[") and c.endswith("]"):
+        c = c[1:-1].strip()
+    return c if NUGET_VERSION_RE.fullmatch(c) else None
 
 
 def exact_version(rec: DependencyRecord) -> str | None:
@@ -50,6 +62,8 @@ def exact_version(rec: DependencyRecord) -> str | None:
             return None  # "1" or "1.2" is a range in npm
     elif rec.ecosystem == "go":
         return c if GO_VERSION_RE.match(c) else None
+    elif rec.ecosystem == "nuget":
+        return nuget_exact(c)
     elif rec.ecosystem == "maven" and any(t in c for t in "[(,$"):
         return None
     return c if c and EXACT_RE.match(c) else None

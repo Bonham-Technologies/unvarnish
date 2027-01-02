@@ -675,6 +675,24 @@ def parse_composer_lock(text: str) -> list[Locked]:
     return out
 
 
+# --- NuGet: packages.lock.json ------------------------------------------------------------------
+
+def parse_nuget_lock(text: str) -> list[Locked]:
+    """`dependencies`: for each target framework, every package by name with its resolved
+    version. `type` says which the project declares; a `Project` is the solution's own code."""
+    data = _object(json.loads(text), "packages.lock.json")
+    out = []
+    for framework in _object(data["dependencies"], "dependencies").values():
+        for name, p in _object(framework, "a target framework").items():
+            p = _object(p, "a package")
+            kind = str(p.get("type")).lower()
+            if kind == "project":
+                continue
+            if entry := _entry(name, p.get("resolved"), direct=kind == "direct"):
+                out.append(entry)
+    return out
+
+
 # --- Go: go.sum ----------------------------------------------------------------------------------
 
 def parse_go_sum(text: str) -> list[Locked]:
@@ -716,6 +734,7 @@ LOCKFILES: dict[str, tuple[str, Parser]] = {
     "Gemfile.lock": ("rubygems", parse_gemfile_lock),
     "composer.lock": ("packagist", parse_composer_lock),
     "go.sum": ("go", parse_go_sum),
+    "packages.lock.json": ("nuget", parse_nuget_lock),
 }
 ORDER = {name: n for n, name in enumerate(LOCKFILES)}
 
@@ -807,12 +826,12 @@ def _dedupe(eco: str, locked: list[Locked]) -> list[Locked]:
 
 def _same_version(eco: str, a: str | None, b: str) -> bool:
     """A lockfile's version and a manifest's pin name one release: "v1.2.3" is "1.2.3" outside
-    Go, and a PyPI "2.0" is "2.0.0"."""
+    Go, and a PyPI or NuGet "2.0" is "2.0.0"."""
     if a is None:
         return False
     if eco != "go":
         a, b = a.lower().removeprefix("v"), b.lower().removeprefix("v")
-    if eco == "pypi":
+    if eco in ("pypi", "nuget"):
         a, b = re.sub(r"(\.0)+$", "", a), re.sub(r"(\.0)+$", "", b)
     return a == b
 
@@ -853,7 +872,11 @@ def _pick(rec: DependencyRecord, rel: str, eco: str, by_spec: dict[str, Locked],
         # lockfile names: unresolved is better than another package's version
         found = named if rec.alias else (named or found)
     if pin := exact_version(rec):
-        return [e for e in found if _same_version(eco, e.version, pin)]
+        same = [e for e in found if _same_version(eco, e.version, pin)]
+        # a bare NuGet version is the lowest accepted: where the feed lacks it, or a central
+        # file this tool did not see raises it, the lockfile names another
+        if same or eco != "nuget" or (rec.constraint or "").strip().startswith("["):
+            return same
     return ([e for e in found if e.direct] or [e for e in found if e.direct is None]
             or found)
 
