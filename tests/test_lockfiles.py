@@ -751,8 +751,10 @@ def test_a_bun_lock_parse_error_names_its_line(tmp_path):
     '{"packages": {' + '"a": ["a@1", "", {}, ""],' * 40_000 + "}}",
     '{"packages": {"' + "a/" * 500_000 + '": ["a@1", "", {}, ""]}}',
     '{"packages": {"a": ["' + "@" * 1_000_000 + '", "", {}, ""]}}',
+    json.dumps({"workspaces": {"a": {"name": "x" * 1_000_000, "dependencies": {
+        f"d{i}": "1" for i in range(100_000)}}}}),
 ], ids=["commas", "spaced", "escapes", "quotes", "escaped", "blank", "deep", "pairs", "key",
-        "name"])
+        "name", "member"])
 def test_a_hostile_bun_lock_is_read_in_linear_time(tmp_path, text):
     began = time.perf_counter()
     _, _, notes = _resolve(tmp_path, {"package.json": BUN_MANIFEST, "bun.lock": text})

@@ -130,6 +130,36 @@ def test_an_npm_tool_with_this_lockfile_has_no_unpinned_finding(engagement, tmp_
         dependencies=deps)) == []
 
 
+@pytest.mark.parametrize("field", ["name", "version", "registry"])
+@pytest.mark.parametrize("lockfile", ["bun.lock", "npm-shrinkwrap.json"])
+def test_a_lockfile_with_a_lone_surrogate_is_a_note(engagement, tmp_path, lockfile, field):
+    """JSON may escape half a character, which no artifact can be written with."""
+    at = {"name": "a", "version": "1", "registry": "h"} | {
+        field: {"name": "a", "version": "1", "registry": "h"}[field] + r"\ud800"}
+    url = f"https://{at['registry']}/-/a.tgz"
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "package.json").write_text('{"dependencies": {"a": "^1"}}', encoding="utf-8")
+    (pile / lockfile).write_text({
+        "bun.lock": f'{{"packages": {{"a": ["{at["name"]}@{at["version"]}", "{url}", {{}}]}}}}',
+        "npm-shrinkwrap.json": f'{{"packages": {{"node_modules/{at["name"]}": '
+                               f'{{"version": "{at["version"]}", "resolved": "{url}"}}}}}}',
+    }[lockfile], encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile")
+    InventoryPhase().run(ctx)
+    deps = read_artifact(ctx.paths.dependencies, Dependencies).data
+    census = read_artifact(ctx.paths.census, Census).data
+    if field != "registry":  # the inventory never reads a registry
+        assert any(f"{lockfile}: lockfile not analysed" in n
+                   for n in [*census.notes, *getattr(deps, "notes", [])])
+    for finding in DependenciesScanner().run(ScanContext(
+            tool="pile", source_root=ctx.source_root, census=census,
+            metrics=Metrics(tool="pile", files=[]), git=GitStats(tool="pile", available=False),
+            dependencies=deps)):
+        finding.model_dump_json()
+
+
 @pytest.mark.parametrize("lockfile", ["npm-shrinkwrap.json", "yarn.lock"])
 def test_a_vendored_packages_lockfile_does_not_lock_the_tool(lockfile):
     """npm publishes npm-shrinkwrap.json inside a package, so a committed node_modules holds

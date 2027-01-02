@@ -407,6 +407,17 @@ def test_bun_lock_findings_show_hosts_only(tmp_path):
     assert _leaks(found, notes, SECRET) == []
 
 
+@pytest.mark.parametrize("entry", [
+    f"https://u:{SECRET}@files.example/t.tgz", f"git@host:u:{SECRET}@1.0.0",
+    f"u:{SECRET}@1.0.0"])
+def test_a_bun_lock_entry_that_is_a_bare_url_never_shows_its_password(tmp_path, entry):
+    """Cut at the userinfo's "@", a URL's password would read as part of a package name."""
+    lock = json.dumps({"lockfileVersion": 1, "packages": {"t": [entry, "", {}, ""]}})
+    assert SECRET not in repr(provenance._bun_lock(lock))
+    found, notes = _scan(tmp_path, {"bun.lock": lock})
+    assert _leaks(found, notes, SECRET) == []
+
+
 def test_npm_shrinkwrap_is_checked_as_a_package_lock(tmp_path):
     lock, _ = _scan(tmp_path, {"package-lock.json": NPM_LOCK})
     (tmp_path / "package-lock.json").unlink()

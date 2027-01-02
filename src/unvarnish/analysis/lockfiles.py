@@ -130,6 +130,14 @@ def _object(data: object, what: str) -> dict:
     return data
 
 
+def writable(*values: str | None) -> None:
+    """Raises (a ValueError) on half a character, which JSON may escape ("\\ud800") and no
+    artifact can be written with."""
+    for value in values:
+        if value:
+            value.encode("utf-8")
+
+
 # --- npm: package-lock.json ----------------------------------------------------------------------
 
 def parse_package_lock(text: str) -> list[Locked]:
@@ -233,6 +241,12 @@ class BunPackage:
         return f"{parents[-1]}/{last}" if parents and parents[-1].startswith("@") else last
 
 
+def _bun_parent(key: str) -> tuple[str, str]:
+    """A key's first name, with its scope, and what follows it ("@org/a/ms" -> "@org/a", "ms")."""
+    at = key.find("/", key.find("/") + 1) if key.startswith("@") else key.find("/")
+    return (key[:at], key[at + 1:]) if at > 0 else (key, "")
+
+
 def bun_packages(text: str) -> list[BunPackage]:
     """The packages a bun.lock (Bun 1.2 on) resolved from a registry, a git host or a URL.
     Workspace members, folders, links and local tarballs are the tool's own code. Each
@@ -240,24 +254,37 @@ def bun_packages(text: str) -> list[BunPackage]:
     them; a member's own copy is keyed by the member's name, else it uses the hoisted one."""
     data = _object(json.loads(_without_trailing_commas(text)), "bun.lock")
     packages = _object(data.get("packages") or {}, "packages")
+    # first name of a key -> the rest -> the key, so a member's own copies are looked up
+    # without writing its name, of any length, once per dependency
+    nested: dict[str, dict[str, str]] = defaultdict(dict)
+    for key in packages:
+        parent, rest = _bun_parent(key)
+        if rest:
+            nested[parent][rest] = key
     owners: dict[str, set[str]] = defaultdict(set)
     for folder, info in _object(data.get("workspaces") or {}, "workspaces").items():
         info = _object(info, folder or "the root workspace")
+        member = _folder_key(folder)
+        own = nested.get(str(info.get("name")), {}) if folder else {}
         for group in ("dependencies", "devDependencies"):
             for name in _object(info.get(group) or {}, group):
-                own = f"{info.get('name')}/{name}"
-                owners[own if folder and own in packages else name].add(_folder_key(folder))
+                owners[own.get(name, name)].add(member)
     out = []
     for key, entry in packages.items():
         if not isinstance(entry, list) or not entry or not isinstance(entry[0], str):
             raise ValueError("a package is not a list that starts with its name")
         name, _, spec = entry[0][1:].partition("@")
+        name = entry[0][:1] + name
+        if ":" in name:
+            continue  # a bare URL cut at its userinfo's "@", password and all: no name has ":"
         # only a registry package names its registry, an empty string for the default one
         registry = entry[1] if len(entry) > 1 and isinstance(entry[1], str) else None
-        if registry is None and not spec.startswith(URL_VERSION_PREFIXES):
+        # and a registry's version is a release, which holds no ":" or "@"
+        if not spec.startswith(URL_VERSION_PREFIXES) and (
+                registry is None or ":" in spec or "@" in spec):
             continue
         out.append(BunPackage(
-            key=key, name=entry[0][:1] + name, spec=spec, registry=registry,
+            key=key, name=name, spec=spec, registry=registry,
             integrity=any(isinstance(v, str) and v.startswith(("sha512-", "sha384-", "sha256-",
                                                                "sha1-")) for v in entry[1:]),
             importers=frozenset(owners.get(key, ()))))
@@ -745,6 +772,8 @@ def apply_lockfiles(source_root: Path, files: list[FileRecord],
         try:
             text = (source_root / rec.path).read_text(encoding="utf-8", errors="replace")
             locked = parser(text)
+            for e in locked:
+                writable(e.name, e.version, e.constraint)
         except Exception as exc:  # one bad lockfile never kills a run
             notes.append(f"{rec.path}: lockfile not analysed: it could not be parsed "
                          f"({_why(exc)}); {FALLBACK}")

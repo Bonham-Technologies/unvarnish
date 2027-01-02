@@ -847,7 +847,10 @@ def lock_entries(root: Path, files: Iterable[FileRecord]) -> dict[str, list[Lock
         if reader is None or not lockfiles._readable(rec) or (text := _read(root, rec)) is None:
             continue
         try:
-            out[rec.path] = reader(text)
+            entries = reader(text)
+            for e in entries:
+                lockfiles.writable(e.name, e.version, *(e.source or ()))
+            out[rec.path] = entries
         except Exception:  # the inventory already notes it
             continue
     return out
