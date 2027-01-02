@@ -1,5 +1,7 @@
 from pathlib import Path, PurePosixPath
 
+import pytest
+
 from unvarnish.analysis.languages import (
     Classification,
     Excluder,
@@ -113,6 +115,12 @@ def test_excluder_gitignore_and_vendored(tmp_path: Path):
     assert ex.reason(P("dist/bundle.js")) == "build_output:dist"
     assert ex.reason(P("package-lock.json")) == "lockfile"
     assert ex.reason(P("src/app.py")) is None
+
+
+@pytest.mark.parametrize("name", ["bun.lock", "npm-shrinkwrap.json", "bun.lockb"])
+def test_an_npm_lockfile_is_a_lockfile_in_the_census(tmp_path: Path, name):
+    assert Excluder(tmp_path).reason(P(name)) == "lockfile"
+    assert Excluder(tmp_path).reason(P(f"web/{name}")) == "lockfile"
 
 
 def test_excluder_without_gitignore(tmp_path: Path):

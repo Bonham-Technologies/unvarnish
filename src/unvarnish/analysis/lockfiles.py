@@ -204,6 +204,74 @@ def _package_lock_v1(deps: dict, top: bool, out: list[Locked]) -> None:
         _package_lock_v1(_object(info.get("dependencies") or {}, name), False, out)
 
 
+# --- npm: bun.lock ------------------------------------------------------------------------------
+
+# A string, kept whole even unclosed, or a comma with nothing after it before its bracket.
+# Possessive, so text that never closes a string is read once, not once per quote.
+TRAILING_COMMA_RE = re.compile(r'("(?:[^"\\]|\\.)*+"?+)|,(?=\s*+[}\]])', re.DOTALL)
+
+
+def _without_trailing_commas(text: str) -> str:
+    """Bun's JSON with trailing commas as plain JSON, line for line."""
+    return TRAILING_COMMA_RE.sub(lambda m: m[1] or "", text)
+
+
+@dataclass
+class BunPackage:
+    """One entry of a bun.lock's `packages`."""
+    key: str  # where it is installed: "lodash", "jest/lodash", "<member name>/lodash"
+    name: str  # the package's own name, which an alias's key is not
+    spec: str  # what follows the "@": a version, or a git or tarball URL
+    registry: str | None  # "" for the default one; None for a git or URL source
+    integrity: bool
+    importers: frozenset[str]  # the workspace folders that declare it
+
+    @property
+    def installed_as(self) -> str:
+        """The last name of the key, with its scope ("jest/@types/node" -> "@types/node")."""
+        *parents, last = self.key.split("/")
+        return f"{parents[-1]}/{last}" if parents and parents[-1].startswith("@") else last
+
+
+def bun_packages(text: str) -> list[BunPackage]:
+    """The packages a bun.lock (Bun 1.2 on) resolved from a registry, a git host or a URL.
+    Workspace members, folders, links and local tarballs are the tool's own code. Each
+    workspace declares its `dependencies` and `devDependencies`, as the manifest parser reads
+    them; a member's own copy is keyed by the member's name, else it uses the hoisted one."""
+    data = _object(json.loads(_without_trailing_commas(text)), "bun.lock")
+    packages = _object(data.get("packages") or {}, "packages")
+    owners: dict[str, set[str]] = defaultdict(set)
+    for folder, info in _object(data.get("workspaces") or {}, "workspaces").items():
+        info = _object(info, folder or "the root workspace")
+        for group in ("dependencies", "devDependencies"):
+            for name in _object(info.get(group) or {}, group):
+                own = f"{info.get('name')}/{name}"
+                owners[own if folder and own in packages else name].add(_folder_key(folder))
+    out = []
+    for key, entry in packages.items():
+        if not isinstance(entry, list) or not entry or not isinstance(entry[0], str):
+            raise ValueError("a package is not a list that starts with its name")
+        name, _, spec = entry[0][1:].partition("@")
+        # only a registry package names its registry, an empty string for the default one
+        registry = entry[1] if len(entry) > 1 and isinstance(entry[1], str) else None
+        if registry is None and not spec.startswith(URL_VERSION_PREFIXES):
+            continue
+        out.append(BunPackage(
+            key=key, name=entry[0][:1] + name, spec=spec, registry=registry,
+            integrity=any(isinstance(v, str) and v.startswith(("sha512-", "sha384-", "sha256-",
+                                                               "sha1-")) for v in entry[1:]),
+            importers=frozenset(owners.get(key, ()))))
+    return out
+
+
+def parse_bun_lock(text: str) -> list[Locked]:
+    """Every package of `bun_packages`, direct when a workspace declares it. Bun does not
+    record which packages only a dev dependency brings in, so none is marked dev."""
+    return [entry for p in bun_packages(text) if (entry := _entry(
+        p.name, p.spec, direct=bool(p.importers), importers=p.importers,
+        installed=frozenset((m, p.installed_as) for m in p.importers or {ANY})))]
+
+
 # --- npm: yarn.lock (classic v1 and berry) -------------------------------------------------------
 
 def _spec_name(spec: str, classic: bool = False) -> str:
@@ -609,9 +677,12 @@ Parser = Callable[[str], list[Locked]]
 # lockfile name -> (the manifest parser's ecosystem, parser); when one folder has two lockfiles
 # for an ecosystem, the first listed resolves its declared dependencies
 LOCKFILES: dict[str, tuple[str, Parser]] = {
+    # package-lock.json's format; npm reads it and ignores a package-lock.json beside it
+    "npm-shrinkwrap.json": ("npm", parse_package_lock),
     "package-lock.json": ("npm", parse_package_lock),
     "yarn.lock": ("npm", parse_yarn_lock),
     "pnpm-lock.yaml": ("npm", parse_pnpm_lock),
+    "bun.lock": ("npm", parse_bun_lock),
     "uv.lock": ("pypi", parse_uv_lock),
     "poetry.lock": ("pypi", parse_poetry_lock),
     "Cargo.lock": ("cargo", parse_cargo_lock),

@@ -483,11 +483,11 @@ cannot be read.
   `--config`, so an `osv-scanner.toml` in the vetted repository cannot override or ignore a
   package's licence, just as it cannot hide advisories.
 - The inventory reads exact versions offline from the lockfile beside each manifest
-  (UNVAR-104): package-lock.json (v1 to v3), yarn.lock (classic and berry), pnpm-lock.yaml,
-  poetry.lock, uv.lock, Cargo.lock, Gemfile.lock, composer.lock and go.sum. Each declared
+  (UNVAR-104): package-lock.json (v1 to v3) and npm-shrinkwrap.json, which npm puts first,
+  yarn.lock (classic and berry), pnpm-lock.yaml, bun.lock (Bun 1.2 on), poetry.lock, uv.lock, Cargo.lock, Gemfile.lock, composer.lock and go.sum. Each declared
   dependency gains the version the lockfile resolved, unless the manifest pins another
   version exactly, and every other package it lists is recorded as transitive. A root
-  lockfile also resolves the workspace members it names (pnpm importers, yarn berry and uv
+  lockfile also resolves the workspace members it names (pnpm importers, yarn berry, bun and uv
   workspaces, package-lock workspace folders). The declared dependencies are always the
   manifests' own, so a lockfile never changes the declared count, the frameworks or the
   unpinned finding; the findings document's "Dependencies declared" row adds how many
@@ -519,14 +519,14 @@ cannot be read.
     `[tool.uv.sources]`, `[[tool.uv.index]]`), `package.json` (git, GitHub shorthand and
     tarball URLs), `Cargo.toml` (`git`, `registry`), `.npmrc`, `.yarnrc.yml` and
     `pip.conf`/`pip.ini`; and one row per lockfile and origin for packages a lockfile
-    resolved elsewhere (package-lock.json, yarn.lock, pnpm-lock.yaml, poetry.lock, uv.lock,
-    Cargo.lock). URLs of every scheme (`git+ssh://`, `svn://` and `git://` included) show
+    resolved elsewhere (package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml,
+    bun.lock, poetry.lock, uv.lock, Cargo.lock). URLs of every scheme (`git+ssh://`, `svn://` and `git://` included) show
     with the user and password masked (`https://***@host/...`) and without query strings,
     fragments or token-like path segments; a lockfile row shows only the scheme and host, and
     a lockfile version that is a URL is shown the same way. `.npmrc` `_authToken` lines are
     never read.
-  - "npm packages that run install scripts" (low) lists the packages package-lock.json marks
-    `hasInstallScript` and pnpm-lock.yaml marks `requiresBuild`, the ones the tool declares
+  - "npm packages that run install scripts" (low) lists the packages package-lock.json or
+    npm-shrinkwrap.json marks `hasInstallScript` and pnpm-lock.yaml marks `requiresBuild`, the ones the tool declares
     first, up to `max_evidence` (default 25).
   - "Lockfile entries without an integrity hash" (low) counts, per lockfile, the entries
     with no `integrity`, `checksum` or file hash (local and workspace packages are not

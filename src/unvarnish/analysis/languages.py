@@ -112,9 +112,9 @@ BUILD_DIR_RE = re.compile(
 # dist/ or .next/, which are shipped code, a credential in a cache is a copy of one elsewhere.
 TOOL_CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".gradle",
                    ".parcel-cache", ".angular"}
-LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock",
-             "Cargo.lock", "go.sum", "Gemfile.lock", "composer.lock", "Pipfile.lock",
-             "bun.lockb", "flake.lock"}
+LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+             "bun.lock", "bun.lockb", "poetry.lock", "uv.lock", "Cargo.lock", "go.sum",
+             "Gemfile.lock", "composer.lock", "Pipfile.lock", "flake.lock"}
 
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing"}
 

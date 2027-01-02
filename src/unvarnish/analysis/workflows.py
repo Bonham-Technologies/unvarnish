@@ -57,7 +57,8 @@ NODE_TYPE_PREFIXES = ("n8n-nodes-", "@n8n/")
 CANDIDATE_MARKERS = (b'"nodes"', b'"connections"', b"n8n-nodes-")
 READ_CHUNK = 1 << 20
 # Manifests and lockfiles are never workflows (package.json may name an n8n package).
-NOT_WORKFLOW_NAMES = {"package.json", "package-lock.json", "composer.json", "composer.lock",
+NOT_WORKFLOW_NAMES = {"package.json", "package-lock.json", "npm-shrinkwrap.json",
+                      "composer.json", "composer.lock",
                       "tsconfig.json", "pipfile.lock", "deno.json", "bower.json"}
 STICKY_NOTE = "n8n-nodes-base.stickyNote"
 # Code nodes, by type: the parameters that hold their code, JavaScript first.

@@ -642,8 +642,15 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   ranges, pom.xml, Pipfile.lock, pdm.lock, bun.lockb, a Gradle or NuGet lockfile) a declared
   range shows as a constraint, without a version, unless online resolution found exactly one
   version for it. Licences remain "not checked" offline.
+- [UNVAR-288] `bun.lock` (Bun 1.2 on) is read; the older binary `bun.lockb` counts as a
+  lockfile but is not, so its versions are missing. Bun does not record which packages run an
+  install script or come in only with a dev dependency, so neither is reported for them.
+  Packages a workspace names through a Bun catalog resolve by name; the catalog's own range is
+  not shown.
+- [UNVAR-288] A credential in a `bun.lock` or `npm-shrinkwrap.json` is looked for in git
+  history only, as in every lockfile, where the working tree's copy was read before.
 - [UNVAR-104] A root lockfile resolves a workspace member only where it says which folder
-  declares what (package-lock v2/v3, pnpm, yarn berry, uv): a Cargo or yarn classic workspace
+  declares what (package-lock v2/v3, pnpm, bun, yarn berry, uv): a Cargo or yarn classic workspace
   member keeps its declared constraint without a version, though its packages are listed from
   the root lockfile as transitive.
 - [UNVAR-104] A direct dependency only the lockfile records, beside a manifest that does not

@@ -356,6 +356,66 @@ def test_lockfile_entries_without_an_integrity_hash_are_counted(tmp_path):
     assert by_path["package-lock.json"] == _line(NPM_LOCK, '"node_modules/core-js"')
 
 
+BUN_LOCK = f"""\
+{{
+  "lockfileVersion": 1,
+  "workspaces": {{
+    "": {{
+      "dependencies": {{
+        "lodash": "^4.17.0",
+      }},
+    }},
+  }},
+  "packages": {{
+    "forked": ["forked@github:org/forked#abc1234", {{}}, "org-forked-abc1234", "sha512-f"],
+
+    "lib": ["lib@file:../lib", {{}}],
+
+    "lodash": ["lodash@4.17.21", "", {{}}, "sha512-x"],
+
+    "ms": ["ms@2.1.3", "", {{}}, ""],
+
+    "private": ["private@git+https://u:{SECRET}@git.example/p.git#abc1234", {{}}, "abc1234"],
+
+    "tar": ["tar@https://u:{SECRET}@files.example/t.tgz?token={SECRET}", {{}}, "sha512-t"],
+
+    "ui": ["@acme/ui@1.2.3", "https://u:{SECRET}@npm.corp.example/a/", {{}}, "sha512-y"],
+
+    "web": ["web@workspace:packages/web"],
+  }}
+}}
+"""
+
+
+def test_bun_lock_entries_have_lines_hashes_and_origins():
+    entries = {e.name: e for e in provenance._bun_lock(BUN_LOCK)}
+    assert set(entries) == {"forked", "lodash", "ms", "private", "tar", "@acme/ui"}
+    for name, key in (("lodash", '"lodash": ['), ("@acme/ui", '"ui": ['), ("ms", '"ms": [')):
+        assert entries[name].line == _line(BUN_LOCK, key)
+    assert {n: e.source for n, e in entries.items() if e.source} == {
+        "forked": ("vcs", "github"), "private": ("vcs", "git+https://git.example"),
+        "tar": ("url", "https://files.example"),
+        "@acme/ui": ("registry", "https://npm.corp.example")}
+    assert {n for n, e in entries.items() if not e.hashed} == {"ms", "private"}
+    assert {n for n, e in entries.items() if e.direct} == {"lodash"}
+
+
+def test_bun_lock_findings_show_hosts_only(tmp_path):
+    found, notes = _scan(tmp_path, {"bun.lock": BUN_LOCK})
+    assert INTEGRITY in found
+    assert any("npm.corp.example" in e.note for f in found.values() for e in f.evidence if e.note)
+    assert _leaks(found, notes, SECRET) == []
+
+
+def test_npm_shrinkwrap_is_checked_as_a_package_lock(tmp_path):
+    lock, _ = _scan(tmp_path, {"package-lock.json": NPM_LOCK})
+    (tmp_path / "package-lock.json").unlink()
+    shrinkwrap, _ = _scan(tmp_path, {"npm-shrinkwrap.json": NPM_LOCK})
+    assert set(shrinkwrap) == set(lock) and SCRIPTS in shrinkwrap
+    assert {line for f in shrinkwrap.values() for _, line in _where(f)} == {
+        line for f in lock.values() for _, line in _where(f)}
+
+
 def test_every_entry_hashed_gives_no_integrity_finding(tmp_path):
     lock = _lock({"": {"name": "app"},
                   "node_modules/a": {"version": "1.0.0", "integrity": "sha512-x"}})
@@ -910,6 +970,9 @@ def test_large_lockfiles_and_manifests_are_read_in_linear_time():
     pkg = json.dumps({"dependencies": {f"d{i}": f"git+https://h.example/o/d{i}.git"
                                        for i in range(n)}}, indent=2)
     pnpm_text = "\n".join(pnpm)
+    bun = ('{"lockfileVersion": 1,\n"packages": {\n' + "\n\n".join(
+        f'    "pkg{i}": ["pkg{i}@1.0.{i}", "", {{}}, "sha512-x"],' for i in range(n)) + "\n}}\n")
+    assert _timed(provenance._bun_lock, bun) < 2.0
     parse = _timed(lockfiles_parse_pnpm, pnpm_text)
     assert _timed(provenance._pnpm_lock, pnpm_text) < 3 * parse + 1.0
     assert _timed(provenance._yarn_lock, "\n".join(berry)) < 3.0

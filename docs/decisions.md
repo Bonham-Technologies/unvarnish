@@ -6105,3 +6105,24 @@ the SARIF export, while "Running it" masked the same command.
   `SECRETS_MASKED` is secrets-masked-3, so extract runs again and a unit whose masked text
   changed is asked again. A tool with a `.config` file is inventoried again, and the units of an
   XML one call the model for the first time. *Cost if wrong:* those calls.
+
+## bun.lock and npm-shrinkwrap.json as lockfiles (UNVAR-288)
+
+- **`bun.lock` is read as JSON once its trailing commas are dropped.** Bun writes no comments, so
+  a file with one was edited by hand and becomes a "not analysed" note. *Cost if wrong:* the
+  tool's dependencies show the manifest's ranges, and the note says why.
+- **Only an entry that names its registry has a version.** In a `bun.lock` tuple that is a string,
+  empty for the default one. A git or tarball URL is kept as a masked constraint; a folder, link,
+  workspace or local tarball is the tool's own code and is left out. *Cost if wrong:* a package
+  from a source Bun adds later is missing from the SBOM.
+- **`npm-shrinkwrap.json` comes before `package-lock.json`, `bun.lock` after every other npm
+  lockfile.** npm ignores the package-lock when both exist. Nothing says whether Bun or another
+  manager built a tool that holds both files, so a tool that already had versions keeps them.
+  *Cost if wrong:* the SBOM shows the other manager's version of a package.
+- **A vendored package's lockfile does not lock the tool.** npm publishes `npm-shrinkwrap.json`
+  inside packages, so a committed `node_modules` would have hidden the unpinned finding. This now
+  holds for every lockfile name. *Cost if wrong:* a tool kept whole under a folder named `vendor`
+  gains an unpinned finding.
+- **Reruns.** Only a tool with one of the two files is inventoried again. `SCANNER_TEXT_VERSION`
+  stays, so a stored scan gains the vendored rule when something else reruns it. *Cost if wrong:*
+  an old report keeps its missing finding until the next change.

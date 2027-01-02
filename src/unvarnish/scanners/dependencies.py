@@ -32,7 +32,8 @@ from unvarnish.util.plural import is_are, plural, pluralize
 
 LOCKFILE_NAMES: dict[str, set[str]] = {
     "pypi": {"poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock"},
-    "npm": {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb"},
+    "npm": {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+            "bun.lock", "bun.lockb"},
     "cargo": {"Cargo.lock"},
     "go": {"go.sum"},
     "rubygems": {"Gemfile.lock"},
@@ -668,7 +669,10 @@ class DependenciesScanner:
         return out
 
     def _unpinned(self, ctx: ScanContext) -> list[Finding]:
-        names = {PurePosixPath(f.path).name for f in ctx.census.files}
+        # a lockfile inside node_modules or vendor/ locks that package, not the tool: npm
+        # publishes npm-shrinkwrap.json with a package (UNVAR-288)
+        names = {PurePosixPath(f.path).name for f in ctx.census.files
+                 if f.classification != Classification.vendored}
         locked = {eco for eco, files in LOCKFILE_NAMES.items() if names & files}
         # a transitive package is the lockfile's, never declared with a range (UNVAR-104)
         loose = [d for d in ctx.dependencies.dependencies

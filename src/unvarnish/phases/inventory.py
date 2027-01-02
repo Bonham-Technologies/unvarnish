@@ -100,6 +100,11 @@ NAMED_LANGUAGES = "named-languages.1"
 # Mixed into the inputs hash of a tool with a `.config` file, which the census classed as data
 # before it read the XML ones as configuration (UNVAR-286). Without one nothing is added.
 XML_CONFIG = "xml-config.1"
+# Mixed into the inputs hash of a tool with one of these npm lockfiles, which the census did
+# not class as lockfiles, nor the inventory read, before UNVAR-288; bump when how they are read
+# changes. Without one nothing is added.
+NPM_LOCKS = "npm-locks.1"
+NPM_LOCK_NAMES = frozenset({"bun.lock", "npm-shrinkwrap.json"})
 # `scanners.dependencies` options only the scanner reads: changing one reruns the scan, never
 # the inventory's osv-scanner lookup (UNVAR-93, UNVAR-134).
 SCANNER_ONLY_OPTIONS = frozenset({"licences", "ignore_rules", "max_evidence"})
@@ -257,6 +262,8 @@ class InventoryPhase:
             parts.append(NAMED_LANGUAGES)
         if any(PurePosixPath(rel).suffix.lower() == ".config" for rel in rels):
             parts.append(XML_CONFIG)
+        if any(PurePosixPath(rel).name in NPM_LOCK_NAMES for rel in rels):
+            parts.append(NPM_LOCKS)
         return hash_inputs(parts)
 
     def outputs(self, ctx: ToolContext) -> list[Path]:

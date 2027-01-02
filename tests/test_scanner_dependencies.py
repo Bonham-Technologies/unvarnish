@@ -5,6 +5,7 @@ import pytest
 from unvarnish.analysis.languages import Classification
 from unvarnish.artifacts import read_artifact
 from unvarnish.phases.base import build_context
+from unvarnish.phases.ingest import ingest_tool
 from unvarnish.phases.inventory import InventoryPhase
 from unvarnish.scanners import builtin_scanners
 from unvarnish.scanners.base import ScanContext
@@ -97,6 +98,48 @@ def test_lockfile_suppresses_unpinned_for_its_ecosystem():
     findings = DependenciesScanner().run(ctx_with(deps, files=("poetry.lock",)))
     assert len(findings) == 1 and "left-pad" in findings[0].evidence[0].note
     assert all("requests" not in e.note for e in findings[0].evidence)
+
+
+@pytest.mark.parametrize("lockfile", ["bun.lock", "npm-shrinkwrap.json"])
+def test_an_npm_tool_with_this_lockfile_has_no_unpinned_finding(engagement, tmp_path, lockfile):
+    """The whole path: the census, the inventory and the scanner each know the file."""
+    pile = tmp_path / "pile"
+    pile.mkdir()
+    (pile / "package.json").write_text('{"dependencies": {"left-pad": "^1.0.0"}}',
+                                       encoding="utf-8")
+    (pile / lockfile).write_text({
+        "bun.lock": '{"lockfileVersion": 1,\n "workspaces": {"": {"dependencies": '
+                    '{"left-pad": "^1.0.0",},},},\n "packages": {\n'
+                    '  "left-pad": ["left-pad@1.3.0", "", {}, "sha512-x"],\n }\n}\n',
+        "npm-shrinkwrap.json": '{"lockfileVersion": 3, "packages": {"": {"dependencies": '
+                               '{"left-pad": "^1.0.0"}}, "node_modules/left-pad": '
+                               '{"version": "1.3.0", "integrity": "sha512-x"}}}',
+    }[lockfile], encoding="utf-8")
+    ingest_tool(engagement, "pile", str(pile), "files")
+    ctx = build_context(engagement, "pile")
+    InventoryPhase().run(ctx)
+    deps = read_artifact(ctx.paths.dependencies, Dependencies).data
+    census = read_artifact(ctx.paths.census, Census).data
+    [rec] = [r for r in census.files if r.path == lockfile]
+    assert rec.excluded and rec.exclusion_reason == "lockfile"
+    assert deps.lockfiles == [lockfile] and census.notes == []
+    assert [(d.name, d.version) for d in deps.dependencies] == [("left-pad", "1.3.0")]
+    assert DependenciesScanner().run(ScanContext(
+        tool="pile", source_root=ctx.source_root, census=census,
+        metrics=Metrics(tool="pile", files=[]), git=GitStats(tool="pile", available=False),
+        dependencies=deps)) == []
+
+
+@pytest.mark.parametrize("lockfile", ["npm-shrinkwrap.json", "yarn.lock"])
+def test_a_vendored_packages_lockfile_does_not_lock_the_tool(lockfile):
+    """npm publishes npm-shrinkwrap.json inside a package, so a committed node_modules holds
+    some: they say nothing about what the tool itself installs."""
+    deps = Dependencies(tool="t", dependencies=[dep("npm", "left-pad", "^1.0",
+                                                    manifest="package.json")])
+    ctx = ctx_with(deps, files=("package.json", f"node_modules/a/{lockfile}"))
+    ctx.census.files[1].classification = Classification.vendored
+    [finding] = DependenciesScanner().run(ctx)
+    assert finding.title == "Unpinned dependencies without a lockfile"
 
 
 def test_dev_dependencies_are_ignored():
