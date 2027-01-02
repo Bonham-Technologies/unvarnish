@@ -8,10 +8,11 @@ from pathlib import PurePosixPath
 
 from unvarnish.analysis import provenance, vulndata
 from unvarnish.analysis.advisories import is_malicious, malicious_ids
-from unvarnish.analysis.languages import Classification
+from unvarnish.analysis.languages import NUGET_LOCK_RE, Classification
 from unvarnish.analysis.licences import copyleft, expression, satisfied
 from unvarnish.analysis.notebooks import is_notebook, load_notebook, pip_installs
 from unvarnish.analysis.registry import REGISTRY_NAMES
+from unvarnish.export.sbom import nuget_exact
 from unvarnish.render.markdown import code_span
 from unvarnish.scanners.base import ScanContext
 from unvarnish.scanners.effort import rule_effort
@@ -38,6 +39,7 @@ LOCKFILE_NAMES: dict[str, set[str]] = {
     "go": {"go.sum"},
     "rubygems": {"Gemfile.lock"},
     "packagist": {"composer.lock"},
+    "nuget": {"packages.lock.json"},
 }
 EXACT_VERSION = re.compile(r"^v?\d+(?:\.\d+)*(?:[-+][\w.]+)?$")
 LOCAL_PREFIXES = ("path:", "file:", "link:", "portal:", "workspace")
@@ -89,6 +91,11 @@ def is_pinned(rec: DependencyRecord) -> bool:
         return True  # go.mod requires an exact version for every module
     if rec.ecosystem == "maven" and not c:
         return True  # version managed by a BOM or parent POM
+    if rec.ecosystem == "nuget":
+        # Restore takes the lowest version a range allows, so a bare version is the one it
+        # installs; a property or a version kept elsewhere is not known to float, unless a `*`
+        # follows the property.
+        return not c or ("$(" in c and not c.endswith("*")) or nuget_exact(c) is not None
     if not c:
         return False
     if c.startswith(LOCAL_PREFIXES):
@@ -674,6 +681,8 @@ class DependenciesScanner:
         names = {PurePosixPath(f.path).name for f in ctx.census.files
                  if f.classification != Classification.vendored}
         locked = {eco for eco, files in LOCKFILE_NAMES.items() if names & files}
+        if any(NUGET_LOCK_RE.fullmatch(name) for name in names):
+            locked.add("nuget")
         # a transitive package is the lockfile's, never declared with a range (UNVAR-104)
         loose = [d for d in ctx.dependencies.dependencies
                  if d.direct and not d.dev and d.ecosystem not in locked and not is_pinned(d)]

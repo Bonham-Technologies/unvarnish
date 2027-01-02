@@ -34,6 +34,9 @@ SYSTEMS = {"pypi": "pypi", "npm": "npm", "cargo": "cargo", "go": "go", "maven": 
 # how a finding names each registry
 REGISTRY_NAMES = {"pypi": "PyPI", "npm": "npm", "cargo": "crates.io", "go": "the Go module proxy",
                   "maven": "Maven Central", "rubygems": "RubyGems"}
+# why an ecosystem is not looked up, where the reason is not that deps.dev lacks it
+NOT_CHECKED = {"nuget": "its private feeds (nuget.config) are not read, so an internal package "
+                        "could not be told from a missing one"}
 MAX_LOOKUPS = 500
 TIMEOUT = 10  # seconds per request
 MAX_SECONDS = 300  # for every lookup together
@@ -173,7 +176,8 @@ def check_registry(records: Iterable[DependencyRecord], options: dict, *,
                                           manifest=rec.manifest))
         elif status != 200:
             return RegistryCheck(False, [], f"deps.dev answered HTTP {status}")
-    notes = [f"{eco} not checked: deps.dev does not index it" for eco in sorted(unsupported)]
+    notes = [f"{eco} not checked: {NOT_CHECKED.get(eco, 'deps.dev does not index it')}"
+             for eco in sorted(unsupported)]
     if len(todo) > MAX_LOOKUPS:
         notes.append(f"{len(todo) - MAX_LOOKUPS} declared packages over the {MAX_LOOKUPS}-lookup "
                      f"limit not checked")

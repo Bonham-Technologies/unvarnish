@@ -5,7 +5,7 @@ import json
 import shutil
 from pathlib import Path, PurePosixPath
 
-from unvarnish.analysis import eol, provenance, registry, treesitter, vulndata
+from unvarnish.analysis import eol, nuget, provenance, registry, treesitter, vulndata
 from unvarnish.analysis.advisories import lookup_dependencies
 from unvarnish.analysis.dependencies import frameworks_of, parse_manifests
 from unvarnish.analysis.languages import (
@@ -105,6 +105,10 @@ XML_CONFIG = "xml-config.1"
 # changes. Without one nothing is added.
 NPM_LOCKS = "npm-locks.1"
 NPM_LOCK_NAMES = frozenset({"bun.lock", "npm-shrinkwrap.json"})
+# Mixed into the inputs hash of a tool with a file that can name NuGet packages, which the
+# inventory did not read before UNVAR-289; bump when how they are read changes. Without one
+# nothing is added.
+NUGET = "nuget.1"
 # `scanners.dependencies` options only the scanner reads: changing one reruns the scan, never
 # the inventory's osv-scanner lookup (UNVAR-93, UNVAR-134).
 SCANNER_ONLY_OPTIONS = frozenset({"licences", "ignore_rules", "max_evidence"})
@@ -264,6 +268,8 @@ class InventoryPhase:
             parts.append(XML_CONFIG)
         if any(PurePosixPath(rel).name in NPM_LOCK_NAMES for rel in rels):
             parts.append(NPM_LOCKS)
+        if any(nuget.may_hold_nuget(rel) for rel in rels):
+            parts.append(NUGET)
         return hash_inputs(parts)
 
     def outputs(self, ctx: ToolContext) -> list[Path]:
@@ -341,11 +347,13 @@ class InventoryPhase:
         deps, _, manifest_failures = parse_manifests(root, records)
         failures.extend(manifest_failures)
         deps, lockfiles, lock_notes = apply_lockfiles(root, records, deps)
+        nuget_note = nuget.unread_note(root, records)
         gaps = sorted(g for g in measured if treesitter.grammar_unavailable(g))
         census = Census(tool=ctx.tool, files=records, totals=totals, languages=languages,
                         frameworks=frameworks_of(deps), failures=failures,
                         tracked_despite_gitignore=tracked_ignored, grammars_unavailable=gaps,
                         notes=([grammar_note(g, measured[g]) for g in gaps] + lock_notes
+                               + ([nuget_note] if nuget_note else [])
                                + notebook_notes + workbook_notes + workflow_notes),
                         content_digest=digest.hexdigest())
         eol_date = eol.bundle_date()

@@ -37,6 +37,11 @@ from unvarnish.scanners.hardcoded_infra import mask_userinfo
 from unvarnish.scanners.secrets import mask_spec, mask_spec_cut, may_hold_credential
 from unvarnish.schemas.inventory import DependencyRecord, FileRecord
 
+# Starts only where a run of ".0" does, so a long one that ends in something else costs one pass.
+TRAILING_ZEROS_RE = re.compile(r"(?<!\.0)(?:\.0)++$")
+# A package a lockfile holds in more versions than this is not matched to what a manifest
+# declares: comparing many with many takes hours, and no real lockfile comes near.
+MAX_VERSIONS = 100
 # A monorepo's lockfile can run to tens of megabytes; one over this is noted, not parsed.
 MAX_LOCKFILE_BYTES = 25 * 1024 * 1024
 # PyYAML's base loader keeps every scalar a string, so a version such as 5.10 stays "5.10"
@@ -675,6 +680,24 @@ def parse_composer_lock(text: str) -> list[Locked]:
     return out
 
 
+# --- NuGet: packages.lock.json ------------------------------------------------------------------
+
+def parse_nuget_lock(text: str) -> list[Locked]:
+    """`dependencies`: for each target framework, every package by name with its resolved
+    version. `type` says which the project declares; a `Project` is the solution's own code."""
+    data = _object(json.loads(text), "packages.lock.json")
+    out = []
+    for framework in _object(data["dependencies"], "dependencies").values():
+        for name, p in _object(framework, "a target framework").items():
+            p = _object(p, "a package")
+            kind = str(p.get("type")).lower()
+            if kind == "project":
+                continue
+            if entry := _entry(name, p.get("resolved"), direct=kind == "direct"):
+                out.append(entry)
+    return out
+
+
 # --- Go: go.sum ----------------------------------------------------------------------------------
 
 def parse_go_sum(text: str) -> list[Locked]:
@@ -716,6 +739,7 @@ LOCKFILES: dict[str, tuple[str, Parser]] = {
     "Gemfile.lock": ("rubygems", parse_gemfile_lock),
     "composer.lock": ("packagist", parse_composer_lock),
     "go.sum": ("go", parse_go_sum),
+    "packages.lock.json": ("nuget", parse_nuget_lock),
 }
 ORDER = {name: n for n, name in enumerate(LOCKFILES)}
 
@@ -759,6 +783,7 @@ def apply_lockfiles(source_root: Path, files: list[FileRecord],
     read: list[str] = []
     notes: list[str] = []
     seen: set[tuple[str, str, str | None, str]] = set()
+    by_folder = _by_folder(deps)
     # the deepest first, so a workspace member's own lockfile resolves it before the root's
     locks = sorted((r for r in files if _readable(r)),
                    key=lambda r: (-len(PurePosixPath(r.path).parts), _folder(r.path),
@@ -779,7 +804,7 @@ def apply_lockfiles(source_root: Path, files: list[FileRecord],
                          f"({_why(exc)}); {FALLBACK}")
             continue
         read.append(rec.path)
-        note = _merge(deps, eco, rec.path, locked, seen)
+        note = _merge(deps, by_folder, eco, rec.path, locked, seen)
         if note:
             notes.append(note)
     read.sort(key=lambda path: (_folder(path), ORDER[PurePosixPath(path).name]))
@@ -807,13 +832,13 @@ def _dedupe(eco: str, locked: list[Locked]) -> list[Locked]:
 
 def _same_version(eco: str, a: str | None, b: str) -> bool:
     """A lockfile's version and a manifest's pin name one release: "v1.2.3" is "1.2.3" outside
-    Go, and a PyPI "2.0" is "2.0.0"."""
+    Go, and a PyPI or NuGet "2.0" is "2.0.0"."""
     if a is None:
         return False
     if eco != "go":
         a, b = a.lower().removeprefix("v"), b.lower().removeprefix("v")
-    if eco == "pypi":
-        a, b = re.sub(r"(\.0)+$", "", a), re.sub(r"(\.0)+$", "", b)
+    if eco in ("pypi", "nuget"):
+        a, b = TRAILING_ZEROS_RE.sub("", a), TRAILING_ZEROS_RE.sub("", b)
     return a == b
 
 
@@ -841,6 +866,8 @@ def _pick(rec: DependencyRecord, rel: str, eco: str, by_spec: dict[str, Locked],
         found = [hit]
     else:
         found = by_name.get(normal_name(eco, rec.name), [])
+        if len(found) > MAX_VERSIONS:
+            return []
         scoped = [e for e in found if rel in e.importers]
         found = scoped if rel != "." else (scoped or found)
         want = rec.alias or rec.name
@@ -853,21 +880,36 @@ def _pick(rec: DependencyRecord, rel: str, eco: str, by_spec: dict[str, Locked],
         # lockfile names: unresolved is better than another package's version
         found = named if rec.alias else (named or found)
     if pin := exact_version(rec):
-        return [e for e in found if _same_version(eco, e.version, pin)]
+        same = [e for e in found if _same_version(eco, e.version, pin)]
+        # a bare NuGet version is the lowest accepted: where the feed lacks it, or a central
+        # file this tool did not see raises it, the lockfile names another
+        if same or eco != "nuget" or (rec.constraint or "").strip().startswith("["):
+            return same
     return ([e for e in found if e.direct] or [e for e in found if e.direct is None]
             or found)
 
 
-def _merge(deps: list[DependencyRecord], eco: str, lockfile: str, locked: list[Locked],
-           seen: set[tuple[str, str, str | None, str]]) -> str | None:
+def _by_folder(declared: list[DependencyRecord],
+               ) -> dict[str, dict[str, list[DependencyRecord]]]:
+    """Ecosystem -> folder -> the records its manifests declare. Grouped once: NuGet writes a
+    lockfile per project, and a pass over every record for each one is quadratic."""
+    out: dict[str, dict[str, list[DependencyRecord]]] = defaultdict(lambda: defaultdict(list))
+    for d in declared:
+        out[d.ecosystem][_folder(d.manifest)].append(d)
+    return out
+
+
+def _merge(deps: list[DependencyRecord],
+           by_folder: dict[str, dict[str, list[DependencyRecord]]], eco: str, lockfile: str,
+           locked: list[Locked], seen: set[tuple[str, str, str | None, str]]) -> str | None:
     folder = _folder(lockfile)
     locked = _dedupe(eco, locked)
     # what the manifests at or under this folder declare, resolved or not: the direct records
-    manifests = [d for d in deps if d.ecosystem == eco and d.manifest != d.lockfile
-                 and _rel(_folder(d.manifest), folder) is not None]
+    manifests = [(rel, records) for at, records in by_folder.get(eco, {}).items()
+                 if (rel := _rel(at, folder)) is not None]
     members = {m for e in locked for m in e.importers} | {"."}
-    declared = [(d, rel) for d in manifests if d.lockfile is None
-                and (rel := _rel(_folder(d.manifest), folder)) in members]
+    declared = [(d, rel) for rel, records in manifests if rel in members
+                for d in records if d.lockfile is None]
     by_spec = {s: e for e in locked for s in e.specs}
     by_name: dict[str, list[Locked]] = defaultdict(list)
     for e in locked:

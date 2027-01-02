@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from unvarnish.analysis.languages import NUGET_LOCK_RE
 from unvarnish.schemas.finding import Evidence, node_label
 
 SUFFIX = ".json"
@@ -58,7 +59,7 @@ CANDIDATE_MARKERS = (b'"nodes"', b'"connections"', b"n8n-nodes-")
 READ_CHUNK = 1 << 20
 # Manifests and lockfiles are never workflows (package.json may name an n8n package).
 NOT_WORKFLOW_NAMES = {"package.json", "package-lock.json", "npm-shrinkwrap.json",
-                      "composer.json", "composer.lock",
+                      "composer.json", "composer.lock", "packages.lock.json",
                       "tsconfig.json", "pipfile.lock", "deno.json", "bower.json"}
 STICKY_NOTE = "n8n-nodes-base.stickyNote"
 # Code nodes, by type: the parameters that hold their code, JavaScript first.
@@ -202,7 +203,8 @@ def is_workflow_name(path: str | PurePosixPath | Path) -> bool:
     """Whether a path could hold an n8n export: a `.json` file, in any case, that is no
     manifest or lockfile."""
     name = PurePosixPath(str(path)).name.lower()
-    return name.endswith(SUFFIX) and name not in NOT_WORKFLOW_NAMES
+    return (name.endswith(SUFFIX) and name not in NOT_WORKFLOW_NAMES
+            and NUGET_LOCK_RE.fullmatch(name) is None)
 
 
 # --- expressions --------------------------------------------------------------------------

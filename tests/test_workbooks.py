@@ -591,6 +591,9 @@ RAW_READS_ALLOWED = {
     "analysis/dependencies.py": 1,  # manifests by name
     "analysis/lockfiles.py": 1,  # lockfiles by name
     "analysis/languages.py": 2,  # .gitignore; the sample that sniffs binary files
+    # project files, packages.config and shared .props files by name; the head of a .cs, script
+    # or other MSBuild file, by suffix, to say that packages may be left out (UNVAR-289)
+    "analysis/nuget.py": 3,
     "analysis/metrics.py": 1,  # counts newlines, never keeps a byte
     # a CSV or TSV file's first line and a SQLite file's signature, by suffix; a spreadsheet
     # is listed, never read (UNVAR-231)

@@ -114,7 +114,9 @@ TOOL_CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
                    ".parcel-cache", ".angular"}
 LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
              "bun.lock", "bun.lockb", "poetry.lock", "uv.lock", "Cargo.lock", "go.sum",
-             "Gemfile.lock", "composer.lock", "Pipfile.lock", "flake.lock"}
+             "Gemfile.lock", "composer.lock", "Pipfile.lock", "flake.lock", "packages.lock.json"}
+# NuGet's lockfile, `packages.<project>.lock.json` where a folder holds several projects.
+NUGET_LOCK_RE = re.compile(r"(?i)packages(?:\..{1,200})?\.lock\.json")
 
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing"}
 
@@ -445,6 +447,6 @@ class Excluder:
         build = build_output_dir(relpath, self.is_source_build_dir)
         if build:
             return f"build_output:{build}"
-        if relpath.name in LOCKFILES:
+        if relpath.name in LOCKFILES or NUGET_LOCK_RE.fullmatch(relpath.name):
             return "lockfile"
         return None

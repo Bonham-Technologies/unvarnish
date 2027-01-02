@@ -608,7 +608,10 @@ class RuntimeScanner:
 
     def _dependencies(self) -> None:
         for dep in self._ctx.dependencies.dependencies:
-            if dep.direct and not dep.dev:
+            # a .NET manifest is read line by line below, which also gives the line
+            read = dep.ecosystem == "nuget" and TEXT_MANIFEST_RE.fullmatch(
+                PurePosixPath(dep.manifest).name)
+            if dep.direct and not dep.dev and not read:
                 self._match(dep.name, dep.manifest, None)
 
     def _text_manifest(self, path: str, text: str, _: str) -> None:
