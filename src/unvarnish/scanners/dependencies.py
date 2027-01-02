@@ -93,8 +93,9 @@ def is_pinned(rec: DependencyRecord) -> bool:
         return True  # version managed by a BOM or parent POM
     if rec.ecosystem == "nuget":
         # Restore takes the lowest version a range allows, so a bare version is the one it
-        # installs; a property or a version kept elsewhere is not known to float.
-        return not c or "$(" in c or nuget_exact(c) is not None
+        # installs; a property or a version kept elsewhere is not known to float, unless a `*`
+        # follows the property.
+        return not c or ("$(" in c and not c.endswith("*")) or nuget_exact(c) is not None
     if not c:
         return False
     if c.startswith(LOCAL_PREFIXES):

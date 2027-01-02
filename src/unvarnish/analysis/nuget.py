@@ -35,13 +35,14 @@ MAX_HEAD_BYTES = 64 * 1024  # `#:package` stands before a file's first line of c
 MAX_VERSION_CHARS = 200
 MAX_PROPERTY_CHARS = 100
 MAX_CENTRAL = 10  # versions one central file may give one package
+MAX_CHAIN = 20  # shared files of one name, each importing the next, that a project uses
 MAX_NAMED = 5  # files one note names
 ID_RE = re.compile(r"\w[\w.-]{0,99}")  # NuGet's own limit is 100 characters
 PROPERTY_RE = re.compile(r"\$\(([\w.-]{1,100})\)")
 # The parser writes a namespace out again for every tag in it, so a long one on a file of small
-# tags would take hours. MSBuild's own has 51 characters.
+# tags would take hours. MSBuild's own has 51 characters. Either quote may hold the other one.
 NAMESPACE_RE = re.compile(
-    r"""xmlns(?::[^\s=]{200}|(?::[^\s=]{0,199}+)?+\s*+=\s*+["'][^"']{300})""")
+    r"""xmlns(?::[^\s=]{200}|(?::[^\s=]{0,199}+)?+\s*+=\s*+(?:"[^"]{300}|'[^']{300}))""")
 DIRECTIVE_RE = re.compile(r"(?m)^#:package\b")
 SCRIPT_RE = re.compile(r'(?mi)^[ \t]*+#r[ \t]++"nuget:')
 
@@ -82,7 +83,8 @@ def is_manifest(path: str) -> bool:
 
 
 def _other_msbuild(name: str) -> bool:
-    return name.endswith((".props", ".targets", "proj"))
+    return (name.endswith((".props", ".targets", "proj"))
+            and not name.endswith(".pbxproj"))  # Xcode's, in most iOS tools
 
 
 def may_hold_nuget(path: str) -> bool:
@@ -184,10 +186,20 @@ def _packages_config(text: str) -> Document:
     root = _root(text)
     if _local(root.tag) != "packages":
         return Document()
-    return Document(references=[
-        Reference([name], _metadata(el, "version"),
-                  dev=(_metadata(el, "developmentdependency") or "").lower() == "true")
-        for el in root if _local(el.tag) == "package" and (name := _metadata(el, "id"))])
+    doc = Document()
+    for el in root:
+        if _local(el.tag) != "package" or not (name := _metadata(el, "id")):
+            continue
+        version = _metadata(el, "version")
+        if version and len(version) > MAX_VERSION_CHARS:
+            version, doc.unread = None, True
+        doc.references.append(Reference(
+            [name], version, dev=(_metadata(el, "developmentdependency") or "").lower() == "true"))
+    return doc
+
+
+def _parse(name: str, text: str) -> Document:
+    return (_packages_config if CONFIG_RE.fullmatch(name) else _msbuild)(text)
 
 
 # --- versions kept in another file --------------------------------------------------------------
@@ -208,7 +220,7 @@ class _Files:
                     raise Refused(f"{rec.bytes / 1_048_576:.0f} MB, over the "
                                   f"{MAX_XML_BYTES // 1_048_576} MB limit")
                 text = (source_root / rec.path).read_text(encoding="utf-8", errors="replace")
-                doc = (_packages_config if CONFIG_RE.fullmatch(name) else _msbuild)(text)
+                doc = _parse(name, text)
             except Exception as exc:  # one bad manifest never kills a run
                 why = str(exc) if isinstance(exc, Refused) else type(exc).__name__
                 self.failures.append(f"{rec.path}: could not parse manifest ({why})")
@@ -220,9 +232,11 @@ class _Files:
     def chain(self, path: str, name: str) -> list[Document]:
         """The shared file MSBuild uses for a project: the nearest one at or above its folder,
         then the next one up for as long as each imports a file of its own name."""
-        out = []
-        for folder in PurePosixPath(path).parents:
-            doc = self._shared.get((folder.as_posix(), name))
+        out: list[Document] = []
+        folder = path
+        while folder != "." and len(out) < MAX_CHAIN:
+            folder = folder.rpartition("/")[0] or "."
+            doc = self._shared.get((folder, name))
             if doc is not None:
                 out.append(doc)
                 if name not in doc.imports:
@@ -250,23 +264,33 @@ class _Scope:
     props: list[Document]
     targets: list[Document]
     central: list[Document]
+    # each version as written -> resolved, so one that many packages share is resolved once
+    own: dict[str, str] = field(default_factory=dict)
+    shared: dict[str, str] = field(default_factory=dict)
 
 
 def _versions(name: str, written: str | None, doc: Document, scope: _Scope) -> list[str | None]:
     """The version a reference resolves to: its own, as the project's and then
     Directory.Build.targets's `Update` items leave it, else the central one. An `Update` under a
-    condition only fills in a missing version. More than one where conditions pick between
-    central versions, [None] where no file states one."""
+    condition only fills in a missing version. MSBuild reads a central version the project or
+    Directory.Build.targets sets after the central file, so theirs wins. More than one
+    where conditions pick between central versions, [None] where no file states one."""
     key = name.lower()
     version = written
     for source in (doc, *reversed(scope.targets)):  # MSBuild reads the nearest targets last
         version = source.updates.get(key) or version or source.guarded.get(key)
     if version:
-        return [_resolved(version, [doc, *scope.central, *scope.props])]
-    for source in scope.central:
+        if version not in scope.own:
+            scope.own[version] = _resolved(version, [doc, *scope.central, *scope.props])
+        return [scope.own[version]]
+    for source in (*scope.targets, doc, *scope.central, *scope.props):
         if stated := source.central.get(key):
-            return list(dict.fromkeys(
-                _resolved(v, [*scope.central, *scope.props]) for v in stated))
+            # a shared file cannot see a property the project sets after it
+            known, files = ((scope.own, [doc]) if source is doc else (scope.shared, []))
+            for v in stated:
+                if v not in known:
+                    known[v] = _resolved(v, [*files, *scope.central, *scope.props])
+            return list(dict.fromkeys(known[v] for v in stated))
     return [None]
 
 
@@ -314,12 +338,12 @@ def _unread(source_root: Path, rec: FileRecord) -> bool:
         return True
     path = source_root / rec.path
     if is_manifest(rec.path):
-        if rec.bytes > MAX_XML_BYTES or CONFIG_RE.fullmatch(name):
+        if rec.bytes > MAX_XML_BYTES:
             return False  # a failure already says so
         text = path.read_text(encoding="utf-8", errors="replace")
         try:
-            doc = _msbuild(text)
-        except Refused:
+            doc = _parse(name, text)
+        except Exception:  # read_manifests has noted it
             return False
         return doc.unread or any(not ID_RE.fullmatch(n) for r in doc.references for n in r.names)
     if not (_other_msbuild(name) or name.endswith((".cs", *SCRIPT_SUFFIXES))
@@ -327,7 +351,7 @@ def _unread(source_root: Path, rec: FileRecord) -> bool:
         return False
     with path.open("rb") as fh:
         text = fh.read(MAX_HEAD_BYTES if name.endswith(".cs")
-                       else MAX_XML_BYTES).decode("utf-8", "replace")
+                       else MAX_XML_BYTES).decode("utf-8-sig", "replace")
     if name.endswith(".cs"):
         return DIRECTIVE_RE.search(text) is not None
     if name.endswith(SCRIPT_SUFFIXES):
@@ -335,7 +359,8 @@ def _unread(source_root: Path, rec: FileRecord) -> bool:
     if name == "global.json":
         return '"msbuild-sdks"' in text
     low = text.lower()
-    return "<packagereference" in low or "<packageversion" in low
+    return any(tag in low for tag in ("<packagereference", "<globalpackagereference",
+                                      "<packageversion"))
 
 
 def unread_note(source_root: Path, files: Iterable[FileRecord]) -> str | None:

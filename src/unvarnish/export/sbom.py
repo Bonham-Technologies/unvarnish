@@ -136,11 +136,13 @@ class _Refs:
 
     def __init__(self) -> None:
         self.seen: set[str] = set()
+        self.next: dict[str, int] = {}  # base -> the number to try first, so none is tried twice
 
     def new(self, base: str) -> str:
-        ref, n = base, 2
+        ref, n = base, self.next.get(base, 2)
         while ref in self.seen:
             ref, n = f"{base}#{n}", n + 1
+        self.next[base] = n
         self.seen.add(ref)
         return ref
 

@@ -656,10 +656,10 @@ Every gap accepted at a slice's final review was addressed in the known-issues b
   `.targets` or `.*proj` file but the ones `docs/operations.md` names, a package id that holds a
   property, SDK packages (`msbuild-sdks` in `global.json`), `#:package` in a `.cs` file and
   `#r "nuget:"` in a script. "Not analysed" in the findings document names the files. It says
-  nothing of `Sdk="Name/version"`, `.config/dotnet-tools.json`, `#r "nuget:"` in a notebook or a
-  lockfile moved with `NuGetLockFilePath`.
+  nothing of `Sdk="Name/version"`, `.config/dotnet-tools.json`, `#r "nuget:"` in a notebook, a
+  `.nuspec` or a lockfile moved with `NuGetLockFilePath`.
 - [UNVAR-289] MSBuild is not run. Every conditional item is listed, a `Remove` item takes
-  nothing away, a property is filled in only
+  nothing away, a conditional `PackageVersion` in a project hides the central one, a property is filled in only
   where the nearest file that sets it gives it one literal value, and a project file saved as
   UTF-16 is a note. A shared file in a folder the census leaves out, such as `build/`, is not
   used, so its central versions are missing.

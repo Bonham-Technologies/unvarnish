@@ -6135,14 +6135,15 @@ the SARIF export, while "Running it" masked the same command.
   platform or framework uses is in the count and the SBOM.
 - **A shared file is found among the census's own files, never on the disk**, from the project's
   folder up to the tool's root, and the next one up is used only where the nearer one imports a
-  file of the same name. No `Import` path is opened. *Cost if wrong:* a version kept in another
-  imported file is missing, and "Not analysed" names that file.
+  file of the same name, 20 files at most. No `Import` path is opened. *Cost if wrong:* a version
+  kept in another imported file is missing, and "Not analysed" names that file.
 - **A file with a document type is refused, and the text that is searched is the text that is
   parsed.** No project file needs one, so no entity is ever declared. Given bytes, the parser
   would follow a UTF-16 mark that the search had not seen. *Cost if wrong:* a project file with
   one is a note.
 - **A property is filled in only with one literal value**, from the nearest file that sets it.
-  *Cost if wrong:* the constraint shows `$(Name)`, which counts as pinned.
+  *Cost if wrong:* the constraint shows `$(Name)`, which counts as pinned unless a `*` ends it
+  (`$(Major).*` floats whatever the property holds).
 - **A bare NuGet version is exact.** NuGet reads `1.2.3` as "1.2.3 or later" and installs the
   lowest version the feeds hold, so the same one each time. The lockfile's version wins where the two
   differ; `[1.2.3]` takes that version or none. Floating versions (`1.*`) and ranges are not
@@ -6152,6 +6153,9 @@ the SARIF export, while "Running it" masked the same command.
 - **One `packages.lock.json` stands for the tool**, as one lockfile does for every ecosystem,
   though NuGet writes one per project. *Cost if wrong:* a floating version in a project without
   one is not reported.
+- **A package one lockfile holds in more than 100 versions is not matched to its declaration**, in
+  any ecosystem: comparing many with many takes hours, and no real lockfile comes near. *Cost if
+  wrong:* that package keeps its declared range, and the lockfile's versions are listed beside it.
 - **deps.dev is not asked about NuGet packages.** An internal feed is set in `nuget.config`, which
   is not read, so an internal package would be reported as missing from the registry. *Cost if
   wrong:* an invented package name is not caught.

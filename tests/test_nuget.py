@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_sbom_licences import schema_errors
-from unvarnish.analysis import nuget, registry
+from unvarnish.analysis import lockfiles, nuget, registry
 from unvarnish.analysis.dependencies import parse_manifests
 from unvarnish.analysis.languages import Classification
 from unvarnish.artifacts import read_artifact
@@ -149,6 +149,18 @@ def test_a_central_file_that_imports_the_one_above_adds_its_versions(tmp_path):
                           ("src/App.csproj", "Dapper", "2.0.0")]
 
 
+def test_a_central_version_set_outside_the_central_file_wins(tmp_path):
+    """MSBuild reads the project, and then Directory.Build.targets, after the central file."""
+    deps, _ = read(tmp_path, {
+        "Directory.Packages.props": central(pin("A", "1.0.0"), pin("B", "1.0.0")),
+        "Directory.Build.props": project(pin("C", "3.0.0"), sdk=""),
+        "Directory.Build.targets": project('<PackageVersion Update="B" Version="2.0.0" />', sdk=""),
+        "App.csproj": project('<PackageVersion Update="A" Version="2.0.0" />',
+                              ref("A"), ref("B"), ref("C"))})
+    assert [(d.name, d.constraint) for d in deps] == [("A", "2.0.0"), ("B", "2.0.0"),
+                                                      ("C", "3.0.0")]
+
+
 def test_conditions_that_give_two_central_versions_list_both(tmp_path):
     deps, _ = read(tmp_path, {
         "Directory.Packages.props": central(
@@ -235,6 +247,7 @@ def test_a_credential_in_a_version_is_masked(tmp_path):
     ("1.0.0-preview-123", True, "1.0.0-preview-123"), ("[1.2.3]", True, "1.2.3"),
     ("1.0.0-rc.1+build.5", True, "1.0.0-rc.1+build.5"),
     ("$(V)", True, None), (None, True, None),
+    ("$(V).*", False, None), ("$(V)-*", False, None),
     ("*", False, None), ("1.*", False, None), ("1.0.0-*", False, None), ("1.2.*-*", False, None),
     ("[1.0,2.0)", False, None), ("(1.0,)", False, None), ("[1.0,]", False, None)])
 def test_which_nuget_versions_are_pinned(constraint, pinned, exact):
@@ -365,6 +378,12 @@ HOSTILE = {
         "C.csproj": f"<a\nxmlns:p = '{'n' * 1_000_000}'>" + "<p:b/>" * 300_000 + "</a>",
         "D.csproj": "<a " + "xmlns:" * 200_000 + "/>",
         "E.csproj": "<a " + "xmlns =" * 200_000 + "/>"},
+    "a long namespace broken up by the other quote": {
+        "A.csproj": f'<a xmlns="{("n" * 299 + "'") * 1_000}">' + "<b/>" * 90_000 + "</a>",
+        "B.csproj": f"<a xmlns='{('n' * 299 + '"') * 1_000}'>" + "<b/>" * 90_000 + "</a>"},
+    "many properties in one version": {
+        "Directory.Build.props": project(sdk=""), "Directory.Packages.props": central(),
+        "A.csproj": project(ref(";".join(f"P{i}" for i in range(200_000)), "$(a)" * 50))},
     "a long list of names": {"A.csproj": project(
         f'<PackageReference Include="{";".join(f"P{i}" for i in range(100_000))}" Version="1" />')},
     "a long open property": {"A.csproj": project(ref("A", "$(" * 500_000))},
@@ -387,17 +406,89 @@ def test_a_hostile_tool_is_read_in_linear_time(tmp_path, case):
     assert time.process_time() - began < 5
 
 
+def test_a_project_in_a_very_deep_folder_costs_little():
+    files = nuget._Files(Path(), [])
+    began = time.process_time()
+    for i in range(300):
+        assert files.chain("d/" * 2_000 + f"{i}/A.csproj", nuget.CENTRAL) == []
+    assert time.process_time() - began < 2
+
+
+def test_a_chain_of_shared_files_has_an_end(tmp_path):
+    up = '<Import Project="../Directory.Packages.props" />'
+    deps, _ = read(tmp_path, {
+        "Directory.Packages.props": central(pin("Far", "1.0.0")),
+        **{"d/" * n + "Directory.Packages.props": central(pin(f"P{n}", "1.0.0"), before=up)
+           for n in range(1, 40)},
+        "d/" * 39 + "A.csproj": project(ref("P39"), ref("P25"), ref("Far"))})
+    assert [(d.name, d.constraint) for d in deps] == [
+        ("P39", "1.0.0"), ("P25", "1.0.0"), ("Far", None)]
+
+
+def test_one_package_in_very_many_versions_is_linear_to_lock_and_to_export():
+    loose = [DependencyRecord(ecosystem="nuget", name="P", constraint=f"1.0.{i}",
+                              manifest="A.csproj") for i in range(8_000)]
+    locked = [lockfiles.Locked("P", f"2.0.{i}", direct=True) for i in range(8_000)]
+    began = time.process_time()
+    lockfiles._merge(loose, lockfiles._by_folder(loose), "nuget", "packages.lock.json", locked,
+                     set())
+    assert all(d.version is None for d in loose[:8_000])
+    doc = cyclonedx_document("t", Dependencies(tool="t", dependencies=loose),
+                             timestamp=datetime.now(UTC))
+    assert time.process_time() - began < 5
+    refs = [c["bom-ref"] for c in doc["components"]]
+    assert refs[:3] == ["pkg:nuget/P?manifest=A.csproj", "pkg:nuget/P?manifest=A.csproj#2",
+                        "pkg:nuget/P?manifest=A.csproj#3"]
+    assert len(set(refs)) == len(refs)
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("1.0.0", "1", True), ("10.0", "10.0.0", True), ("1.00", "1", False), ("1.0.1", "1.0", False),
+    ("1" + ".0" * 40_000 + "x", "1.0", False)])
+def test_trailing_zeros_are_compared_in_linear_time(a, b, same):
+    began = time.process_time()
+    assert lockfiles._same_version("nuget", a, b) is same
+    assert time.process_time() - began < 1
+
+
+def test_a_solution_with_a_lockfile_per_project_is_resolved_quickly(tmp_path):
+    """NuGet writes one lockfile per project, so many of them is the normal case."""
+    lock = nuget_lock(**{f"P{j}": ("Direct" if j < 30 else "Transitive", "1.0.0")
+                         for j in range(60)})
+    declared = [DependencyRecord(ecosystem="nuget", name=f"P{j}", constraint="1.0.0",
+                                 manifest=f"p{i}/A.csproj") for i in range(400) for j in range(30)]
+    write(tmp_path, {f"p{i}/packages.lock.json": lock for i in range(400)})
+    records = [FileRecord(path=f"p{i}/packages.lock.json", bytes=len(lock), lines=1, language=None,
+                          classification=Classification.data, excluded=True,
+                          exclusion_reason="lockfile") for i in range(400)]
+    began = time.process_time()
+    deps, read_, notes = lockfiles.apply_lockfiles(tmp_path, records, declared)
+    assert time.process_time() - began < 5
+    assert (len(deps), len(read_), notes) == (400 * 60, 400, [])
+    assert all(d.version == "1.0.0" for d in deps)
+
+
+def test_a_very_long_version_in_packages_config_is_dropped_and_named(engagement, tmp_path):
+    census, deps, _ = take_in(engagement, tmp_path, {"packages.config": (
+        f'<packages><package id="A" version="{"1" * 5_000}" /></packages>')})
+    assert [(d.name, d.constraint) for d in deps.dependencies] == [("A", None)]
+    assert [n for n in census.notes if "NuGet" in n and "`packages.config`" in n]
+
+
 # --- what is seen and not read ------------------------------------------------------------------
 
 @pytest.mark.parametrize("name, text", [
     ("paket.dependencies", "source https://api.nuget.org/v3/index.json\nnuget Serilog\n"),
     ("packages.App.lock.json", nuget_lock(Serilog=("Direct", "3.1.1"))),
     ("props/Common.props", project(ref("Serilog", "3.1.1"), sdk="")),
+    ("props/Global.props", project(
+        '<GlobalPackageReference Include="Serilog" Version="3.1.1" />', sdk="")),
     ("eng/Versions.targets", project(pin("Serilog", "3.1.1"), sdk="")),
     ("Db.sqlproj", project(ref("Serilog", "3.1.1"))),
     ("App.csproj", project(ref("$(Prefix).Core", "3.1.1"))),
     ("App.csproj", project(ref("Serilog", "1" * 201))),
     ("run.cs", "#!/usr/bin/env dotnet\n#:package Serilog@3.1.1\nusing Serilog;\n"),
+    ("bom.cs", "\ufeff#:package Serilog@3.1.1\nusing Serilog;\n"),
     ("run.fsx", '  #r "nuget: Serilog, 3.1.1"\n'),
     ("run.csx", '#r "nuget:Serilog/3.1.1"\n'),
     ("global.json", '{"msbuild-sdks": {"MSTest.Sdk": "3.6.4"}}')])
@@ -425,12 +516,13 @@ def test_the_note_is_capped_and_absent_where_nothing_is_missed(engagement, tmp_p
 
 def test_only_a_tool_that_may_name_nuget_packages_reruns(engagement, tmp_path, monkeypatch):
     for name, files in {"net": {"a.cs": "class A {}\n"}, "py": {"a.py": "x = 1\n"},
-                        "xml": {"web.config": "<configuration/>\n"}}.items():
+                        "xml": {"web.config": "<configuration/>\n"},
+                        "ios": {"App.xcodeproj/project.pbxproj": "// !$*UTF8*$!\n{}\n"}}.items():
         ingest_tool(engagement, name, str(write(tmp_path / name, files)), "files")
 
     def hashes() -> dict[str, str]:
         return {t: InventoryPhase().inputs_hash(build_context(engagement, t))
-                for t in ("net", "py", "xml")}
+                for t in ("net", "py", "xml", "ios")}
     before = hashes()
     monkeypatch.setattr(inventory, "NUGET", "changed")
     after = hashes()
