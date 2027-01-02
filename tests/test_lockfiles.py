@@ -10,6 +10,7 @@ import ast
 import json
 import socket
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -76,6 +77,52 @@ NPM_LOCK_V1 = json.dumps({
         "local-pkg": {"version": "file:../local-pkg"},
     },
 })
+
+BUN_MANIFEST = json.dumps({
+    "name": "app",
+    "dependencies": {"lodash": "^4.17.0", "@scope/ui": "1.2.3", "forked": "github:org/forked",
+                     "private-pkg": "git+https://git.example/p.git", "local-lib": "file:../lib"},
+    "devDependencies": {"jest": "^29.0.0"},
+})
+
+# As Bun 1.2 writes it: JSON with trailing commas, one package a line.
+BUN_LOCK = """\
+{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "@scope/ui": "1.2.3",
+        "forked": "github:org/forked",
+        "local-lib": "file:../lib",
+        "lodash": "^4.17.0",
+        "private-pkg": "git+https://git.example/p.git",
+      },
+      "devDependencies": {
+        "jest": "^29.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@scope/ui": ["@scope/ui@1.2.3", "https://u:s3cretpass@registry.example/npm/", {}, "sha512-a"],
+
+    "forked": ["forked@github:org/forked#abc1234", { "bin": "f.js" }, "org-forked-abc1234"],
+
+    "jest": ["jest@29.7.0", "", { "bin": { "jest": "bin/jest.js" } }, "sha512-b=="],
+
+    "local-lib": ["local-lib@file:../lib", {}],
+
+    "lodash": ["lodash@4.17.21", "", {}, "sha512-c=="],
+
+    "ms": ["ms@2.1.3", "", {}, ""],
+
+    "private-pkg": ["private-pkg@git+https://u:s3cretpass@git.example/p.git#abc1234", {}, "abc"],
+
+    "@scope/ui/lodash": ["lodash@3.10.1", "", {}, "sha512-d=="],
+  }
+}
+"""
 
 YARN_MANIFEST = json.dumps({
     "dependencies": {"lodash": "^4.17.0", "@scope/ui": "1.2.3"},
@@ -543,6 +590,8 @@ golang.org/x/text v0.14.0/go.mod h1:fake=
 FIXTURES: dict[str, dict[str, str]] = {
     "npm-v3": {"package.json": NPM_MANIFEST, "package-lock.json": NPM_LOCK_V3},
     "npm-v1": {"package.json": NPM_MANIFEST, "package-lock.json": NPM_LOCK_V1},
+    "npm-shrinkwrap": {"package.json": NPM_MANIFEST, "npm-shrinkwrap.json": NPM_LOCK_V3},
+    "bun": {"package.json": BUN_MANIFEST, "bun.lock": BUN_LOCK},
     "yarn-v1": {"package.json": YARN_MANIFEST, "yarn.lock": YARN_V1},
     "yarn-berry": {"package.json": YARN_BERRY_MANIFEST, "yarn.lock": YARN_BERRY},
     "pnpm-v9": {"package.json": PNPM_MANIFEST, "pnpm-lock.yaml": PNPM_V9},
@@ -613,6 +662,104 @@ def test_package_lock_v1_reads_dependencies(tmp_path):
     assert private.version is None and private.direct is False
     assert private.constraint == "git+https://***@git.example/p.git#abc1234"
     assert not any(d.name == "local-pkg" for d in deps)
+
+
+def test_npm_lockfiles_are_never_n8n_exports():
+    from unvarnish.analysis.workflows import is_workflow_name
+    assert not is_workflow_name("web/npm-shrinkwrap.json")
+    assert not is_workflow_name("web/package-lock.json")
+
+
+def test_npm_shrinkwrap_reads_as_the_package_lock_it_is(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    shrinkwrap, read, notes = _resolve(tmp_path / "a", FIXTURES["npm-shrinkwrap"])
+    lock, _, _ = _resolve(tmp_path / "b", FIXTURES["npm-v3"])
+    assert read == ["npm-shrinkwrap.json"] and notes == []
+    assert _rows(shrinkwrap) == _rows(lock)
+    assert {d.lockfile for d in shrinkwrap} == {"npm-shrinkwrap.json"}
+
+
+def test_npm_shrinkwrap_resolves_before_the_package_lock_beside_it(tmp_path):
+    """npm reads the shrinkwrap and ignores the package-lock when a folder holds both."""
+    older = NPM_LOCK_V3.replace("4.17.21", "4.17.20")
+    deps, read, _ = _resolve(tmp_path, {"package.json": NPM_MANIFEST,
+                                        "package-lock.json": older,
+                                        "npm-shrinkwrap.json": NPM_LOCK_V3})
+    assert read == ["npm-shrinkwrap.json", "package-lock.json"]
+    lodash = next(d for d in deps if d.name == "lodash" and d.direct)
+    assert (lodash.version, lodash.lockfile) == ("4.17.21", "npm-shrinkwrap.json")
+
+
+def test_bun_lock(tmp_path):
+    deps, read, notes = _resolve(tmp_path, FIXTURES["bun"])
+    assert read == ["bun.lock"] and notes == []
+    assert _rows(deps) == {
+        ("lodash", "4.17.21", True, False), ("@scope/ui", "1.2.3", True, False),
+        ("jest", "29.7.0", True, True), ("lodash", "3.10.1", False, False),
+        ("ms", "2.1.3", False, False),
+        # a git source is no version, and a local folder is the tool's own code
+        ("forked", None, True, False), ("private-pkg", None, True, False),
+        ("local-lib", None, True, False),
+        ("forked", None, False, False), ("private-pkg", None, False, False)}
+    from_lock = {d.name: d.constraint for d in deps if d.manifest == "bun.lock"}
+    assert from_lock["forked"] == "github:org/forked#abc1234"
+    assert from_lock["private-pkg"] == "git+https://***@git.example/p.git#abc1234"
+
+
+def test_bun_lock_strings_keep_their_commas_and_brackets(tmp_path):
+    text = BUN_LOCK.replace('"bin/jest.js"', '"a,} b,] \\",  }"')
+    deps, _, notes = _resolve(tmp_path, {"package.json": BUN_MANIFEST, "bun.lock": text})
+    assert notes == []
+    assert ("jest", "29.7.0", True, True) in _rows(deps)
+    assert json.loads(lockfiles._without_trailing_commas('["a,]", {"b": ",}",}, "\\\\",]')) == [
+        "a,]", {"b": ",}"}, "\\"]
+
+
+def test_bun_lock_local_entries_are_the_tools_own_code(tmp_path):
+    """A folder, link, workspace, root or local tarball resolves from no registry: no version
+    is claimed for it and it is no transitive package."""
+    specs = ["file:../a", "link:b", "workspace:packages/c", "root:", "./vendor/d.tgz",
+             "../e.tgz", "/srv/f.tgz", "g.tgz"]
+    rows = ",\n".join(f'"p{n}": ["p{n}@{spec}", {{}}, "sha512-x"]'
+                      for n, spec in enumerate(specs))
+    text = f'{{"lockfileVersion": 1, "packages": {{\n{rows},\n}}, }}'
+    manifest = json.dumps({"dependencies": {"p4": "file:./vendor/d.tgz"}})
+    deps, read, notes = _resolve(tmp_path, {"package.json": manifest, "bun.lock": text})
+    assert read == ["bun.lock"] and notes == []
+    assert [(d.name, d.version, d.constraint) for d in deps] == [
+        ("p4", None, "file:./vendor/d.tgz")]
+    assert provenance._bun_lock(text) == []
+
+
+@pytest.mark.parametrize("entry", ['"lodash@4.17.21"', "[]", "[1]", "{}", "null"])
+def test_a_bun_lock_entry_of_another_shape_is_a_note(tmp_path, entry):
+    text = '{"lockfileVersion": 1, "packages": {"lodash": ' + entry + "}}"
+    _, read, [note] = _resolve(tmp_path, {"package.json": BUN_MANIFEST, "bun.lock": text})
+    assert read == [] and "bun.lock: lockfile not analysed" in note
+
+
+def test_a_bun_lock_parse_error_names_its_line(tmp_path):
+    _, _, [note] = _resolve(tmp_path, {"package.json": BUN_MANIFEST,
+                                       "bun.lock": '{\n  "a": [1,],\n  oops\n}\n'})
+    assert "JSONDecodeError at line 3" in note
+
+
+@pytest.mark.parametrize("text", [
+    "[" + "," * 1_000_000, "[" + ", " * 500_000, '"' + "\\" * 1_000_000, '"' * 1_000_001,
+    '["' + '\\"' * 500_000, "[1," + " " * 1_000_000, "[" * 1_000_000,
+    '{"packages": {' + '"a": ["a@1", "", {}, ""],' * 40_000 + "}}",
+    '{"packages": {"' + "a/" * 500_000 + '": ["a@1", "", {}, ""]}}',
+    '{"packages": {"a": ["' + "@" * 1_000_000 + '", "", {}, ""]}}',
+    json.dumps({"workspaces": {"a": {"name": "x" * 1_000_000, "dependencies": {
+        f"d{i}": "1" for i in range(100_000)}}}}),
+], ids=["commas", "spaced", "escapes", "quotes", "escaped", "blank", "deep", "pairs", "key",
+        "name", "member"])
+def test_a_hostile_bun_lock_is_read_in_linear_time(tmp_path, text):
+    began = time.perf_counter()
+    _, _, notes = _resolve(tmp_path, {"package.json": BUN_MANIFEST, "bun.lock": text})
+    assert time.perf_counter() - began < 5
+    assert all(len(n) < 400 for n in notes)
 
 
 def test_yarn_v1_matches_each_declared_range(tmp_path):
@@ -730,6 +877,10 @@ def test_no_resolved_url_or_credential_is_stored(tmp_path, fixture):
     ({"package.json": NPM_MANIFEST, "package-lock.json": NPM_LOCK_V3[:120]},
      "package-lock.json"),
     ({"package.json": NPM_MANIFEST, "package-lock.json": "[]"}, "package-lock.json"),
+    ({"package.json": NPM_MANIFEST, "npm-shrinkwrap.json": NPM_LOCK_V3[:120]},
+     "npm-shrinkwrap.json"),
+    ({"package.json": BUN_MANIFEST, "bun.lock": BUN_LOCK[:600]}, "bun.lock"),
+    ({"package.json": BUN_MANIFEST, "bun.lock": "// by hand\n" + BUN_LOCK}, "bun.lock"),
     ({"package.json": YARN_MANIFEST, "yarn.lock": YARN_V1[:YARN_V1.index("version \"4.17")]},
      "yarn.lock"),
     ({"package.json": YARN_BERRY_MANIFEST, "yarn.lock": YARN_BERRY + "\n  - : [\n"},
@@ -892,6 +1043,21 @@ def test_adding_a_lockfile_reruns_the_inventory_once(engagement, tmp_path):
     assert is_fresh(phase, ctx)
     deps = read_artifact(ctx.paths.dependencies, Dependencies).data
     assert deps.lockfiles == ["package-lock.json"]
+
+
+@pytest.mark.parametrize("name", ["bun.lock", "npm-shrinkwrap.json"])
+def test_only_a_tool_with_a_bun_lock_or_a_shrinkwrap_is_inventoried_again(
+        engagement, tmp_path, monkeypatch, name):
+    """Their census class and versions change; every other stored inventory stays fresh."""
+    from unvarnish.phases import inventory
+    before = {}
+    for tool, files in (("with", {name: "{}\n"}), ("without", {"package-lock.json": "{}\n"})):
+        (tmp_path / tool).mkdir()
+        ingest_tool(engagement, tool, str(_pile(tmp_path / tool, files)), "files")
+        before[tool] = InventoryPhase().inputs_hash(build_context(engagement, tool))
+    monkeypatch.setattr(inventory, "NPM_LOCKS", "before")
+    after = {t: InventoryPhase().inputs_hash(build_context(engagement, t)) for t in before}
+    assert after["with"] != before["with"] and after["without"] == before["without"]
 
 
 def test_inventory_hash_changes_with_lockfile_parsing(ingested, monkeypatch):
@@ -1294,7 +1460,51 @@ NPM_LOCK_WORKSPACE = json.dumps({
 })
 
 
+# `a` needs its own ms: Bun keys a member's copy by the member's name, not its folder.
+BUN_WORKSPACE = """\
+{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "lodash": "^4.17.0",
+      },
+    },
+    "packages/a": {
+      "name": "a",
+      "dependencies": {
+        "left-pad": "1.3.0",
+        "lodash": "^4.17.0",
+      },
+      "devDependencies": {
+        "ms": "^2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@workspace:packages/a"],
+
+    "debug": ["debug@4.3.4", "", { "dependencies": { "ms": "2.0.0" } }, "sha512-a=="],
+
+    "left-pad": ["left-pad@1.3.0", "", {}, "sha512-b=="],
+
+    "lodash": ["lodash@4.17.21", "", {}, "sha512-c=="],
+
+    "ms": ["ms@2.0.0", "", {}, "sha512-d=="],
+
+    "a/ms": ["ms@2.1.3", "", {}, "sha512-e=="],
+  }
+}
+"""
+
+
 @pytest.mark.parametrize("lockfile, text", [
+    ("bun.lock", BUN_WORKSPACE),
+    ("bun.lock", BUN_WORKSPACE.replace('"name": "a"', '"name": "@org/a"')
+     .replace('"a": ["a@workspace', '"@org/a": ["@org/a@workspace')
+     .replace('"a/ms"', '"@org/a/ms"')),
+    ("npm-shrinkwrap.json", NPM_LOCK_WORKSPACE),
     ("pnpm-lock.yaml", PNPM_WORKSPACE),
     ("yarn.lock", YARN_BERRY_WORKSPACE),
     ("package-lock.json", NPM_LOCK_WORKSPACE),
@@ -1502,6 +1712,16 @@ def test_an_npm_alias_spec_that_names_nothing_or_is_not_npm_stays_as_written(tmp
 BOTH_MANIFEST = json.dumps({"name": "t", "dependencies": {
     "lodash": "^4.17.0", "my-alias": "npm:lodash@^3.0.0"}})
 BOTH_LOCKS = {
+    "bun.lock": """{"lockfileVersion": 1,
+  "workspaces": {"": {"name": "t", "dependencies": {
+    "lodash": "^4.17.0", "my-alias": "npm:lodash@^3.0.0", }, }, },
+  "packages": {
+    "lodash": ["lodash@4.17.21", "", {}, "sha512-x"],
+
+    "my-alias": ["lodash@3.10.1", "", {}, "sha512-y"],
+  }
+}
+""",
     "package-lock.json": json.dumps({"name": "t", "lockfileVersion": 3, "packages": {
         "": {"name": "t", "dependencies": {"lodash": "^4.17.0",
                                            "my-alias": "npm:lodash@^3.0.0"}},

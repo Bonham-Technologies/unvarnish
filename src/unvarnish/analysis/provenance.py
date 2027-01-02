@@ -627,6 +627,18 @@ def _package_lock_v1(deps: object, keys: dict[str, int], out: list[LockEntry]) -
         _package_lock_v1(info.get("dependencies"), keys, out)
 
 
+def _bun_lock(text: str) -> list[LockEntry]:
+    lines = text.splitlines()
+    start = (_line_equal(lines, '"packages": {') or 1) - 1
+    keys = _LineIndex(lines, _assigned)
+    return [LockEntry(name=p.name, version=p.spec, line=keys.first(p.key, start),
+                      hashed=p.integrity, direct=bool(p.importers),
+                      source=_npm_source(p.spec) if p.registry is None else
+                      ("registry", _origin_text(p.registry))
+                      if p.registry and not _default_npm(p.registry) else None)
+            for p in lockfiles.bun_packages(text)]
+
+
 def _sha1_fragment(url: str) -> bool:
     frag = url.rpartition("#")[2] if "#" in url else ""
     return len(frag) == 40 and all(c in "0123456789abcdef" for c in frag.lower())
@@ -795,7 +807,8 @@ def _cargo_lock(text: str) -> list[LockEntry]:
 
 
 LOCK_READERS: dict[str, Callable[[str], list[LockEntry]]] = {
-    "package-lock.json": _package_lock, "yarn.lock": _yarn_lock, "pnpm-lock.yaml": _pnpm_lock,
+    "package-lock.json": _package_lock, "npm-shrinkwrap.json": _package_lock,
+    "bun.lock": _bun_lock, "yarn.lock": _yarn_lock, "pnpm-lock.yaml": _pnpm_lock,
     "poetry.lock": _poetry_lock, "uv.lock": _uv_lock, "Cargo.lock": _cargo_lock,
 }
 
@@ -834,7 +847,10 @@ def lock_entries(root: Path, files: Iterable[FileRecord]) -> dict[str, list[Lock
         if reader is None or not lockfiles._readable(rec) or (text := _read(root, rec)) is None:
             continue
         try:
-            out[rec.path] = reader(text)
+            entries = reader(text)
+            for e in entries:
+                lockfiles.writable(e.name, e.version, *(e.source or ()))
+            out[rec.path] = entries
         except Exception:  # the inventory already notes it
             continue
     return out
